@@ -131,6 +131,11 @@ New in the desktop app:
 - **Open admin panel** opens the web app for the database, and signs you in. The database is closed in the desktop app until you select **Stop**.
   An encrypted database cannot do this yet.
 - **Rename** gives a collection or a field another name. Before it saves, it shows the links and the saved rules that get the name.
+- **Delete the history** on the page **History** removes all earlier values and stops the history. It asks for a yes before, because nobody can undo
+  this. Then follow [After a purge or a deleted history](docs/after-purge.md).
+- After **Delete for ever** or **Delete the history**, the result on **Ask a query** goes away, because it can show removed values. The text of the query stays.
+- When an internal fault stops an import, an export, a query or the work of a dialog, the app says so. Before, it waited for ever. After a change, it
+  says that nobody knows if the change was saved, and what to do.
 - **Ask a query** also suggests `upper`, `weekday`, `date` and `has`.
 
 New for agents, see [pictures](docs/mcp.md#pictures):

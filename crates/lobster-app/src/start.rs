@@ -17,7 +17,23 @@ use crate::theme::{palette, title};
 use crate::ui::{Look, button, problem};
 use crate::unlock::{Answer, Unlock};
 
-type Opened = Result<(Database, PathBuf), (PathBuf, Choice, Box<lobster_core::Error>)>;
+type Opened = Result<(Database, PathBuf), Failure>;
+
+/// The work can make a file, or write one again.
+const START_FAULT: &str = "An internal fault stopped this work, so a new or an upgraded file can be not complete. \
+     Close the app, open it again, and look at the file before you use it.";
+
+/// Why there is no open database.
+enum Failure {
+    Known(PathBuf, Choice, Box<lobster_core::Error>),
+    Fault(&'static str),
+}
+
+impl From<&'static str> for Failure {
+    fn from(text: &'static str) -> Self {
+        Self::Fault(text)
+    }
+}
 
 /// A query on the demo shop, with the rows after each stage.
 pub const EXAMPLE: [(&str, u64); 4] =
@@ -70,7 +86,8 @@ impl Start {
         if let Some(result) = finished(&mut self.opening) {
             match result {
                 Ok(database) => opened = Some(database),
-                Err((path, choice, error)) => self.failed(path, choice, &error),
+                Err(Failure::Known(path, choice, error)) => self.failed(path, choice, &error),
+                Err(Failure::Fault(text)) => self.error = Some(text.to_owned()),
             }
         }
         let p = palette(ui);
@@ -176,11 +193,11 @@ impl Start {
 
     fn start(&mut self, ui: &Ui, path: PathBuf, choice: Choice, secret: Option<Secret>) {
         self.error = None;
-        self.opening =
-            Some(Task::start(ui.ctx(), move || match open(&path, choice, secret.as_ref()) {
-                Ok(db) => Ok((db, path)),
-                Err(error) => Err((path, choice, error.into())),
-            }));
+        let task = Task::start(ui.ctx(), move || match open(&path, choice, secret.as_ref()) {
+            Ok(db) => Ok((db, path)),
+            Err(error) => Err(Failure::Known(path, choice, error.into())),
+        });
+        self.opening = Some(task.on_fault(START_FAULT));
     }
 }
 

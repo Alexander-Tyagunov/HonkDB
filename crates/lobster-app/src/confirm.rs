@@ -6,7 +6,7 @@ use lobster_core::{Catalog, Database, Error, Result, RoleChange, Snapshot, Write
 
 use crate::history::BY;
 use crate::import_fields::YES_ROLES;
-use crate::task::{Task, finished};
+use crate::task::{CHANGE_FAULT, Task, finished};
 use crate::ui::problem;
 
 /// A change that a form describes.
@@ -112,6 +112,7 @@ impl<P: Plan> Steps<P> {
     pub fn save(&mut self, ui: &Ui, db: &Database) {
         if let Some(shown) = self.shown.clone() {
             self.start(ui, db, move |db| shown.save(db));
+            self.running = self.running.take().map(|task| task.on_fault(CHANGE_FAULT));
         }
     }
 

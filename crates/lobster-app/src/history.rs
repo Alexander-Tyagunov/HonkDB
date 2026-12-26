@@ -8,6 +8,7 @@ use lobster_core::{
 };
 
 use crate::app::Action;
+use crate::delete_history::DeleteHistory;
 use crate::grid::{self, record_name, with_separators};
 use crate::theme::{note, palette, title};
 use crate::ui::{Look, button, card, heading, problem};
@@ -29,11 +30,13 @@ pub struct HistoryView {
     /// The change with its records on the page.
     open: Option<u64>,
     error: Option<(u64, String)>,
+    /// The dialog that deletes the history.
+    pub delete: Option<DeleteHistory>,
 }
 
 impl Default for HistoryView {
     fn default() -> Self {
-        Self { limit: PAGE, open: None, error: None }
+        Self { limit: PAGE, open: None, error: None, delete: None }
     }
 }
 
@@ -63,6 +66,10 @@ impl HistoryView {
             None => "Each change stays here.".to_owned(),
         };
         ui.label(note(format!("{kept} To take one back is a change too, so nothing is lost."), p));
+        ui.add_space(6.0);
+        if button(ui, icon::TRASH, "Delete the history", Look::Quiet).clicked() {
+            self.delete = Some(DeleteHistory::default());
+        }
         ui.add_space(12.0);
         let changes = match snapshot.changes(None, self.limit) {
             Ok(changes) => changes,

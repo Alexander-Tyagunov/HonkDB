@@ -18,7 +18,7 @@ use crate::grid::with_separators;
 use crate::import_fields::{ASKS_AGAIN, Consent, RoleConsent};
 use crate::import_tab::{LinkTarget, TabView};
 use crate::mascot;
-use crate::task::{Task, finished};
+use crate::task::{CHANGE_FAULT, Task, finished};
 use crate::theme::{note, palette, title};
 use crate::ui::{Look, button, heading, is_narrow, problem, tabs};
 
@@ -429,7 +429,7 @@ impl Loaded {
                 }
             })
         };
-        Run { task: Some(task), total, done, stop }
+        Run { task: Some(task.on_fault(CHANGE_FAULT)), total, done, stop }
     }
 }
 

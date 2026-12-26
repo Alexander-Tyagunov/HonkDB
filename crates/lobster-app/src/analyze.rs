@@ -20,7 +20,7 @@ use crate::shot;
 use crate::space::Space;
 use crate::task::{Task, finished};
 use crate::theme::{display, note, palette, title};
-use crate::ui::{fade_top, icon_button, tabs};
+use crate::ui::{fade_top, icon_button, problem, tabs};
 
 /// The sum of a field with such a name says nothing.
 const NOT_ADDITIVE: [&str; 9] =
@@ -51,7 +51,8 @@ pub struct Analysis {
     pub measure: Option<Measure>,
     page: Page,
     look: Look,
-    loading: Option<Task<Page>>,
+    loading: Option<Task<Result<Page, String>>>,
+    error: Option<String>,
 }
 
 impl Analysis {
@@ -64,6 +65,7 @@ impl Analysis {
             page: Page::default(),
             look: Look::default(),
             loading: None,
+            error: None,
         }
     }
 
@@ -81,10 +83,15 @@ impl Analysis {
             self.load(ui, db, first_measure(schema));
         }
         if let Some(page) = finished(&mut self.loading) {
-            self.page = page;
+            self.error = page.as_ref().err().cloned();
+            self.page = page.unwrap_or_default();
         }
         self.show_measures(ui, db, schema);
         ui.add_space(4.0);
+        if let Some(error) = &self.error {
+            problem(ui, error);
+            return None;
+        }
         match (self.mode, &self.page.table, &mut self.space) {
             (Mode::Blocks, Some(table), _) => {
                 return shot::frame(ui, picture_id(&table.title, &table.query), |ui| {
@@ -205,11 +212,11 @@ impl Analysis {
         let (db, collection) = (db.clone(), self.collection.clone());
         self.measure = Some(measure.clone());
         self.loading = Some(Task::start(ui.ctx(), move || {
-            let Ok(snapshot) = db.read() else { return Page::default() };
+            let Ok(snapshot) = db.read() else { return Ok(Page::default()) };
             let Ok(schema) = snapshot.catalog().collection(&collection) else {
-                return Page::default();
+                return Ok(Page::default());
             };
-            charts::select(&snapshot, schema, &measure)
+            Ok(charts::select(&snapshot, schema, &measure))
         }));
     }
 }
