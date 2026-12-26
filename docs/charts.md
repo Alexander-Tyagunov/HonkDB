@@ -87,6 +87,8 @@ has the tokens, so it must not be in the folder of the pages.
   field can thus add its name to the page.
 - **A renamed linked record is a new name too.**
 - **The time of the numbers**, in UTC.
+- **Rounded numbers, and a sentence that says so.** From 10,000 on, a number has three digits: 18,646 is shown as 18,600. With **Show only
+  two digits of each number**, the values have two digits, and numbers of records are a multiple of 5.
 
 A page has no script and loads nothing from other addresses. It has at most 256 KiB. An open page loads itself again after
 the time that you selected.
@@ -119,7 +121,7 @@ A copy in another place changes only when your copy changes. The times above are
 
 ```html
 <iframe src="https://charts.example.com/3f2a0c5d7e9b1f4a6c8e0d2b4f6a8c1b.html" title="Orders"
-  sandbox="allow-scripts" width="100%" height="640"></iframe>
+  sandbox="allow-scripts" width="100%" height="680"></iframe>
 ```
 
 The page has no script. A browser lets a page load itself again only with `allow-scripts`. Do not add

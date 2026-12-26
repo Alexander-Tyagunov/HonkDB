@@ -428,6 +428,7 @@ fn a_page_that_turns_has_rounded_numbers_and_one_script() {
     let policy = "<head>\n<meta charset=\"utf-8\">\n<meta http-equiv=\"Content-Security-Policy\" \
                   content=\"default-src 'none'; script-src 'sha256-";
     assert!(web.contains(policy) && web.contains("2026-12-24"));
+    assert!(web.contains("Numbers from 10,000 are rounded to three digits."));
     let (_, data) = web.split_once("id=\"data\">").unwrap();
     let (data, _) = data.split_once("</script>").unwrap();
     assert!(!data.contains('<'), "{data}");

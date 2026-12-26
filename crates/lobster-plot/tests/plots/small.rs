@@ -1,7 +1,8 @@
 //! Plots for other people: no number of a group stands for fewer than five records.
 
 use lobster_plot::{
-    Bars, Bucket, GroupKind, Kind, Mark, Measure, Order, Plot, Shape, Source, picture,
+    Bars, Bucket, GroupKind, Kind, Mark, Measure, Order, Plot, Seen, Shape, Source, live_page,
+    page, picture,
 };
 
 use crate::shop::{Sale, Shop, labels, numbers, sales, shop, total};
@@ -219,4 +220,58 @@ fn one_number_for_other_people_has_only_its_short_form() {
     assert_eq!(texts(&shape), 2);
     shape.keep_shown_digits();
     assert_eq!(texts(&shape), 1);
+}
+
+/// 18,600 next to 1,956 looks exact.
+#[test]
+fn each_page_says_when_its_numbers_are_rounded() {
+    let day = "2026-12-26".parse().unwrap();
+    let pages = |shape: &Shape| [page(shape, day), live_page(shape, "", 60)].map(Result::unwrap);
+    let shape = |name: &str, each: &str| {
+        let shop = shop(name, &[(Some(DAY), Some("a"), each, None); 5]);
+        shop.draw_large(&by_status(Kind::Bars(Bars::Plain), total()))
+    };
+    // The page does not tell which long numbers are exact: 18,600 gets the sentence too.
+    for (name, each, is_long) in
+        [("said-1", "1999.9", false), ("said-2", "3729.2", true), ("said-3", "3720", true)]
+    {
+        for page in pages(&shape(name, each)) {
+            assert_eq!(page.contains("Numbers from 10,000 are rounded"), is_long, "{each}: {page}");
+        }
+    }
+    let shop = shop("said-4", &[(Some(DAY), Some("a"), "12345.6", None); 5]);
+    let mut line = shop.draw_large(&Plot { x: Some("total".into()), ..sales(Kind::Line) });
+    line.keep_shown_digits();
+    line.round(true);
+    // The amounts along the line keep three digits: 12,300.
+    let both = "The numbers of records are rounded to two digits and to a multiple of 5. \
+                Other numbers from 10,000 are rounded to three digits.";
+    for page in pages(&line) {
+        assert!(page.contains(both) && page.contains("12,300"), "{page}");
+    }
+}
+
+/// The sentence must not tell anything about a number that is not there.
+#[test]
+fn the_sentence_depends_only_on_numbers_that_a_reader_sees() {
+    let shape = |name: &str, split: Option<&str>, undated: &'static str| {
+        let sales_of = |status| {
+            let dated = [(Some(DAY), Some(status), "7", None); 5];
+            [dated, [(None, Some(status), undated, None); 5]].concat()
+        };
+        let plot = Plot { split: split.map(Into::into), ..by_month(Kind::Line, total()) };
+        let mut shape = shop(name, &["a", "b"].map(sales_of).concat()).draw_large(&plot);
+        shape.keep_shown_digits();
+        shape
+    };
+    let says = |shape: &Shape| {
+        [Seen::Table, Seen::Picture, Seen::Blocks].map(|seen| shape.rounding(seen).is_some())
+    };
+    let [short, long] = [("seen-1", "10"), ("seen-2", "3729.2")]
+        .map(|(name, undated)| shape(name, Some("status"), undated));
+    let marks = |shape: &Shape| format!("{:?}", picture(shape, (400.0, 300.0), false).marks);
+    assert_eq!(marks(&short), marks(&long));
+    assert_eq!((says(&short), says(&long)), ([false; 3], [true, false, false]));
+    // One series has its number in the picture.
+    assert_eq!(says(&shape("seen-3", None, "3729.2")), [true, true, false]);
 }

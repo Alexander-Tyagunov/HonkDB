@@ -1,6 +1,7 @@
 //! One large number, and pies.
 
 use super::{Align, Area, Mark, Paint, Picture, Place, Slice, Spot, TEXT, number, text_width};
+use crate::digits::Digits;
 use crate::tip::digits;
 use crate::{Shape, scale};
 
@@ -14,7 +15,7 @@ impl Picture {
         self.text(at, size, Paint::Ink, Align::Middle, &text, area.width());
         // The large number is a round one, and there is room for all its digits.
         let exact = digits(value, &shape.value_type);
-        if shape.has_all_digits && exact != text {
+        if shape.digits == Digits::All && exact != text {
             // A number that loses its end would be another one, so it gets smaller.
             let fits = area.width() * 0.98 / text_width(&exact, 1.0).max(1.0);
             let small = (size * 0.25).clamp(12.0, 20.0).min(fits);
