@@ -17,6 +17,7 @@
 //! address, the header and the token are not its choice. A frame of another form ends the connection.
 
 use std::collections::HashMap;
+use std::fs::File;
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
@@ -53,6 +54,8 @@ use crate::web::upstream::{Answer, Call, NoAnswer, Opened, Upstream};
 const AT_ONE_TIME: usize = 8;
 /// The most bytes of a line and of a body from the app.
 const MOST_LINE: u64 = 64 << 10;
+/// The most bytes of the line with the token.
+const MOST_FIRST_LINE: usize = 4 << 10;
 const MOST_BODY: usize = 64 << 20;
 /// For the answers that are in the memory at one time.
 const MEMORY: usize = 1 << 30;
@@ -150,12 +153,14 @@ fn connect(args: &Args, frames: &mpsc::Sender<Frame>) -> Result<()> {
     let (requests, tasks) = channel(AT_ONE_TIME);
     // From the start, because the app can go away while `ssh` still connects.
     let has_token = place.token_file.is_some();
+    // Not `io::stdin()` itself, because its buffer would keep the token.
+    let mut input = File::from(io::stdin().as_fd().try_clone_to_owned()?);
     thread::spawn(move || {
-        let mut input = BufReader::new(io::stdin().lock());
         let result = (|| {
             if !has_token {
                 let _ = token.send(read_token(&mut input)?);
             }
+            let mut input = BufReader::new(input);
             while let Some(request) = read(&mut input)? {
                 // `serve` takes each one at once, so a full list comes from an app that does not wait.
                 requests.try_send(request)?;
@@ -192,17 +197,26 @@ fn connect(args: &Args, frames: &mpsc::Sender<Frame>) -> Result<()> {
     result
 }
 
-/// The first line of the app. The error does not have the text.
-fn read_token(input: &mut impl BufRead) -> Result<Zeroizing<String>> {
+/// The first line of the app. The error does not have the text, and no other copy of it stays in the memory.
+/// `input` must have no buffer.
+fn read_token(input: &mut impl Read) -> Result<Zeroizing<String>> {
+    /// It points into the line, so a token with an escape is wrong.
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
-    struct Token {
-        token: String,
+    struct Token<'l> {
+        token: &'l str,
     }
-    let mut line = Zeroizing::new(String::new());
-    input.by_ref().take(MOST_LINE).read_line(&mut line)?;
-    let token = serde_json::from_str::<Token>(&line).ok().context("this is not a token")?;
-    Ok(Zeroizing::new(token.token))
+    // It has its full size from the start, because one that grows leaves copies.
+    let mut line = Zeroizing::new(vec![0; MOST_FIRST_LINE]);
+    let mut size = 0;
+    while !line[..size].ends_with(b"\n") {
+        let next = line.get_mut(size..=size).context("the first line is too long")?;
+        input.read_exact(next)?;
+        size += 1;
+    }
+    let token = serde_json::from_slice::<Token>(&line[..size]);
+    let token = token.ok().context("this is not a token")?;
+    Ok(Zeroizing::new(token.token.to_owned()))
 }
 
 /// The next request, or `None` at the end.
@@ -470,11 +484,20 @@ mod tests {
 
     #[test]
     fn an_error_about_the_token_does_not_show_it() {
-        for wrong in ["marker\n", "{\"token\":\"marker\",\"x\":1}\n", "{\"token\":[\"marker\"]}\n"]
-        {
+        let long = format!("{{\"token\":\"marker{}\"}}\n", "a".repeat(MOST_FIRST_LINE));
+        for wrong in [
+            "",
+            "marker\n",
+            "{\"token\":\"marker\",\"x\":1}\n",
+            "{\"token\":[\"marker\"]}\n",
+            &long,
+        ] {
             let error = read_token(&mut wrong.as_bytes()).unwrap_err();
             assert!(!format!("{error:?}").contains("marker"));
         }
-        assert_eq!(*read_token(&mut &b"{\"token\":\"a_b\"}\n"[..]).unwrap(), "a_b");
+        // The next request stays where it is.
+        let mut input = &b"{\"token\":\"a_b\"}\n{}"[..];
+        assert_eq!(*read_token(&mut input).unwrap(), "a_b");
+        assert_eq!(input, b"{}");
     }
 }
