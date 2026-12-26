@@ -211,12 +211,13 @@ export class Records {
       const [row] = answer.rows;
       const types = columnsOf(answer);
       const stored = this.schema.fields(this.collection).map(({ name }) => name);
-      // The server cannot compare a computed field. Its file comes from a stored one.
-      columns.forEach(({ name }, i) => {
-        if (row && types[i].type === "file" && stored.includes(name)) files[name] = row[i];
+      // The server gives and changes only the file of a stored field. A computed one shows its name.
+      const isFile = ({ name }, i) => types[i].type === "file" && stored.includes(name);
+      columns.forEach((column, i) => {
+        if (row && isFile(column, i)) files[column.name] = row[i];
       });
       content = row
-        ? make("dl", {}, ...columns.flatMap((column, i) => (types[i].type === "file"
+        ? make("dl", {}, ...columns.flatMap((column, i) => (isFile(column, i)
           ? [nameOf(column, "file"), make("dd", {}, file(column.name, row[i]))] : field(column, types[i].type, row))))
         : make("p", { textContent: "This record does not exist, or your role does not show it." });
     } catch (error) {

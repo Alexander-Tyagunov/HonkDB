@@ -157,13 +157,12 @@ impl Recipe {
             let (recipe, table) = (&self.tabs[i], &mut tables[i]);
             let mut progress = |n| progress(done + n);
             let mut tab = || recipe.fill(&before, &mut writer, table, &mut keys, &mut progress);
-            let records = tab().map_err(|source| match source {
+            imported[i] = tab().map_err(|source| match source {
                 Error::Stopped => Error::Stopped,
                 source if recipe.tab.is_empty() => source,
                 source => Error::Tab { name: recipe.tab.clone(), cause: Box::new(source) },
             })?;
-            imported[i] = Imported { into: recipe.into.clone(), records };
-            done += records;
+            done += imported[i].records;
         }
         writer.commit()?;
         Ok(imported)
@@ -216,6 +215,8 @@ pub struct Imported {
     pub into: String,
     /// The number of new and changed records.
     pub records: usize,
+    /// The number of files in records that another file replaced.
+    pub replaced_files: usize,
 }
 
 fn read_line(line: &str, tabs: &mut Vec<TabRecipe>) -> Result<()> {
@@ -324,7 +325,7 @@ impl TabRecipe {
         })
     }
 
-    /// Writes the table, and returns the number of records.
+    /// Writes the table.
     fn fill(
         &self,
         before: &Snapshot,
@@ -332,7 +333,7 @@ impl TabRecipe {
         table: &mut Source,
         keys: &mut Keys,
         progress: &mut dyn FnMut(usize) -> bool,
-    ) -> Result<usize> {
+    ) -> Result<Imported> {
         let mut plan = self.plan(writer.catalog(), table)?;
         self.add_fields(writer, &plan)?;
         // The records that a link to the own collection needs are not there yet.
@@ -359,7 +360,7 @@ impl TabRecipe {
             }
             None => None,
         };
-        let ids = plan.fill(writer, table, update, progress)?;
+        let (ids, replaced_files) = plan.fill(writer, table, update, progress)?;
         keys.add(writer.catalog(), &plan, table, &ids)?;
         for (link, mut column) in late {
             keys.resolve(writer.catalog(), &mut column, link)?;
@@ -371,7 +372,7 @@ impl TabRecipe {
                 }
             }
         }
-        Ok(ids.len())
+        Ok(Imported { into: self.into.clone(), records: ids.len(), replaced_files })
     }
 
     pub(crate) fn plan(&self, catalog: &Catalog, table: &Source) -> Result<Plan> {

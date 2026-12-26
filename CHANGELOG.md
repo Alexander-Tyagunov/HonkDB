@@ -89,6 +89,7 @@ New in the commands:
 - `lobster token add` tells when the database does not have the role, or when it cannot look.
 - `lobster repair --remove` keeps the names of the computed fields that it removes, and tells when the list of old names is full.
 - `lobster serve` shows a warning when it runs as `root`.
+- An import with `update by` in the command and the app says how many files of records it replaced.
 
 New in the web app, see [the guide](docs/web.md#files-and-pictures):
 
@@ -99,6 +100,7 @@ New in the web app, see [the guide](docs/web.md#files-and-pictures):
   The deletion of a record also stops when one of its files is another one now.
 - Before an upload, the page warns when it finds a place in a photo.
 - A record of a collection with only `json` and `file` fields can be deleted.
+- A computed field that shows a file has no buttons, because only the stored field can give and change it.
 - **Ask a query**: Tab fills in the suggestion that has the hint **Press Tab to autofill**.
 - **Add field** above the records adds fields to a collection. Before it saves, it shows the records that get a value, and that roles can read or
   write the field. An open form keeps its texts and gets the new fields.

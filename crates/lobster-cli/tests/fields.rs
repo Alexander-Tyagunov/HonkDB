@@ -345,15 +345,29 @@ fn an_empty_cell_in_an_import_removes_no_file() {
     // Without the column, the file stays.
     let (is_good, text) = import("bills.csv", "code,note,scan\nb,new,\n", &["--step", "drop scan"]);
     assert!(is_good, "{text}");
+    assert!(!text.contains("replaced"), "{text}");
     // A record without a file, a new record, and a cell that replaces a file.
     let (is_good, text) =
         import("bills.json", &json.replace(r#""code":"b""#, r#""code":"c""#), &[]);
     assert!(is_good, "{text}");
+    assert!(text.contains("imported 3 records into bills\nreplaced 1 file in bills\n"), "{text}");
     let bill = |code: &str, content: Option<&str>| {
         (code.to_owned(), "new".to_owned(), content.map(|text| text.as_bytes().to_vec()))
     };
     let after =
         [bill("a", Some("three")), bill("b", Some("two")), bill("c", None), bill("d", None)];
     assert_eq!(bills(&dir), after);
+    // The same file again, a first file, and a record that two rows change.
+    let row = |code: &str, text: &str| {
+        format!(r#"{{"code":"{code}","note":"new","scan":{{"name":"n.txt","text":"{text}"}}}}"#)
+    };
+    let rows = [row("a", "three"), row("c", "four"), row("b", "five"), row("b", "six")];
+    let (is_good, text) = import("bills.json", &format!("[{}]", rows.join(",")), &[]);
+    assert!(is_good, "{text}");
+    assert!(text.contains("imported 4 records into bills\nreplaced 1 file in bills\n"), "{text}");
+    let (is_good, text) =
+        import("bills.json", &format!("[{},{}]", row("a", "seven"), row("b", "eight")), &[]);
+    assert!(is_good, "{text}");
+    assert!(text.contains("replaced 2 files in bills\n"), "{text}");
     good(&dir, &["check", "a.lobster"]);
 }
