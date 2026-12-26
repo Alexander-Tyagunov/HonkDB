@@ -39,6 +39,7 @@ mod delete_history;
 mod edits;
 mod faults;
 mod help;
+mod language;
 #[cfg(unix)]
 mod panel;
 mod rename;

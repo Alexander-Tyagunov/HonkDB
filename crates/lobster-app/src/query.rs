@@ -102,6 +102,24 @@ impl QueryView {
         &self.text
     }
 
+    /// The answer as the JSON of the other programs.
+    #[cfg(test)]
+    pub fn json(&self) -> serde_json::Value {
+        match self.answer.as_ref().unwrap() {
+            Ok(result) => {
+                let text = result.clone().into_exact_json_within(usize::MAX).unwrap();
+                serde_json::from_str(&text).unwrap()
+            }
+            Err(problem) => {
+                let input = problem.input.as_ref().unwrap();
+                let place = input.span.clone().map(|span| (span.start, span.end)).unzip();
+                serde_json::json!({
+                    "error": { "code": input.code_name(), "start": place.0, "end": place.1 }
+                })
+            }
+        }
+    }
+
     #[cfg(test)]
     pub fn is_ready(&self) -> bool {
         let is_plot_ready = self.plot.as_ref().is_none_or(PlotView::is_ready);

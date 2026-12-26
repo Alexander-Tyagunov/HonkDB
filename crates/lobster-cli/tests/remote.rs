@@ -222,6 +222,68 @@ fn a_command_gives_the_same_as_with_the_file() {
     shop.is_clean();
 }
 
+/// The same queries as for the server, see `tests/conformance/README.md`.
+#[test]
+fn a_query_gives_the_same_with_a_file_and_over_ssh() {
+    let shop = Shop::new("language", &[]);
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/conformance/language.json");
+    let cases: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+    let (data, queries) = cases["cases"].as_array().unwrap().split_first().unwrap();
+    let (body, token) = (data["json"].to_string(), fs::read(shop.dir.join("admin")).unwrap());
+    let mut server = TcpStream::connect(&shop.address).unwrap();
+    write!(
+        server,
+        "POST /v1/write HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        shop.address,
+        text(&token).trim(),
+        body.len()
+    )
+    .unwrap();
+    let mut answer = String::new();
+    server.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    // The server has the file open, so the local command uses a copy.
+    fs::copy(shop.dir.join("db"), shop.dir.join("copy")).unwrap();
+    for case in queries {
+        let (json, wanted, name) = (&case["json"], &case["answer"], &case["name"]);
+        let query = json["query"].as_str().unwrap();
+        let mut options = Vec::new();
+        for (option, value) in [("--params", &json["params"]), ("--max-rows", &json["max_rows"])] {
+            if !value.is_null() {
+                options.extend([option.to_owned(), value.to_string()]);
+            }
+        }
+        if let Some(zone) = json["zone"].as_str() {
+            options.extend(["--zone".to_owned(), zone.to_owned()]);
+        }
+        let options: Vec<_> = options.iter().map(String::as_str).collect();
+        for (db, more) in [("copy", &[][..]), (HOST, &["--token-file", "write"])] {
+            let args = [&["query"], &options[..], more, &["--", db, query]].concat();
+            let output =
+                if db == HOST { shop.run(&args) } else { shop.command(&args).output().unwrap() };
+            let answer: serde_json::Value =
+                serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
+            assert_eq!(output.status.success(), wanted["status"] == 200, "{name}: {answer}");
+            if output.status.success() {
+                for part in ["columns", "types", "rows"] {
+                    assert_eq!(answer[part], wanted["has"][part], "{db}, {name}");
+                }
+                let is_truncated = wanted["has"]["stats"]["truncated"] == true;
+                assert_eq!(answer["stats"]["truncated"], is_truncated, "{db}, {name}");
+            } else {
+                assert_eq!(answer["error"]["code"], wanted["code"], "{db}, {name}: {answer}");
+                for part in ["start", "end"] {
+                    let place = &wanted["has"]["error"][part];
+                    assert_eq!(&answer["error"][part], place, "{db}, {name}: {answer}");
+                }
+            }
+        }
+    }
+    shop.is_clean();
+}
+
 /// Starts `lobster panel --app` and returns its line.
 fn panel(shop: &Shop, token: &str) -> (Child, serde_json::Value) {
     let mut command = shop.command(&["panel", HOST, "--app", "--token-file", token]);
