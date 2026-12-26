@@ -23,6 +23,7 @@
   <nav aria-label="Main">
     <a href="#agents">Agents</a>
     <a href="#speed">Speed</a>
+    <a href="docs/index.html">Documents</a>
     <a href="#start">Get started</a>
   </nav>
 </header>
@@ -216,7 +217,7 @@
       <img src="img/lobster.svg" width="280" height="280" loading="lazy" alt="">
       <div class="words">
         <h2>Try the demo shop</h2>
-        <p>The source code is not public yet. If you have a copy, install <a href="https://rustup.rs">Rust</a> and open a terminal in the folder of the code. The first build takes a few minutes.</p>
+        <p>The source code is not public yet. If you have a copy, install <a href="https://rustup.rs">Rust</a> and open a terminal in the folder of the code. The first build takes a few minutes. The <a href="docs/index.html">documents</a> explain each part.</p>
         <ol>
           <li><p>Start the app, then select <strong>Create a demo shop</strong>.</p><pre class="command"><code>cargo run --release -p lobster-app</code></pre></li>
           <li><p>Select <strong>Ask a query</strong> and paste the question from this page.</p><pre class="command"><code>orders | where status = "paid" | group customer.country | agg revenue = sum(total) | sort -revenue</code></pre></li>
