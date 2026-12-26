@@ -289,8 +289,9 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
 - **It can only read.** A frame has its own token with a role of the database and a last day. The program asks the server
   what the token can do before the first query, again within each minute, and after each change. A right that is unknown, a
   part that is missing, an answer that is cut off and another version of the server count as a right to write, and the
-  frame then loses its numbers at once. A role that can use the notes of the memory counts in the same way. The program
-  has only three requests to the server: information, structure and query.
+  frame then loses its numbers at once. A role that can save notes in the memory counts in the same way. A role that
+  can only read them is accepted, because the server gives no note for a query of a role. The program has only three
+  requests to the server: information, structure and query.
 - **The definitions are private files**, in a folder that only the owner can open. A link, another owner or other rights
   are an error, and the frame then shows nothing. The program reads the definition again for each request.
 - **A key, a pass and a session have 256 random bits each**, and the program keeps only their SHA-256. A new key is in a

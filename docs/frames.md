@@ -193,7 +193,7 @@ browser can fail to find the name, and then the frame stays empty.
 
 The page never says why. Use `lobster frames test` with the name of the frame. The usual reasons:
 
-- The frame or its token ended, or its role changed. A role that can write anything, or that can use the notes of the
+- The frame or its token ended, or its role changed. A role that can write anything, also a note of the
   memory, stops the frame at once.
 - Somebody changed the expression of a computed field that the frame uses. The command tells its name.
 - Somebody renamed the collection or a field that the frame uses. Prepare the chart again and use `lobster frames change`. The frame keeps
