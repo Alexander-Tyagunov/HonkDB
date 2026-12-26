@@ -182,14 +182,14 @@ fn draw_bars(
         let y = area.top() + line * (i as f32 + 0.5);
         let is_quiet = pointed.is_some_and(|at| at != i && at < bars.len());
         names.text(pos2(area.left(), y), Align2::LEFT_CENTER, or_empty(name), font.clone(), p.ink);
-        let height = (line * 0.36).min(10.0);
+        let height = (line * 0.5).min(17.0);
         let track = Rect::from_min_size(pos2(left, y - height / 2.0), vec2(full, height));
         let width = full * (value.abs() / max) as f32 * grow;
         let bar = Rect::from_min_size(track.min, vec2(width.max(1.0), height));
         // The first bar is the answer.
         let color = if i == 0 { p.hot } else { p.mark };
         let color = if is_quiet { color.gamma_multiply(0.55) } else { color };
-        ui.painter().rect_filled(bar, CornerRadius::same(1), color);
+        ui.painter().rect_filled(bar, CornerRadius::same(3), color);
         let at = pos2(area.right(), y);
         ui.painter().text(at, Align2::RIGHT_CENTER, short(*value), font.clone(), p.ink);
     }
@@ -233,13 +233,13 @@ fn draw_changes(
     for (i, (name, value)) in bars.iter().enumerate() {
         let y = area.top() + line * (i as f32 + 0.5);
         names.text(pos2(area.left(), y), Align2::LEFT_CENTER, or_empty(name), font.clone(), p.ink);
-        let height = (line * 0.36).min(10.0);
+        let height = (line * 0.5).min(17.0);
         let end = x(0.0) + (x(*value) - x(0.0)) * grow;
         let bar = Rect::from_two_pos(pos2(x(0.0), y - height / 2.0), pos2(end, y + height / 2.0));
         let color = if i == 0 { p.hot } else { p.mark };
         let is_quiet = pointed.is_some_and(|at| at != i && at < bars.len());
         let color = if is_quiet { color.gamma_multiply(0.55) } else { color };
-        ui.painter().rect_filled(bar, CornerRadius::same(1), color);
+        ui.painter().rect_filled(bar, CornerRadius::same(3), color);
         let (shift, align) =
             if *value < 0.0 { (-8.0, Align2::RIGHT_CENTER) } else { (8.0, Align2::LEFT_CENTER) };
         let at = pos2(end + shift, y);
@@ -277,7 +277,7 @@ fn draw_columns(
         let color = if i == answer { p.hot } else { p.mark };
         let is_quiet = pointed.is_some_and(|at| at != i);
         let color = if is_quiet { color.gamma_multiply(0.55) } else { color };
-        painter.rect_filled(bar, CornerRadius::same(1), color);
+        painter.rect_filled(bar, CornerRadius::same(3), color);
         let short_name: String = name.chars().take(3).collect();
         let at = pos2(center, plot.bottom() + 8.0);
         painter.text(at, Align2::CENTER_TOP, short_name, axis_font(), p.muted);
@@ -372,7 +372,7 @@ fn draw_histogram(
         // The steps with half of the records are lighter. Hot is only for one highest thing.
         let color = if center >= low && center <= high { p.ink } else { p.mark };
         let color = if is_quiet { color.gamma_multiply(0.55) } else { color };
-        painter.rect_filled(bar, CornerRadius::same(1), color);
+        painter.rect_filled(bar, CornerRadius::same(3), color);
     }
     for tick in scale::numbers(start, end, (plot.width() / 80.0) as usize) {
         let at = pos2(x(tick.at), plot.bottom() + 8.0);

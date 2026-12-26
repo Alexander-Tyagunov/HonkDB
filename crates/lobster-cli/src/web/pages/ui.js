@@ -60,8 +60,27 @@ export function button({ name, text, look = "ghost", title = "", id = "" }, acti
   if (text) element.append(make("span", { textContent: text }));
   if (title) element.title = title;
   if (!text) element.setAttribute("aria-label", title);
-  element.addEventListener("click", action);
+  if (action) element.addEventListener("click", action);
   return element;
+}
+
+/** A button with three dots, and the list of the actions that a person needs less often. The browser closes the
+ * list after a click outside of it and after Escape. */
+export function menu(title, ...actions) {
+  const open = button({ name: "more", title });
+  const list = make("div", { className: "menu", popover: "auto" }, ...actions);
+  open.popoverTargetElement = list;
+  list.addEventListener("beforetoggle", ({ newState }) => {
+    if (newState !== "open") return;
+    const place = open.getBoundingClientRect();
+    const isLow = place.top > innerHeight / 2;
+    list.style.top = isLow ? "auto" : `${place.bottom + 4}px`;
+    list.style.bottom = isLow ? `${innerHeight - place.top + 4}px` : "auto";
+    list.style.right = `${Math.max(8, Math.min(innerWidth - place.right, innerWidth - 200))}px`;
+  });
+  // It closes before the action opens a window, so that the focus stays in the window.
+  list.addEventListener("click", () => list.matches(":popover-open") && list.hidePopover(), { capture: true });
+  return make("span", {}, open, list);
 }
 
 /** Adds separators to the digits: `31500` becomes `31,500`. It never makes a number from the text. */

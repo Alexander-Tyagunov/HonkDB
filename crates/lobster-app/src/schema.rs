@@ -1,13 +1,13 @@
 //! Fields: the editor for one field, and the dialog for a new collection.
 
-use eframe::egui::{ComboBox, TextEdit, Ui};
+use eframe::egui::{TextEdit, Ui};
 use egui_phosphor::regular as icon;
 use lobster_core::{Catalog, Database, Field, Type};
 
 use crate::app::Action;
 use crate::history::BY;
 use crate::theme::title;
-use crate::ui::{Look, button, dialog, icon_button, problem};
+use crate::ui::{Look, button, dialog, icon_button, picker, problem};
 
 const SIMPLE_TYPES: [Type; 10] = [
     Type::String,
@@ -81,8 +81,8 @@ impl NewField {
             Details::Numbers(_) => NUMBER.into(),
             Details::Money(_) => MONEY.into(),
         };
-        let picker = ComboBox::from_id_salt(("new field", i)).width(170.0).selected_text(shown);
-        picker.show_ui(ui, |ui| {
+        let chooser = picker(("new field", i)).width(170.0).selected_text(shown);
+        chooser.show_ui(ui, |ui| {
             for option in type_options(catalog) {
                 let is_selected = matches!(self.details, Details::None) && *ty == option;
                 if ui.selectable_label(is_selected, type_name(&option)).clicked() {

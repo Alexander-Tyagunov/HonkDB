@@ -33,7 +33,7 @@ fn each_dialog_that_changes_the_database_says_a_fault_and_closes() {
     let mut shop = Shop::new("faults");
     shop.go(Action::Browse { collection: "customers".into(), filter: String::new() });
 
-    shop.click("Rename");
+    shop.more("Rename");
     shop.write("New name", "clients");
     shop.click("Continue");
     shop.click_with_fault("Save the new name");
@@ -41,10 +41,10 @@ fn each_dialog_that_changes_the_database_says_a_fault_and_closes() {
     assert!(shop.database().read().unwrap().catalog().collection("clients").is_ok());
 
     shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
-    shop.click("Rules");
+    shop.more("Rules");
     shop.click_with_fault("Save rules");
 
-    shop.click("Faster searches");
+    shop.more("Faster searches");
     shop.fault(true);
     shop.click("Index note");
     shop.fault(false);
@@ -64,7 +64,7 @@ fn each_dialog_that_changes_the_database_says_a_fault_and_closes() {
 fn a_look_at_a_change_says_a_fault_and_can_run_again() {
     let mut shop = Shop::new("fault-look");
     shop.go(Action::Browse { collection: "customers".into(), filter: String::new() });
-    shop.click("Rename");
+    shop.more("Rename");
     shop.write("New name", "clients");
     shop.fault(true);
     shop.click("Continue");

@@ -526,61 +526,6 @@ fn fit(area: Rect, half: [f32; 3]) -> Camera {
     Camera { turn: START.x, tilt: START.y, distance: far, target, area, lens: 0.13 }
 }
 
-/// Items sold in the demo shop for each month of 2025 and 2026, for five categories.
-const DEMO: [[u16; 23]; 5] = [
-    [
-        865, 689, 980, 1041, 1159, 1134, 1049, 1008, 1191, 1349, 1903, 2352, 1179, 943, 1361, 1461,
-        1747, 1637, 1472, 1451, 1618, 1966, 2658,
-    ],
-    [
-        793, 707, 968, 988, 1096, 1054, 947, 981, 1243, 1441, 1931, 2244, 1153, 1061, 1424, 1318,
-        1527, 1630, 1374, 1246, 1724, 1850, 2463,
-    ],
-    [
-        677, 646, 892, 1000, 1180, 999, 930, 957, 1154, 1251, 1629, 2135, 937, 903, 1198, 1321,
-        1489, 1407, 1183, 1226, 1445, 1649, 2167,
-    ],
-    [
-        691, 638, 786, 935, 925, 935, 885, 908, 1051, 1302, 1754, 2137, 977, 952, 1162, 1383, 1498,
-        1374, 1302, 1113, 1375, 1754, 2222,
-    ],
-    [
-        607, 551, 744, 805, 880, 910, 745, 803, 973, 1168, 1474, 1764, 879, 796, 983, 1171, 1275,
-        1201, 1092, 1150, 1257, 1558, 1955,
-    ],
-];
-
-/// The stage of the start screen: the demo shop, in the lower part of the window.
-pub fn show_demo(ui: &Ui, area: Rect, done: &Arc<AtomicU32>) {
-    let grow = appear(ui.ctx(), Id::unique("demo stage"), 1.6);
-    let p = palette(ui);
-    let (rows, columns) = (DEMO.len(), DEMO[0].len());
-    let max = f32::from(DEMO[0][columns - 1]);
-    let cell = |i: usize| {
-        let (row, column) = (i / columns, i % columns);
-        let part = f32::from(DEMO[row][column]) / max;
-        let late = column as f32 / columns as f32 * 0.5;
-        let up = (grow * 1.5 - late).clamp(0.0, 1.0).powi(2);
-        let glow = if part == 1.0 { up } else { 0.0 };
-        [part * part * up, part * part, glow, 0.0]
-    };
-    let half = [2.6, 0.9, 0.9];
-    // The blocks go out of the picture on both sides.
-    let target = [-0.1, 0.55, 0.0];
-    let camera = Camera { turn: 0.30, tilt: 0.30, distance: 9.0, target, area, lens: 0.13 };
-    let scene = Scene {
-        columns,
-        rows,
-        half,
-        cells: (0..rows * columns).map(cell).collect(),
-        camera,
-        scale: 0.0,
-        is_dark: p.is_dark,
-        colors: [p.scale[0], p.scale[1], p.hot],
-    };
-    stage::paint(ui.painter(), scene, None, done);
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]

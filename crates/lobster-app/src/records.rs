@@ -1,14 +1,16 @@
 //! The records of one collection in a table, with a filter and a sort.
 
-use eframe::egui::{Key, TextEdit, Ui};
+use eframe::egui::text::{LayoutJob, TextFormat};
+use eframe::egui::{Align, FontId, Layout, Margin, RichText, TextEdit, Ui};
 use egui_phosphor::regular as icon;
-use lobster_core::{Database, ID, QueryOptions, Snapshot, Type, Value};
+use lobster_core::{Collection, Database, ID, QueryOptions, Snapshot, Type, Value};
+use lobster_plot::name_field;
 
 use crate::app::Action;
 use crate::grid::{self, Grid, with_separators};
 use crate::task::{Task, finished};
-use crate::theme::{note, palette};
-use crate::ui::{Look, button, icon_button, is_narrow, problem};
+use crate::theme::{icons, medium, note, palette};
+use crate::ui::{icon_button, problem};
 
 type Ids = Result<Vec<u64>, String>;
 
@@ -17,6 +19,8 @@ pub struct Records {
     pub collection: String,
     /// The condition of the `where` stage, or empty text.
     filter: String,
+    /// The condition of the records that the table shows.
+    applied: String,
     /// The field and `true` for the order from high to low.
     sort: Option<(String, bool)>,
     ids: Vec<u64>,
@@ -29,6 +33,7 @@ impl Records {
     pub fn new(collection: String, filter: String) -> Self {
         Self {
             collection,
+            applied: filter.trim().to_owned(),
             filter,
             sort: None,
             ids: Vec::new(),
@@ -74,6 +79,7 @@ impl Records {
     fn load(&mut self, ui: &Ui, db: &Database) {
         if self.stale {
             self.stale = false;
+            self.filter.trim().clone_into(&mut self.applied);
             let (db, query) = (db.clone(), format!("{} | select {ID}", self.query()));
             self.loading = Some(Task::start(ui.ctx(), move || read_ids(&db, &query)));
         }
@@ -87,6 +93,39 @@ impl Records {
         }
     }
 
+    /// The condition, and next to it the number of records that match. Enter uses a new condition, and
+    /// so does a click on another place.
+    fn show_filter(&mut self, ui: &mut Ui, schema: &Collection) {
+        let p = palette(ui);
+        if !self.applied.is_empty() {
+            if icon_button(ui, icon::X, "Show all records").clicked() {
+                self.filter.clear();
+                self.stale = true;
+            }
+            let count = with_separators(&self.ids.len().to_string());
+            ui.label(note(format!("{count} match"), p));
+        }
+        let sign = RichText::new(icon::FUNNEL_SIMPLE).family(icons()).size(16.0).color(p.muted);
+        let example = example_filter(&schema.fields);
+        let mut hint = LayoutJob::default();
+        for (text, font) in [
+            ("Filter, for example ", FontId::proportional(13.5)),
+            (example.as_str(), FontId::monospace(12.5)),
+        ] {
+            hint.append(text, 0.0, TextFormat::simple(font, p.muted));
+        }
+        let input = TextEdit::singleline(&mut self.filter)
+            .font(FontId::monospace(12.5))
+            .prefix(sign)
+            .hint_text(hint)
+            .margin(Margin::symmetric(10, 7))
+            .desired_width(f32::INFINITY);
+        let response = ui.add(input);
+        if response.lost_focus() && self.filter.trim() != self.applied {
+            self.stale = true;
+        }
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -96,57 +135,20 @@ impl Records {
     ) -> Vec<Action> {
         self.load(ui, db);
         let mut actions = Vec::new();
-        let p = palette(ui);
         let Ok(schema) = snapshot.catalog().collection(&self.collection) else { return actions };
         ui.horizontal(|ui| {
-            let narrow = is_narrow(ui);
-            if !narrow {
-                ui.label(note("Show where", p));
-            }
-            let hint = example_filter(&schema.fields);
-            let input = TextEdit::singleline(&mut self.filter)
-                .font(eframe::egui::TextStyle::Monospace)
-                .hint_text(hint)
-                .margin(eframe::egui::Margin::symmetric(12, 8))
-                .desired_width(if narrow {
-                    (ui.available_width() - 146.0).max(120.0)
-                } else {
-                    (ui.available_width() - 452.0).max(140.0)
-                });
-            let response = ui.add(input);
-            let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            let filter = if narrow {
-                icon_button(ui, icon::FUNNEL, "Filter")
-            } else {
-                button(ui, icon::FUNNEL, "Filter", Look::Quiet)
-            };
-            if enter || filter.clicked() {
-                self.stale = true;
-            }
-            // In a small window, an empty condition shows all.
-            let can_clear = !narrow && !self.filter.is_empty();
-            if can_clear && button(ui, "", "Show all", Look::Ghost).clicked() {
-                self.filter.clear();
-                self.stale = true;
-            }
-            let edit = if narrow {
-                icon_button(ui, icon::TERMINAL_WINDOW, "Edit as query")
-            } else {
-                button(ui, icon::TERMINAL_WINDOW, "Edit as query", Look::Ghost)
-            };
-            if edit.clicked() {
-                actions.push(Action::Query(self.query()));
-            }
-            let export = icon_button(ui, icon::EXPORT, "Export");
-            if export.on_hover_text("Excel, CSV or JSON").clicked() {
-                actions.push(Action::Export(self.query()));
-            }
-            if narrow {
-                return;
-            }
-            let count = with_separators(&self.ids.len().to_string());
-            ui.label(note(format!("{count} records"), p));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let export = icon_button(ui, icon::EXPORT, "Export");
+                if export.on_hover_text("Excel, CSV or JSON").clicked() {
+                    actions.push(Action::Export(self.query()));
+                }
+                if icon_button(ui, icon::TERMINAL_WINDOW, "Edit as query").clicked() {
+                    actions.push(Action::Query(self.query()));
+                }
+                self.show_filter(ui, schema);
+            });
         });
+        ui.add_space(4.0);
         if let Some(error) = &self.error {
             problem(ui, error);
         }
@@ -163,9 +165,16 @@ impl Records {
             selected: selected.and_then(|id| self.ids.iter().position(|i| *i == id)),
             sorted: self.sort.as_ref().map(|(field, down)| (field.as_str(), *down)),
         };
+        let main = name_field(schema).map(|field| field.name.as_str());
         let clicks = grid.show(ui, |ui, row, column| {
             let id = self.ids[row];
             let (name, ty) = columns[column];
+            // The name of the record leads. Its other texts and dates are quiet.
+            if Some(name) == main {
+                ui.style_mut().override_font_id = Some(FontId::new(13.5, medium()));
+            } else if matches!(ty, Type::String | Type::Date | Type::Timestamp) || column == 0 {
+                ui.visuals_mut().override_text_color = Some(palette(ui).muted);
+            }
             if column == 0 {
                 grid::cell(ui, snapshot, &Value::Int(id as i64), ty);
                 return;
@@ -220,10 +229,10 @@ fn read_ids(db: &Database, query: &str) -> Ids {
 fn example_filter(fields: &[lobster_core::Field]) -> String {
     let example = fields.iter().find_map(|f| match f.ty {
         Type::Decimal | Type::Money(_) | Type::Int | Type::Float => {
-            Some(format!("Try {} > 100", f.name))
+            Some(format!("{} > 100", f.name))
         }
-        Type::Date => Some(format!("Try {} >= today() - 30", f.name)),
+        Type::Date => Some(format!("{} >= today() - 30", f.name)),
         _ => None,
     });
-    example.unwrap_or_else(|| "Try id > 100".into())
+    example.unwrap_or_else(|| "id > 100".into())
 }

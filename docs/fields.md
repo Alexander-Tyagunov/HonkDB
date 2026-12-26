@@ -50,7 +50,7 @@ use `dry_run`, but its effect on existing records is not in the answer.
 write the new field. The owner of the database decides if they can, and the real request then needs `"roles_can_use": true`. Put values that a role must
 not see in their own collection.
 
-In the desktop app, open the collection and select **New field**. The app shows the same facts first, and saves nothing before you select **Add field**.
+In the desktop app, open the collection, and select **New field** in the menu with three dots. The app shows the same facts first, and saves nothing before you select **Add field**.
 
 A new field can also have the name that a role needs whose rule [does not work](#rename-a-field-or-a-collection). The role then works again, and its clients
 have their rights back. The owner gets the names of these roles and what they can read and write, and the request also needs `"roles_can_use": true`. `lobster field add`,
@@ -83,7 +83,7 @@ the name `old` or `new`. A database that has such a name already still opens.
 the links, the groups of `unique_together` and all saved rules: defaults, checks, computed fields, triggers, scheduled actions and roles. If a rule
 would then mean something else, or be too long, nothing changes.
 
-In the desktop app and in the web app, open the collection and select **Rename**. The app shows the links and the rules that change, and saves nothing
+In the desktop app and in the web app, open the collection and select **Rename** in the menu with three dots. The app shows the links and the rules that change, and saves nothing
 before you select **Save the new name**. It cannot permit an old name again: use the command or the API for that. The web app shows only how many rules
 change, because their text is for the owner.
 
@@ -222,7 +222,7 @@ name and nothing refuses it. Programs that use the name get the new values witho
 
 The time zone of the database decides when a day starts, for `today()`, for the months of a report and for the year in
 automatic numbers. Saved times do not change. The rules of all zones are in the program: it never reads those of the
-computer.
+computer. In the desktop app, select the name of the database at the top left, and then **Time zone**.
 
 ```json
 {"op": "set_time_zone", "zone": "Europe/Berlin"}

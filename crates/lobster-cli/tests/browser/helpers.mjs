@@ -186,8 +186,8 @@ test("the result of a query keeps its rows in a low window", async () => {
       const [screen, grid] = [".records", ".records > .grid"].map((name) => document.querySelector(name));
       screen.scrollTop = screen.scrollHeight;
       const [area, box] = [screen, grid].map((part) => part.getBoundingClientRect());
-      // The head has 38 pixels, and a row has 34.
-      return { hasRows: box.height >= 38 + 3 * 34, isInside: box.bottom <= area.bottom + 1,
+      // The head has 30 pixels, and a row has 36.
+      return { hasRows: box.height >= 30 + 3 * 36, isInside: box.bottom <= area.bottom + 1,
         isWide: screen.scrollWidth > screen.clientWidth };
     });
     assert.deepEqual(found, { hasRows: true, isInside: true, isWide: false }, `${width} ${height}`);

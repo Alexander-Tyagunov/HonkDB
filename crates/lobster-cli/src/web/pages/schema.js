@@ -97,6 +97,13 @@ export function typeIcon(type) {
   return ICONS[type.split(/[ (]/)[0]] ?? "text";
 }
 
+/** A choice has a dot in front of it, in the order of the list. */
+export function markChoice(place, { choices }, text) {
+  const at = choices ? choices.indexOf(text) : -1;
+  if (at < 0) delete place.dataset.dot;
+  else place.dataset.dot = at % 4;
+}
+
 const clocks = new Map();
 
 /** The local time in a zone, with its offset. The fraction of the second stays as the server sent it. */

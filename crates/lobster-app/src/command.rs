@@ -23,6 +23,12 @@ pub enum Command {
     /// Puts the query that an agent cited in the editor.
     CitedQuery(CitedQuery),
     NewCollection,
+    /// The dialogs of the open collection.
+    Rules,
+    Rename,
+    NewField,
+    Indexes,
+    Zone,
     /// Opens the web app for this database.
     Panel,
     Close,
@@ -56,7 +62,13 @@ impl CommandMenu {
     }
 
     /// Opens the menu with its key and shows it. Returns the selected command.
-    pub fn show(&mut self, ctx: &Context, catalog: &Catalog) -> Option<Command> {
+    /// `open` is the collection that the person sees.
+    pub fn show(
+        &mut self,
+        ctx: &Context,
+        catalog: &Catalog,
+        open: Option<&str>,
+    ) -> Option<Command> {
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K)) {
             if self.text.is_some() { self.text = None } else { self.open() }
         }
@@ -65,7 +77,7 @@ impl CommandMenu {
             self.text = None;
             return Some(Command::CitedQuery(query));
         }
-        let entries = find(catalog, &text, is_motion_reduced(ctx));
+        let entries = find(catalog, open, &text, is_motion_reduced(ctx));
         self.selected = self.selected.min(entries.len().saturating_sub(1));
         let mut chosen = None;
         ctx.input_mut(|i| {
@@ -84,7 +96,7 @@ impl CommandMenu {
         let shade = Area::new(Id::unique("command shade")).order(Order::Foreground);
         let outside = shade.fixed_pos(screen.min).show(ctx, |ui| {
             let (rect, response) = ui.allocate_exact_size(screen.size(), Sense::click());
-            let color = Color32::from_rgba_unmultiplied(3, 6, 16, 150).gamma_multiply(on);
+            let color = Color32::from_black_alpha(70).gamma_multiply(on);
             ui.painter().rect_filled(rect, 0.0, color);
             response
         });
@@ -96,9 +108,9 @@ impl CommandMenu {
             let p = palette(ui);
             let frame = Frame::new()
                 .fill(p.overlay)
-                .stroke(Stroke::new(1.0, p.line.lerp_to_gamma(p.live, 0.3)))
-                .corner_radius(18)
-                .shadow(shadow(p, 64))
+                .stroke(Stroke::new(1.0, p.line))
+                .corner_radius(12)
+                .shadow(shadow(p, 48))
                 .inner_margin(Margin::same(10));
             frame.show(ui, |ui| {
                 ui.set_width(580.0);
@@ -159,11 +171,11 @@ impl CommandMenu {
                 }
                 let is_selected = self.selected == i;
                 if is_selected {
-                    ui.painter().rect_filled(rect, 10.0, p.live.gamma_multiply(0.18));
+                    ui.painter().rect_filled(rect, 8.0, p.ink.gamma_multiply(0.07));
                     response.scroll_to_me(None);
                 }
                 let y = rect.center().y;
-                let ink = if is_selected { p.live } else { p.muted };
+                let ink = if is_selected { p.ink } else { p.muted };
                 let font = FontId::new(17.0, icons());
                 let at = pos2(rect.left() + 21.0, y);
                 ui.painter().text(at, Align2::CENTER_CENTER, entry.icon, font, ink);
@@ -192,7 +204,7 @@ fn change_look(ctx: &Context, name: &str) {
 }
 
 /// The entries that have all the words of the text.
-fn find(catalog: &Catalog, text: &str, is_reduced: bool) -> Vec<Entry> {
+fn find(catalog: &Catalog, open: Option<&str>, text: &str, is_reduced: bool) -> Vec<Entry> {
     let entry = |icon, name: String, command| Entry { icon, name, command };
     if Citation::is_in(text) {
         let entry = |it: Citation| {
@@ -218,6 +230,14 @@ fn find(catalog: &Catalog, text: &str, is_reduced: bool) -> Vec<Entry> {
             all.push(entry(icon, format!("{name}{what}"), Some(command)));
         }
     }
+    if let Some(open) = open {
+        all.extend([
+            entry(icon::SHIELD_CHECK, format!("Rules of {open}"), Some(Command::Rules)),
+            entry(icon::PENCIL_SIMPLE, format!("Rename {open} or a field"), Some(Command::Rename)),
+            entry(icon::TEXT_COLUMNS, format!("New field in {open}"), Some(Command::NewField)),
+            entry(icon::LIGHTNING, format!("Faster searches in {open}"), Some(Command::Indexes)),
+        ]);
+    }
     let motion = if is_reduced { MOTION_ON } else { MOTION };
     all.extend([
         entry(icon::TERMINAL_WINDOW, "Write a query".into(), Some(Command::Go(View::Query))),
@@ -225,6 +245,7 @@ fn find(catalog: &Catalog, text: &str, is_reduced: bool) -> Vec<Entry> {
         entry(icon::CLOCK_COUNTER_CLOCKWISE, "History".into(), Some(Command::Go(View::History))),
         entry(icon::QUESTION, "Help".into(), Some(Command::Go(View::Help))),
         entry(icon::PLUS, "New collection".into(), Some(Command::NewCollection)),
+        entry(icon::GLOBE, "Time zone".into(), Some(Command::Zone)),
         entry(icon::BROWSER, "Open admin panel".into(), Some(Command::Panel)),
         entry(icon::MOON, THEME.into(), None),
         entry(icon::WIND, motion.into(), None),

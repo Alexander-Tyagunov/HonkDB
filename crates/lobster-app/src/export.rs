@@ -23,10 +23,10 @@ const PREVIEW_ROWS: usize = 200;
 const STEPS_WIDTH: f32 = 290.0;
 
 const KINDS: [(FileKind, &str, &str); 4] = [
-    (FileKind::Excel, icon::MICROSOFT_EXCEL_LOGO, "Excel"),
-    (FileKind::Csv, icon::FILE_CSV, "CSV"),
-    (FileKind::Json, icon::BRACKETS_CURLY, "JSON"),
-    (FileKind::JsonLines, icon::ROWS, "JSON lines"),
+    (FileKind::Excel, "", "Excel"),
+    (FileKind::Csv, "", "CSV"),
+    (FileKind::Json, "", "JSON"),
+    (FileKind::JsonLines, "", "JSON lines"),
 ];
 
 /// The dialog.

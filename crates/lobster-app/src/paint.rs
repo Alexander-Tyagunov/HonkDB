@@ -36,7 +36,7 @@ pub fn show(ui: &mut Ui, plot: &Plot, name: &str, height: f32) {
     if let Some(Spot { place: Place::Area(strip), series: None, .. }) = pointed
         && plot.points.is_empty()
     {
-        painter.rect_filled(rect(area, &strip), 4.0, p.live.gamma_multiply(0.10));
+        painter.rect_filled(rect(area, &strip), 4.0, p.ink.gamma_multiply(0.05));
     }
     // The marks come from the left. The text is there from the start.
     let shown = pos2(area.left() + area.width() * grow, area.bottom());
@@ -76,7 +76,7 @@ fn color(paint: Paint, p: &Palette) -> Color32 {
 fn paint(painter: &Painter, area: Rect, mark: &Mark, p: &Palette) {
     match mark {
         Mark::Rect(part, paint) => {
-            painter.rect_filled(rect(area, part), 1.0, color(*paint, p));
+            painter.rect_filled(rect(area, part), 2.0, color(*paint, p));
         }
         Mark::Line(from, to, paint) => {
             let ends = [point(area, *from), point(area, *to)];
@@ -161,7 +161,7 @@ fn point_out(painter: &Painter, area: Rect, plot: &Plot, spot: &Spot, p: &Palett
             painter.circle_stroke(rect(area, part).center(), 6.0, line);
         }
         Place::Area(part) if plot.kind == Kind::Heatmap => {
-            painter.rect_stroke(rect(area, part), 1.0, line, StrokeKind::Inside);
+            painter.rect_stroke(rect(area, part), 2.0, line, StrokeKind::Inside);
         }
         Place::Area(_) => {}
     }

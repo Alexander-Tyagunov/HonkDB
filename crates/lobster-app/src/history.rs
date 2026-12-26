@@ -10,8 +10,8 @@ use lobster_core::{
 use crate::app::Action;
 use crate::delete_history::DeleteHistory;
 use crate::grid::{self, record_name, with_separators};
-use crate::theme::{note, palette, title};
-use crate::ui::{Look, button, card, heading, problem};
+use crate::theme::{note, palette};
+use crate::ui::{Look, button, caption, card, heading, problem};
 
 /// The name of this program in the history.
 pub const BY: &str = "app";
@@ -191,7 +191,7 @@ pub fn show_record(
         return;
     }
     ui.add_space(18.0);
-    ui.label(title("Changes", 15.0));
+    caption(ui, "Changes");
     for record in changes {
         let change = record.change.clone();
         ui.add_space(8.0);

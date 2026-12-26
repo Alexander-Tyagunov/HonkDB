@@ -29,7 +29,7 @@ impl Shop {
     /// Opens the dialog for the customers and writes the name.
     fn new_field(&mut self, name: &str) {
         self.go(Action::Browse { collection: "customers".into(), filter: String::new() });
-        self.click("New field");
+        self.more("New field");
         self.write("Name", name);
     }
 
@@ -155,7 +155,7 @@ fn a_refused_field_keeps_the_form_and_cancel_saves_nothing() {
 fn a_second_link_shows_the_longer_condition() {
     let mut shop = Shop::new("field-link");
     shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
-    shop.click("New field");
+    shop.more("New field");
     shop.write("Name", "payer");
     shop.ui.get_all_by_role(Role::ComboBox).last().unwrap().click();
     shop.settle();
@@ -180,7 +180,7 @@ fn a_field_can_be_added_while_a_record_has_unsaved_edits() {
     shop.ui.get_by_label_contains(name).type_text("X");
     shop.settle();
 
-    shop.click("New field");
+    shop.more("New field");
     shop.write("Name", "tier");
     let label = shop.fill_label();
     shop.write(&label, "basic");

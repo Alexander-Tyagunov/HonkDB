@@ -4,8 +4,8 @@ const DISTANCE = 6.5;
 const [NEAR, FAR] = [1, 20];
 
 const COLORS = {
-  dark: { low: "#4B3A7C", high: "#F3DFB8", hot: "#FF4B2E", base: "#150F20" },
-  light: { low: "#EAD3A4", high: "#A8712B", hot: "#E63A1E", base: "#FFFCF6" },
+  dark: { low: "#55524D", high: "#B5B0A6", hot: "#D43E27", base: "#1F1E1D" },
+  light: { low: "#EDEAE5", high: "#BDB8AF", hot: "#D3361E", base: "#FFFFFF" },
 };
 
 export const limit = (value, [low, high]) => Math.min(Math.max(value, low), high);

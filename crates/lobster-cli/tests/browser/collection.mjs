@@ -112,7 +112,7 @@ test("WEB-17: a database without collections offers a new one only to a person w
 test("WEB-17: a person who can only read gets no button and no collection", async () => {
   const page = await signIn("bo");
   const isHidden = (one) => one.run(() => ["New collection", "Import a file"].map((text) =>
-    [...document.querySelectorAll(".side button")].find(({ textContent }) => textContent === text).hidden));
+    [...document.querySelectorAll(".side button")].find(({ textContent, title }) => [textContent, title].includes(text)).hidden));
   assert.deepEqual(await isHidden(page), [true, true]);
   assert.deepEqual(await isHidden(await signIn("anna")), [false, false]);
   const status = await page.run(async () => {

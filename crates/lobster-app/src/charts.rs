@@ -6,7 +6,7 @@ use lobster_plot::{
     Amount, Axis, Bars, Bucket, Fields, GroupKind, MAX_ROWS, Order, Plot, Shape, Source, short_name,
 };
 
-use crate::grid::{self, record_name, with_separators, zone};
+use crate::grid::{self, record_name, zone};
 use crate::insights::{self, signed};
 use crate::relief::{self, Table};
 use crate::scale::{exact, month_name, month_of, month_short, short};
@@ -378,12 +378,7 @@ fn facts(
     measure: &Measure,
     charts: &[Chart],
 ) -> Vec<Fact> {
-    let count = snapshot.count(schema).unwrap_or_default();
-    let mut facts = vec![Fact {
-        name: "Records".into(),
-        value: with_separators(&count.to_string()),
-        note: format!("in {}", schema.name),
-    }];
+    let mut facts = Vec::new();
     if let Measure::Sum(field) = measure
         && let Some(result) = run(
             snapshot,
@@ -418,7 +413,7 @@ fn facts(
     {
         let (now, before) = (time.values[last], time.values[earlier]);
         let month = |i: usize| time.first + i as i64;
-        // Short, because five of these stand in one line.
+        // Short, because four of these stand in one line.
         let since = |i| format!("{} since {}", month_short(month(last)), month_name(month(i)));
         if before > 0.0 {
             facts.push(Fact {

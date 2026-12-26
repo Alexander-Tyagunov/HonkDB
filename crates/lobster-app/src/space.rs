@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    Align, Align2, ComboBox, CursorIcon, FontId, Id, Label, Layout as UiLayout, Rect, Response,
-    Rgba, Sense, TextFormat, Ui, UiBuilder, pos2, text::LayoutJob, vec2,
+    Align, Align2, CursorIcon, FontId, Id, Label, Layout as UiLayout, Rect, Response, Rgba, Sense,
+    TextFormat, Ui, UiBuilder, pos2, text::LayoutJob, vec2,
 };
 use egui_phosphor::regular as icon;
 use lobster_core::{Collection, Database, ID, QueryOptions, Snapshot, Type};
@@ -23,7 +23,7 @@ use crate::share::{self, Picture};
 use crate::shot;
 use crate::task::{Task, finished};
 use crate::theme::{Palette, is_motion_reduced, note, palette, strong, title};
-use crate::ui::{chip, floating, icon_button, tabs};
+use crate::ui::{chip, floating, icon_button, picker, tabs};
 
 /// A cloud of more points than this hides its inside.
 const CLOUD: u64 = 5_000;
@@ -435,8 +435,8 @@ impl Space {
             }
             let axis = &mut self.axes[i];
             let text = named(name, &axis.path, p);
-            let picker = ComboBox::from_id_salt(("axis", i)).selected_text(text);
-            picker.show_ui(ui, |ui| {
+            let chooser = picker(("axis", i)).selected_text(text);
+            chooser.show_ui(ui, |ui| {
                 for option in &self.options {
                     changed |= ui.selectable_value(axis, option.clone(), &option.path).changed();
                 }
@@ -444,7 +444,7 @@ impl Space {
         }
         if let Some(color) = &mut self.color {
             let text = named("Color", color, p);
-            ComboBox::from_id_salt("color").selected_text(text).show_ui(ui, |ui| {
+            picker("color").selected_text(text).show_ui(ui, |ui| {
                 for path in &self.colors {
                     changed |= ui.selectable_value(color, path.clone(), path).changed();
                 }

@@ -431,6 +431,17 @@ test("WEB-15: names of categories in the charts are only text", async () => {
   await expect(page, () => document.querySelector("#count").textContent, "2 records");
 });
 
+test("the menu closes before its action opens a window, and the window has the focus", async () => {
+  const page = await open("orders");
+  const isOpen = () => page.run(() => !!document.querySelector(".actions .menu:popover-open"));
+  await page.click(".actions span button");
+  assert.equal(await isOpen(), true);
+  await page.click("#rename");
+  await page.wait("dialog[open]");
+  assert.equal(await isOpen(), false);
+  assert.equal(await page.run(() => !!document.activeElement.closest("dialog")), true);
+});
+
 test("the picture of the first page stops, and it leaves with the page", async () => {
   const page = await browser.open(app.found, await browser.newContext());
   pages.add(page);
@@ -522,7 +533,8 @@ test("a person can change the password", async () => {
     await page.wait("dialog.password .problem:not([hidden])");
     assert.match(await page.text("dialog.password .problem"), text);
   };
-  await page.click(".foot button");
+  await page.click('[title="Your account"]');
+  await page.click(".foot .menu button");
   await change(PASSWORD, next, `${next}9`);
   await problem(/two new passwords are different/);
   await change("a wrong password", next);

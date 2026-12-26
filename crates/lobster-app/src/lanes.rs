@@ -1,6 +1,7 @@
 //! The first chart of the Charts page, drawn flat: one lane of bars for each name, all with one scale.
 //!
-//! No bar hides another one, and equal heights are equal numbers in all lanes.
+//! No bar hides another one, and equal heights are equal numbers in all lanes. A lane is as high as its own
+//! highest bar.
 
 use eframe::egui::{
     Align2, CornerRadius, CursorIcon, FontId, Id, Rect, Sense, Stroke, Ui, pos2, vec2,
@@ -12,23 +13,33 @@ use crate::relief::Table;
 use crate::scale::{exact, short};
 use crate::theme::{appear, medium, note, palette, strong, title};
 
-const NAMES: f32 = 132.0;
-const TOTALS: f32 = 76.0;
+const NAMES: f32 = 104.0;
+const TOTALS: f32 = 64.0;
 const BOTTOM: f32 = 26.0;
 /// The room over the highest bar, for its number.
 const TOP: f32 = 18.0;
-const GAP: f32 = 12.0;
+const GAP: f32 = 14.0;
 
-/// The height for a number of lanes.
-pub fn height(lanes: usize) -> f32 {
-    let lane = (430.0 / lanes as f32).clamp(66.0, 108.0);
-    lane * lanes as f32 + TOP + BOTTOM
-}
+/// The height of the bars in all lanes together, and of the smallest lane.
+const BARS: f32 = 400.0;
+const LOWEST: f32 = 16.0;
 
 /// Draws the table. A click on a bar shows its records.
 pub fn show(ui: &mut Ui, table: &Table) -> Option<Action> {
     let (columns, rows) = (table.values[0].len(), table.names.len());
-    let size = vec2(ui.available_width(), height(rows));
+    let highest = |values: &Vec<f64>| values.iter().copied().fold(0.0, f64::max);
+    let highest: Vec<f64> = table.values.iter().map(highest).collect();
+    let unit = f64::from(BARS) / highest.iter().sum::<f64>().max(f64::EPSILON);
+    let mut below = TOP;
+    // The floor of each lane, from the top of the chart.
+    let floors: Vec<f32> = highest
+        .iter()
+        .map(|high| {
+            below += ((high * unit) as f32).max(LOWEST) + GAP;
+            below
+        })
+        .collect();
+    let size = vec2(ui.available_width(), below + BOTTOM);
     let (area, response) = ui.allocate_exact_size(size, Sense::click());
     if !ui.is_rect_visible(area) {
         return None;
@@ -37,44 +48,32 @@ pub fn show(ui: &mut Ui, table: &Table) -> Option<Action> {
     let painter = ui.painter();
     let grow = appear(ui.ctx(), Id::unique(("lanes", &table.query)), 0.5);
     let plot = Rect::from_min_max(area.min + vec2(NAMES, TOP), area.max - vec2(TOTALS, BOTTOM));
-    let lane = plot.height() / rows as f32;
     let width = plot.width() / columns as f32;
-    let full = lane - GAP;
-    let max = table.values[table.highest.0][table.highest.1].max(f64::EPSILON);
-    let floor = |row: usize| plot.top() + lane * (row + 1) as f32;
+    let floors: Vec<f32> = floors.into_iter().map(|below| area.top() + below).collect();
     let pointed = response.hover_pos().filter(|at| plot.contains(*at)).map(|at| {
-        let row = ((at.y - plot.top()) / lane) as usize;
+        let row = floors.partition_point(|floor| *floor < at.y);
         let column = ((at.x - plot.left()) / width) as usize;
         (row.min(rows - 1), column.min(columns - 1))
     });
     if let Some((_, column)) = pointed {
         let left = plot.left() + width * column as f32;
         let band = Rect::from_min_max(pos2(left, area.top()), pos2(left + width, plot.bottom()));
-        painter.rect_filled(band, 4.0, p.live.gamma_multiply(0.10));
+        painter.rect_filled(band, 4.0, p.ink.gamma_multiply(0.05));
     }
     let small = FontId::proportional(11.5);
-    // One line for each lane is enough, at the highest round number.
-    let level = table.scale(max).pop();
     for (row, (name, values)) in table.names.iter().zip(&table.values).enumerate() {
-        let floor = floor(row);
-        if let Some(tick) = &level {
-            let y = floor - (tick.at / max) as f32 * full;
-            painter.hline(plot.x_range(), y, Stroke::new(1.0, p.line.gamma_multiply(0.6)));
-            let at = pos2(plot.left() - 8.0, y);
-            painter.text(at, Align2::RIGHT_CENTER, &tick.text, small.clone(), p.muted);
-        }
-        painter.hline(plot.x_range(), floor, Stroke::new(1.0, p.muted.gamma_multiply(0.6)));
-        let clip = Rect::from_min_max(
-            pos2(area.left(), floor - lane),
-            pos2(plot.left() - 42.0, floor + 4.0),
-        );
+        let floor = floors[row];
+        let top = if row == 0 { plot.top() } else { floors[row - 1] };
+        painter.hline(plot.x_range(), floor, Stroke::new(1.0, p.line));
+        let clip = Rect::from_min_max(pos2(area.left(), top), pos2(plot.left() - 8.0, floor + 4.0));
         let is_pointed = pointed.is_some_and(|(r, _)| r == row);
         let font = FontId::new(13.5, if is_pointed { strong() } else { medium() });
         let at = pos2(area.left(), floor - 9.0);
+        let ink = if is_pointed { p.ink } else { p.muted };
         let names = painter.with_clip_rect(clip.intersect(ui.clip_rect()));
-        names.text(at, Align2::LEFT_CENTER, or_empty(name), font, p.ink);
+        names.text(at, Align2::LEFT_CENTER, or_empty(name), font, ink);
         for (column, value) in values.iter().enumerate() {
-            let tall = (value / max) as f32 * full * grow;
+            let tall = (value * unit) as f32 * grow;
             let left = plot.left() + width * column as f32;
             let gap = (width * 0.16).clamp(1.0, 5.0);
             let bar = Rect::from_min_max(
@@ -100,7 +99,7 @@ pub fn show(ui: &mut Ui, table: &Table) -> Option<Action> {
         }
         let sum: f64 = values.iter().sum();
         let at = pos2(area.right(), floor - 9.0);
-        painter.text(at, Align2::RIGHT_CENTER, short(sum), FontId::new(13.5, strong()), p.ink);
+        painter.text(at, Align2::RIGHT_CENTER, short(sum), FontId::new(13.5, medium()), p.ink);
     }
     let at = pos2(area.right(), area.top() + 2.0);
     painter.text(at, Align2::RIGHT_TOP, "Total", small.clone(), p.muted);

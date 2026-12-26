@@ -72,7 +72,7 @@ impl Scene {
             row(back, camera.distance),
             row(eye, 0.0),
             [self.columns as f32, self.rows as f32, self.half[0], self.half[2]],
-            [FILL, self.half[1], cell * 0.07, 3.6],
+            [FILL, self.half[1], cell * 0.07, 0.9],
             [frame as f32, 2.0, if self.is_dark { 1.0 } else { 0.0 }, pointed],
             [self.scale, 0.0, 0.0, 0.0],
             color(self.colors[0]),

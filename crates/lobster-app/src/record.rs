@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 
-use eframe::egui::{Align, ComboBox, Label, Layout, Response, RichText, ScrollArea, TextEdit, Ui};
+use eframe::egui::{
+    Align, Label, Layout, Rect, Response, RichText, ScrollArea, Stroke, TextEdit, Ui, vec2,
+};
 use egui_phosphor::regular as icon;
 use lobster_core::{
     AFTER_PURGE, Catalog, Choices, Collection, Database, Field, File, QueryOptions, Snapshot, Type,
@@ -14,12 +16,21 @@ use crate::cited::{Citation, Cited};
 use crate::grid::{self, record_name, with_separators};
 use crate::history;
 use crate::schema::type_name;
-use crate::theme::{palette, title};
-use crate::ui::{Look, button, icon_button, problem};
+use crate::theme::{note, palette, title};
+use crate::ui::{CONTROL, Look, button, caption, icon_button, menu, nav, picker, problem};
 
 mod save;
 
 use save::{Saved, Start, delete, is_edited, replace_with, save};
+
+/// What a person wants to do with the open record.
+enum Ask {
+    Edit,
+    Delete,
+}
+
+/// The width of the names of the fields.
+const NAMES: f32 = 92.0;
 
 /// The record in the panel, and the changes that are not saved.
 pub struct RecordPanel {
@@ -200,8 +211,8 @@ impl RecordPanel {
             answer.close = true;
             return answer;
         };
-        self.show_head(ui, snapshot, &mut answer);
-        ui.add_space(4.0);
+        let ask = self.show_head(ui, snapshot, &mut answer);
+        ui.add_space(6.0);
         ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if self.draft.is_some() {
                 self.take_new_fields(snapshot, schema);
@@ -214,13 +225,21 @@ impl RecordPanel {
                             .iter()
                             .map(|f| record.value(&f.name).unwrap_or(Value::Null))
                             .collect();
+                        match ask {
+                            Some(Ask::Edit) => self.edit(&values, snapshot),
+                            Some(Ask::Delete) => {
+                                let seen = values.iter().cloned().map(Value::into_owned);
+                                self.asks_delete = Some(seen.collect());
+                            }
+                            None => {}
+                        }
+                        self.show_delete(ui, db, snapshot, id, &mut answer);
                         if let Some(cited) = &mut self.cited {
                             cited.show(ui, db, snapshot, &self.collection);
                         }
                         self.show_fields(ui, snapshot, schema, &values, &mut answer);
                         self.save_file(snapshot, &mut answer);
                         self.show_inbound(ui, snapshot, id, &mut answer);
-                        self.show_buttons(ui, db, snapshot, &values, id, &mut answer);
                     }
                     Ok(None) => {
                         ui.label("This record does not exist anymore.");
@@ -243,12 +262,19 @@ impl RecordPanel {
         answer
     }
 
-    fn show_head(&mut self, ui: &mut Ui, snapshot: &Snapshot, answer: &mut PanelAnswer) {
-        let muted = palette(ui).muted;
+    /// The place of the record, and what a person can do with it.
+    fn show_head(
+        &mut self,
+        ui: &mut Ui,
+        snapshot: &Snapshot,
+        answer: &mut PanelAnswer,
+    ) -> Option<Ask> {
+        let p = palette(ui);
+        let mut ask = None;
         ui.horizontal(|ui| {
             if let Some((collection, id)) = self.trail.last().cloned() {
                 let name = record_name(snapshot, &collection, id as i64);
-                if button(ui, icon::ARROW_LEFT, &format!("Back to {name}"), Look::Quiet).clicked() {
+                if icon_button(ui, icon::ARROW_LEFT, &format!("Back to {name}")).clicked() {
                     self.trail.pop();
                     let mut back = Self::new(collection, id);
                     back.trail = std::mem::take(&mut self.trail);
@@ -257,18 +283,29 @@ impl RecordPanel {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 answer.close = icon_button(ui, icon::X, "Close").clicked();
+                if self.id.is_some() && self.draft.is_none() {
+                    let more = icon_button(ui, icon::DOTS_THREE, "More for this record");
+                    ask = menu(&more, |ui| {
+                        nav(ui, icon::TRASH, "Delete", "", false).then_some(Ask::Delete)
+                    });
+                    if icon_button(ui, icon::PENCIL_SIMPLE, "Edit").clicked() {
+                        ask = Some(Ask::Edit);
+                    }
+                }
+                let place = match self.id {
+                    Some(id) => format!("Record {id} in {}", self.collection),
+                    None => format!("New record in {}", self.collection),
+                };
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.add(Label::new(note(place, p).size(13.5)).truncate());
+                });
             });
         });
-        ui.add_space(6.0);
-        match self.id {
-            Some(id) => {
-                ui.label(title(record_name(snapshot, &self.collection, id as i64), 22.0));
-                ui.colored_label(muted, format!("Record {id} in {}", self.collection));
-            }
-            None => {
-                ui.label(title(format!("New record in {}", self.collection), 22.0));
-            }
+        if let Some(id) = self.id {
+            ui.add_space(12.0);
+            ui.label(title(record_name(snapshot, &self.collection, id as i64), 22.0));
         }
+        ask
     }
 
     fn show_fields(
@@ -286,34 +323,65 @@ impl RecordPanel {
         let more = snapshot.computed_values(&self.collection, id).unwrap_or_default();
         let columns = stored.chain(computed.iter().map(|c| (c.name.as_str(), &c.ty)));
         for ((name, ty), value) in columns.zip(values.iter().chain(&more)) {
-            ui.add_space(7.0);
-            ui.spacing_mut().item_spacing.y = 3.0;
             let is_cited = self.cited.as_ref().is_some_and(|cited| cited.has(name));
             let (label, ink) = match is_cited {
                 true => (format!("{name}, cited"), p.live),
                 false => (name.to_owned(), p.muted),
             };
-            ui.label(RichText::new(label).small().color(ink));
-            if value.is_null() {
+            ui.add_space(3.0);
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui(vec2(NAMES, 0.0), |ui| {
+                    ui.set_width(NAMES);
+                    ui.add(Label::new(RichText::new(label).color(ink)).wrap());
+                });
+                ui.vertical(|ui| self.show_value(ui, snapshot, (name, ty), value, answer));
+            });
+        }
+    }
+
+    fn show_value(
+        &mut self,
+        ui: &mut Ui,
+        snapshot: &Snapshot,
+        (name, ty): (&str, &Type),
+        value: &Value<'_>,
+        answer: &mut PanelAnswer,
+    ) {
+        let p = palette(ui);
+        // A line of text next to its name, and not a control.
+        ui.spacing_mut().interact_size.y = 0.0;
+        match (ty, value) {
+            (_, Value::Null) => {
                 ui.colored_label(p.muted, "Empty");
-            } else if let Value::File(file) = value {
+            }
+            (_, Value::File(file)) => {
                 ui.horizontal(|ui| {
                     let text = format!("Save a copy of {name}");
                     if icon_button(ui, icon::DOWNLOAD_SIMPLE, &text).clicked() {
                         self.wanted = Some((**file).clone());
                     }
-                    ui.add(Label::new(RichText::new(file.to_string()).size(15.0)).truncate());
+                    ui.add(Label::new(file.to_string()).truncate());
                 });
-            } else if matches!(ty, Type::Link(_)) {
+            }
+            (Type::Link(_), _) => {
+                let place = ui.cursor().min;
                 answer.actions.extend(grid::cell(ui, snapshot, value, ty));
-            } else {
-                let text = match ty {
-                    Type::Money(currency) => {
-                        format!("{} {currency}", with_separators(&value.show(ty)))
-                    }
-                    _ => grid::text(value, grid::zone(snapshot)),
-                };
-                ui.label(RichText::new(text).size(15.0));
+                // Without the other links of a table around it, a link needs its line.
+                let link = Rect::from_min_max(place, ui.min_rect().max);
+                let line = Stroke::new(1.0, p.muted.gamma_multiply(0.6));
+                ui.painter().hline(link.x_range(), link.bottom() + 1.0, line);
+            }
+            (_, Value::Choice(place, choice)) => {
+                ui.horizontal(|ui| {
+                    grid::dot(ui, *place);
+                    ui.label(choice.as_ref());
+                });
+            }
+            (Type::Money(currency), _) => {
+                ui.label(format!("{} {currency}", with_separators(&value.show(ty))));
+            }
+            _ => {
+                ui.label(grid::text(value, grid::zone(snapshot)));
             }
         }
     }
@@ -352,12 +420,14 @@ impl RecordPanel {
                     .map(|row| grid::text(&row[0], Zone::UTC))
                     .unwrap_or_default();
                 if std::mem::take(&mut is_first) {
-                    ui.add_space(14.0);
-                    ui.label(title("Linked from", 15.0));
+                    ui.add_space(16.0);
+                    caption(ui, "Linked from");
                 }
-                let text = format!("{}: {}", collection.name, with_separators(&count));
-                let hover = format!("{} where {filter}", collection.name);
-                if ui.link(text).on_hover_text(hover).clicked() {
+                let area = vec2(ui.available_width(), CONTROL);
+                let area = Rect::from_min_size(ui.cursor().min, area);
+                ui.painter().rect_filled(area, 7.0, palette(ui).quiet);
+                if nav(ui, "", &collection.name, &format!("{}  ›", with_separators(&count)), false)
+                {
                     let collection = collection.name.clone();
                     answer.actions.push(Action::Browse { collection, filter });
                 }
@@ -365,61 +435,48 @@ impl RecordPanel {
         }
     }
 
-    fn show_buttons(
+    /// Asks before a delete.
+    fn show_delete(
         &mut self,
         ui: &mut Ui,
         db: &Database,
         snapshot: &Snapshot,
-        values: &[Value<'_>],
         id: u64,
         answer: &mut PanelAnswer,
     ) {
+        let Some(seen) = self.asks_delete.take() else { return };
         let has_history = snapshot.catalog().history.is_some();
-        ui.add_space(18.0);
-        ui.horizontal(|ui| {
-            if self.asks_delete.is_some() {
-                ui.label(if has_history {
-                    "Delete this record? You can take it back in the history."
-                } else {
-                    "Delete this record for good?"
-                });
-            } else {
-                if button(ui, icon::PENCIL_SIMPLE, "Edit", Look::Quiet).clicked() {
-                    self.edit(values, snapshot);
-                }
-                if button(ui, icon::TRASH, "Delete", Look::Ghost).clicked() {
-                    self.asks_delete =
-                        Some(values.iter().cloned().map(Value::into_owned).collect());
+        ui.label(if has_history {
+            "Delete this record? You can take it back in the history."
+        } else {
+            "Delete this record for good?"
+        });
+        ui.horizontal_wrapped(|ui| {
+            let is_delete = button(ui, "", "Delete record", Look::Danger).clicked();
+            let hint =
+                format!("Also removes its history. No one can take this back. {AFTER_PURGE}");
+            let is_purge = has_history
+                && button(ui, "", "Delete for ever", Look::Ghost).on_hover_text(hint).clicked();
+            let is_kept = button(ui, "", "Keep it", Look::Quiet).clicked();
+            if is_delete || is_purge {
+                match delete(db, snapshot.catalog(), &self.collection, id, &seen, is_purge) {
+                    Ok(true) => {
+                        answer.close = true;
+                        let message = format!("Deleted record {id} from {}", self.collection);
+                        answer.actions.push(match is_purge {
+                            true => Action::Purged(format!("{message}. {AFTER_PURGE}")),
+                            false => Action::Changed(message),
+                        });
+                    }
+                    Ok(false) => self.error = Some(NOT_DELETED.into()),
+                    Err(error) => self.error = Some(error.to_string()),
                 }
             }
+            if !(is_delete || is_purge || is_kept) {
+                self.asks_delete = Some(seen);
+            }
         });
-        if let Some(seen) = self.asks_delete.take() {
-            ui.horizontal(|ui| {
-                let is_delete = button(ui, icon::TRASH, "Delete record", Look::Danger).clicked();
-                let hint =
-                    format!("Also removes its history. No one can take this back. {AFTER_PURGE}");
-                let is_purge = has_history
-                    && button(ui, "", "Delete for ever", Look::Ghost).on_hover_text(hint).clicked();
-                let is_kept = button(ui, "", "Keep it", Look::Quiet).clicked();
-                if is_delete || is_purge {
-                    match delete(db, snapshot.catalog(), &self.collection, id, &seen, is_purge) {
-                        Ok(true) => {
-                            answer.close = true;
-                            let message = format!("Deleted record {id} from {}", self.collection);
-                            answer.actions.push(match is_purge {
-                                true => Action::Purged(format!("{message}. {AFTER_PURGE}")),
-                                false => Action::Changed(message),
-                            });
-                        }
-                        Ok(false) => self.error = Some(NOT_DELETED.into()),
-                        Err(error) => self.error = Some(error.to_string()),
-                    }
-                }
-                if !(is_delete || is_purge || is_kept) {
-                    self.asks_delete = Some(seen);
-                }
-            });
-        }
+        ui.add_space(10.0);
     }
 
     fn show_form(
@@ -497,9 +554,8 @@ impl RecordPanel {
         ui.add_space(14.0);
         let draft = draft.clone();
         ui.horizontal(|ui| {
-            // Red: these changes are not saved yet.
-            let text = if self.id.is_some() { "Save changes" } else { "Add record" };
-            if button(ui, icon::CHECK, text, Look::Danger).clicked() {
+            let text = if self.id.is_some() { "Save changes" } else { "Save record" };
+            if button(ui, "", text, Look::Main).clicked() {
                 let seen = self.seen.as_ref().unwrap_or(snapshot.catalog());
                 match save(db, seen, schema, self.id, &draft, &self.start, &self.files) {
                     Ok(Saved::Done(id)) => {
@@ -569,14 +625,14 @@ fn file_picker(
 /// Selects one of the choices, or no value.
 fn choice_picker(ui: &mut Ui, name: &str, choices: &Choices, text: &mut String) -> Response {
     let shown = if text.is_empty() { "Empty" } else { text.as_str() }.to_owned();
-    let picker = ComboBox::from_id_salt(("choice", name)).width(ui.available_width());
+    let chooser = picker(("choice", name)).width(ui.available_width());
     let options = |ui: &mut Ui| {
         ui.selectable_value(text, String::new(), "Empty");
         for choice in choices.names() {
             ui.selectable_value(text, choice.to_owned(), choice);
         }
     };
-    picker.selected_text(shown).show_ui(ui, options).response
+    chooser.selected_text(shown).show_ui(ui, options).response
 }
 
 const CHANGED: &str = "Nothing was saved: this record changed while you edited it. The form marks \

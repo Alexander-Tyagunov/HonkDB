@@ -189,7 +189,7 @@ fn a_field_that_is_added_during_an_edit_comes_into_the_form() {
     assert_eq!(shop.value("bills | select level"), "gold");
 
     // The form of a new record gets the default.
-    shop.click("Add a record");
+    shop.click("Add record");
     write(&mut shop, "Bo");
     db.change_alone(|w| {
         let state = Field::new("state", Type::String).default_value("open");
@@ -198,7 +198,7 @@ fn a_field_that_is_added_during_an_edit_comes_into_the_form() {
     .unwrap();
     shop.settle();
     assert!(shop.has_input("Bo") && shop.has_input("open"));
-    shop.click("Add record");
+    shop.click("Save record");
     let query =
         "bills | where name = \"Bo\" and level = \"new\" and state = \"open\" | agg count()";
     assert_eq!(shop.value(query), "1");
@@ -211,6 +211,7 @@ fn a_record_that_changed_after_the_question_is_not_deleted() {
         let db = shop.ui.state_mut().workspace().database().clone();
         // Nothing links to an item.
         shop.show("items", 1);
+        shop.click("More for this record");
         shop.click("Delete");
         db.change_alone(|w| {
             let items = w.catalog().collection("items")?;
@@ -221,6 +222,7 @@ fn a_record_that_changed_after_the_question_is_not_deleted() {
         shop.click(button);
         assert!(shop.has("Nothing was deleted: this record changed"));
         assert_eq!(shop.value("items | where id = 1 | select quantity"), "77");
+        shop.click("More for this record");
         shop.click("Delete");
         shop.click(button);
         assert_eq!(shop.value("items | where id = 1 | agg n = count()"), "0");

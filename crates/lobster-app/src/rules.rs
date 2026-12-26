@@ -108,14 +108,14 @@ impl Rules {
             ui.add_space(8.0);
             ui.add_enabled_ui(!is_running, |ui| {
                 let parts = [
-                    (Part::Fields, icon::TEXTBOX, "Fields"),
-                    (Part::Defaults, icon::PENCIL_LINE, "Defaults"),
-                    (Part::Checks, icon::SHIELD_CHECK, "Checks"),
-                    (Part::Groups, icon::FINGERPRINT, "Unique together"),
-                    (Part::Computed, icon::FUNCTION, "Computed fields"),
-                    (Part::Triggers, icon::LIGHTNING, "Triggers"),
-                    (Part::Schedules, icon::CLOCK, "Schedules"),
-                    (Part::Roles, icon::USERS, "Roles"),
+                    (Part::Fields, "", "Fields"),
+                    (Part::Defaults, "", "Defaults"),
+                    (Part::Checks, "", "Checks"),
+                    (Part::Groups, "", "Unique together"),
+                    (Part::Computed, "", "Computed fields"),
+                    (Part::Triggers, "", "Triggers"),
+                    (Part::Schedules, "", "Schedules"),
+                    (Part::Roles, "", "Roles"),
                 ];
                 tabs(ui, "rule parts", &parts, &mut self.part);
                 ui.add_space(10.0);

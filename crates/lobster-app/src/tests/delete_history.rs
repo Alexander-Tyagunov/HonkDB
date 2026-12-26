@@ -133,6 +133,7 @@ fn an_earlier_result_of_a_query_goes_away_with_a_purge() {
         })
         .unwrap();
     shop.show("customers", id);
+    shop.click("More for this record");
     shop.click("Delete");
     shop.click("Delete for ever");
     assert!(shop.has(AFTER_PURGE) && !shop.has("Zoe Earlier"));
