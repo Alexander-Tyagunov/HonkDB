@@ -1,7 +1,7 @@
 {"kind": "operation", "name": "create_collection", "desktop": "yes", "web": "yes", "mcp": "yes", "sdk": "raw"}
 {"kind": "operation", "name": "add_fields", "desktop": "yes", "web": "yes", "mcp": "yes", "sdk": "raw"}
-{"kind": "operation", "name": "rename_field", "desktop": "yes", "web": "later: no screen yet", "mcp": "yes", "sdk": "raw"}
-{"kind": "operation", "name": "rename_collection", "desktop": "yes", "web": "later: no screen yet", "mcp": "yes", "sdk": "raw"}
+{"kind": "operation", "name": "rename_field", "desktop": "yes", "web": "yes", "mcp": "yes", "sdk": "raw"}
+{"kind": "operation", "name": "rename_collection", "desktop": "yes", "web": "yes", "mcp": "yes", "sdk": "raw"}
 {"kind": "operation", "name": "create_index", "desktop": "yes", "web": "yes", "mcp": "yes", "sdk": "raw"}
 {"kind": "operation", "name": "set_rules", "desktop": "yes", "web": "yes", "mcp": "yes", "sdk": "raw"}
 {"kind": "operation", "name": "set_computed", "desktop": "yes", "web": "yes", "mcp": "yes", "sdk": "raw"}
@@ -10,7 +10,7 @@
 {"kind": "operation", "name": "set_triggers", "desktop": "yes", "web": "no: a stolen session must not change what others can do", "mcp": "yes", "sdk": "raw"}
 {"kind": "operation", "name": "set_schedules", "desktop": "yes", "web": "no: a stolen session must not change what others can do", "mcp": "yes", "sdk": "raw"}
 {"kind": "operation", "name": "set_roles", "desktop": "yes", "web": "no: a stolen session must not change what others can do", "mcp": "yes", "sdk": "raw"}
-{"kind": "operation", "name": "set_numbers", "desktop": "yes", "web": "later: only a new collection can have them", "mcp": "yes", "sdk": "raw"}
+{"kind": "operation", "name": "set_numbers", "desktop": "yes", "web": "yes", "mcp": "yes", "sdk": "raw"}
 {"kind": "operation", "name": "set_currency", "desktop": "yes", "web": "yes", "mcp": "yes", "sdk": "raw"}
 {"kind": "operation", "name": "set_choices", "desktop": "yes", "web": "yes", "mcp": "yes", "sdk": "raw"}
 {"kind": "operation", "name": "insert", "desktop": "yes", "web": "yes", "mcp": "yes", "sdk": "yes"}
@@ -53,19 +53,19 @@
 {"kind": "word", "name": "min", "desktop": "yes", "web": "yes", "mcp": "yes"}
 {"kind": "word", "name": "max", "desktop": "yes", "web": "yes", "mcp": "yes"}
 {"kind": "word", "name": "lower", "desktop": "yes", "web": "yes", "mcp": "yes"}
-{"kind": "word", "name": "upper", "desktop": "yes", "web": "later: the editor does not suggest it", "mcp": "yes"}
+{"kind": "word", "name": "upper", "desktop": "yes", "web": "yes", "mcp": "yes"}
 {"kind": "word", "name": "year", "desktop": "yes", "web": "yes", "mcp": "yes"}
 {"kind": "word", "name": "quarter", "desktop": "yes", "web": "yes", "mcp": "yes"}
 {"kind": "word", "name": "month", "desktop": "yes", "web": "yes", "mcp": "yes"}
 {"kind": "word", "name": "week", "desktop": "yes", "web": "yes", "mcp": "yes"}
-{"kind": "word", "name": "weekday", "desktop": "yes", "web": "later: the editor does not suggest it", "mcp": "yes"}
-{"kind": "word", "name": "date", "desktop": "yes", "web": "later: the editor does not suggest it", "mcp": "yes"}
+{"kind": "word", "name": "weekday", "desktop": "yes", "web": "yes", "mcp": "yes"}
+{"kind": "word", "name": "date", "desktop": "yes", "web": "yes", "mcp": "yes"}
 {"kind": "word", "name": "add_months", "desktop": "yes", "web": "yes", "mcp": "yes"}
 {"kind": "word", "name": "workdays", "desktop": "yes", "web": "yes", "mcp": "yes"}
 {"kind": "word", "name": "round", "desktop": "yes", "web": "yes", "mcp": "yes"}
 {"kind": "word", "name": "today", "desktop": "yes", "web": "yes", "mcp": "yes"}
 {"kind": "word", "name": "now", "desktop": "yes", "web": "yes", "mcp": "yes"}
-{"kind": "word", "name": "has", "desktop": "yes", "web": "later: the editor does not suggest it", "mcp": "yes"}
+{"kind": "word", "name": "has", "desktop": "yes", "web": "yes", "mcp": "yes"}
 {"kind": "word", "name": "and", "desktop": "yes", "web": "yes", "mcp": "yes"}
 {"kind": "word", "name": "or", "desktop": "yes", "web": "yes", "mcp": "yes"}
 {"kind": "word", "name": "not", "desktop": "yes", "web": "yes", "mcp": "yes"}

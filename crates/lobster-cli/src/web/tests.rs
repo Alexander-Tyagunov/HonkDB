@@ -45,6 +45,7 @@ mod new_fields;
 mod plots;
 mod plots_of_files;
 mod record_files;
+mod rename;
 mod requests;
 mod review;
 mod roles;

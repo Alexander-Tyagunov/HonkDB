@@ -12,6 +12,7 @@ import { canMake } from "./collection.js";
 import { askFields, changeable } from "./fields.js";
 import { linkedFrom } from "./links.js";
 import { askNewFields, canAdd } from "./new-fields.js";
+import { askRename, canRename } from "./rename.js";
 import { askRules } from "./rules.js";
 import { columnsOf, idOf, isNumber, linkTarget, show, typeIcon } from "./schema.js";
 
@@ -104,9 +105,14 @@ export class Records {
         line.append(button({ name: "plus", text: "Add field", look: "quiet", id: "add-field" },
           () => askNewFields(this.schema, collection, () => this.#hasNewFields())));
       }
+      if (canRename(schema, collection)) {
+        line.append(button({ name: "pencil", text: "Rename", look: "quiet", id: "rename" }, async () => {
+          if (await mayLeave()) askRename(this.schema, collection, (change) => this.#renamed(change), () => this.go.changed());
+        }));
+      }
       if (canMake(schema)) {
         line.append(change("toggle", "Rules and indexes", "rules", askRules));
-        if (changeable(schema, collection).length) line.append(change("list", "Choices and currency of a field", "fields", askFields));
+        line.append(this.choices = change("list", "Choices, currency and numbers of a field", "fields", askFields));
       }
       line.append(button({ name: "plus", text: "Add a record", look: "main", id: "add" }, async () => {
         if (await mayLeave()) this.#edit(null);
@@ -159,6 +165,8 @@ export class Records {
   async load(keep = false) {
     if (this.#requests.signal.aborted) return undefined;
     const turn = ++this.#turn;
+    // Each change of the structure can add or take the last field that this window can change.
+    if (this.choices) this.choices.hidden = !changeable(this.schema, this.collection).length;
     this.element.setAttribute("aria-busy", "true");
     let rows;
     try {
@@ -249,6 +257,13 @@ export class Records {
     if (this.#editor) this.#editor.grow(this.schema);
     // With a form on its way, `shown` is no id.
     else if (typeof shown !== "object" && this.shown === shown) await this.open(shown);
+  }
+
+  /** Opens the collection again. The filter and the sort can have the old name, so they start empty. */
+  #renamed({ field, to }) {
+    const { shown } = this;
+    // With a form on its way, `shown` is no id.
+    this.go.renamed(field ? this.collection : to, typeof shown === "object" ? undefined : shown);
   }
 
   /** Loads the list and the open record after a change of the file in the field `name`. */

@@ -23,6 +23,7 @@ export class Workspace {
     record: (collection, id) => this.#leave(() => this.#record(collection, id)),
     query: (text) => this.#query(text),
     changed: () => this.#changed(),
+    renamed: (collection, id) => this.#renamed(collection, id),
     browse: (collection, filter) => this.#open(collection, filter),
     plot: (of, settings) => this.#leave(() => this.#plot(of, settings)),
   };
@@ -143,6 +144,21 @@ export class Workspace {
     if (this.#screen !== screen) return;
     screen.schema = this.#schema;
     await screen.load?.(true);
+  }
+
+  /** Shows a collection again after it or one of its fields got another name, with the record that was open. */
+  async #renamed(collection, id) {
+    const screen = this.#screen;
+    const schema = await readSchema().catch(() => null);
+    if (this.#abort.signal.aborted || this.#screen !== screen) return;
+    // Without the new structure, no screen can work. This says so, and has a button to try again.
+    if (!schema) return this.load({ screen: "records", collection });
+    this.#schema = schema;
+    this.#drawSide();
+    // Another person can be faster, also with the next name.
+    if (!schema.has(collection)) return this.load();
+    await this.#open(collection);
+    if (id !== undefined) await this.#record(collection, id);
   }
 
   async #history() {
