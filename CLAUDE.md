@@ -8,6 +8,7 @@ Read and obey [CONVENTIONS.md](CONVENTIONS.md) before you change code.
 - `crates/lobster-store`: pages, B+tree, commits, snapshots. Uses only `std`.
 - `crates/lobster-core`: collections, records, links, indexes, LobsterQuery.
 - `crates/lobster-import`: CSV and JSON import, and the demo data.
+- `crates/lobster-docs`: the documents inside the two programs, with their addresses, a search and citations.
 - `crates/lobster-app`: the desktop app (egui).
 - `crates/lobster-cli`: the `lobster` command and the MCP server.
 - `fuzz`: fuzz targets for files, queries, imports, notes and pictures. `SECURITY.md`: the threat model.

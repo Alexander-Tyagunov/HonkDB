@@ -206,6 +206,7 @@ fn find(catalog: &Catalog, text: &str, is_reduced: bool) -> Vec<Entry> {
         entry(icon::TERMINAL_WINDOW, "Write a query".into(), Some(Command::Go(View::Query))),
         entry(icon::DOWNLOAD_SIMPLE, "Import a file".into(), Some(Command::Go(View::Import))),
         entry(icon::CLOCK_COUNTER_CLOCKWISE, "History".into(), Some(Command::Go(View::History))),
+        entry(icon::QUESTION, "Help".into(), Some(Command::Go(View::Help))),
         entry(icon::PLUS, "New collection".into(), Some(Command::NewCollection)),
         entry(icon::BROWSER, "Open admin panel".into(), Some(Command::Panel)),
         entry(icon::MOON, THEME.into(), None),

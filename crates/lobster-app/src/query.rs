@@ -174,15 +174,14 @@ impl QueryView {
             }
         });
         if self.answer.is_none() && self.running.is_none() {
-            self.show_examples(ui, db, snapshot);
-            return None;
+            return self.show_examples(ui, db, snapshot).or(action);
         }
-        if self.show_problem(ui) {
+        if self.show_problem(ui, &mut action) {
             self.start(ui.ctx(), db);
         }
         ui.add_space(6.0);
         if !matches!(self.answer, Some(Ok(_))) {
-            return None;
+            return action;
         }
         self.show_plates(ui, db);
         if let Some(plot) = &mut self.plot {
@@ -325,7 +324,7 @@ impl QueryView {
     }
 
     /// Shows an error. Returns `true` when the user accepts the correction.
-    fn show_problem(&mut self, ui: &mut Ui) -> bool {
+    fn show_problem(&mut self, ui: &mut Ui, action: &mut Option<Action>) -> bool {
         let Some(Err(problem)) = &self.answer else { return false };
         let mut fix = None;
         ui.horizontal_wrapped(|ui| {
@@ -338,13 +337,16 @@ impl QueryView {
             {
                 fix = Some((span.clone(), word.to_owned()));
             }
+            if problem.input.is_some() && ui.link("Common mistakes").clicked() {
+                *action = Some(Action::Help("query-mistakes"));
+            }
         });
         let Some((span, word)) = fix else { return false };
         self.text.replace_range(span, &word);
         true
     }
 
-    fn show_examples(&mut self, ui: &mut Ui, db: &Database, snapshot: &Snapshot) {
+    fn show_examples(&mut self, ui: &mut Ui, db: &Database, snapshot: &Snapshot) -> Option<Action> {
         ui.add_space(18.0);
         ui.label("Start with a collection. Each | sends the rows to the next stage. For example:");
         for collection in snapshot.catalog().collections.iter().take(4) {
@@ -354,6 +356,21 @@ impl QueryView {
                 }
             }
         }
+        ui.add_space(8.0);
+        let mut action = None;
+        ui.horizontal(|ui| {
+            for (name, address) in [
+                ("Learn LobsterQuery", "query-guide"),
+                ("Common mistakes", "query-mistakes"),
+                ("All functions", "query-reference#functions"),
+            ] {
+                if ui.link(name).clicked() {
+                    action = Some(Action::Help(address));
+                }
+                ui.add_space(8.0);
+            }
+        });
+        action
     }
 }
 

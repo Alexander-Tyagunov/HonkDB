@@ -35,6 +35,11 @@ New in the web app:
 - **Help** shows the documents without the internet. It searches, opens the section that an agent cites, and runs an example on your data.
   A message about a wrong query has a link to the common mistakes.
 
+New in the desktop app:
+
+- **Help** shows the same documents as the web app, with the same search and citations. An example that fits your data has a button that runs it.
+  The query page has links to the guide, the common mistakes and the list of functions.
+
 Changed:
 
 - A new field or collection cannot have a name that a query reads as a word, such as `And` for a field or `select` for a collection. A file

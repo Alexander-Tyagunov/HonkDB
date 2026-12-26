@@ -47,6 +47,8 @@ pub enum Action {
     Browse { collection: String, filter: String },
     /// Puts a query in the editor and runs it.
     Query(String),
+    /// Opens a section of the documents.
+    Help(&'static str),
     /// Opens the Plot page of a collection with these settings.
     Plot(Box<Plot>),
     /// Opens the export of a collection or of a query.

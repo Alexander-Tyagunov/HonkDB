@@ -3,57 +3,18 @@
 //! An address is only a key into this text. It never becomes the name of a file or a place on the
 //! web, and no value of a database is here.
 
-use std::collections::BTreeMap;
 use std::str::FromStr;
-use std::sync::LazyLock;
 
 use lobster_core::InputError;
+use lobster_docs::{DOCS, Found};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
-/// `scripts/docs.py` makes this file from the pages in `docs/`.
-const TEXT: &str = include_str!("../../../../docs/agent/docs.json");
 /// The most characters of a search. A question is shorter, and each word costs time.
 const MAX_SEARCH: usize = 200;
 /// The most characters of an address. A test checks that each address is shorter.
 const MAX_ADDRESS: usize = 200;
-const MAX_WORDS: usize = 20;
 const MAX_FOUND: usize = 5;
-/// The most bytes that a search shows of a section, in complete lines.
-const EXCERPT: usize = 320;
-/// The bytes before the first word, when one line is longer than that.
-const BEFORE: usize = 80;
-
-#[derive(Deserialize)]
-struct Docs {
-    version: String,
-    pages: Vec<Page>,
-    sections: Vec<Section>,
-    moved: BTreeMap<String, String>,
-}
-
-#[derive(Deserialize)]
-struct Page {
-    page: String,
-    part: String,
-    description: String,
-    source: String,
-}
-
-#[derive(Deserialize)]
-struct Section {
-    address: String,
-    page: String,
-    title: String,
-    text: String,
-}
-
-/// The first call reads the text, so a client that never asks does not pay for it.
-static DOCS: LazyLock<Docs> = LazyLock::new(|| {
-    serde_json::from_str(TEXT)
-        .expect("the documents are a part of the program, and a test reads them")
-});
-
 /// What an agent can ask: one of the two.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -86,13 +47,11 @@ impl Args {
             return Ok(request.answer()?.to_string());
         }
         let Some(words) = self.search else {
-            return self.address.map_or_else(|| Ok(DOCS.list()), |address| DOCS.text(&address));
+            return self.address.map_or_else(|| Ok(list()), |address| text(&address));
         };
-        let answer = DOCS.search(&words)?;
-        let text = |found: &Json, name: &str| found[name].as_str().unwrap_or_default().to_owned();
-        let found = answer["found"].as_array().into_iter().flatten().map(|found| {
-            let part = text(found, "text").replace('\n', "\n  ");
-            format!("{}\n  lobster docs {}\n  {part}", text(found, "title"), text(found, "address"))
+        let found = search(&words)?.into_iter().map(|Found { section, text }| {
+            let text = text.replace('\n', "\n  ");
+            format!("{}\n  lobster docs {}\n  {text}", section.title, section.address)
         });
         let found: Vec<_> = found.collect();
         if found.is_empty() {
@@ -140,183 +99,83 @@ impl Request {
         let mut answer = self.answer()?;
         if let (Some(web), Some(address)) = (web, answer["address"].as_str()) {
             let link = web.section(address);
-            answer["cite"] = citation(answer["title"].as_str().unwrap_or_default(), &link).into();
+            answer["cite"] =
+                DOCS.citation(answer["title"].as_str().unwrap_or_default(), &link).into();
         }
         Ok(answer)
     }
 
     pub fn answer(&self) -> Result<Json, InputError> {
         match (&self.search, &self.read) {
-            (Some(words), None) => DOCS.search(words),
-            (None, Some(address)) => DOCS.read(address),
+            (Some(words), None) => {
+                let found = search(words)?.into_iter().map(|Found { section, text }| {
+                    json!({ "address": section.address, "title": section.title, "text": text })
+                });
+                Ok(json!({ "version": DOCS.version, "found": found.collect::<Vec<_>>() }))
+            }
+            (None, Some(address)) => read(address),
             _ => Err(InputError::new("use either search or read")),
         }
     }
 }
 
-impl Docs {
-    fn read(&self, address: &str) -> Result<Json, InputError> {
-        if is_longer(address, MAX_ADDRESS) {
-            let error = InputError::new(format!("an address has at most {MAX_ADDRESS} characters"));
-            return Err(error.hint("use search to find the address of a section"));
-        }
-        // A page without a text before its first heading starts with the section of that heading.
-        let find = |address: &str| {
-            let is_page = |it: &&Section| it.page == address;
-            let exact = self.sections.iter().find(|it| it.address == address);
-            exact.or_else(|| self.sections.iter().find(is_page))
-        };
-        let section =
-            find(address).or_else(|| find(self.moved.get(address)?)).ok_or_else(|| {
-                let known = self.sections.iter().map(|section| section.address.as_str());
-                InputError::unknown("section", address, known)
-            })?;
-        let source = self.pages.iter().find(|page| page.page == section.page);
-        let mut answer = json!({
-            "address": section.address, "title": section.title,
-            "source": source.map(|page| &page.source), "version": self.version,
-            "text": section.text, "cite": citation(&section.title, &section.address),
-        });
-        // The start of a page is short. The rest has addresses of its own.
-        if address == section.page {
-            let rest = self.sections.iter().filter(|it| it.page == section.page).skip(1);
-            answer["more"] = rest.map(|it| it.address.as_str()).collect();
-        }
-        Ok(answer)
+fn read(address: &str) -> Result<Json, InputError> {
+    if is_longer(address, MAX_ADDRESS) {
+        let error = InputError::new(format!("an address has at most {MAX_ADDRESS} characters"));
+        return Err(error.hint("use search to find the address of a section"));
     }
+    let section = DOCS.find(address).ok_or_else(|| {
+        let known = DOCS.sections.iter().map(|section| section.address.as_str());
+        InputError::unknown("section", address, known)
+    })?;
+    let mut answer = json!({
+        "address": section.address, "title": section.title,
+        "source": DOCS.page(&section.page).map(|page| &page.source), "version": DOCS.version,
+        "text": section.text, "cite": DOCS.citation(&section.title, &section.address),
+    });
+    // The start of a page is short. The rest has addresses of its own.
+    if address == section.page {
+        let rest = DOCS.sections_of(&section.page).skip(1);
+        answer["more"] = rest.map(|it| it.address.as_str()).collect();
+    }
+    Ok(answer)
+}
 
-    /// The pages with their descriptions.
-    fn list(&self) -> String {
-        let mut out = format!("The documents of LobsterDB {}\n", self.version);
-        let mut part = "";
-        for page in &self.pages {
-            if page.part != part {
-                part = &page.part;
-                out += &format!("\n{part}\n");
-            }
-            out += &format!("  {:<18} {}\n", page.page, page.description);
+/// The pages with their descriptions.
+fn list() -> String {
+    let mut out = format!("The documents of LobsterDB {}\n", DOCS.version);
+    let mut part = "";
+    for page in &DOCS.pages {
+        if page.part != part {
+            part = &page.part;
+            out += &format!("\n{part}\n");
         }
-        out + "\nRead one: lobster docs query-guide\nSearch:   lobster docs --search \"open orders\""
+        out += &format!("  {:<18} {}\n", page.page, page.description);
     }
+    out + "\nRead one: lobster docs query-guide\nSearch:   lobster docs --search \"open orders\""
+}
 
-    /// A complete page for its name, or one section for its address.
-    fn text(&self, address: &str) -> Result<String, InputError> {
-        self.read(address)?;
-        let address = self.moved.get(address).map_or(address, |now| now);
-        let is_wanted = |it: &&Section| it.address == address || it.page == address;
-        let parts =
-            self.sections.iter().filter(is_wanted).map(|section| {
-                format!("{}\n[{}]\n\n{}", section.title, section.address, section.text)
-            });
-        Ok(parts.collect::<Vec<_>>().join("\n\n\n"))
-    }
+/// A complete page for its name, or one section for its address.
+fn text(address: &str) -> Result<String, InputError> {
+    read(address)?;
+    let address = DOCS.moved.get(address).map_or(address, |now| now);
+    let parts = DOCS.sections.iter().filter(|it| it.address == address || it.page == address);
+    let parts = parts
+        .map(|section| format!("{}\n[{}]\n\n{}", section.title, section.address, section.text));
+    Ok(parts.collect::<Vec<_>>().join("\n\n\n"))
+}
 
-    fn search(&self, text: &str) -> Result<Json, InputError> {
-        if is_longer(text, MAX_SEARCH) {
-            let error = InputError::new(format!("a search has at most {MAX_SEARCH} characters"));
-            return Err(error.hint("use only the important words"));
-        }
-        let text = text.to_ascii_lowercase();
-        let words = text.split(|c: char| !c.is_alphanumeric()).filter(|word| word.len() > 1);
-        // "backups" must also find "backup".
-        let words =
-            words.map(|word| word.strip_suffix('s').filter(|it| it.len() > 2).unwrap_or(word));
-        let words: Vec<&str> = words.take(MAX_WORDS).collect();
-        // ASCII only, so that each place in the small text is the same place in the real one.
-        let sections: Vec<_> = self
-            .sections
-            .iter()
-            .map(|it| {
-                // The address can have a word that the title does not, such as "backup".
-                let name = format!("{} {}", it.title, it.address).to_ascii_lowercase();
-                (it, name, it.text.to_ascii_lowercase())
-            })
-            .collect();
-        let mut points = vec![0.0; sections.len()];
-        let mut weights = Vec::with_capacity(words.len());
-        for word in words {
-            let counts: Vec<_> = sections
-                .iter()
-                .map(|(_, name, text)| {
-                    6 * name.matches(word).count().min(1) + text.matches(word).count().min(4)
-                })
-                .collect();
-            let having = counts.iter().filter(|count| **count > 0).count();
-            // A word that is in most sections, such as "the", tells nothing.
-            let weight = (sections.len() as f64 / having.max(1) as f64).ln();
-            weights.push((word, weight));
-            for (points, count) in points.iter_mut().zip(counts) {
-                *points += weight * (count as f64).sqrt();
-            }
-        }
-        let mut found: Vec<_> = sections.iter().zip(points).filter(|(_, it)| *it > 0.0).collect();
-        found.sort_by(|(_, a), (_, b)| b.total_cmp(a));
-        let found: Vec<_> = found
-            .iter()
-            .take(MAX_FOUND)
-            .map(|((section, _, small), _)| {
-                json!({
-                    "address": section.address, "title": section.title,
-                    "text": excerpt(&section.text, small, &weights),
-                })
-            })
-            .collect();
-        Ok(json!({ "version": self.version, "found": found }))
+fn search(words: &str) -> Result<Vec<Found>, InputError> {
+    if is_longer(words, MAX_SEARCH) {
+        let error = InputError::new(format!("a search has at most {MAX_SEARCH} characters"));
+        return Err(error.hint("use only the important words"));
     }
+    Ok(DOCS.search(words, MAX_FOUND))
 }
 
 /// Reads no more than `max` characters and one, however long the text is.
 fn is_longer(text: &str, max: usize) -> bool {
     text.chars().nth(max).is_some()
-}
-
-/// The lines of the section that have the most of the words. `small` is the text in small letters.
-fn excerpt(text: &str, small: &str, words: &[(&str, f64)]) -> String {
-    let points = |has: u32| -> f64 {
-        words.iter().enumerate().filter(|(i, _)| (has >> i) & 1 == 1).map(|(_, word)| word.1).sum()
-    };
-    // Each line has its end, one bit for each word in it, and their weight.
-    let mut end = 0;
-    let lines: Vec<_> = small
-        .split_inclusive('\n')
-        .map(|line| {
-            end += line.len();
-            let has = |i: usize| u32::from(line.contains(words[i].0)) << i;
-            let has = (0..words.len()).fold(0, |all, i| all | has(i));
-            (end, has, points(has))
-        })
-        .collect();
-    let mut best = (0.0, 0.0);
-    let (mut from, mut to) = (0, 0);
-    let mut start = 0;
-    for (i, first) in lines.iter().enumerate() {
-        let next = lines[i + 1..].iter().take_while(|line| line.0 - start <= EXCERPT);
-        let (mut end, mut has, mut sum) = *first;
-        for line in next {
-            (end, has, sum) = (line.0, has | line.1, sum + line.2);
-        }
-        // Different words count first. Then more of them in the same lines are better.
-        let now = (points(has), sum);
-        if i == 0 || now > best {
-            (best, from, to) = (now, start, end);
-        }
-        start = first.0;
-    }
-    if to - from > EXCERPT {
-        let line = &small[from..to];
-        let at = words.iter().filter_map(|word| line.find(word.0)).min().unwrap_or(0);
-        from = text.floor_char_boundary(from + at.saturating_sub(BEFORE));
-        to = text.floor_char_boundary(to.min(from + EXCERPT));
-    }
-    let before = if from > 0 { "..." } else { "" };
-    let after = if to < text.len() { "..." } else { "" };
-    format!("{before}{}{after}", text[from..to].trim())
-}
-
-/// What an answer writes after a statement from a section. The help of the web app has the same form, and
-/// opens the section when a person pastes it there.
-fn citation(title: &str, target: &str) -> String {
-    format!("[{title}]({target}), LobsterDB {}", DOCS.version)
 }
 
 #[cfg(test)]
@@ -486,39 +345,6 @@ mod tests {
             let is_there = |it: &Json| it["address"].as_str().unwrap().starts_with(address);
             assert!(found.iter().any(is_there), "{words}: {answer}");
         }
-    }
-
-    fn part(text: &str, words: &[&str]) -> String {
-        let words: Vec<_> = words.iter().map(|word| (*word, 1.0)).collect();
-        excerpt(text, &text.to_ascii_lowercase(), &words)
-    }
-
-    #[test]
-    fn a_search_shows_the_lines_with_the_most_words() {
-        let row = |i: usize| format!("| Weight of box {i} | {i} kg, as a person can carry it |\n");
-        let mut rows: Vec<_> = (0..40).map(row).collect();
-        rows[25] = "| Height of a blue box | 3 m |\n".to_owned();
-        let text = rows.concat();
-        let found = part(&text, &["height", "blue", "box"]);
-        assert!(found.contains("| Height of a blue box | 3 m |"), "{found}");
-        // No row is cut, and the words of only one line do not win against more words.
-        let is_row = |line: &str| rows.iter().any(|row| row.trim() == line);
-        assert!(found.trim_matches('.').lines().all(is_row), "{found}");
-        assert!(found.len() <= EXCERPT + 6, "{found}");
-        assert!(part(&text, &["carry", "zzz"]).starts_with("| Weight of box 0 |"));
-    }
-
-    #[test]
-    fn an_excerpt_is_cut_only_between_characters() {
-        for shift in 0..4 {
-            let text =
-                format!("{}{}word {}", "a".repeat(shift), "\u{1f99e}".repeat(200), "é".repeat(900));
-            let found = part(&text, &["word"]);
-            assert!(found.contains("word") && found.len() <= EXCERPT + 6, "{found}");
-        }
-        assert_eq!(part("", &["word"]), "");
-        assert_eq!(part("one line", &[]), "one line");
-        assert_eq!(part("\n\n", &["word"]), "");
     }
 
     #[test]
