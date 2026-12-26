@@ -110,6 +110,16 @@ When another program was faster, the error is `record_changed`. Read the note ag
 
 A fact with an end gets `until`, for example `"until": "2027-12-31"`. After this time, no recall shows it.
 
+## Find more than the same words
+
+Two parts of a note help when the words of the question are not in it:
+
+- `links` has the ids of other notes that belong to this one. Then a question that finds the refund rule can also bring the note about the exceptions, without a common word.
+- `vector` has the meaning of the text as numbers. Your app gets them from a model of its own, and sends the vector of the question in the recall. LobsterDB has no model and calls none.
+
+Start without vectors. Add them when you see questions that find nothing although the note is there and more words in `also` do not help. Use the same model for the notes and the questions, and send new
+vectors for all notes when you change it. [How a recall chooses](memory.md#how-a-recall-chooses) has the weights, and [the API](api/README.md#memory) the form of a request.
+
 ## Let an agent that reads strangers write notes
 
 An agent that answers mails or a public chat can be tricked into saving a wrong note. Give it a role of the database. Its notes then stay apart from those of your other agents:
