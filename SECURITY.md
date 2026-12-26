@@ -55,7 +55,7 @@ export. The app has no web view, does not use the network and never executes the
 
 ## The server
 
-Only `lobster serve`, `lobster web` and `lobster frames` use the network. [docs/server.md](docs/server.md) has all limits.
+Only `lobster serve`, `lobster web`, `lobster frames` and `lobster charts` use the network. `lobster charts` listens on no port. [docs/server.md](docs/server.md) has all limits.
 
 - It listens on `127.0.0.1`, and takes the same port on `[::1]`, or it does not start. It also does not start when another program answers on that port. Another address needs TLS, or a flag that says what is wrong with it.
 - A port on this computer does not tell a client who answers: when the server does not run, another user of the computer can take
@@ -377,6 +377,40 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
 - A token with the role `write` can change the values in the records, and the frame then shows the new values.
 - The name `frames.localhost` is tested only in Chrome.
 - A program of the same user can read the token of each frame.
+
+### Charts as files
+
+`lobster charts` writes finished pages into a folder, for a website or a cloud. [docs/charts.md](docs/charts.md) shows how
+to use it. It does not know who opens a page, so it treats each page as public.
+
+- **A reader never reaches the database or a token.** The program listens on no port. It asks `lobster serve` with the same three
+  requests as a live frame, and a page has only the text, the drawing and the table of one chart.
+- **It can only read.** The rules for the token, its role, its last day, the fields and the computed fields are the ones of
+  [live frames](#live-frames). The role and the last day must also stay the ones that the owner confirmed.
+- **Only the owner adds a chart**, at a terminal, and types its title. The command shows each name that goes out.
+- **A new name does not go out by itself.** The definition has the names that the owner confirmed. The program counts a group
+  with another name into "Other", or leaves it out, also when it is large. Periods of time, yes and no, and the choices of a field are free. It compares the names
+  before it draws, so a name cannot come back through a total or a legend.
+- **No page has single records.** Points, a histogram, the lowest or highest value, the 3D view of records, a line over plain numbers and a query
+  of a person are refused, and groups with fewer than 5 records are not shown.
+- **Another computer must have exactly the pinned certificate.** Every fault of TLS is a refusal. So is a wrong answer.
+- **A refusal empties the page.** The program checks the token every 30 seconds. Only silence of the server leaves the
+  numbers, for one hour at most. After a new start, it trusts no page of an earlier one. When it cannot write an empty page, it deletes the page.
+- **A page changes in one step.** The program writes a new file and exchanges the old one, and follows no link. It looks at the definition in the
+  same step, so a removed chart never comes back. The folder must belong to its user, and other users cannot change
+  it. It cannot be in the folder with the tokens. One program at a time writes to it.
+- **A page has no script and loads nothing**, and its policy forbids both. All text of the database is escaped. It has at
+  most 256 KiB.
+
+What it does not protect:
+
+- The owner decides who can open a page. A wrong right in the cloud can show it to everybody.
+- When the program or its machine stops, the pages stay as they are. The example script for the copy deletes old pages
+  while it runs, and only an alert from outside sees a machine that is gone.
+- Copies in caches and with readers stay after a page is gone.
+- Who counts two readings can see what a new record added. The rule of 5 counts records and not people.
+- A choice of a field needs no confirmation, so who can add a choice can put its name on a page.
+- Who takes over the machine of the program has its tokens, and can change the pages.
 
 ### Roles
 

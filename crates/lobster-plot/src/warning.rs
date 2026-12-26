@@ -1,6 +1,6 @@
 //! What a person must know before the numbers of a plot leave the database.
 
-use crate::{Kind, Measure, Plot, Shape, cloud, scale};
+use crate::{Kind, Measure, Plot, Shape, Source, cloud, scale};
 
 /// For each file, next to the names of its fields.
 pub const NOT_PROTECTED: &str = "Everyone who gets the file can read them, and the rights of \
@@ -24,6 +24,22 @@ impl Plot {
             return Some(FRAME_OF_POINTS);
         }
         matches!(self.measure, Measure::Min(_) | Measure::Max(_)).then_some(FRAME_OF_VALUES)
+    }
+
+    /// Says why this plot cannot be on a page that everybody can open, or gives `None`.
+    ///
+    /// There, each group must have records and a name that this crate can check.
+    pub fn public_error(&self) -> Option<&'static str> {
+        if matches!(self.source, Source::Query(_)) {
+            return Some("a chart for a page needs a collection, and not a query of its own");
+        }
+        if self.is_of_records() {
+            return Some("a chart for a page cannot show values of single records");
+        }
+        // Their steps and places come from the values of records.
+        let has_numbers = self.kind.is_ordered() && self.bucket.is_none();
+        (self.kind == Kind::Histogram || has_numbers)
+            .then_some("a chart for a page needs groups of names or of time, and not of numbers")
     }
 }
 

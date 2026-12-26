@@ -1,15 +1,17 @@
 //! The finished numbers of a plot.
 
+use std::collections::BTreeSet;
+
 use lobster_core::{Date, ErrorCode, InputError, QueryResult, Type, Value};
 
 use crate::amount::numbers_too_large;
 use crate::cloud::MAX_NUMBER;
-use crate::grid::{Grid, Line, fold, total};
+use crate::grid::{Grid, Line, Naming, fold, total};
 use crate::linked::Names;
 use crate::name::{short_name, shorten};
 use crate::plot::in_words;
 use crate::query::{COUNT, SPLIT, SPLIT_NAME, VALUE, X, X_NAME, check_columns};
-use crate::small::{LEAST, hide, merge, split_counts};
+use crate::small::{Behind, LEAST, hide, merge, split_counts};
 use crate::{
     Amount, Bins, Bucket, Fields, Group, GroupKind, Kind, MAX_GROUPS, MAX_ROWS, MAX_SLICES, Order,
     Plot, Result, Series, check, scale,
@@ -135,7 +137,7 @@ pub fn shape(
     first: Option<&QueryResult>,
     answer: &QueryResult,
 ) -> Result<Shape> {
-    finish(plot, fields, first, answer, false)
+    finish(plot, fields, first, answer, Shown::All)
 }
 
 /// The same plot from the answer to [`crate::counted_query`], without the numbers of small groups.
@@ -153,7 +155,56 @@ pub fn shape_of_large_groups(
     first: Option<&QueryResult>,
     answer: &QueryResult,
 ) -> Result<Shape> {
-    finish(plot, fields, first, answer, true)
+    finish(plot, fields, first, answer, Shown::Large)
+}
+
+/// What an owner confirmed for the x axis and for the split, see [`Shape::names`].
+pub type GroupNames = [BTreeSet<String>; 2];
+
+/// As [`shape_of_large_groups`], and a group has its name only when the owner confirmed it. A new one
+/// goes into the others, or is not there. So nobody can put a text into a page that everybody can open
+/// with a new record. [`Plot::public_error`] says which plots cannot have this.
+///
+/// # Errors
+///
+/// As [`shape_of_large_groups`].
+pub fn shape_of_known_groups(
+    plot: &Plot,
+    fields: &Fields<'_>,
+    first: Option<&QueryResult>,
+    answer: &QueryResult,
+    names: &GroupNames,
+) -> Result<Shape> {
+    if let Some(error) = plot.public_error() {
+        return Err(InputError::new(error));
+    }
+    finish(plot, fields, first, answer, Shown::Known(names))
+}
+
+/// Which groups a plot shows by themselves.
+#[derive(Clone, Copy)]
+enum Shown<'a> {
+    All,
+    Large,
+    /// The large ones with these names.
+    Known(&'a GroupNames),
+}
+
+/// The two columns of groups with their names.
+fn naming<'a>(plot: &Plot, fields: &Fields<'_>, shown: Shown<'a>) -> Result<[Naming<'a>; 2]> {
+    let [x, split] = Names::of(plot, fields)?;
+    let known = |i: usize| match shown {
+        Shown::Known(names) => Some(&names[i]),
+        _ => None,
+    };
+    let is_limited = |path: &Option<String>| {
+        let ty = path.as_deref().map(|path| fields.find(path)).transpose()?;
+        Ok(ty.is_none_or(|ty| ty.is_time() || matches!(ty, Type::Bool | Type::Choice(_))))
+    };
+    Ok([
+        Naming { link: x, is_limited: is_limited(&plot.x)?, known: known(0) },
+        Naming { link: split, is_limited: is_limited(&plot.split)?, known: known(1) },
+    ])
 }
 
 /// The rows of an answer, and the records of each row for a plot without small groups.
@@ -168,7 +219,7 @@ fn finish(
     fields: &Fields<'_>,
     first: Option<&QueryResult>,
     answer: &QueryResult,
-    only_large: bool,
+    shown: Shown<'_>,
 ) -> Result<Shape> {
     check(plot, fields)?;
     if answer.stats.truncated || answer.rows.len() > MAX_ROWS {
@@ -176,11 +227,12 @@ fn finish(
             .code(ErrorCode::QueryTooLarge)
             .hint("select larger groups, or filter the records first"));
     }
-    let names = Names::of(plot, fields)?;
+    let only_large = !matches!(shown, Shown::All);
+    let names = naming(plot, fields, shown)?;
     let mut expected = Vec::new();
-    expected.extend(names[0].is_some().then_some(X_NAME));
+    expected.extend(names[0].link.is_some().then_some(X_NAME));
     expected.extend((plot.kind != Kind::Number).then_some(X));
-    expected.extend(names[1].is_some().then_some(SPLIT_NAME));
+    expected.extend(names[1].link.is_some().then_some(SPLIT_NAME));
     expected.extend(plot.split.is_some().then_some(SPLIT));
     expected.push(VALUE);
     let has_counts = only_large && !matches!(plot.kind, Kind::Scatter { .. });
@@ -203,6 +255,16 @@ fn finish(
 }
 
 impl Shape {
+    /// The groups in the picture that a new record can make, with the key and the label of each. The
+    /// first ones are of the x axis, and the others of the split.
+    pub fn names(&self) -> [Vec<(&str, &str)>; 2] {
+        fn pair(group: &Group) -> Option<(&str, &str)> {
+            Some((group.key.as_deref()?, &group.label))
+        }
+        let series = self.series.iter().filter_map(|series| series.group.as_ref());
+        [self.groups.iter().filter_map(pair).collect(), series.filter_map(pair).collect()]
+    }
+
     /// Makes all names short and safe, before a picture, a table or a file has them.
     pub(crate) fn with_short_names(mut self) -> Self {
         let names = [&mut self.title, &mut self.x_name, &mut self.value_name];
@@ -271,19 +333,15 @@ fn title_of(value: &str, x: &str, split: Option<&str>) -> String {
 /// Finishes the groups that are linked records. The names of the axes say what the plot shows of
 /// them, because a person reads these names before an export. A plot for other people gets new
 /// numbers later, and then two names can be equal. So its names always say that it can show an id.
-fn with_names(
-    mut shape: Shape,
-    [x_names, split_names]: &[Option<Names>; 2],
-    can_change: bool,
-) -> Shape {
+fn with_names(mut shape: Shape, [x, split]: &[Naming<'_>; 2], can_change: bool) -> Shape {
     let shown = |names: &Names, has_id| {
         let name = in_words(&names.path);
         if has_id || can_change { format!("{name} and id") } else { name }
     };
-    if let Some(names) = x_names {
+    if let Some(names) = &x.link {
         shape.x_name = shown(names, names.separate(shape.groups.iter_mut()));
     }
-    if let Some(names) = split_names {
+    if let Some(names) = &split.link {
         let groups = shape.series.iter_mut().filter_map(|series| series.group.as_mut());
         shape.split_name = Some(shown(names, names.separate(groups)));
     }
@@ -368,7 +426,7 @@ fn groups(
     shape: Shape,
     plot: &Plot,
     Rows { rows, counts }: Rows<'_>,
-    names: &[Option<Names>; 2],
+    names: &[Naming<'_>; 2],
     days: Option<(Date, Date)>,
 ) -> Result<Shape> {
     let is_sum = plot.measure.is_sum();
@@ -468,10 +526,10 @@ fn slices(lines: Vec<Line>, max: usize, only_large: bool) -> Result<Vec<Line>> {
     if sum == Some(Amount::ZERO) {
         return Err(InputError::new("all numbers are 0, so a pie has no slices"));
     }
-    let counts: Vec<u64> = lines.iter().map(Line::count).collect();
-    let counts = only_large.then_some(counts.as_slice());
+    let behind: Vec<Behind> = lines.iter().map(Line::behind).collect();
+    let behind = only_large.then_some(behind.as_slice());
     let groups = lines.into_iter().map(|line| line.group).collect();
-    let (groups, position) = fold(groups, &totals, counts, max, true)?;
+    let (groups, position) = fold(groups, &totals, behind, max, true)?;
     let mut sums = vec![Amount::ZERO; groups.len()];
     for (at, value) in position.into_iter().zip(totals) {
         let Some(at) = at else { continue };

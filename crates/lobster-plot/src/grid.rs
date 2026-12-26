@@ -1,12 +1,12 @@
 //! Puts the rows of an answer into series: groups along the x axis, and a few series.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use lobster_core::{InputError, Value};
 
 use crate::linked::Names;
 use crate::name::with_end;
-use crate::small::{Parts, parts};
+use crate::small::{Behind, Parts, parts};
 use crate::{Amount, Bucket, MAX_SERIES, Result};
 
 /// A group of records, for example a month or a country.
@@ -20,6 +20,11 @@ pub struct Group {
     pub number: Option<Amount>,
     /// The first or the last group of dates has only a part of its days. Its label says so too.
     pub is_part: bool,
+    /// What the owner confirms for a page that everybody can open: the value, and for a link also the
+    /// name of the record. It is `None` when the structure of the database limits the groups.
+    pub(crate) key: Option<String>,
+    /// The owner did not confirm it.
+    pub(crate) is_new: bool,
 }
 
 /// The end of the label of a group with a part of its days.
@@ -27,7 +32,7 @@ const PART: &str = " (a part)";
 
 impl Group {
     pub(crate) fn new(label: String, kind: GroupKind) -> Self {
-        Self { label, kind, number: None, is_part: false }
+        Self { label, kind, number: None, is_part: false, key: None, is_new: false }
     }
 
     /// Says that the group has only a part of its days, or its number looks like a fall.
@@ -82,6 +87,10 @@ impl Line {
         self.counts.iter().sum()
     }
 
+    pub(crate) fn behind(&self) -> Behind {
+        Behind { records: self.count(), is_new: self.group.is_new }
+    }
+
     pub(crate) fn total(&self) -> Result<Option<Amount>> {
         total(self.values.iter().copied())
     }
@@ -93,26 +102,36 @@ pub(crate) struct Grid {
     pub lines: Vec<Line>,
 }
 
-/// The groups of one column. The text of two different values of one type is different.
+/// How the groups of one column get their names.
 #[derive(Default)]
-struct Groups<'a> {
+pub(crate) struct Naming<'a> {
     /// With names, the group is a link, and its name is in the column before it.
-    names: Option<&'a Names>,
+    pub link: Option<Names>,
+    /// The groups are yes and no, the choices of the field, or periods of time. So nobody can make a
+    /// new one with a new record.
+    pub is_limited: bool,
+    /// The keys that the owner confirmed. Without it, each group can have its name.
+    pub known: Option<&'a BTreeSet<String>>,
+}
+
+/// The groups of one column. The text of two different values of one type is different.
+struct Groups<'a> {
+    naming: &'a Naming<'a>,
     positions: HashMap<Option<String>, usize>,
     list: Vec<Group>,
 }
 
 impl<'a> Groups<'a> {
-    fn new(names: Option<&'a Names>) -> Self {
-        Self { names, ..Self::default() }
+    fn new(naming: &'a Naming<'a>) -> Self {
+        Self { naming, positions: HashMap::new(), list: Vec::new() }
     }
 
     /// Takes the group from the start of a row. Returns its position and its value.
     fn take<'r>(&mut self, row: &mut &'r [Value<'static>]) -> Result<(usize, &'r Value<'static>)> {
         let all: &'r [Value<'static>] = row;
         let (name, value, rest) = match all {
-            [name, value, rest @ ..] if self.names.is_some() => (Some(name), value, rest),
-            [value, rest @ ..] if self.names.is_none() => (None, value, rest),
+            [name, value, rest @ ..] if self.naming.link.is_some() => (Some(name), value, rest),
+            [value, rest @ ..] if self.naming.link.is_none() => (None, value, rest),
             _ => return Err(other_columns()),
         };
         *row = rest;
@@ -126,12 +145,16 @@ impl<'a> Groups<'a> {
         }
         let is_number = matches!(value, Value::Int(_) | Value::Decimal(_) | Value::Float(_));
         let kind = if text.is_some() { GroupKind::Value } else { GroupKind::Empty };
-        let label = match (&text, self.names) {
-            (Some(id), Some(names)) => {
-                let name = name.filter(|name| !name.is_null()).map(ToString::to_string);
-                let name = name.filter(|name| !name.is_empty());
-                name.unwrap_or_else(|| Names::unnamed(&names.target, id))
-            }
+        let name = name.filter(|name| !name.is_null()).map(ToString::to_string);
+        let name = name.filter(|name| !name.is_empty());
+        let key = text.as_ref().filter(|_| !self.naming.is_limited).map(|text| {
+            // An id has no space, so two records never have the same key.
+            name.as_ref().map_or_else(|| text.clone(), |name| format!("{text} {name}"))
+        });
+        let is_new =
+            key.as_ref().zip(self.naming.known).is_some_and(|(key, known)| !known.contains(key));
+        let label = match (&text, &self.naming.link) {
+            (Some(id), Some(names)) => name.unwrap_or_else(|| Names::unnamed(&names.target, id)),
             _ => text.clone().unwrap_or_default(),
         };
         self.list.push(Group {
@@ -139,6 +162,8 @@ impl<'a> Groups<'a> {
             kind,
             number: if is_number { Amount::read(value)? } else { None },
             is_part: false,
+            key,
+            is_new,
         });
         self.positions.insert(text, self.list.len() - 1);
         Ok(self.list.len() - 1)
@@ -151,18 +176,17 @@ fn other_columns() -> InputError {
 
 impl Grid {
     /// Reads rows of a group, a second group with `has_split`, and a number. `counts` has the records
-    /// of each row, for a plot without small groups. `names` says which of the two groups are links
-    /// with a name.
+    /// of each row, for a plot without small groups.
     pub(crate) fn read(
         rows: &[Vec<Value<'static>>],
         counts: Option<&[u64]>,
-        [x_names, split_names]: &[Option<Names>; 2],
+        [x_naming, split_naming]: &[Naming<'_>; 2],
         bucket: Option<Bucket>,
         has_split: bool,
         is_sum: bool,
     ) -> Result<Self> {
-        let mut xs = Groups::new(x_names.as_ref());
-        let mut splits = Groups::new(split_names.as_ref());
+        let mut xs = Groups::new(x_naming);
+        let mut splits = Groups::new(split_naming);
         let mut cells = Vec::with_capacity(rows.len());
         let mut places = Vec::new();
         for (i, row) in rows.iter().enumerate() {
@@ -188,8 +212,11 @@ impl Grid {
                 records[*split] += count;
                 totals[*split] = totals[*split].plus(value.unwrap_or(Amount::ZERO))?;
             }
-            let records = counts.map(|_| records.as_slice());
-            let (groups, position) = fold(splits.list, &totals, records, MAX_SERIES, is_sum)?;
+            let behind = splits.list.iter().zip(records);
+            let behind: Vec<Behind> =
+                behind.map(|(group, records)| Behind { records, is_new: group.is_new }).collect();
+            let behind = counts.map(|_| behind.as_slice());
+            let (groups, position) = fold(splits.list, &totals, behind, MAX_SERIES, is_sum)?;
             (groups.into_iter().map(Some).collect(), position)
         } else {
             (vec![None], vec![Some(0)])
@@ -226,16 +253,16 @@ impl Grid {
 }
 
 /// Keeps the largest groups and puts the rest into one, so there are at most `max`. It returns
-/// the groups and the new position of each earlier one. With `counts`, small groups are not there
-/// by themselves, see [`parts`].
+/// the groups and the new position of each earlier one. With `behind`, small and new groups are not
+/// there by themselves, see [`parts`].
 pub(crate) fn fold(
     groups: Vec<Group>,
     totals: &[Amount],
-    counts: Option<&[u64]>,
+    behind: Option<&[Behind]>,
     max: usize,
     is_sum: bool,
 ) -> Result<(Vec<Group>, Vec<Option<usize>>)> {
-    let Parts { kept, other } = parts(totals, counts, max, is_sum);
+    let Parts { kept, other } = parts(totals, behind, max, is_sum);
     let count = kept.len();
     if count > max {
         return Err(InputError::new(format!("there are {count} series, and {max} fit"))

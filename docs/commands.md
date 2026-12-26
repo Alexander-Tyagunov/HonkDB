@@ -230,6 +230,8 @@ it.
 | `lobster web-account remove DB NAME` | removes the person and the token of this person |
 | `lobster frames start` | shows the published plots to the pages of a website on this computer |
 | `lobster frames publish NAME` | checks a prepared plot, shows it, asks, and publishes it. [Live frames](frames.md) has the other commands |
+| `lobster charts add NAME` | checks a prepared plot, shows what goes out, asks, and adds it. [Charts](charts.md) has the other commands |
+| `lobster charts write --to DIR` | keeps the pages of all charts up to date in this folder, and opens no port |
 
 With `--allow-writes`, the agent of `lobster mcp` can also add, change and delete records. `--role` and `--user` work as
 in `query`.

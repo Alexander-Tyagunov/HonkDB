@@ -28,6 +28,16 @@ const MOST_RECORDS: usize = 100_000;
 const AROUND: usize = 2 << 10;
 const SMALL_GROUPS: &str = "Groups with fewer than 5 records are not here, or they are in Other.";
 
+/// What a reading must give.
+pub struct Wanted<'a> {
+    pub title: &'a str,
+    pub shows: &'a Shows,
+    /// From the published frame. A new one has none, and gets it from the reading.
+    pub kept: Option<&'a Kept>,
+    pub is_rounded: bool,
+    pub viewer: Viewer,
+}
+
 /// The numbers of a frame, ready for other people.
 pub enum Finished {
     Plot { shape: Box<Shape>, has_blocks: bool },
@@ -63,16 +73,13 @@ fn trouble(failed: Failed<Trouble>) -> Trouble {
 
 impl Finished {
     /// Reads the data between two equal looks at the schema. `told` is the first one, from directly
-    /// before. `kept` comes from the published frame. A new frame has none, and gets it from here.
-    /// The moment is the start of the second look, so the rights of the token were good then.
+    /// before. The moment is the start of the second look, so the rights of the token were good then.
     pub async fn read(
         reader: &Reader,
         told: &Told,
-        title: &str,
-        shows: &Shows,
-        kept: Option<&Kept>,
-        is_rounded: bool,
+        wanted: &Wanted<'_>,
     ) -> Result<(Self, Kept, Moment), Trouble> {
+        let Wanted { shows, kept, .. } = *wanted;
         let names = kept.map(|kept| &kept.names);
         let mut own = match kept {
             Some(kept) => {
@@ -82,8 +89,7 @@ impl Finished {
             None => Kept::new(shows, told).map_err(Trouble::Refused)?,
         };
         let source = own.source(shows, told).map_err(Trouble::Refused)?;
-        let numbers =
-            Self::numbers(reader, &told.schema, title, shows, (names, source), is_rounded);
+        let numbers = Self::numbers(reader, &told.schema, wanted, (names, source));
         let (finished, names) = numbers.await?;
         own.names = names;
 
@@ -103,11 +109,10 @@ impl Finished {
     async fn numbers(
         reader: &Reader,
         schema: &Schema,
-        title: &str,
-        shows: &Shows,
+        wanted: &Wanted<'_>,
         (names, kept): (Option<&LinkNames>, Option<String>),
-        is_rounded: bool,
     ) -> Result<(Self, LinkNames), Trouble> {
+        let Wanted { title, shows, is_rounded, ref viewer, .. } = *wanted;
         match shows {
             Shows::Plot { has_blocks, .. } => {
                 let plot = shows.plot().map_err(Trouble::Refused)?;
@@ -125,7 +130,7 @@ impl Finished {
                 }
                 let names = known.keep_names(&plot, names).map_err(refused)?;
                 let known = Arc::new(known);
-                let made = known.shape(reader, &plot, Viewer::Others).await.map_err(trouble)?;
+                let made = known.shape(reader, &plot, viewer.clone()).await.map_err(trouble)?;
                 let mut shape = Box::new(made.1);
                 shape.title = short_name(title);
                 let work = move || {
