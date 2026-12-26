@@ -34,6 +34,7 @@ mod computed;
 mod data;
 mod files;
 mod frames_of_files;
+mod patterns;
 mod readings;
 mod renamed;
 mod secrets;

@@ -15,6 +15,7 @@ use crate::file::FileUses;
 use crate::fill::key_cost;
 use crate::history::OpenChange;
 use crate::numbers::{self, Numbers};
+use crate::pattern_rules::PatternsInUse;
 use crate::query::On;
 use crate::record::{self, Reader};
 use crate::rules::check_required;
@@ -78,6 +79,7 @@ pub struct Writer<'s> {
     pub(crate) change_files: FileUses,
     /// The checks and the computed fields of the collections that this transaction used.
     pub(crate) formulas: BTreeMap<usize, Formulas>,
+    pub(crate) patterns: PatternsInUse,
     pub(crate) change: OpenChange,
     /// JSON numbers for decimals are errors.
     needs_exact: bool,
@@ -108,6 +110,7 @@ impl<'s> Writer<'s> {
             file_uses: FileUses::new(),
             change_files: FileUses::new(),
             formulas: BTreeMap::new(),
+            patterns: PatternsInUse::default(),
             change: OpenChange::default(),
             needs_exact: false,
             last_changes,
@@ -133,7 +136,11 @@ impl<'s> Writer<'s> {
         if self.catalog.position(name).is_err() {
             self.check_not_retired(None, name, None)?;
         }
-        self.catalog.add(name, fields)?;
+        // The patterns in the default values need time to build.
+        let mut catalog = std::mem::take(&mut self.catalog);
+        let added = self.in_time(|_| Ok(catalog.add(name, fields)?));
+        self.catalog = catalog;
+        added?;
         self.change_schema();
         self.use_rules(self.catalog.collections.len() - 1)
     }
@@ -425,6 +432,7 @@ impl<'s> Writer<'s> {
             if self.catalog.has_exponent() {
                 self.txn.use_feature(Feature::QueryExponents)?;
             }
+            self.use_patterns()?;
             self.catalog.version =
                 self.catalog.version.checked_add(1).ok_or_else(damaged_schema)?;
             let bytes = serde_json::to_vec(&self.catalog).map_err(|_| damaged_schema())?;

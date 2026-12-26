@@ -40,6 +40,8 @@ const MAX_SHOWN: usize = 100;
 const MAX_DEFAULTS: usize = 1 << 20;
 /// The triggers of one request can use this time. All other writers wait for it.
 pub const TRIGGER_TIME: Duration = Duration::from_secs(5);
+/// The time for the checks and the other rules of one change. A new check reads all records.
+pub const RULE_TIME: Duration = Duration::from_secs(30);
 /// The bytes of records that the changes of one request can read and write, because all other
 /// writers wait. A record counts each time. It is far more than the bytes of a request, so only many
 /// changes of large records come near it.
@@ -647,6 +649,7 @@ impl Changes {
         run.is_dry = self.dry_run;
         if self.has_no_limits {
             writer.limit_work(u64::MAX, None);
+            writer.limit_rules(Duration::MAX);
             return Ok(run);
         }
         writer.limit_time(self.spent.get(), MAX_TIME);
@@ -675,8 +678,8 @@ impl Changes {
                 writer.check_stop()?;
                 // A new collection has no earlier state, and a renamed one had another name.
                 let old = match before.catalog().same_collection(writer.catalog(), collection) {
-                    Some(same) => before
-                        .full_record(&same.name, *id)?
+                    Some(same) => writer
+                        .full_record_before(before, &same.name, *id)?
                         .map(|record| saved.renames.with_new_names(&same.name, record)),
                     None => None,
                 };
@@ -783,6 +786,7 @@ impl<'a> Run<'a> {
             writer.keep_roles();
         }
         writer.limit_triggers(TRIGGER_TIME);
+        writer.limit_rules(RULE_TIME);
         writer.limit_work(MAX_WORK, Some(MAX_TIME));
         writer.stop_when(&author.stops);
         Ok(Self { author, form, is_dry: false, saved: Saved::default(), has_begun: false })
@@ -955,7 +959,7 @@ impl<'a> Run<'a> {
 
     pub fn end(self, writer: &mut Writer<'_>) -> Result<Saved> {
         let Self { author, mut saved, is_dry, .. } = self;
-        let changed = if saved.added.is_empty() { Vec::new() } else { writer.roles_changed() };
+        let changed = if saved.added.is_empty() { Vec::new() } else { writer.roles_changed()? };
         for added in &mut saved.added {
             let i = added.change;
             added.find_roles(writer).map_err(|error| at(error, i))?;

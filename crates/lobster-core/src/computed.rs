@@ -7,7 +7,7 @@ use crate::catalog::validate_new_name;
 use crate::conditions::check_text;
 use crate::database::Snapshot;
 use crate::error::InputError;
-use crate::query::Formula;
+use crate::query::{Deadline, Formula};
 use crate::record::Reader;
 use crate::writer::Writer;
 use crate::{Catalog, Choices, Collection, Column, Result, Value};
@@ -61,14 +61,15 @@ impl Snapshot {
         if formulas.is_empty() {
             return Ok(Vec::new());
         }
-        let Some(bytes) = self.stored(collection, id)? else {
+        let end = Deadline::for_one_record();
+        let Some(bytes) = self.stored_until(collection, id, end)? else {
             return Ok(Vec::new());
         };
         let mut reader = Reader::new(&bytes, 0);
         let fields = collection.fields.iter();
         let values = fields.map(|field| Choices::decode(reader.value()?, &field.ty));
         let values = values.collect::<Result<Vec<_>>>()?;
-        formulas.iter().map(|(formula, _)| formula.value(id, &values)).collect()
+        formulas.iter().map(|(formula, _)| formula.value(id, &values, end)).collect()
     }
 }
 
@@ -89,7 +90,8 @@ impl Writer<'_> {
         }
         let new = Collection { computed, ..self.catalog.collections[c].clone() };
         new.validate()?;
-        self.catalog.computed(&new)?;
+        new.check_patterns()?;
+        self.in_time(|_| Ok(self.catalog.computed(&new)?))?;
         if new == self.catalog.collections[c] {
             return Ok(());
         }

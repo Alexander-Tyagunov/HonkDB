@@ -19,6 +19,7 @@ mod log;
 mod mcp;
 mod names;
 mod owner;
+mod pattern;
 mod pool;
 mod serve;
 mod shell;
@@ -93,9 +94,9 @@ enum Command {
     Upgrade {
         db: PathBuf,
     },
-    /// Show the definitions of an earlier version that this one refuses, or remove them
+    /// Show the rules of another version that this one refuses, or remove them
     ///
-    /// For a database that does not open because an expression has too many levels, and for roles
+    /// For a database that does not open because this version refuses one of its rules, and for roles
     /// that do not work.
     Repair {
         db: PathBuf,
@@ -119,6 +120,7 @@ enum Command {
         #[command(flatten)]
         access: owner::AccessArgs,
     },
+    Pattern(pattern::Args),
     /// Show the time zone of the database, or set it, for example Europe/Berlin
     Zone {
         db: PathBuf,
@@ -129,6 +131,9 @@ enum Command {
     /// Show the scheduled actions, or set, try or remove one. Only lobster serve runs them
     Schedule(owner::ScheduleArgs),
     /// Show the roles, or set or remove one. A role permits only some collections and records
+    ///
+    /// To hide records by a word in a text, use contains. In a pattern, write [\s\S]* and not .*,
+    /// which stops at the end of a line.
     Role(owner::RoleArgs),
     /// Add a field to a collection that exists, or give a field another name
     #[command(subcommand)]
@@ -256,6 +261,7 @@ fn run(command: Command) -> Result<ExitCode> {
             let options = QueryOptions { max_rows, zone, params, ..QueryOptions::default() };
             return print_query(&view, &query, &options);
         }
+        Command::Pattern(args) => return pattern::run(args),
         Command::Zone { db, zone } => owner::zone(&open(&db)?, zone.as_deref())?,
         Command::Trigger(command) => {
             let db = open(&command.db)?;

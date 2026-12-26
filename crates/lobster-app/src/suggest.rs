@@ -3,13 +3,14 @@
 use lobster_core::{Catalog, Collection, ID, Type};
 
 const STAGES: [&str; 7] = ["where", "select", "sort", "group", "agg", "take", "skip"];
-const WORDS: [&str; 22] = [
+const WORDS: [&str; 23] = [
     "and",
     "or",
     "not",
     "in",
     "contains",
     "starts_with",
+    "matches",
     "null",
     "today()",
     "now()",

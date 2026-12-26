@@ -51,9 +51,9 @@ fn type_options(catalog: &Catalog) -> impl Iterator<Item = Type> {
     SIMPLE_TYPES.into_iter().chain(links)
 }
 
-/// A field in the dialog.
-struct NewField {
-    field: Field,
+/// A field in a dialog.
+pub struct NewField {
+    pub field: Field,
     details: Details,
 }
 
@@ -68,12 +68,12 @@ enum Details {
 }
 
 impl NewField {
-    fn new(name: &str) -> Self {
+    pub fn new(name: &str) -> Self {
         Self { field: Field::new(name, Type::String), details: Details::None }
     }
 
     /// Selects the type, which can also be a list of choices or automatic numbers.
-    fn show_type(&mut self, ui: &mut Ui, i: usize, catalog: &Catalog) {
+    pub fn show_type(&mut self, ui: &mut Ui, i: usize, catalog: &Catalog) {
         let ty = &mut self.field.ty;
         let shown = match self.details {
             Details::None => type_name(ty),
@@ -104,7 +104,36 @@ impl NewField {
         });
     }
 
-    fn finish(&self) -> lobster_core::Result<Field> {
+    /// The text that the type needs, on a line of its own.
+    pub fn show_details(&mut self, ui: &mut Ui) {
+        let (label, text, hint) = match &mut self.details {
+            Details::None => return,
+            Details::Choices(names) => ("Choices, in their order", names, "draft, sent, paid"),
+            Details::Money(code) => ("Currency", code, "EUR"),
+            Details::Numbers(text) => ("Numbers look like", text, "INV-{year}-{0000}"),
+        };
+        ui.horizontal(|ui| {
+            ui.add_space(18.0);
+            let label = ui.label(label);
+            ui.add(TextEdit::singleline(text).hint_text(hint)).labelled_by(label.id);
+        });
+    }
+
+    /// Returns `true` when the database gives new records a number in this field.
+    pub fn has_numbers(&self) -> bool {
+        matches!(self.details, Details::Numbers(_))
+    }
+
+    /// Returns `true` when the field can have a default, and a value for records that are there.
+    pub fn can_have_value(&self) -> bool {
+        match self.details {
+            Details::None => !matches!(self.field.ty, Type::File | Type::Json),
+            Details::Choices(_) | Details::Money(_) => true,
+            Details::Numbers(_) => false,
+        }
+    }
+
+    pub fn finish(&self) -> lobster_core::Result<Field> {
         let mut field = self.field.clone();
         match &self.details {
             Details::None => {}
@@ -168,19 +197,7 @@ impl NewCollection {
                         removed = Some(i);
                     }
                 });
-                let (label, text, hint) = match &mut new.details {
-                    Details::None => continue,
-                    Details::Choices(names) => {
-                        ("Choices, in their order", names, "draft, sent, paid")
-                    }
-                    Details::Money(code) => ("Currency", code, "EUR"),
-                    Details::Numbers(text) => ("Numbers look like", text, "INV-{year}-{0000}"),
-                };
-                ui.horizontal(|ui| {
-                    ui.add_space(18.0);
-                    let label = ui.label(label);
-                    ui.add(TextEdit::singleline(text).hint_text(hint)).labelled_by(label.id);
-                });
+                new.show_details(ui);
             }
             if let Some(i) = removed {
                 self.fields.remove(i);

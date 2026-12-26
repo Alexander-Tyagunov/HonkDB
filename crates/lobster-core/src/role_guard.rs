@@ -22,6 +22,12 @@ impl Writer<'_> {
         self.change.guarded.get_or_insert_with(|| Box::new(self.catalog.clone()));
     }
 
+    /// Returns `true` when the rule of the role works with this schema. The patterns in it need time to
+    /// build.
+    pub(crate) fn role_works(&self, catalog: &Catalog, role: &Role) -> Result<bool> {
+        self.in_time(|_| Ok(catalog.role_works(role)))
+    }
+
     pub(crate) fn check_roles_are_kept(&self) -> Result<()> {
         let Some(before) = self.change.guarded.as_deref() else { return Ok(()) };
         if !self.change.schema {
@@ -39,9 +45,12 @@ impl Writer<'_> {
             return refuse("the roles".to_owned());
         }
         // A role that does not work shows nothing. While there is one, `check_broken` is stricter.
-        let rules = before.roles.iter().filter(|role| before.role_works(role));
-        let rules = rules.map(|role| Resolved::role(before, &role.rule));
-        let mut rules = rules.collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut rules = Vec::new();
+        for role in &before.roles {
+            if self.role_works(before, role)? {
+                rules.push(Resolved::role(before, &role.rule)?);
+            }
+        }
         rules.retain(Resolved::has_condition);
         if rules.is_empty() {
             return Ok(());
@@ -68,12 +77,12 @@ impl Writer<'_> {
         let (before, now) = (&self.checked_schema, &self.catalog);
         for role in &now.roles {
             let is_old = before.roles.contains(role);
-            if is_old && !before.role_works(role) {
+            if is_old && !self.role_works(before, role)? {
                 // For another client than the owner.
                 self.check_broken(now)?;
                 continue;
             }
-            now.check_role(role).map_err(|error| self.hide_role(error))?;
+            self.in_time(|_| now.check_role(role).map_err(|error| self.hide_role(error)))?;
             if !is_old {
                 continue;
             }
@@ -98,8 +107,7 @@ impl Writer<'_> {
         }
         let changed = self.changed_since_check()?;
         self.change.changed_roles.extend(changed);
-        self.note_checked_schema();
-        Ok(())
+        self.note_checked_schema()
     }
 
     /// Refuses the change so far when a role does not work and the client is not the owner, see
@@ -111,10 +119,12 @@ impl Writer<'_> {
             return Ok(());
         }
         let before = &self.checked_schema;
-        if before.roles.iter().all(|role| before.role_works(role)) {
-            return Ok(());
+        for role in &before.roles {
+            if !self.role_works(before, role)? {
+                return self.check_broken(&self.catalog);
+            }
         }
-        self.check_broken(&self.catalog)
+        Ok(())
     }
 
     /// While a role does not work, only the owner can change what a rule of a role can use. A new name
@@ -151,7 +161,7 @@ impl Writer<'_> {
     pub fn changed_roles(&self) -> Result<Vec<String>> {
         let mut names = self.change.changed_roles.clone();
         names.extend(self.changed_since_check()?);
-        names.extend(self.roles_changed().into_iter().map(|role| role.name));
+        names.extend(self.roles_changed()?.into_iter().map(|role| role.name));
         // A later change of the same request can remove a role.
         names.retain(|name| self.catalog.roles.iter().any(|role| role.name == *name));
         Ok(names.into_iter().collect())
@@ -165,7 +175,7 @@ impl Writer<'_> {
         }
         for role in &now.roles {
             let Some(old) = before.roles.iter().find(|old| old.name == role.name) else { continue };
-            if before.role_works(old) && shows_other(before, now, old)? {
+            if self.role_works(before, old)? && shows_other(before, now, old)? {
                 names.insert(role.name.clone());
             }
         }

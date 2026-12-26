@@ -1,5 +1,8 @@
 //! Changes that run with all rules but are not saved, and complete records for a comparison.
 
+use lobster_store::Bytes;
+
+use crate::query::Deadline;
 use crate::record::Reader;
 use crate::{Access, Catalog, Choices, Collection, Database, Result, Snapshot, Value, Writer};
 
@@ -38,9 +41,18 @@ impl Database {
 impl Snapshot {
     /// Reads all fields of a record, also the computed ones.
     pub fn full_record(&self, collection: &str, id: u64) -> Result<Option<FullRecord>> {
+        self.full_record_until(collection, id, Deadline::for_one_record())
+    }
+
+    fn full_record_until(
+        &self,
+        collection: &str,
+        id: u64,
+        end: Deadline,
+    ) -> Result<Option<FullRecord>> {
         let collection = self.catalog().collection(collection)?;
-        let bytes = self.stored(collection, id)?;
-        bytes.map(|bytes| full_record(self.catalog(), collection, id, &bytes)).transpose()
+        let bytes = self.stored_until(collection, id, end)?;
+        bytes.map(|bytes| full_record(self.catalog(), collection, id, &bytes, end)).transpose()
     }
 }
 
@@ -53,7 +65,20 @@ impl Writer<'_> {
         }
         let collection = &self.catalog.collections[c];
         let bytes = self.stored(c, id)?;
-        bytes.map(|bytes| full_record(&self.catalog, collection, id, &bytes)).transpose()
+        let read = |bytes: Bytes| {
+            self.in_time(|end| full_record(&self.catalog, collection, id, &bytes, end))
+        };
+        bytes.map(read).transpose()
+    }
+
+    /// Reads a record as it is in `before`, in the time for the rules of this change.
+    pub fn full_record_before(
+        &self,
+        before: &Snapshot,
+        collection: &str,
+        id: u64,
+    ) -> Result<Option<FullRecord>> {
+        self.in_time(|end| before.full_record_until(collection, id, end))
     }
 
     /// The fields of a new record that tell how many records there are: the automatic numbers, and
@@ -77,6 +102,7 @@ fn full_record(
     collection: &Collection,
     id: u64,
     bytes: &[u8],
+    end: Deadline,
 ) -> Result<FullRecord> {
     let mut reader = Reader::new(bytes, 0);
     let mut values = Vec::with_capacity(collection.fields.len());
@@ -85,7 +111,7 @@ fn full_record(
     }
     let mut computed = Vec::new();
     for (formula, column) in catalog.computed(collection)? {
-        computed.push((column.name, formula.value(id, &values)?));
+        computed.push((column.name, formula.value(id, &values, end)?));
     }
     let names = collection.fields.iter().map(|field| field.name.clone());
     Ok(names.zip(values).chain(computed).collect())

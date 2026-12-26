@@ -75,6 +75,7 @@ test("the editor suggests the words that fit, and the keyboard takes one", async
   assert.deepEqual(await words("cust"), ["customers"]);
   assert.deepEqual(await words("orders | wh"), ["where"]);
   assert.deepEqual(await words("orders | where customer.na"), ["customer.name"]);
+  assert.deepEqual(await words("orders | where status mat"), ["matches"]);
   assert.deepEqual(await words('orders | where status = "wh'), []);
   assert.deepEqual(await words("nothing | where a"), []);
 

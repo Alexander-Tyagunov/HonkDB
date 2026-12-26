@@ -228,6 +228,22 @@ fn a_comment_in_a_query_does_not_hide_the_plot() {
     assert_eq!(numbers(&shape, 0), ["1", "3"]);
 }
 
+/// Outside of a text, `|` starts a stage, `#` a comment and `;` ends the query.
+#[test]
+fn a_pattern_in_a_query_stays_whole_in_each_query_of_a_plot() {
+    let shop = shop("pattern", &THREE_MONTHS);
+    let text = r#"sales | where status matches "(?i)P[a-z]+|#;|\)" # paid"#;
+    let of_paid = |kind| Plot::new(Source::Query(text.into()), kind);
+    let bars = Plot { x: Some("status".into()), ..of_paid(Kind::Bars(Bars::Plain)) };
+    let bars = shop.draw(&bars);
+    assert_eq!((labels(&bars), numbers(&bars, 0)), (vec!["paid"], vec!["4".to_owned()]));
+
+    // This plot has two queries.
+    let months =
+        Plot { x: Some("placed".into()), bucket: Some(Bucket::Month), ..of_paid(Kind::Line) };
+    assert_eq!(numbers(&shop.draw(&months), 0), ["1", "0", "2"]);
+}
+
 #[test]
 fn a_histogram_counts_each_number_one_time() {
     let shop = shop("histogram", &THREE_MONTHS);

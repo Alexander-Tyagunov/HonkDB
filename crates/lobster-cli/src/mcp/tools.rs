@@ -25,6 +25,8 @@ collection | stage | stage ...
   orders as of "2025-01-31" | ...  as of change 12    earlier data, if the client can write
 AGG: count() sum(x) avg(x) min(x) max(x); sum(x) gets the name sum_x; name = sum(x) sets a name
 CONDITION: = != < <= > >=  and or not  in [1, 2]  contains  starts_with  = null
+  code matches "[A-Z]{2}-\d+": the complete text fits this regex. To find a part, use contains,
+  or [\s\S]* on both sides: .* stops at the end of a line
   has(orders)  not has(orders): whether a record of orders links to this one
 EXPR: + - * /  lower(x) upper(x) round(x, 2) today() now() date(t) year(d)
   quarter(d) "2025-Q1"  month(d) "2025-03"  week(d) "2025-W09"  weekday(d) 1 is Monday
@@ -210,7 +212,7 @@ fn change_fields() -> Json {
                 "properties": {
                     "condition": {
                         "type": "string",
-                        "description": "Must be true for each record, such as total >= 0. Only fields of the same record; false for null"
+                        "description": "Must be true for each record, such as total >= 0. Only fields of the same record; false for null. In matches, .* stops at the end of a line: use contains or [\\s\\S]*"
                     },
                     "message": { "type": "string", "description": "The error for a wrong record" }
                 },
@@ -256,7 +258,7 @@ fn change_fields() -> Json {
                     "name": { "type": "string" },
                     "rule": {
                         "type": "string",
-                        "description": "Such as: read customers, products; write orders where owner = me(). me() is the name of the token. Who can write a record can read it. A collection that the rule does not name does not exist for the role"
+                        "description": "Such as: read customers, products; write orders where owner = me(). me() is the name of the token. To hide a text, use contains, or [\\s\\S]* in matches: .* stops at the end of a line. Who can write a record can read it. A collection that the rule does not name does not exist for the role"
                     }
                 },
                 "required": ["name", "rule"]

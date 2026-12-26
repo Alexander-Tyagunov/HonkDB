@@ -33,15 +33,16 @@ use std::time::{Duration, Instant};
 
 pub(crate) use action::{Action, On, Rule, Write, rule};
 pub use bind::Column;
+pub(crate) use budget::Deadline;
 pub(crate) use every::{Plan, plan};
 pub use exec::RowSink;
 pub(crate) use formula::Formula;
 pub(crate) use grant::grants;
+pub(crate) use lexer::count_patterns;
 pub use lexer::words;
 pub(crate) use lexer::{Token, tokenize};
 pub(crate) use names::{FormulaKind, Place, Resolved};
 pub use params::Params;
-pub(crate) use parser::TOO_DEEP;
 pub use parser::stages;
 pub use row_formula::{RowFormula, RowRunner};
 
@@ -55,8 +56,11 @@ pub struct QueryOptions {
     pub max_rows: usize,
     /// The query fails when its rows and groups need approximately more bytes than this.
     pub max_memory: usize,
-    /// The query fails after this time.
+    /// The query fails after this time. The default is no limit, so a program that takes queries or
+    /// patterns from others must set one.
     pub timeout: Option<Duration>,
+    /// The start of that time, when some work before the query is a part of it.
+    pub started: Option<Instant>,
     /// Whether `as of` works. It shows values that are not in the database any more.
     pub can_read_history: bool,
     /// The time zone of this query. Without it, the query uses the zone of the database.
@@ -75,6 +79,7 @@ impl Default for QueryOptions {
             max_rows: usize::MAX,
             max_memory: 1 << 30,
             timeout: None,
+            started: None,
             can_read_history: true,
             zone: None,
             params: Params::default(),
@@ -123,6 +128,8 @@ pub(crate) fn run(
     mut sink: Option<&mut dyn RowSink>,
 ) -> Result<QueryResult> {
     let start = Instant::now();
+    // The time to read the query and to build its patterns counts too.
+    let budget = budget::Budget::new(options);
     let query = parser::parse(text, &options.params)?;
     let zone = options.zone.map_or_else(|| snapshot.catalog().zone(), Ok)?;
     let limits = snapshot.limits.as_ref();
@@ -143,6 +150,17 @@ pub(crate) fn run(
         // It is the first filter, so no other expression sees a record that it refuses.
         bound.stages.insert(0, bind::Stage::Filter(condition.filter(zone)));
     }
+    let mut work = budget::Work::new(budget.clone());
+    let mut patterns = bound.pattern_memory();
+    if let Some(limits) = limits {
+        let others = bound.linked.iter().chain(bound.reverse.iter().map(|(c, _)| c));
+        let conditions = others.filter_map(|c| limits.condition(c));
+        patterns += conditions.map(Formula::pattern_memory).sum::<usize>();
+    }
+    if patterns > 0 {
+        work.budget.take_patterns(patterns)?;
+        work.budget.look()?;
+    }
     let trees =
         bound.linked.iter().map(|c| Ok((*c, snapshot.records(c)?))).collect::<Result<_>>()?;
     let reverse = bound.reverse.iter().map(|(c, field)| snapshot.tree(&c.index_tree(*field)));
@@ -150,9 +168,8 @@ pub(crate) fn run(
     if let Some(limits) = limits {
         let from = bound.reverse.iter().map(|(c, _)| Ok((*c, snapshot.records(c)?)));
         links.limits = Some((limits, from.collect::<Result<_>>()?));
-        *links.budget.get_mut() = budget::Budget::new(options);
     }
-    let mut work = budget::Work::new(options);
+    *links.budget.get_mut() = budget;
     if let Some(moment) = &bound.moment {
         links.past = Some(past::Past::read(snapshot, &bound, moment, &mut work.budget)?);
     }

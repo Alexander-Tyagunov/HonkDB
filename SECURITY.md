@@ -19,11 +19,12 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | An import file | Full memory, wrong data | At most 256 MiB, 1000 columns and 50 million cells. Only normal files. An import is one transaction. |
 | An Excel file | Full memory from a small file, a fault in the reader | The import unpacks all parts first and throws them away: at most 2 GiB, and 256 MiB for the list of texts. At most 1 GiB of text in the cells. It runs no macro and no formula, and opens no link. A panic of the library at a damaged file becomes an error. |
 | Exported data | A text that Excel runs as a formula | In CSV, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it, also after spaces or invisible signs, and also for the signs of full width such as `＝`. A program that splits a CSV file at semicolons or tabs can still make a formula from the middle of a text: quotes around the text prevent it only in the first column. In Excel, all texts have the type text, so this format is the safe one for data from others. The file is only for its owner. The command never replaces a file, and the app only after the question of the system. |
+| A pattern (regular expression) | Endless work, full memory | The search has no way back in the text. Its size, memory and time have limits: see [patterns](#patterns) |
 | An exported chart | Numbers that a person did not want to share, a file that runs code, full memory from long names | The dialog lists the fields that leave the database, and says that the rights of LobsterDB do not protect the file. For a scatter plot, the 3D view of single records and a plot of the lowest or highest values, it says for each type of file that the values of single records are in it. The points of such a file have the order of their shown values, so they do not tell the order of the records. The file has only what the chart shows: the small groups inside of "Other" have no names in it, the numbers are rounded, and exact numbers are a separate choice. A plot of one number shows all its digits, so each of its files has them. In CSV, each text that starts with `=`, `+`, `-`, `@`, a tab or a line break gets a `'` before it, also when it has only digits, when spaces or invisible signs are before the sign, or when the sign has its wide form. A text with a semicolon or a tab has quotes around it, which help only in the first column, as for records. An SVG file has only shapes and escaped text: no script, no link and no address. A web page has the same, a table and one style sheet. Its policy forbids all other content (`default-src 'none'` and the hash of the style sheet), and the code to put it into a website gives a frame without rights (`sandbox=""`). The page of a 3D view also has one script, so that a reader can turn it. Its policy permits only the hashes of this script and of the style sheet. The numbers are in one block of JSON without a less-than sign, the script puts each text on the page as text, and the frame permits only scripts (`sandbox="allow-scripts"`), so it cannot reach the website around it. The page of the 3D view of single records has the values of each point: rounded numbers, exact dates and the name of its group. It has no id and no hidden axis. The dialog says that a person cannot take back a shared page. A PNG file has only the pixels of the chart, and the app waits while a dialog or a hint is over it. No file says who made it, or where: no name, path or address in its metadata. Each name in a file has at most 200 characters, with `…` in place of its end, and no invisible sign that changes the direction of a text or that no script needs. Two names that look equal, also when they differ only in invisible signs, get a number or the id of their record. A file has at most 8 MiB, and that of single records 64 MiB: the work stops there with a message. |
 | An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 40,000 bytes in an answer (a picture can have 4.7 MB), 256 MiB of memory and 30 seconds for each call. One client can make 10 calls a second, with bursts of up to 60, and use only a part of the places for queries. `lobster mcp` opens no network port. [docs/mcp.md](docs/mcp.md) has all limits. |
 | An agent that writes | Wrong changes, hidden traces | The history shows each change with the name of the token and the values before it, and the owner can take it back. An agent cannot remove a part of the history without an `admin` token, and `lobster mcp` never lets it. |
 | A trigger | Hidden or endless writes, a server that waits | It is LobsterQuery with writes to this database: no files, no network, no loop. It does not start itself. One write starts at most 8 of them, which change at most 10,000 records in 1 second with 64 MiB of memory. All triggers of one request have 5 seconds. Over a limit, nothing is saved. Only the owner or a token with the role `admin` can save one; `describe` shows all of them, and an answer lists those that ran. |
-| A scheduled action | Writes that nobody sees, a server that waits | The same language as a trigger, and only the owner or a token with the role `admin` can save one. A run changes at most 100,000 records in 5 seconds with 64 MiB of memory, and saves nothing when it fails. The log, `/metrics` and the history show each run. |
+| A scheduled action | Writes that nobody sees, a server that waits | The same language as a trigger, and only the owner or a token with the role `admin` can save one. A run changes at most 100,000 records in 5 seconds with 64 MiB of memory. The checks and computed fields of these records have 5 seconds together. It saves nothing when it fails. The log, `/metrics` and the history show each run. |
 | A client with a role of the database | Records that it must not see or change | See [roles](#roles). |
 | A client of `lobster serve` | Use without permission, stolen tokens, a server that stops | See [the server](#the-server). |
 | A file in a record | A program or a page that runs, a false name, a full disk | At most 25 MiB. The database never opens or shows the content. The server sends each file as a download of the type `application/octet-stream`, with `nosniff` and a policy that permits nothing. The app only saves a copy. A name cannot have a path, no marks that hide its real ending, and no invisible characters. |
@@ -32,6 +33,25 @@ repository. Please do not open a public issue. Add the file or the query that ca
 The workspace forbids `unsafe` code. The storage engine uses only the Rust standard library.
 Release builds stop on an integer overflow. On Unix, only the owner can read a new database or
 export. The app has no web view, does not use the network and never executes the content of a file.
+
+### Patterns
+
+- The search has no way back in the text, so its time grows only with the length of the text and the
+  size of the pattern.
+- A pattern has at most 1000 bytes, 32 levels and 256 KiB when built, and its search keeps at most
+  1 MiB. The memory of its patterns is a part of the memory of a query.
+- A query, the rules of a collection, a role and all scheduled actions have at most 20 each. All rules
+  of a database have at most 500, because each opening builds them.
+- The rules of one change keep at most 40 in memory: those of a collection go away when another one
+  needs the place, and too many in triggers that start each other are an error.
+- A text of more than 64 KiB is an error and never "does not fit", so `not` cannot let it through, and
+  a role hides such a record.
+- A pattern must be a text or a parameter directly after `matches`, so no backslash of it can get lost.
+- The time of a query starts before its text is read, and the search looks at it after each 4 KiB of
+  text, also when the texts are short. One text is the longest work between two looks.
+- To read one record outside of a query, the rules have 10 seconds, and to check the backup of a server
+  30 minutes, without the time to read the records. With a server, the rules of one change have
+  30 seconds together; a new check reads all records in that time.
 
 ## The server
 
@@ -491,7 +511,7 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
 - `crates/lobster-store/tests/hostile.rs` changes thousands of files, computes correct checksums and
   uses each operation. It is one of the normal tests.
 - `crates/lobster-core/tests/limits.rs` and `crates/lobster-import/tests/limits.rs` test the limits.
-- Nine fuzz targets take any file, query, import, Excel file, recipe, list of changes, list of ids,
+- Ten fuzz targets take any file, query, pattern, import, Excel file, recipe, list of changes, list of ids,
   picture and change of an encrypted file. They need a nightly compiler and `cargo-fuzz`. The first one starts with real files:
 
   ```bash

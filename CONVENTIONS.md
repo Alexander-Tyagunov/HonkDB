@@ -9,6 +9,8 @@ use its priority order: ownership, errors, memory and unsafe code come first.
 - Keep the database small, simple and fast. Reject a feature that makes simple use harder.
 - One file holds one database. There is no server to install and nothing to configure.
 - An agent is a user. Errors tell the reader how to correct the input.
+- A new operation, address or word of LobsterQuery needs its line in
+  [parts.ndjson](tests/conformance/README.md#the-list-of-the-parts), which names the parts that have it.
 
 ## Code
 

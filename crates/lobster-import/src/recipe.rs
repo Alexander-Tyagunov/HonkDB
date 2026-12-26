@@ -18,6 +18,8 @@
 //! ```
 
 use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use lobster_core::{Catalog, Database, ID, InputError, Snapshot, Type, Value, Writer, Zone};
 
@@ -105,6 +107,17 @@ impl Recipe {
     /// Makes the tables that this recipe describes, in the order of the recipe.
     pub fn tables(&self, tabs: &[Tab], zone: Zone) -> Result<Vec<Source>> {
         self.tabs.iter().map(|recipe| recipe.table(tabs, zone)).collect()
+    }
+
+    /// The same, but fails when somebody sets `stop`.
+    pub fn tables_until(
+        &self,
+        tabs: &[Tab],
+        zone: Zone,
+        stop: &Arc<AtomicBool>,
+    ) -> Result<Vec<Source>> {
+        let one = |recipe: &TabRecipe| recipe.read(tabs, zone, usize::MAX, Some(stop));
+        self.tabs.iter().map(one).collect()
     }
 
     /// Imports all tabs in one transaction.
@@ -288,9 +301,20 @@ impl TabRecipe {
 
     /// Reads at most `most` rows of the tab, and applies the steps to them.
     pub fn preview(&self, tabs: &[Tab], zone: Zone, most: usize) -> Result<Source> {
+        self.read(tabs, zone, most, None)
+    }
+
+    fn read(
+        &self,
+        tabs: &[Tab],
+        zone: Zone,
+        most: usize,
+        stop: Option<&Arc<AtomicBool>>,
+    ) -> Result<Source> {
         let tab = self.find(tabs)?;
         let clean = || {
             let mut source = tab.start(self.header.unwrap_or(tab.header), most)?;
+            source.stop = stop.cloned();
             source.clean(&self.steps, zone)?;
             Ok(source)
         };

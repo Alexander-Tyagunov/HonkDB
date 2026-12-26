@@ -13,7 +13,7 @@ mod tools;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 use lobster_core::{Access, Database, Error, Params, QueryOptions, Snapshot, Zone};
@@ -259,6 +259,8 @@ impl Server {
             "query" => {
                 let args: QueryArgs = parse(args)?;
                 let max_rows = args.max_rows.unwrap_or(DEFAULT_ROWS).min(MAX_ROWS);
+                // The patterns of a role need time to build, and this time is a part of the limit.
+                let start = Instant::now();
                 let view = view()?;
                 let zone =
                     args.zone.map(|name| Zone::find(&name)).transpose().map_err(Error::from)?;
@@ -269,6 +271,7 @@ impl Server {
                     max_rows,
                     max_memory: self.max_memory,
                     timeout: Some(self.max_time),
+                    started: Some(start),
                     can_read_history: author.is_some(),
                     zone,
                     params: values,

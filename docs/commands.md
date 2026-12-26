@@ -53,6 +53,7 @@ database.
 | `lobster describe DB` | shows the collections, fields, links and indexes |
 | `lobster query DB QUERY` | runs one [query](lobsterquery.md) and prints JSON |
 | `lobster shell DB` | reads queries that you type. `.schema` shows the collections, and `.quit` leaves |
+| `lobster pattern PATTERN [TEXT...]` | explains a [pattern](lobsterquery.md#patterns) in words, and tries it on the texts. It changes nothing |
 
 | Option of `query` | Effect |
 | --- | --- |
@@ -65,6 +66,18 @@ database.
 ```bash
 lobster query shop.lobster 'orders | where status = $status | agg count()' --params '{"status": "paid"}'
 ```
+
+| Option of `pattern` | Effect |
+| --- | --- |
+| `--db FILE --field COLLECTION.FIELD` | tries the pattern on all values of this field, and shows the first 20 that do not fit |
+| `--role ROLE`, `--user NAME` | tries it only on the records that the role can read, as in `query` |
+| `--json` | prints JSON |
+
+```bash
+lobster pattern '[^@ ]+@[^@ ]+' ada@example.com --db shop.lobster --field customers.email
+```
+
+Write `--` before a text that starts with `-`. The exit code is 1 when a text or a value does not fit.
 
 ## Rules of the database
 
@@ -210,6 +223,7 @@ describes `serve`. [Configuration](configuration.md) has its options and all oth
 
 ## Result
 
-The exit code is 0 when the command did its work, 1 after an error, and 2 when the command itself is wrong. An answer
+The exit code is 0 when the command did its work, 1 after an error, and 2 when the command itself is wrong.
+`lobster pattern` also gives 1 when something does not fit. An answer
 goes to the standard output, and a message about an error to the standard error. `lobster query` is different: its
 error is JSON on the standard output, see [Errors](query-reference.md#errors).

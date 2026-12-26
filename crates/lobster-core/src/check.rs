@@ -9,8 +9,12 @@ use crate::file::check_files;
 use crate::history_read::check_history;
 use crate::numbers::{Numbers, check_numbers};
 use crate::record::Reader;
+use crate::rule_time::RuleTime;
 use crate::writer::check_values;
 use crate::{Choices, Collection, Result, Timestamp, Type, Value, keys};
+
+/// What an error names when the time for the rules is over.
+const COPY: &str = "the copy";
 
 /// What [`crate::Database::check`] read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -25,11 +29,16 @@ pub struct CheckReport {
     pub free_pages: u64,
 }
 
-pub(crate) fn run(store: &lobster_store::CheckReport, snapshot: &Snapshot) -> Result<CheckReport> {
+/// `time` counts only the rules and not the reading, because a large database needs long for that.
+pub(crate) fn run(
+    store: &lobster_store::CheckReport,
+    snapshot: &Snapshot,
+    time: &RuleTime,
+) -> Result<CheckReport> {
     let mut report =
         CheckReport { live_pages: store.live, free_pages: store.free, ..CheckReport::default() };
     for collection in &snapshot.catalog().collections {
-        let records = check_collection(snapshot, collection)?;
+        let records = check_collection(snapshot, collection, time)?;
         let indexes = collection.fields.iter().filter(|field| field.indexed).count() as u64;
         for group in &collection.together {
             report.index_entries += snapshot.tree(&collection.index_tree(group.slot()))?.len();
@@ -44,7 +53,7 @@ pub(crate) fn run(store: &lobster_store::CheckReport, snapshot: &Snapshot) -> Re
     Ok(report)
 }
 
-fn check_collection(snapshot: &Snapshot, collection: &Collection) -> Result<u64> {
+fn check_collection(snapshot: &Snapshot, collection: &Collection, time: &RuleTime) -> Result<u64> {
     let name = &collection.name;
     let next_id = snapshot.tree(SCHEMA_TREE)?.get(collection.next_id_key().as_bytes())?;
     let next_id = next_id.map_or(Ok(1), |bytes| decode_u64(&bytes))?;
@@ -76,7 +85,7 @@ fn check_collection(snapshot: &Snapshot, collection: &Collection) -> Result<u64>
         groups.push((group, tree, 0));
     }
 
-    let conditions = snapshot.catalog().conditions(collection)?;
+    let conditions = time.run(COPY, |_| Ok(snapshot.catalog().conditions(collection)?))?;
     let mut numbers = Numbers::new();
     let mut range = records.range(&[], None, Direction::Forward)?;
     while let Some(entry) = range.next_entry()? {
@@ -95,7 +104,9 @@ fn check_collection(snapshot: &Snapshot, collection: &Collection) -> Result<u64>
         if !check_numbers(snapshot, collection, &values, &mut numbers)? {
             return Err(wrong("its number is above the last one".into()));
         }
-        if let Some(check) = broken_check(collection, &conditions, id, &values)? {
+        let broken =
+            time.run(COPY, |end| broken_check(collection, &conditions, id, &values, end))?;
+        if let Some(check) = broken {
             return Err(wrong(format!("it breaks the check '{}'", check.condition)));
         }
         if reader.position() != bytes.len() {

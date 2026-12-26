@@ -108,7 +108,7 @@ a database with the first file format. The answer to the repeated write then cou
 
 | Role | Routes |
 | --- | --- |
-| `read` | `GET /v1/info`, `/v1/describe`, `/v1/schema`, `/v1/file`; `POST /v1/query`, `/v1/export`, `/mcp` |
+| `read` | `GET /v1/info`, `/v1/describe`, `/v1/schema`, `/v1/file`; `POST /v1/query`, `/v1/export`, `/v1/pattern`, `/mcp` |
 | `write` | also `POST /v1/write`, `/v1/load`, `/v1/history`; `PUT /v1/file`; queries with `as of` |
 | `admin` | also `POST /v1/backup`, `GET /metrics`, and changes of roles, triggers, schedules and the history |
 
@@ -434,6 +434,10 @@ Lobster-File-Expected: 3fd30542fe3f61b14bd4a4b2dc0b6fb30fa6f63ebce52dd1778aaa8c4
   For a token with a [role of the database](#what-a-client-cannot-see), a new record has no `id` there, no
   automatic number, and no computed field that uses one of them.
 - The field and schema docs describe all operations that change the schema, and [server.md](../server.md#requests) the others.
+
+`POST /v1/pattern` is **a draft**. It explains a pattern and tries it on texts and on a field:
+[server.md](../server.md#try-a-pattern) shows it. A client asks the server and does not use the regular expressions of its
+own language, because these can give another result.
 
 `POST /v1/history` takes `{}`, `{"limit", "before"}`, `{"collection", "id"}` or `{"change"}`. `limit` is 1 to
 1000, and 50 without a value. The answer has `types`, and `before` and `after` with the same values as above. For an `admin`, a change with a

@@ -6,6 +6,29 @@ The version numbers follow [semantic versioning](https://semver.org). Before 1.0
 The format of a file has its own number and its own list of features, see [docs/format.md](docs/format.md). A
 program never writes a file that it does not know, and `lobster upgrade` keeps the earlier file.
 
+## Not released: after 0.2.0
+
+New in LobsterQuery:
+
+- `matches` tests a complete text with a regular expression: `code matches "[A-Z]{2}-\d+"`. It works in queries, checks, calculated fields,
+  defaults, triggers, scheduled actions and roles, see [Patterns](docs/lobsterquery.md#patterns).
+
+New in the command and the server:
+
+- `lobster pattern` and `POST /v1/pattern` explain a pattern in words, and try it on texts and on all values of a field. They change nothing.
+  The address of the server is a draft.
+
+Changed:
+
+- A new field or collection cannot have a name that a query reads as a word, such as `And` for a field or `select` for a collection. A file
+  that has such a name already still opens.
+- The checks, calculated fields, defaults and roles of one change have 30 seconds together when the change comes through the server or
+  `lobster mcp`. After that, the change fails with `query_timeout` and saves nothing. A new check reads all records of its collection in this
+  time.
+
+**What to do:** LobsterDB 0.2.0 and older cannot open a file that had a pattern in a saved rule, also when the rule is gone. Make a backup before
+you save the first one when you perhaps need an older version again.
+
 ## Not released: 0.2.0
 
 New in the server, see [the API](docs/api/README.md):
@@ -81,6 +104,13 @@ New in the web app, see [the guide](docs/web.md#files-and-pictures):
 New in the desktop app:
 
 - **Ask a query**: Tab fills in the first suggestion, and Escape closes the suggestions. A hint shows when Tab does that.
+- When a record changed while a person edited it, the form saves nothing and marks each field that changed. An edited field shows the value that is
+  saved now, and each other field gets its new value. The person can save again or discard the edits. A save writes only the fields that the person changed.
+- A field that is added to a collection while a form is open appears in this form. A save of the form does not change its value.
+- An open form stays at its record when the collection or a field gets another name.
+- A record that changed after a click on **Delete** is not deleted. The app shows the new values first.
+- **New field** adds a field to a collection that exists. Before it saves, it shows the records that get a value, and the roles that can read and write
+  the field.
 
 New for agents, see [pictures](docs/mcp.md#pictures):
 
