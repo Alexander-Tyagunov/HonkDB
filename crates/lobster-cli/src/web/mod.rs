@@ -46,6 +46,8 @@ mod wanted;
 
 use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+#[cfg(unix)]
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -71,6 +73,9 @@ const LOOK_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5
 /// For requests and answers that are in the memory at one time. The files of records have a part of the
 /// half that is left, see [`upload::Reads`].
 const MEMORY: usize = 1 << 30;
+
+/// For the passwords and the files.
+pub const BLOCKING_THREADS: usize = 16;
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -120,22 +125,48 @@ fn run_after(check_user: impl FnOnce() -> Result<()>, args: Args) -> Result<()> 
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .max_blocking_threads(16)
+        .max_blocking_threads(BLOCKING_THREADS)
         .build()?;
     let result = runtime.block_on(async {
         let ports = Ports::open(args.listen.port())?;
-        let label = hex(&random::<16>()?);
-        let site = Site::new(ports.port(), tls.is_none().then_some(&label));
+        let app = make_app(&ports, tls.is_some(), accounts, server)?;
         // Not in the log: a log can go to other people and programs.
-        writeln!(io::stdout(), "Open this address in a browser: {}", site.address())?;
-        let files = Files::new(std::env::current_exe()?);
-        let (upstream, memory) = (Upstream::new(server), Memory::new(MEMORY));
-        let app = App::new(site, accounts, upstream, memory, files, Clock::default());
+        writeln!(io::stdout(), "Open this address in a browser: {}", app.site.address())?;
         serve(ports, tls, Arc::new(app), stop_signal()).await
     });
     runtime.shutdown_timeout(Duration::from_secs(1));
     log::flush();
     result
+}
+
+fn make_app(ports: &Ports, is_tls: bool, accounts: Accounts, server: Server) -> Result<App> {
+    let label = hex(&random::<16>()?);
+    let site = Site::new(ports.port(), (!is_tls).then_some(&label));
+    let files = Files::new(std::env::current_exe()?);
+    let (upstream, memory) = (Upstream::new(server), Memory::new(MEMORY));
+    Ok(App::new(site, accounts, upstream, memory, files, Clock::default()))
+}
+
+/// Refuses root, before anything opens a file or a port.
+#[cfg(unix)]
+pub fn refuse_root() -> Result<()> {
+    user::check_start()
+}
+
+/// The web app for `lobster panel`, on a port that the system selects. The server has its socket in the
+/// folder `dir`, and the accounts are beside the path `accounts`. `show` gets the address when a browser
+/// can open it.
+#[cfg(unix)]
+pub async fn run_on_socket(
+    dir: &Path,
+    accounts: &Path,
+    show: impl FnOnce(String) -> Result<()>,
+    stop: impl Future<Output = ()>,
+) -> Result<()> {
+    let ports = Ports::open(0)?;
+    let app = make_app(&ports, false, Accounts::of(accounts), Server::socket(dir.into())?)?;
+    show(app.site.address())?;
+    serve(ports, None, Arc::new(app), stop).await
 }
 
 /// Other computers cannot connect, also not with TLS, until two things are done: `lobster serve`

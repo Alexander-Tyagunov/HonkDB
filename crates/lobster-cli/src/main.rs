@@ -21,6 +21,8 @@ mod memory;
 mod names;
 mod notes;
 mod owner;
+#[cfg(unix)]
+mod panel;
 mod pattern;
 mod pool;
 mod serve;
@@ -182,6 +184,15 @@ enum Command {
     Serve(serve::Args),
     /// Give people a web page for a database that `lobster serve` has open
     Web(web::Args),
+    /// Open a database in the browser of this computer, without an account
+    #[cfg(unix)]
+    Panel(panel::Args),
+    /// Works only on macOS and Linux
+    #[cfg(not(unix))]
+    Panel {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        words: Vec<String>,
+    },
     /// Reads or writes one file for `lobster web`, which starts this itself
     #[command(hide = true)]
     WebFile {
@@ -302,6 +313,10 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Token(command) => token::run(command)?,
         Command::Web(args) => web::run(args)?,
         Command::WebAccount(command) => web::accounts::run(command)?,
+        #[cfg(unix)]
+        Command::Panel(args) => return panel::run(&args, open_with_cache),
+        #[cfg(not(unix))]
+        Command::Panel { .. } => anyhow::bail!("lobster panel works only on macOS and Linux"),
         #[cfg(unix)]
         Command::Frames(command) => frames::run(command)?,
         #[cfg(not(unix))]

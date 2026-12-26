@@ -222,6 +222,7 @@ it.
 | `lobster token add DB NAME` | makes a token and prints it one time. It can only read, and ends after 90 days |
 | `lobster token list DB` | shows the names, roles and last days, and not the tokens |
 | `lobster token remove DB NAME` | stops a token at the next request |
+| `lobster panel DB` | opens a database in the browser of this computer, without a server and an account. No other program can use the database until you stop it with Ctrl-C |
 | `lobster web DB --socket DIR` | gives people a web page for a database that `lobster serve DB --socket DIR` has open. Only for browsers on this computer, on port 7700 |
 | `lobster web DB --server ADDRESS --server-cert FILE` | the same, for a server that uses TLS and not a socket |
 | `lobster web-account add DB NAME` | adds a person and asks for the password. The person can only read, and the account ends after 365 days |

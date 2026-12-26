@@ -184,10 +184,7 @@ pub fn run(args: Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> R
     if tokens.is_empty() {
         eprintln!("there are no tokens yet: lobster token add {} NAME", args.db.display());
     }
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .max_blocking_threads(limits::THREADS)
-        .build()?;
+    let runtime = new_runtime()?;
     if public.is_some() && args.hosts.is_empty() {
         eprintln!("clients can use this server only under its address: add --host NAME for a name");
     }
@@ -197,14 +194,7 @@ pub fn run(args: Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> R
         let listeners = Listeners::open(listen, args.socket.as_deref()).await?;
         serve(listeners, tls, app, stop_signal()).await
     });
-    // A backup that still runs has the name of a partial one. Do not wait for it.
-    runtime.shutdown_timeout(Duration::from_secs(1));
-    log::flush();
-    match state? {
-        State::Failed => bail!("the disk failed during a commit, so the server stopped"),
-        State::Taken => bail!("the server cannot take its port on [::1], so it stopped"),
-        _ => Ok(()),
-    }
+    end(runtime, state)
 }
 
 /// Serves until `stop` ends or the disk fails, and then finishes the running requests.
@@ -335,6 +325,66 @@ async fn serve(
         "event": "stop", "reason": format!("{last:?}").to_lowercase()
     }));
     Ok(last)
+}
+
+/// The server of `lobster panel`: only on a socket, with tokens from another place.
+#[cfg(unix)]
+pub struct Private {
+    db: Database,
+    path: PathBuf,
+    limits: Limits,
+}
+
+#[cfg(unix)]
+impl Private {
+    pub fn open(path: &Path, open: impl FnOnce(&Path, usize) -> Result<Database>) -> Result<Self> {
+        let limits = Limits::new(place::memory());
+        let db = open(path, limits.cache)?;
+        if let Some(kind) = place::network_disk(path)? {
+            bail!(
+                "{} is on {kind}, where a lock or a sync may not work. Use a local disk",
+                path.display()
+            );
+        }
+        Ok(Self { db, path: path.into(), limits })
+    }
+
+    /// Runs until `stop`. The socket is in the folder `dir`, and the tokens are beside the path `tokens`.
+    pub fn run(
+        self,
+        dir: &Path,
+        tokens: &Path,
+        ready: tokio::sync::oneshot::Sender<()>,
+        stop: impl Future<Output = ()>,
+    ) -> Result<()> {
+        let runtime = new_runtime()?;
+        let app = App::new(self.db, self.path, Tokens::of(tokens), self.limits, None);
+        let state = runtime.block_on(async {
+            let listeners = Listeners::open(None, Some(dir)).await?;
+            // The socket takes connections from now on.
+            let _ = ready.send(());
+            serve(listeners, None, app, stop).await
+        });
+        end(runtime, state)
+    }
+}
+
+fn new_runtime() -> Result<tokio::runtime::Runtime> {
+    Ok(tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .max_blocking_threads(limits::THREADS)
+        .build()?)
+}
+
+fn end(runtime: tokio::runtime::Runtime, state: Result<State>) -> Result<()> {
+    // A backup that still runs has the name of a partial one. Do not wait for it.
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    log::flush();
+    match state? {
+        State::Failed => bail!("the disk failed during a commit, so the server stopped"),
+        State::Taken => bail!("the server cannot take its port on [::1], so it stopped"),
+        _ => Ok(()),
+    }
 }
 
 /// A server for the tests of the web app, on a socket in the folder `dir`. It runs until its task

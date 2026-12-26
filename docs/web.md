@@ -3,6 +3,29 @@
 `lobster web` lets people use a database of `lobster serve` in a browser on the same computer. They can look at
 records and change them, ask queries, see charts, import and export files, and take changes back.
 
+## Open a database with one command
+
+For a database that only you use, on your own computer:
+
+```bash
+lobster panel shop.lobster
+```
+
+This opens the web app in your browser and signs you in as `panel`. This account can read and change the complete
+database. Stop the command with Ctrl-C. While it runs, no other program can open the database, and the desktop app can't either.
+
+The command needs no `lobster serve` and no account. The tokens and the accounts of the database do not work here, and their
+files stay as they are. The password is new for each start, and it is in a private temporary folder that goes away at the end.
+Some things to know:
+
+- Your browser can keep the address with this password in its history. A browser that shares its history between your
+  devices can send it there too. The password works only on this computer, and only while the command runs.
+- Other programs of your user can read this folder. They can read the database file too.
+- After a crash, or `kill -9`, the folder stays, and its password works for nothing.
+- For an encrypted database, name the key as for each other command, see [encryption](encryption.md).
+
+If several people use the database, or programs need it at the same time, use the way below.
+
 ## Start it
 
 Use a normal user for all commands here. `lobster web` and `lobster web-account` refuse to run as root.
@@ -280,7 +303,7 @@ cargo build -p lobster-cli
 ```
 
 ```bash
-node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,messages,marks,owners,covered,plots,records,edit,files,pictures,late-files,place,collection,helpers,rules,pattern,new-fields}.mjs
+node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,messages,marks,owners,covered,plots,records,edit,files,pictures,late-files,place,collection,helpers,rules,pattern,new-fields,panel}.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library. When a run ends, also after an

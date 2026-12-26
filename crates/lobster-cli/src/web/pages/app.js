@@ -10,6 +10,8 @@ const app = document.querySelector("#app");
 let workspace = null;
 /** A value of the server for the account of the workspace. A new account with the same name has another one. */
 let account = "";
+/** The password from the start page of `lobster panel`, until the page used it. */
+let given = "";
 /** The picture of a page without data. */
 let scene = null;
 /** Who was here, and on which screen and collection, when the time of a session was over. It has no text
@@ -332,6 +334,39 @@ function reason({ status, message }) {
   return [0, 401, 429, 500, 502, 503].includes(status) ? message : "The server refused the request.";
 }
 
+/** Takes the password out of the address before anything else happens, so that nobody can read or copy it there.
+ * It is after the #, and a browser sends that part to no server. */
+function takePassword() {
+  const mark = "#panel=";
+  const { hash, pathname } = location;
+  if (!hash.startsWith(mark)) return "";
+  history.replaceState(null, "", pathname);
+  const password = hash.slice(mark.length);
+  const isGood = /^[0-9a-f]{32}$/.test(password);
+  forgetMatch();
+  return isGood ? password : "";
+}
+
+async function signInGiven() {
+  const password = given;
+  given = "";
+  try {
+    await signIn("panel", password);
+  } catch (failure) {
+    // The page asks again after such an error.
+    if (failure.status >= 429) given = password;
+    throw failure;
+  }
+}
+
+// Somebody opened the start page again in this tab. A session that runs goes on.
+addEventListener("hashchange", () => {
+  const password = takePassword();
+  if (!password || !document.querySelector(".sign-in")) return;
+  given = password;
+  start();
+});
+
 /** Goes on with the session of this browser, or asks for a sign-in. `ended` is the message after a
  * session whose time is over. Only then, the same account can come back to its place. `message` is the text
  * above the sign-in when there is no session. */
@@ -343,6 +378,10 @@ async function start(ended = "", message = ended) {
       putEmpty(gate(picture.element, make("h1", { textContent: "LobsterDB" }),
         make("p", { id: "no-key", textContent: text })), picture);
     } else if (await resume()) {
+      given = "";
+      await showHome();
+    } else if (given) {
+      await signInGiven();
       await showHome();
     } else {
       if (!ended) earlier = null;
@@ -359,4 +398,5 @@ async function start(ended = "", message = ended) {
   }
 }
 
+given = takePassword();
 await start();

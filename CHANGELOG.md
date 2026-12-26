@@ -113,6 +113,7 @@ New in the web app, see [the guide](docs/web.md#files-and-pictures):
 - **Add field** above the records adds fields to a collection. Before it saves, it shows the records that get a value, and that roles can read or
   write the field. An open form keeps its texts and gets the new fields.
 - An account that can only read does not get **Import a file**.
+- `lobster panel DB` opens a database in the browser with one command, see [the guide](docs/web.md#open-a-database-with-one-command).
 
 New in the desktop app:
 
