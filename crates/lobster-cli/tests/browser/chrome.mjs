@@ -50,7 +50,8 @@ async function start(command, args, find, options = {}) {
       child.once("exit", done);
       child.kill();
     });
-  for (let i = 0; i < 400; i++) {
+  // 30 seconds: on a busy computer, Chrome starts slowly.
+  for (let i = 0; i < 1200; i++) {
     const found = find(program);
     if (found) return Object.assign(program, { found });
     if (child.exitCode !== null) throw new Error(`${command} stopped: ${program.log}`);
