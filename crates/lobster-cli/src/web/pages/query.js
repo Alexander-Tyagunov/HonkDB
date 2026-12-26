@@ -17,8 +17,12 @@ const MAX_ROWS = 10_000;
  * U+FE0F neither, because many emoji have it. */
 const HIDDEN = /(?![\n\t\u{fe0f}])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
 
+/** No answer of the tool `query` is longer. The pattern below needs a very long time for a much longer text. */
+const LONGEST_CITED = 64 * 1024;
+
 /** The query and the params in the citation of a total. The marks around them are longer than each one in them. */
 function citedQuery(text) {
+  if (text.length > LONGEST_CITED) return null;
   const [, , query, , params] = text.match(/^Query of [^\n]*:\n(`{3,})lobsterquery\n([\s\S]*?)\n\1(\nwith the params:\n\1json\n([\s\S]*?)\n\1)?\s*$/) ?? [];
   return query === undefined ? null : { query, params };
 }

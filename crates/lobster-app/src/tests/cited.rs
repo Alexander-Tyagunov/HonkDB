@@ -8,6 +8,8 @@ use super::Shop;
 use crate::app::Action;
 use crate::workspace::View;
 
+const UNKNOWN: &str = "The history does not say if they changed since then.";
+
 impl Shop {
     fn paste(&mut self, text: &str) {
         self.ui.event(Event::Paste(text.to_owned()));
@@ -25,10 +27,11 @@ impl Shop {
     fn order(&mut self, fields: &str) -> String {
         let change = self.ui.state_mut().workspace().database().read().unwrap().last_change();
         let at = Timestamp::now().to_string();
+        let (second, part) = at.trim_end_matches('Z').split_once('.').unwrap_or((&at[..19], ""));
         let change = change.unwrap().unwrap();
         format!(
-            "[orders 17](#record/orders/17?fields={fields}&at={}.000Z&change={change})",
-            &at[..19]
+            "[orders 17](#record/orders/17?fields={fields}&at={second}.{:0<3}Z&change={change})",
+            &part[..part.len().min(3)]
         )
     }
 
@@ -62,6 +65,27 @@ fn a_cited_record_opens_and_says_if_its_fields_changed() {
     let other = if status == "paid" { "open" } else { "paid" };
     shop.change_order(1, other);
     assert!(shop.has("They changed since then."));
+    // The panel shows the time, so a number that says something else gives no answer, and neither does a
+    // time that is still to come.
+    let now = shop.order("customer,status");
+    let time =
+        |text: &str| text[text.find("&at=").unwrap() + 4..].chars().take(24).collect::<String>();
+    let (then, now_time) = (time(&citation), time(&now));
+    let no_number = |text: &str| format!("{})", &text[..text.find("&change=").unwrap()]);
+    for (text, expected) in [
+        (no_number(&citation), "They changed since then."),
+        (now.clone(), "They have the same values now."),
+        (now.replace(&now_time, &then), UNKNOWN),
+        (now.replace(&now_time, "1999-01-01T00:00:00.000Z"), UNKNOWN),
+        (now.replace(&now_time, "2099-01-01T00:00:00.000Z"), UNKNOWN),
+        (no_number(&now).replace(&now_time, "2099-01-01T00:00:00.000Z"), UNKNOWN),
+        (citation.clone(), "They changed since then."),
+    ] {
+        shop.go_to(&text);
+        shop.ui.key_press(Key::Enter);
+        shop.settle();
+        assert!(shop.has(expected), "{text}");
+    }
     if let Some(folder) = std::env::var_os("SHOTS") {
         let folder = std::path::Path::new(&folder);
         shop.ui.render().unwrap().save(folder.join("app-cited.png")).unwrap();

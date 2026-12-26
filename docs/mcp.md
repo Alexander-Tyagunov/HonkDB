@@ -188,7 +188,8 @@ What the person does with it:
 | A query | Paste it into **Ask a query**. Only the query goes into the editor, and nothing runs. In the desktop app, **Go to** takes it too. Look at it, and then select **Run query**. The names with a `$` need their values from the `params` |
 
 Both apps mark the cited fields. For an account that can read the history, they say if they changed since then. A link to another record is compared
-by its id, not by the name of the record.
+by its id, not by the name of the record. When the time and the number of the change in a citation do not fit together, or the time is still to come,
+the apps say that they do not know it.
 
 **A citation gives no access and proves nothing.** The person signs in and sees only what this account can see. An agent can cite the wrong record, and a text in
 a record can ask it to do so. Compare the statement with the record. With `--web-address`, the chat and the company behind it get the names of the

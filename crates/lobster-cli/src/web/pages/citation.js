@@ -82,19 +82,23 @@ export async function fieldsOf(schema, { collection, fields }) {
 
 /**
  * Compares the cited fields of today with the ones at the time of the citation: "same", "changed" or "unknown".
+ * The page shows the time, and anyone can write a citation. So the number of the change must give the same answer as
+ * the time, and a time that is still to come gives none.
  * All names in the queries come from the schema, and the time and the numbers are written again.
  */
 export async function compare(schema, citation, requests) {
   const { names, isAll } = await fieldsOf(schema, citation);
   const { name } = schema.collections.find((one) => one.name === citation.collection);
-  if (!canCompare(schema) || !isAll || !names.length) return "unknown";
-  const when = citation.change === null ? `"${citation.at}"` : `change ${citation.change}`;
+  if (!canCompare(schema) || !isAll || !names.length || Date.parse(citation.at) > Date.now()) return "unknown";
+  const moments = [`"${citation.at}"`, ...(citation.change === null ? [] : [`change ${citation.change}`])];
   const ask = (source) => requests.call("/api/query",
     { query: `${source} | where id = $id | select ${names.join(", ")}`, params: { id: idOf(citation.id) } });
   try {
-    const [then, now] = await Promise.all([ask(`${name} as of ${when}`), ask(name)]);
-    if (then.rows.length !== 1 || now.rows.length !== 1) return "unknown";
-    return JSON.stringify(then.rows) === JSON.stringify(now.rows) ? "same" : "changed";
+    const all = await Promise.all([name, ...moments.map((when) => `${name} as of ${when}`)].map(ask));
+    if (all.some(({ rows }) => rows.length !== 1)) return "unknown";
+    const [now, ...then] = all.map(({ rows }) => JSON.stringify(rows));
+    if (then.every((rows) => rows === now)) return "same";
+    return then.includes(now) ? "unknown" : "changed";
   } catch {
     // The history can begin later, or the database keeps none.
     return "unknown";

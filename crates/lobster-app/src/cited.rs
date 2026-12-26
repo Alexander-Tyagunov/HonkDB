@@ -252,7 +252,13 @@ fn names(catalog: &Catalog, collection: &str) -> Vec<String> {
 }
 
 /// Each name in the queries comes from the schema, and the time and the numbers are written again.
+///
+/// The panel shows the time, and anyone can write a citation. So the number of the change must give the
+/// same answer as the time, and a time that is still to come gives none.
 fn compare(db: &Database, collection: &str, citation: &Citation) -> Result<Answer, Error> {
+    if citation.at > Timestamp::now() {
+        return Ok(Answer::Unknown);
+    }
     let snapshot = db.read()?;
     let known = names(snapshot.catalog(), collection);
     let names: Vec<&str> = match &citation.fields {
@@ -262,10 +268,6 @@ fn compare(db: &Database, collection: &str, citation: &Citation) -> Result<Answe
         Some(fields) => fields.iter().map(String::as_str).collect(),
         None => known.iter().map(String::as_str).collect(),
     };
-    let when = match citation.change {
-        Some(change) => format!("change {change}"),
-        None => format!("\"{}\"", citation.at),
-    };
     let collection = &snapshot.catalog().collection(collection)?.name;
     let mut params = Params::default();
     params.set("id", Value::Int(citation.id.cast_signed()));
@@ -274,12 +276,20 @@ fn compare(db: &Database, collection: &str, citation: &Citation) -> Result<Answe
         let query = format!("{source} | where id = $id | select {}", names.join(", "));
         snapshot.query(&query, &options)
     };
-    let (then, now) = (read(&format!("{collection} as of {when}"))?, read(collection)?);
-    Ok(match (then.rows.as_slice(), now.rows.as_slice()) {
-        ([then], [now]) if then == now => Answer::Same,
-        ([_], [_]) => Answer::Changed,
-        _ => Answer::Unknown,
-    })
+    let now = read(collection)?;
+    let compare = |when: String| {
+        let then = read(&format!("{collection} as of {when}"))?;
+        Ok::<_, Error>(match (then.rows.as_slice(), now.rows.as_slice()) {
+            ([then], [now]) if then == now => Answer::Same,
+            ([_], [_]) => Answer::Changed,
+            _ => Answer::Unknown,
+        })
+    };
+    let answer = compare(format!("\"{}\"", citation.at))?;
+    match citation.change {
+        Some(change) if compare(format!("change {change}"))? != answer => Ok(Answer::Unknown),
+        _ => Ok(answer),
+    }
 }
 
 #[cfg(test)]

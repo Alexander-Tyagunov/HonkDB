@@ -95,11 +95,13 @@ test("a click opens the record, and says if the cited fields changed", async () 
   assert.equal(answer, "They changed since then.");
   assert.ok(!text.includes("1.23"), "the answer has no value");
   if (process.env.SHOTS) await page.screenshot(path.join(process.env.SHOTS, "cited.png"));
-  // The number of the change wins over a clock that was set back.
-  assert.equal((await follow(page, link(17, { more: `&change=${before}` }))).answer, "They changed since then.");
+  assert.equal((await follow(page, link(17, { at, more: `&change=${before}` }))).answer, "They changed since then.");
   assert.equal((await follow(page, link(17, { more: `&change=${before + 1}` }))).answer, "They have the same values now.");
   assert.equal((await follow(page, link(17, { at, fields: "" }))).answer, "They changed since then.");
-  for (const wrong of [{ at: "2020-01-31T00:00:00.000Z" }, { more: "&change=999999" }, { fields: "&fields=total,nothing" }]) {
+  // The page shows the time, so a number that says something else gives no answer, and neither does a time to come.
+  const mixed = [{ at, more: `&change=${before + 1}` }, { at: "1999-01-01T00:00:00.000Z", more: `&change=${before + 1}` },
+    { more: `&change=${before}` }, { at: "2099-01-01T00:00:00.000Z" }, { at: "2099-01-01T00:00:00.000Z", more: `&change=${before + 1}` }];
+  for (const wrong of [...mixed, { at: "2020-01-31T00:00:00.000Z" }, { more: "&change=999999" }, { fields: "&fields=total,nothing" }]) {
     assert.equal((await follow(page, link(17, wrong))).answer, "The history does not say if they changed since then.", JSON.stringify(wrong));
   }
   assert.deepEqual(page.console, []);
@@ -266,4 +268,9 @@ test("a person pastes what the tool of an agent gave", async () => {
   assert.match(await page.text("#hidden-signs"), /signs that nobody can see.*\\u\{202e\}ab/);
   await sleep(300);
   assert.deepEqual((await asked(page)).filter(([path]) => path === "/api/query" ), []);
+  // A long text that looks like a citation does not stop the tab.
+  const start = performance.now();
+  await paste(`Query of x:\n\`\`\`lobsterquery\n${"\n```".repeat(250_000)}x`);
+  assert.ok(performance.now() - start < 3000, "the tab answers");
+  assert.match(await page.run(() => document.querySelector("#query").value), /take 1$/);
 });
