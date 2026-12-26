@@ -87,9 +87,13 @@ fn a_write_needs_its_right_and_a_yes_for_all_records() {
     assert_eq!(rows(&shop, "orders | where name = \"paid\" | agg count()"), json!([["0"]]));
 
     assert!(bad(&shop, "read", &["write", HOST, PAY]).contains("forbidden"));
-    let wrong =
-        bad(&shop, "write", &["write", HOST, "update orders where nam = 1 set name = \"\""]);
-    assert_eq!(serde_json::from_str::<Json>(&wrong).unwrap()["error"]["start"], json!(20));
+    fs::copy(shop.dir.join("db"), shop.dir.join("copy")).unwrap();
+    let wrong = "update orders where nam = 1 set name = \"\"";
+    let there: Json = serde_json::from_str(&bad(&shop, "write", &["write", HOST, wrong])).unwrap();
+    assert_eq!(there["error"]["start"], json!(20));
+    assert_eq!(there["error"]["position"], json!(1));
+    let here = shop.command(&["write", "copy", wrong]).output().unwrap();
+    assert_eq!(serde_json::from_slice::<Json>(&here.stdout).unwrap(), there);
     for token in ["write", "admin"] {
         let all = format!("update orders where true set name = \"{token}\"");
         let all = ["write", HOST, &all];
