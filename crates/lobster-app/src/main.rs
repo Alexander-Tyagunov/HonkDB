@@ -6,6 +6,7 @@ mod add_field;
 mod analyze;
 mod app;
 mod charts;
+mod cited;
 mod command;
 mod confirm;
 mod delete_history;

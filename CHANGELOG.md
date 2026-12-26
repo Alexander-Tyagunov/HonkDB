@@ -43,6 +43,8 @@ New in the desktop app:
 
 - **Help** shows the same documents as the web app, with the same search and citations. An example that fits your data has a button that runs it.
   The query page has links to the guide, the common mistakes and the list of functions.
+- **Go to** and **Help** open a record that an agent cites, mark the cited fields, and say if they changed since then. A cited query goes into the
+  editor and waits there. The editor shows the codes of signs that nobody can see.
 
 Changed:
 

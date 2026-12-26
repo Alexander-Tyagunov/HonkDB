@@ -14,6 +14,7 @@ use lobster_core::{
 };
 
 use crate::app::Action;
+use crate::cited::{CitedQuery, with_codes};
 use crate::grid::{self, with_separators};
 use crate::plates::{self, Plate};
 use crate::plot::PlotView;
@@ -45,6 +46,10 @@ pub struct QueryView {
     pub plot: Option<PlotView>,
     /// The suggestions take these keys. The last frame showed them, so a key does what the user saw.
     keys: SuggestionKeys,
+    /// The last frame had the focus in the editor, so a pasted text goes there.
+    has_focus: bool,
+    /// The values for the names with a `$` in the query of a citation.
+    params: Option<String>,
     /// The text for which the user closed the suggestions.
     closed: Option<String>,
 }
@@ -79,9 +84,15 @@ impl From<Error> for Problem {
 }
 
 impl QueryView {
+    /// Puts the query of a citation in the editor, and does not run it.
+    pub fn cited(CitedQuery { text, params }: CitedQuery) -> Self {
+        Self { text, params, ..Self::default() }
+    }
+
     /// Puts `text` in the editor and runs it.
     pub fn run(&mut self, ctx: &Context, db: &Database, text: String) {
         self.text = text;
+        self.params = None;
         self.plot = None;
         self.start(ctx, db);
     }
@@ -147,7 +158,13 @@ impl QueryView {
         ui.add_space(4.0);
         // The editor must not get this key, because it would add a line.
         let run_key = ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter));
+        if self.has_focus
+            && let Some(query) = CitedQuery::pasted(ui.ctx())
+        {
+            *self = Self { has_focus: true, ..Self::cited(query) };
+        }
         card(ui, |ui| self.show_editor(ui, snapshot));
+        self.show_hidden(ui);
         let mut action = None;
         ui.horizontal(|ui| {
             let shortcut = if cfg!(target_os = "macos") { "Cmd+Enter" } else { "Ctrl+Enter" };
@@ -270,6 +287,7 @@ impl QueryView {
         let is_at_end = word_start(rest) > 0 || rest.is_empty();
         let is_started = word_start(&self.text[..at]) < at && is_at_end;
         let has_focus = output.response.has_focus();
+        self.has_focus = has_focus;
         self.keys = SuggestionKeys {
             tab: has_focus && is_started && !words.is_empty(),
             escape: has_focus && !words.is_empty(),
@@ -308,6 +326,19 @@ impl QueryView {
             state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(end))));
             state.store(ui.ctx(), output.response.id);
             output.response.request_focus();
+        }
+    }
+
+    /// Shows what the query needs and what nobody can see in it.
+    fn show_hidden(&self, ui: &mut Ui) {
+        if let Some(params) = self.params.as_ref().filter(|_| self.text.contains('$')) {
+            let params = with_codes(params).unwrap_or_else(|| params.clone());
+            ui.label(format!("Write these values in place of the names with a $: {params}"));
+        }
+        if let Some(text) = with_codes(&self.text) {
+            let text =
+                format!("This text has signs that nobody can see. With their codes, it is: {text}");
+            crate::ui::problem(ui, &text);
         }
     }
 

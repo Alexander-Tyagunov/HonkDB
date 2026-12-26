@@ -12,6 +12,7 @@ use lobster_core::Catalog;
 use lobster_docs::{DOCS, Found, Page, Section};
 
 use crate::app::Action;
+use crate::cited::{Citation, NO_RECORD};
 use crate::markdown::{self, Block, Click};
 use crate::theme::{note, palette, title};
 use crate::ui::{caption, heading, icon_button};
@@ -22,7 +23,7 @@ const FIRST: &str = "start";
 /// The most sections that a search shows.
 const MOST: usize = 20;
 /// The most characters of a search. A pasted citation is shorter.
-const LONGEST: usize = 500;
+const LONGEST: usize = 600;
 
 pub struct Help {
     text: String,
@@ -121,15 +122,18 @@ impl Help {
             let side = (ui.available_width() * 0.3).clamp(170.0, 270.0);
             ui.allocate_ui(vec2(side, height), |ui| {
                 ui.set_width(side);
-                ui.vertical(|ui| self.show_side(ui));
+                ui.vertical(|ui| action = self.show_side(ui, catalog));
             });
             ui.add_space(14.0);
-            ui.vertical(|ui| action = self.show_page(ui, catalog));
+            ui.vertical(|ui| {
+                let clicked = self.show_page(ui, catalog);
+                action = action.take().or(clicked);
+            });
         });
         action
     }
 
-    fn show_side(&mut self, ui: &mut Ui) {
+    fn show_side(&mut self, ui: &mut Ui, catalog: &Catalog) -> Option<Action> {
         let input = TextEdit::singleline(&mut self.text)
             .hint_text("Search, or paste a citation")
             .char_limit(LONGEST)
@@ -142,6 +146,20 @@ impl Help {
             info
         });
         ui.add_space(6.0);
+        let is_enter = input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        if Citation::is_in(&self.text) {
+            let Some(citation) = Citation::find(&self.text, catalog) else {
+                ui.label(NO_RECORD);
+                return None;
+            };
+            caption(ui, "The record of this citation");
+            let name = format!("{} {}", citation.collection, citation.id);
+            if !ui.link(RichText::new(name).color(palette(ui).live)).clicked() && !is_enter {
+                return None;
+            }
+            self.text.clear();
+            return Some(Action::Cited(citation));
+        }
         let mut wanted = None;
         if self.text.trim().is_empty() {
             let list = ScrollArea::vertical().id_salt("help pages").auto_shrink([false, false]);
@@ -175,8 +193,7 @@ impl Help {
                     ui.add_space(8.0);
                 }
             });
-            let is_enter = ui.input(|i| i.key_pressed(Key::Enter));
-            if input.lost_focus() && is_enter {
+            if is_enter {
                 let first = cited.or_else(|| self.found.first().map(|found| found.section));
                 wanted = first.map(|section| section.address.as_str());
             }
@@ -185,6 +202,7 @@ impl Help {
             self.open(address);
             self.text.clear();
         }
+        None
     }
 
     fn show_pages(&self, ui: &mut Ui) -> Option<&'static str> {

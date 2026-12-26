@@ -184,10 +184,10 @@ What the person does with it:
 
 | Citation | How it opens |
 |---|---|
-| A record | Paste it into **Go to** or the search of **Help** in the web app. With `--web-address`, it is a link, and a click opens it, see [Citations](agent-docs.md#citations) |
-| A query | Paste it into **Ask a query**. The web app puts only the query into the editor. Look at it, and then select **Run query**. The names with a `$` need their values from the `params` |
+| A record | Paste it into **Go to** or the search of **Help**, in the web app or the desktop app. With `--web-address`, it is a link, and a click opens it in the web app, see [Citations](agent-docs.md#citations) |
+| A query | Paste it into **Ask a query**. Only the query goes into the editor, and nothing runs. In the desktop app, **Go to** takes it too. Look at it, and then select **Run query**. The names with a `$` need their values from the `params` |
 
-The web app marks the cited fields. For an account that can read the history, it says if they changed since then. A link to another record is compared
+Both apps mark the cited fields. For an account that can read the history, they say if they changed since then. A link to another record is compared
 by its id, not by the name of the record.
 
 **A citation gives no access and proves nothing.** The person signs in and sees only what this account can see. An agent can cite the wrong record, and a text in

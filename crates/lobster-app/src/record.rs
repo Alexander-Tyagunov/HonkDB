@@ -10,6 +10,7 @@ use lobster_core::{
 };
 
 use crate::app::Action;
+use crate::cited::{Citation, Cited};
 use crate::grid::{self, record_name, with_separators};
 use crate::history;
 use crate::schema::type_name;
@@ -25,6 +26,8 @@ pub struct RecordPanel {
     pub collection: String,
     /// `None` is a new record.
     pub id: Option<u64>,
+    /// The citation that led here.
+    cited: Option<Cited>,
     /// The records that led here through links.
     trail: Vec<(String, u64)>,
     /// One text for each field while the user edits.
@@ -59,6 +62,7 @@ impl RecordPanel {
         Self {
             collection,
             id: Some(id),
+            cited: None,
             trail: Vec::new(),
             draft: None,
             start: Start::new(),
@@ -70,6 +74,23 @@ impl RecordPanel {
             error: None,
             undo_error: None,
         }
+    }
+
+    /// Shows the record of a citation.
+    pub fn cited(citation: Citation) -> Self {
+        let panel = Self::new(citation.collection.clone(), citation.id);
+        Self { cited: Some(Cited::new(citation)), ..panel }
+    }
+
+    /// Goes to the record of a citation, like [`Self::follow`].
+    pub fn follow_citation(&mut self, citation: Citation) {
+        self.follow(citation.collection.clone(), citation.id);
+        self.cited = Some(Cited::new(citation));
+    }
+
+    #[cfg(test)]
+    pub fn is_ready(&self) -> bool {
+        self.cited.as_ref().is_none_or(Cited::is_ready)
     }
 
     /// Starts a new record. Its fields have their default values.
@@ -193,6 +214,9 @@ impl RecordPanel {
                             .iter()
                             .map(|f| record.value(&f.name).unwrap_or(Value::Null))
                             .collect();
+                        if let Some(cited) = &mut self.cited {
+                            cited.show(ui, db, snapshot, &self.collection);
+                        }
                         self.show_fields(ui, snapshot, schema, &values, &mut answer);
                         self.save_file(snapshot, &mut answer);
                         self.show_inbound(ui, snapshot, id, &mut answer);
@@ -264,7 +288,12 @@ impl RecordPanel {
         for ((name, ty), value) in columns.zip(values.iter().chain(&more)) {
             ui.add_space(7.0);
             ui.spacing_mut().item_spacing.y = 3.0;
-            ui.label(RichText::new(name).small().color(p.muted));
+            let is_cited = self.cited.as_ref().is_some_and(|cited| cited.has(name));
+            let (label, ink) = match is_cited {
+                true => (format!("{name}, cited"), p.live),
+                false => (name.to_owned(), p.muted),
+            };
+            ui.label(RichText::new(label).small().color(ink));
             if value.is_null() {
                 ui.colored_label(p.muted, "Empty");
             } else if let Value::File(file) = value {

@@ -14,7 +14,7 @@ impl Shop {
         self.ui.state_mut().workspace().help.as_ref().unwrap().here().to_owned()
     }
 
-    fn look_for(&mut self, text: &str) {
+    pub fn look_for(&mut self, text: &str) {
         let input = self.ui.get_by_label("Search the help");
         input.focus();
         self.ui.run_steps(2);

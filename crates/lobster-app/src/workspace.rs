@@ -118,6 +118,11 @@ impl Workspace {
         &self.db
     }
 
+    #[cfg(test)]
+    pub fn is_record_ready(&self) -> bool {
+        self.record.as_ref().is_none_or(RecordPanel::is_ready)
+    }
+
     /// Reads the data again after a change.
     pub fn reload(&mut self) {
         if let Some(records) = &mut self.records {
@@ -138,6 +143,15 @@ impl Workspace {
                 Some(panel) => panel.follow(collection, id),
                 None => self.record = Some(RecordPanel::new(collection, id)),
             },
+            Action::Cited(citation) => match &mut self.record {
+                Some(panel) if panel.is_editing() => panel.warn_unsaved(),
+                Some(panel) => panel.follow_citation(citation),
+                None => self.record = Some(RecordPanel::cited(citation)),
+            },
+            Action::CitedQuery(query) => {
+                self.query = QueryView::cited(query);
+                self.view = View::Query;
+            }
             Action::Browse { collection, filter } => {
                 self.records = Some(Records::new(collection, filter));
                 self.view = View::Records;
@@ -315,6 +329,8 @@ impl Workspace {
             Command::Go(View::Help) => self.open_help(help::section_for(self.view)),
             Command::Go(view) => self.view = view,
             Command::Query(text) => return Some(Action::Query(text)),
+            Command::Cited(citation) => return Some(Action::Cited(citation)),
+            Command::CitedQuery(query) => return Some(Action::CitedQuery(query)),
             Command::NewCollection => self.new_collection = Some(NewCollection::default()),
             Command::Panel => return self.open_panel(),
             Command::Close => return Some(Action::Close),
