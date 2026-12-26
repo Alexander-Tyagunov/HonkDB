@@ -228,6 +228,7 @@ test("a text field that exists gets automatic numbers", async () => {
   await page.wait("#field-save");
   const text = await page.run(() => document.querySelector("dialog > div").innerText);
   assert.match(text, /Each new record gets the next number in name, in the form B-\{0000\}\./);
+  assert.match(text, /Every record that has a text there cannot be deleted, also the records that are there now\./);
   assert.match(text, /This page cannot stop the numbers later\./);
   await page.click("#field-save");
   await isClosed(page);

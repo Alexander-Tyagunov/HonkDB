@@ -163,7 +163,8 @@ numbers start again each year, or each month with `{month}`. A write that fails 
 change a number, and a record that has one cannot be deleted. A record without a number can be, and an undo of that delete
 brings it back without one. If its text in this field is from before the numbers, the undo is refused.
 
-`set_numbers` starts this for an existing field, after the highest number in its records:
+`set_numbers` starts this for an existing field, after the highest number in its records. The texts that are in the field then stay fixed too:
+nobody can change them, and a record that has one cannot be deleted.
 
 ```json
 {"op": "set_numbers", "collection": "bills", "field": "number", "auto": "INV-{year}-{0000}"}
