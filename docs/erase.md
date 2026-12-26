@@ -27,9 +27,7 @@ The examples use these names, and the record is number 7 of `customers`:
 
 When a database is encrypted, each command also needs its `--key-file` or `--password-file`.
 
-Some steps say what a trial covered. This trial ran with an earlier build of 0.2.0. Nobody has tried in a trial to add a
-field, to compare the numbers in `json` fields, to use `lobster schema apply`, or to look at the accounts of the web
-app.
+Some steps say what a trial covered. The trials ran with invented data and with builds of 0.2.0 from before its release.
 
 ## After a restore in place of the damaged file
 
@@ -66,8 +64,9 @@ lobster check restored.lobster
 ```
 
 If not, stop and delete nothing. If yes, do all steps below, but leave out step 3, because you have the new database
-already. If you purged the record before, step 5 can say that there is no such record. Then go on with step 6. Nobody
-has tried this way in a trial.
+already. If you purged the record before, do step 5 again: a second purge gives no error. Only when the history was
+removed after the first purge, LobsterDB says that there is no such record. Then go on with step 6. A trial ran this way
+with a record that was purged before, and with its history still there.
 
 ## 1. Stop all writes
 
@@ -196,7 +195,8 @@ lobster describe restored.lobster
 
 - **A collection is missing**, because somebody made it after the last good backup. Make it now in the app, with the
   same fields and types, and an automatic number as **Text**. If the import makes the collection, whole numbers,
-  decimals, amounts and links become texts, and no message tells you.
+  decimals, amounts and links become texts. The import gives no warning, but it prints the new collection with the type
+  of each field. Compare these types with the text from step 2, and look for `string` in place of another type.
 - **A field has another type**, for example an amount that was a decimal number. Change it now in the app, under
   **Rules**.
 - **A field is missing**, because somebody added it after the last good backup. Look at its line in the text from
@@ -211,11 +211,16 @@ lobster describe restored.lobster
   with a space between quotes, such as `'money EUR'`. Add `--unique`, `--indexed` or `--default VALUE` when the line has
   this rule. LobsterDB refuses `--required` here, because the records have no value yet: set this rule in step 8. Add an
   automatic number as `string`. When a role can use the collection, the command asks first. Step 8 compares the roles.
+
+  A default can also be an expression, such as `= issued + 14` in the line `due: date = issued + 14`. `--default` cannot
+  set it, because it takes only a value, or `today()` for a date and `now()` for a timestamp. Add the field without a
+  default, and set the expression in step 8.
 - **Many collections or fields are different.** Then the backup can be of another database. Stop, and look for the
   correct backup.
 
-In a trial, this comparison found a missing collection, and the tool `write` made it. Nobody has tried a field with
-another type or a missing computed field in a trial.
+In a trial, this comparison found a missing collection, and the tool `write` made it. A trial also added two missing
+fields with the command. Nobody has tried the options `--unique`, `--indexed` and `--default`, a field with another type
+or a missing computed field in a trial.
 
 Then import one collection at a time. Begin with the collections that others link to:
 
@@ -268,8 +273,16 @@ lobster schema apply restored.lobster --file notes.json
 ```
 
 This command keeps all digits. The tool `write` does too, but an agent can make a mistake when it copies a number. Both
-refuse a number with more than 1,000 digits, or with an exponent outside -400 to 400. The import rounds such a number
-too. To keep its digits, write it as a text, in quotes.
+refuse a number with more than 1,000 digits, or with an exponent outside -400 to 400. To keep its digits, write it as a
+text, in quotes.
+
+The import does one of three things with a number that it cannot keep:
+
+- It rounds a number with too many digits.
+- It makes 0 from a number that is very close to 0, such as `1e-500`.
+- It refuses the file when a number is too large, such as `1e500`. The limit is about 1.8e308. The error is
+  `number out of range`, with the line in the file. Make a copy of the export, write this number as a text in the copy,
+  in quotes, and import the copy. Nobody has tried the import of such a copy in a trial.
 
 Export the new database again to another file, and compare again. **Do not delete the damaged file while a number is
 different,** unless you accept this. In step 11, also delete the files of this comparison and `notes.json`.
@@ -317,12 +330,12 @@ must be erased, there are two ways:
 - Remove the complete history, as at the end of this step.
 - First save each other file of this record from the new database with `lobster file get`. Then export the record
   without its file fields, purge it, and import it as in step 6. Put its other files back, and compare them with the
-  saved ones. LobsterDB refuses the purge while another record links to it. Nobody has tried this way in a trial.
+  saved ones. LobsterDB refuses the purge while another record links to it. A trial did this with a record that had two
+  files.
 
 The content goes only when no record and no history uses it, so also look for the same file in other records.
-Parts of it can remain in the database until step 9. A trial erased a removed file in two ways: it removed the complete
-history, and it purged a record that had no other file. Nobody has tried it with the old version of a replaced file, or
-with the same file in two records.
+Parts of it can remain in the database until step 9. Trials erased a removed file in both ways. Nobody has tried it with
+the old version of a replaced file, or with the same file in two records.
 
 **The erased value can also be in other records**, for example when a trigger copied it. Look for it in each text field
 of each collection:
@@ -412,7 +425,15 @@ lobster role restored.lobster guest --remove
 **Other rules** that you changed after the last good backup are old too. Compare `lobster describe restored.lobster`
 with the text from step 2.
 
-Nobody has run the steps in the app in a trial.
+Set a default that is an expression in the app, under **Rules**, with `=` before it. Or save this JSON in a file, and
+use `lobster schema apply` as above. It replaces all rules of the field. When the field is required or unique, also write
+`"required": true` or `"unique": true`:
+
+```json
+{"changes": [{"op": "set_rules", "collection": "bills", "field": "due", "default_expression": "issued + 14"}]}
+```
+
+Nobody has set such a default, or run the steps in the app, in a trial.
 
 ## 9. Write the file again and check it
 
@@ -550,8 +571,9 @@ ones for the people who need them, see [Accounts](web.md#accounts).
 If `lobster web` still runs, stop it before you start the server. It keeps the open sessions only in its memory, so they
 end when it stops. When only the server stopped, they can continue.
 
-A trial ran the new names and the checks after them, and listed and removed an old token. Nobody has tried to delete the
-file with the tokens, to send a request with a token, or to start the server for the first time in a trial.
+A trial ran the new names and the checks after them, and listed and removed an old token and old accounts. It also
+deleted the file with the tokens: an old account was still in the list, and the command removed it. Nobody has tried to
+sign in, to send a request with a token, or to start the server for the first time in a trial.
 
 ## 11. Delete the old files
 

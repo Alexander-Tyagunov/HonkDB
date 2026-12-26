@@ -98,6 +98,21 @@ The guide has examples for
 [fields](https://github.com/Alexander-Tyagunov/lobsterdb-go/blob/main/docs/guide.md#add-a-field)
 and for [files](https://github.com/Alexander-Tyagunov/lobsterdb-go/blob/main/docs/guide.md#files).
 
+## Rename a field or a collection
+
+`RenameField` and `RenameCollection` give another name, and no record changes. **The API marks both as drafts.**
+`SchemaChanges` in the answer of `Info` shows if the server has them.
+
+- **Make a backup first.** After the first rename in a file, older versions of LobsterDB cannot open it.
+- **Do a dry run with `DryRun`, and show its result to a person.** `Outside` says what keeps the old name, and
+  `OlderVersions` says if older versions cannot open the file afterwards.
+- Programs and queries with the old name then get the error `unknown_name`. Change them too.
+- There is no undo of a rename. Send a second one with the old name.
+- Only the owner of the database can decide to use an old name for something else, with `ReuseNames`.
+
+The [guide](https://github.com/Alexander-Tyagunov/lobsterdb-go/blob/main/docs/guide.md#rename-a-field-or-a-collection)
+has the details. See also [Rename a field or a collection](../fields.md#rename-a-field-or-a-collection).
+
 ## Send a write again safely
 
 With the option `WithWriteKeys(true)`, the client can send a write again after a lost answer, and the server saves it
