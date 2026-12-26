@@ -5,8 +5,9 @@ machine of [deploy-gcp.md](deploy-gcp.md) and stays in its network. A second sma
 to a bucket. A load balancer shows the pages **to everybody on the internet**. For people who sign in to your app, do steps 1 to
 4, and let your app read the bucket, see [below](#show-them-in-your-app-instead).
 
-These commands cost money from the first hour, see [Cost](#cost). They were compared with the official documents on
-2026-12-26, but did not run.
+These commands cost money from the first hour, see [Cost](#cost). **No command with `gcloud` on
+this page has run in a real project.** They were compared with the official documents on 2026-12-26. The parts that ran are the
+script for the copy, with a folder in place of the bucket, and the certificate of step 3 with the script for the backup.
 
 Do all steps in one terminal, because they use these names. Bucket names are unique in all of Google Cloud:
 
