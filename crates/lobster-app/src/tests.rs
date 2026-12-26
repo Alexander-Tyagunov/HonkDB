@@ -34,9 +34,11 @@ use crate::theme;
 use crate::workspace::View;
 
 mod add_field;
+mod cited;
 mod delete_history;
 mod edits;
 mod faults;
+mod help;
 #[cfg(unix)]
 mod panel;
 mod rename;
@@ -73,6 +75,7 @@ impl Shop {
             let dialog = dialog && workspace.export.as_ref().is_none_or(ExportView::is_ready);
             let dialog = dialog && workspace.add_field.as_ref().is_none_or(AddField::is_ready);
             let dialog = dialog && workspace.rename.as_ref().is_none_or(Rename::is_ready);
+            let dialog = dialog && workspace.is_record_ready();
             let dialog = dialog && workspace.share.as_ref().is_none_or(ShareView::is_ready);
             let dialog =
                 dialog && workspace.history.delete.as_ref().is_none_or(DeleteHistory::is_ready);
@@ -81,7 +84,7 @@ impl Shop {
                 View::Charts => workspace.analysis.as_ref().is_some_and(Analysis::is_ready),
                 View::Plot => workspace.plot.as_ref().is_some_and(PlotView::is_ready),
                 View::Query => workspace.query.is_ready(),
-                View::Import | View::History => workspace.import.is_ready(),
+                View::Import | View::History | View::Help => workspace.import.is_ready(),
             };
             if dialog && view {
                 break;

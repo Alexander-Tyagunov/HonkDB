@@ -14,6 +14,7 @@ use lobster_core::{
 };
 
 use crate::app::Action;
+use crate::cited::{CitedQuery, with_codes};
 use crate::grid::{self, with_separators};
 use crate::plates::{self, Plate};
 use crate::plot::PlotView;
@@ -45,6 +46,10 @@ pub struct QueryView {
     pub plot: Option<PlotView>,
     /// The suggestions take these keys. The last frame showed them, so a key does what the user saw.
     keys: SuggestionKeys,
+    /// The last frame had the focus in the editor, so a pasted text goes there.
+    has_focus: bool,
+    /// The values for the names with a `$` in the query of a citation.
+    params: Option<String>,
     /// The text for which the user closed the suggestions.
     closed: Option<String>,
 }
@@ -79,9 +84,15 @@ impl From<Error> for Problem {
 }
 
 impl QueryView {
+    /// Puts the query of a citation in the editor, and does not run it.
+    pub fn cited(CitedQuery { text, params }: CitedQuery) -> Self {
+        Self { text, params, ..Self::default() }
+    }
+
     /// Puts `text` in the editor and runs it.
     pub fn run(&mut self, ctx: &Context, db: &Database, text: String) {
         self.text = text;
+        self.params = None;
         self.plot = None;
         self.start(ctx, db);
     }
@@ -147,7 +158,13 @@ impl QueryView {
         ui.add_space(4.0);
         // The editor must not get this key, because it would add a line.
         let run_key = ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter));
+        if self.has_focus
+            && let Some(query) = CitedQuery::pasted(ui.ctx())
+        {
+            *self = Self { has_focus: true, ..Self::cited(query) };
+        }
         card(ui, |ui| self.show_editor(ui, snapshot));
+        self.show_hidden(ui);
         let mut action = None;
         ui.horizontal(|ui| {
             let shortcut = if cfg!(target_os = "macos") { "Cmd+Enter" } else { "Ctrl+Enter" };
@@ -174,15 +191,14 @@ impl QueryView {
             }
         });
         if self.answer.is_none() && self.running.is_none() {
-            self.show_examples(ui, db, snapshot);
-            return None;
+            return self.show_examples(ui, db, snapshot).or(action);
         }
-        if self.show_problem(ui) {
+        if self.show_problem(ui, &mut action) {
             self.start(ui.ctx(), db);
         }
         ui.add_space(6.0);
         if !matches!(self.answer, Some(Ok(_))) {
-            return None;
+            return action;
         }
         self.show_plates(ui, db);
         if let Some(plot) = &mut self.plot {
@@ -271,6 +287,7 @@ impl QueryView {
         let is_at_end = word_start(rest) > 0 || rest.is_empty();
         let is_started = word_start(&self.text[..at]) < at && is_at_end;
         let has_focus = output.response.has_focus();
+        self.has_focus = has_focus;
         self.keys = SuggestionKeys {
             tab: has_focus && is_started && !words.is_empty(),
             escape: has_focus && !words.is_empty(),
@@ -312,6 +329,19 @@ impl QueryView {
         }
     }
 
+    /// Shows what the query needs and what nobody can see in it.
+    fn show_hidden(&self, ui: &mut Ui) {
+        if let Some(params) = self.params.as_ref().filter(|_| self.text.contains('$')) {
+            let params = with_codes(params).unwrap_or_else(|| params.clone());
+            ui.label(format!("Write these values in place of the names with a $: {params}"));
+        }
+        if let Some(text) = with_codes(&self.text) {
+            let text =
+                format!("This text has signs that nobody can see. With their codes, it is: {text}");
+            crate::ui::problem(ui, &text);
+        }
+    }
+
     fn show_status(&self, ui: &mut Ui, p: &Palette) {
         let Some(Ok(result)) = &self.answer else { return };
         let stats = &result.stats;
@@ -325,7 +355,7 @@ impl QueryView {
     }
 
     /// Shows an error. Returns `true` when the user accepts the correction.
-    fn show_problem(&mut self, ui: &mut Ui) -> bool {
+    fn show_problem(&mut self, ui: &mut Ui, action: &mut Option<Action>) -> bool {
         let Some(Err(problem)) = &self.answer else { return false };
         let mut fix = None;
         ui.horizontal_wrapped(|ui| {
@@ -338,13 +368,16 @@ impl QueryView {
             {
                 fix = Some((span.clone(), word.to_owned()));
             }
+            if problem.input.is_some() && ui.link("Common mistakes").clicked() {
+                *action = Some(Action::Help("query-mistakes"));
+            }
         });
         let Some((span, word)) = fix else { return false };
         self.text.replace_range(span, &word);
         true
     }
 
-    fn show_examples(&mut self, ui: &mut Ui, db: &Database, snapshot: &Snapshot) {
+    fn show_examples(&mut self, ui: &mut Ui, db: &Database, snapshot: &Snapshot) -> Option<Action> {
         ui.add_space(18.0);
         ui.label("Start with a collection. Each | sends the rows to the next stage. For example:");
         for collection in snapshot.catalog().collections.iter().take(4) {
@@ -354,6 +387,21 @@ impl QueryView {
                 }
             }
         }
+        ui.add_space(8.0);
+        let mut action = None;
+        ui.horizontal(|ui| {
+            for (name, address) in [
+                ("Learn LobsterQuery", "query-guide"),
+                ("Common mistakes", "query-mistakes"),
+                ("All functions", "query-reference#functions"),
+            ] {
+                if ui.link(name).clicked() {
+                    action = Some(Action::Help(address));
+                }
+                ui.add_space(8.0);
+            }
+        });
+        action
     }
 }
 

@@ -6,6 +6,7 @@
 use lobster_core::{Column, QueryResult, Value, write_json_text};
 use serde_json::Value as Json;
 
+use super::cite::Cite;
 use crate::visible;
 
 /// The most bytes in one answer.
@@ -28,8 +29,12 @@ struct Writer {
 }
 
 /// Writes the rows that fit. Returns an error when not even one row fits. `from` is the number of
-/// characters to leave out at the start of a text.
-pub fn text(result: &QueryResult, from: usize) -> Result<String, &'static str> {
+/// characters to leave out at the start of a text. Only a client that asks for citations gets `cite`.
+pub fn text(
+    result: &QueryResult,
+    from: usize,
+    cite: Option<&Cite>,
+) -> Result<String, &'static str> {
     let count = result.rows.len();
     if from > 0 && count != 1 {
         return Err("text_from needs a query with one row: use where id = N");
@@ -70,6 +75,11 @@ pub fn text(result: &QueryResult, from: usize) -> Result<String, &'static str> {
         out.push_str(&format!(",\"scanned\":{},\"plan\":", result.stats.scanned));
         let plan: String = result.stats.plan.chars().take(200).collect();
         write_json_text(&plan, &mut out);
+    }
+    if let Some(cite) = cite {
+        // The rows matter more. Hidden characters get longer at the end.
+        let room = MAX_ANSWER.saturating_sub(visible::json(out.clone()).len() + 1);
+        out.push_str(&cite.members(result, shown, room));
     }
     out.push('}');
     Ok(visible::json(out))

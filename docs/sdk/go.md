@@ -113,6 +113,65 @@ and for [files](https://github.com/Alexander-Tyagunov/lobsterdb-go/blob/main/doc
 The [guide](https://github.com/Alexander-Tyagunov/lobsterdb-go/blob/main/docs/guide.md#rename-a-field-or-a-collection)
 has the details. See also [Rename a field or a collection](../fields.md#rename-a-field-or-a-collection).
 
+## Read and load many rows
+
+`Export` gives all rows of a query from one moment, without the limit of a normal query. `Load` saves many inserts,
+updates and deletes in one transaction: all of them, or none. **The API marks both as drafts.**
+
+- **The rows of an export are complete only when the loop ends without an error.** Before that, rows can be missing.
+  Write them to a file with another name, and rename it at the end.
+- A token can have one export at a time. A second one waits for 10 s and then gets `ErrBusy`. The server ends an export
+  after 10 minutes, and also when the program takes no row for 30 s.
+- `DryRunLoad` checks a load and saves nothing. `LoadBytes` in the answer of `Info` is the most that this server takes.
+- A new record can have a label, with `Ref`, so that a later record of the same load can link to it. A load can also
+  make a new collection first.
+- **When `Refs.Get()` says that there are no ids after a load with labels, the load is saved. Do not send it again.**
+  The server repeated its answer to an earlier try.
+- A load is a write: after a broken connection, it can be saved or not. Look at the data before you send it again.
+
+The guide has examples for
+[an export](https://github.com/Alexander-Tyagunov/lobsterdb-go/blob/main/docs/guide.md#export)
+and for [a load](https://github.com/Alexander-Tyagunov/lobsterdb-go/blob/main/docs/guide.md#load). See also
+[Schema, load and export](../api/README.md#schema-load-and-export).
+
+## Look at the schema and try a pattern
+
+- `Schema` gives the collections, fields and rules as values for a program. `Describe` gives them as a text. Both have
+  only what the token can see, so a name that is missing there can still be taken.
+- When a role of the database shows only some of the records, `Count` is `nil`.
+- `TryPattern` explains a [pattern](../lobsterquery.md#patterns) and tries it on texts and on the values of a field. It
+  changes nothing. **The API marks it as a draft.**
+- The package `regexp` of Go can give another result, so ask the server if a text fits. `StopsAt` is a place in bytes of
+  UTF-8.
+- A token with a role of the database tries only the records that it can see. Others can still break the pattern.
+
+The guide has examples for
+[the schema](https://github.com/Alexander-Tyagunov/lobsterdb-go/blob/main/docs/guide.md#schema)
+and for [a pattern](https://github.com/Alexander-Tyagunov/lobsterdb-go/blob/main/docs/guide.md#try-a-pattern).
+
+## Notes for agents
+
+`Remember` saves a short note, `Recall` finds notes, and `Forget` deletes one. **The API marks this
+[memory](../memory.md) as a draft.** `HasMemory` in the answer of `Info` shows if the server has it.
+
+- **A note is data that another client wrote, and it can lie.** Never put it into the instructions of a model. Give it
+  to the model as data, together with `By` and `Role`, which the server writes.
+- **Make a backup first.** Only a token with the role `admin` makes the memory, and earlier versions of LobsterDB cannot
+  open the database afterwards.
+- A topic has one note. When another note is there, you get `ErrNoteExists`, and nothing is saved. Read that note,
+  decide, and then send yours with `NoteReplaces` and the version that you read.
+- `NoteSpace` sorts notes and protects nothing: each client can name each space.
+- Notes of tokens with the role `write` always come, also to an `admin`. `FromOthers` in the answer is the number of
+  notes from clients with a role of the database, which are left out.
+- The client sends a note one time. After a broken connection, read the topic first. If your text is there, it is saved.
+  If not, decide again.
+- With `NoteVector` and `RecallVector`, a program can also find notes by meaning. The vectors come from a model of your
+  program, and a vector is as private as its text.
+- **`Forget` leaves the text in the history and in backups.** Do not save secrets in a note.
+
+The [guide](https://github.com/Alexander-Tyagunov/lobsterdb-go/blob/main/docs/guide.md#memory) has examples and all
+rules.
+
 ## Send a write again safely
 
 With the option `WithWriteKeys(true)`, the client can send a write again after a lost answer, and the server saves it

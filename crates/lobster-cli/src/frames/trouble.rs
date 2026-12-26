@@ -123,7 +123,13 @@ mod tests {
         assert!(check_all(false).is_ok());
 
         let stats = Stats { truncated: true, ..Stats::default() };
-        let answer = QueryResult { columns: Vec::new(), rows: Vec::new(), stats, versions: None };
+        let answer = QueryResult {
+            columns: Vec::new(),
+            rows: Vec::new(),
+            stats,
+            versions: None,
+            source: None,
+        };
         let plot = Plot::new(Source::Query("orders".to_owned()), Kind::Number);
         let catalog = Catalog::default();
         let fields = Fields::of_query(&catalog, Vec::new());

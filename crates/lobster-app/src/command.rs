@@ -7,6 +7,7 @@ use eframe::egui::{
 use egui_phosphor::regular as icon;
 use lobster_core::Catalog;
 
+use crate::cited::{Citation, CitedQuery, NO_RECORD};
 use crate::theme::{appear, icons, is_motion_reduced, medium, palette, reduce_motion, shadow};
 use crate::workspace::View;
 
@@ -17,6 +18,10 @@ pub enum Command {
     Open(String, View),
     Go(View),
     Query(String),
+    /// Opens the record that an agent cited.
+    Cited(Citation),
+    /// Puts the query that an agent cited in the editor.
+    CitedQuery(CitedQuery),
     NewCollection,
     /// Opens the web app for this database.
     Panel,
@@ -56,6 +61,10 @@ impl CommandMenu {
             if self.text.is_some() { self.text = None } else { self.open() }
         }
         let text = self.text.clone()?;
+        if let Some(query) = CitedQuery::pasted(ctx) {
+            self.text = None;
+            return Some(Command::CitedQuery(query));
+        }
         let entries = find(catalog, &text, is_motion_reduced(ctx));
         self.selected = self.selected.min(entries.len().saturating_sub(1));
         let mut chosen = None;
@@ -124,7 +133,7 @@ impl CommandMenu {
                 .id_salt("command")
                 .frame(Frame::NONE)
                 .font(FontId::proportional(17.0))
-                .hint_text("Go to a collection, or type a query with |")
+                .hint_text("Go to a collection, type a query with |, or paste a citation")
                 .desired_width(f32::INFINITY)
                 .margin(Margin::symmetric(4, 8))
                 .align(Align2::LEFT_CENTER);
@@ -137,6 +146,7 @@ impl CommandMenu {
         ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), Stroke::new(1.0, p.line));
         ui.add_space(8.0);
         let mut chosen = None;
+        let is_citation = Citation::is_in(text);
         ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             for (i, entry) in entries.iter().enumerate() {
@@ -165,7 +175,7 @@ impl CommandMenu {
                 }
             }
             if entries.is_empty() {
-                ui.label("Nothing has this name.");
+                ui.label(if is_citation { NO_RECORD } else { "Nothing has this name." });
             }
         });
         chosen
@@ -184,6 +194,13 @@ fn change_look(ctx: &Context, name: &str) {
 /// The entries that have all the words of the text.
 fn find(catalog: &Catalog, text: &str, is_reduced: bool) -> Vec<Entry> {
     let entry = |icon, name: String, command| Entry { icon, name, command };
+    if Citation::is_in(text) {
+        let entry = |it: Citation| {
+            let name = format!("Open the cited record {} {}", it.collection, it.id);
+            entry(icon::QUOTES, name, Some(Command::Cited(it)))
+        };
+        return Citation::find(text, catalog).map(entry).into_iter().collect();
+    }
     if text.contains('|') {
         let query = text.trim().to_owned();
         let name = format!("Run {query}");
@@ -206,6 +223,7 @@ fn find(catalog: &Catalog, text: &str, is_reduced: bool) -> Vec<Entry> {
         entry(icon::TERMINAL_WINDOW, "Write a query".into(), Some(Command::Go(View::Query))),
         entry(icon::DOWNLOAD_SIMPLE, "Import a file".into(), Some(Command::Go(View::Import))),
         entry(icon::CLOCK_COUNTER_CLOCKWISE, "History".into(), Some(Command::Go(View::History))),
+        entry(icon::QUESTION, "Help".into(), Some(Command::Go(View::Help))),
         entry(icon::PLUS, "New collection".into(), Some(Command::NewCollection)),
         entry(icon::BROWSER, "Open admin panel".into(), Some(Command::Panel)),
         entry(icon::MOON, THEME.into(), None),

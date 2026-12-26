@@ -6,6 +6,7 @@ use eframe::egui::{Align2, Area, Context, Frame, Id, Order, RawInput, Ui, Vec2};
 use lobster_core::Database;
 use lobster_plot::Plot;
 
+use crate::cited::{Citation, CitedQuery};
 use crate::panel::{Closed, Panel, Programs};
 use crate::share::{self, Picture};
 use crate::shot;
@@ -47,6 +48,12 @@ pub enum Action {
     Browse { collection: String, filter: String },
     /// Puts a query in the editor and runs it.
     Query(String),
+    /// Shows the record of a citation in the side panel.
+    Cited(Citation),
+    /// Puts the query of a citation in the editor. Only the person runs it.
+    CitedQuery(CitedQuery),
+    /// Opens a section of the documents.
+    Help(&'static str),
     /// Opens the Plot page of a collection with these settings.
     Plot(Box<Plot>),
     /// Opens the export of a collection or of a query.

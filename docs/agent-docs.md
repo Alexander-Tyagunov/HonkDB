@@ -47,7 +47,7 @@ title, the address and the version:
 | Who | What to do |
 |---|---|
 | An agent | Read the section with the tool `docs` before the answer, and write the text of `cite` after each statement from it. Do not write an address from memory. When no section has the answer, say so |
-| A person with the web app | Paste the citation or the address into the search of **Help**. The section opens. The button beside a heading copies its citation |
+| A person with the web app or the desktop app | Paste the citation or the address into the search of **Help**. The section opens. The button beside a heading copies its citation |
 | A person who wants to click | Start `lobster web` with a [certificate](web.md#start-it), so that its address stays the same. Then give this address to the program of the agent, as below |
 | A person with a terminal | `lobster docs query-guide#follow-a-link` prints the section |
 | A program | `docs.json` has the section in `sections`. `lobster web` gives the same file at `/help.json`, also without a sign-in, and its page shows only a file with the SHA-256 that `docs.py build` wrote |
@@ -67,6 +67,9 @@ name to an agent. For this reason the option takes only an address with `https:/
 
 A citation names the version, because another version can say something else. `lobster --version` shows yours. It proves only
 where a statement comes from. Read the section to see if the statement is correct.
+
+A statement about your data has another citation, of the record or of the query, see [Cite a record or a query](mcp.md#cite-a-record-or-a-query).
+The option `--web-address` works for both.
 
 ## Rules for a program that serves them
 

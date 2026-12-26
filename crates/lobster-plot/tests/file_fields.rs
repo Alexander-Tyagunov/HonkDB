@@ -77,6 +77,7 @@ fn a_file_is_refused_in_each_place_of_each_kind() {
             rows: vec![vec![Value::Json(file.clone().into()), Value::Int(1)]],
             stats: Stats::default(),
             versions: None,
+            source: None,
         };
         for plot in plots_of_a_file() {
             let errors = [

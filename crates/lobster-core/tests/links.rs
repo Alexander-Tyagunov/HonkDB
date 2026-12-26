@@ -224,3 +224,27 @@ fn a_search_over_a_link_obeys_the_limits() {
     let none = QueryOptions { timeout: Some(std::time::Duration::ZERO), ..QueryOptions::default() };
     assert!(shop.db.query(query, &none).is_err());
 }
+
+#[test]
+fn a_result_names_the_fields_that_it_shows() {
+    let shop = shop("source");
+    for (query, expected) in [
+        ("orders | select id, user, mail = user.email, user.age", "id user - -"),
+        ("orders | where user.age < 30 | sort -id | take 1 | select number = id", "id"),
+        ("orders | select n = id, twice = id * 2 | select twice, n, m = n", "- id id"),
+        // The name of a column can be the name of another field.
+        ("orders | select id, user = id * 2 | select user, id", "- id"),
+        ("orders | select id, user.age | select user.age", "-"),
+    ] {
+        let source = shop.query(query).source.unwrap();
+        assert_eq!(source.collection, "orders");
+        let fields: Vec<_> = source.fields.iter().map(|it| it.as_deref().unwrap_or("-")).collect();
+        assert_eq!(fields.join(" "), expected, "{query}");
+    }
+    let all = shop.query("orders");
+    let names: Vec<_> = all.columns.iter().map(|it| Some(it.name.clone())).collect();
+    assert_eq!(all.source.unwrap().fields, names);
+    for query in ["orders | agg count()", "orders | group user | agg count() | select user"] {
+        assert_eq!(shop.query(query).source, None, "{query}");
+    }
+}

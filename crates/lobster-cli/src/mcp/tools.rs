@@ -78,6 +78,11 @@ pub fn query() -> Tool {
             "text_from": {
                 "type": "integer", "minimum": 0,
                 "description": "For one row with a cut text: the next_text_from of cut"
+            },
+            "cite": {
+                "type": "boolean", "default": false,
+                "description": "With true, cite has a text for each record (at most 20, with id in select), \
+                    or one for the query. Write it after the statement, so that a person can check it"
             }
         },
         "required": ["query"]
