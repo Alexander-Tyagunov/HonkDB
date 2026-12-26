@@ -21,6 +21,8 @@ lobster memory remember shop.lobster 'refund rule' 'We refund an order for 14 da
 lobster memory recall shop.lobster 'can a customer get the money back?'
 ```
 
+[Give an app and its agents a memory](memory-guide.md) has the steps for your own app.
+
 An agent has the tools `remember`, `recall` and `forget` of [the MCP server](mcp.md#memory). A program uses
 [`/v1/write` and `/v1/recall`](api/README.md#memory).
 
