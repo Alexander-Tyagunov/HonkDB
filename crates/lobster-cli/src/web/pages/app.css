@@ -268,6 +268,10 @@ button.grid-title:hover { background: none; color: var(--ink); }
 .edit .note { font-size: 12px; }
 .panel:has(.changed-form) { border-left: 3px solid var(--hot); }
 .conflict { display: grid; gap: 6px; padding: 10px 12px; border-left: 3px solid var(--hot); border-radius: 4px; background: var(--quiet); overflow-wrap: anywhere; }
+.cited { margin-top: 12px; padding: 8px 12px; border-left: 3px solid var(--live); border-radius: 8px; background: var(--quiet); }
+.cited.is-changed { border-color: var(--press); }
+.panel dt.is-cited { color: var(--live); }
+#hidden-signs, #cited-params { overflow-wrap: anywhere; white-space: pre-wrap; }
 .stale { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 8px; background: var(--quiet); }
 button.danger { justify-self: start; color: var(--press); }
 

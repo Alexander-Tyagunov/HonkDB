@@ -4,6 +4,7 @@
 //! has a limit, and shows characters that a person cannot see.
 
 mod answer;
+mod cite;
 pub mod docs;
 mod memory;
 mod picture;
@@ -17,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
-use lobster_core::{Access, Database, Error, Params, QueryOptions, Snapshot, Zone};
+use lobster_core::{Access, Database, Error, Params, QueryOptions, Snapshot, Timestamp, Zone};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
     JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
@@ -30,6 +31,7 @@ use serde_json::Value as Json;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use self::answer::{MAX_ANSWER, short};
+use self::cite::Cite;
 use self::docs::WebAddress;
 use self::picture::{Answer, Read, Source};
 pub use self::quota::Quota;
@@ -117,6 +119,8 @@ struct QueryArgs {
     text_from: Option<usize>,
     #[serde(default)]
     params: JsonObject,
+    #[serde(default)]
+    cite: bool,
 }
 
 /// The values for the names in a query. A local time is in the zone of the query.
@@ -278,28 +282,38 @@ impl Server {
                 schema(&view()?, args.collection.as_deref(), is_owner)
             }
             "query" => {
-                let args: QueryArgs = parse(args)?;
+                let mut args: QueryArgs = parse(args)?;
                 let max_rows = args.max_rows.unwrap_or(DEFAULT_ROWS).min(MAX_ROWS);
                 // The patterns of a role need time to build, and this time is a part of the limit.
                 let start = Instant::now();
+                // Before the data, so that a change in between counts as later.
+                let at = Timestamp::now();
                 let view = view()?;
                 let zone =
                     args.zone.map(|name| Zone::find(&name)).transpose().map_err(Error::from)?;
                 let values = params(&args.params, zone, &view)?;
                 // The query can run for long, and it needs only the values.
+                let sent = args.cite.then(|| std::mem::take(&mut args.params));
                 drop(args.params);
+                let can_read_history = author.is_some();
                 let options = QueryOptions {
                     max_rows,
                     max_memory: self.max_memory,
                     timeout: Some(self.max_time),
                     started: Some(start),
-                    can_read_history: author.is_some(),
+                    can_read_history,
                     zone,
                     params: values,
                     cancel: Some(client.cancel),
                 };
                 let result = view.query(&args.query, &options)?;
-                answer::text(&result, args.text_from.unwrap_or(0)).map_err(Failure::tool)
+                let from = args.text_from.unwrap_or(0);
+                let Some(params) = sent else {
+                    return answer::text(&result, from, None).map_err(Failure::tool);
+                };
+                let change = if can_read_history { view.last_change()? } else { None };
+                let cite = Cite { web: self.web.as_ref(), query: &args.query, params, at, change };
+                answer::text(&result, from, Some(&cite)).map_err(Failure::tool)
             }
             "docs" => {
                 let request: docs::Request = parse(args)?;

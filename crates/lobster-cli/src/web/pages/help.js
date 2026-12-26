@@ -5,6 +5,7 @@
 import { button, make, plural, shortened, showError } from "./ui.js";
 import { markdown } from "./markdown.js";
 import { readFile } from "./session.js";
+import { citationIn } from "./citation.js";
 import { HASH } from "./help-hash.js";
 
 const MARK = "#help/";
@@ -230,6 +231,13 @@ export class Help {
   #search() {
     if (!this.#docs) return;
     const text = this.input.value.slice(0, LONGEST_SEARCH).trim();
+    const record = citationIn(text);
+    if (record) {
+      this.status.textContent = "This is a citation of a record.";
+      this.list.replaceChildren(button({ name: "table", text: "Open the record of this citation", look: "quiet", id: "open-cited" },
+        () => this.go.cited(record)));
+      return;
+    }
     // A citation has the address of a section in it.
     const cited = this.#cited(text);
     const page = this.#docs.pages.find(({ page }) => page === this.#page);

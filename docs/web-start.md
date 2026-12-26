@@ -87,6 +87,12 @@ Open a collection and select **Charts** at the top. The page draws the numbers t
 **Plot** beside it makes one plot from the fields that you select. The button at each chart opens the query behind it, so you can
 check the numbers or change them.
 
+## Open what an agent cited
+
+An agent can end a sentence about your data with a citation such as `[orders 17](#record/orders/17?...)`. Copy it, select **Go to** and paste it. The record
+opens with the cited fields marked. When your account can read the history, the page also says if they changed since the answer of the agent.
+See [Cite a record or a query](mcp.md#cite-a-record-or-a-query).
+
 ## Find help
 
 **Help** at the left has all documents of this version, also without the internet. It opens at the part for the screen on which you

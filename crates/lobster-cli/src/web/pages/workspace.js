@@ -12,12 +12,23 @@ import { askCollection, canMake } from "./collection.js";
 import { askNewPassword } from "./password.js";
 import { Scene } from "./scene.js";
 import { Help, wantedHelp } from "./help.js";
+import { citationIn, waitingCitation } from "./citation.js";
 
 /** The section of the help for each screen. */
 const HELP = new Map([
   [Records, "web-start#look-at-your-records"], [Query, "query-guide"], [History, "web-start#take-a-change-back"],
   [Charts, "web-start#see-the-numbers-as-charts"], [PlotScreen, "web-start#see-the-numbers-as-charts"], [Import, "web#import-a-file"],
 ]);
+
+/** The entry of the window that opens a pasted citation. */
+function citationEntry(open) {
+  const entry = make("li", { id: "found-0" }, icon("table"), "Open the record of this citation");
+  entry.setAttribute("role", "option");
+  entry.setAttribute("aria-selected", "true");
+  entry.addEventListener("click", open);
+  return entry;
+}
+
 const IS_MAC = navigator.platform.startsWith("Mac");
 
 export class Workspace {
@@ -28,6 +39,7 @@ export class Workspace {
   #go = {
     record: (collection, id) => this.#leave(() => this.#record(collection, id)),
     query: (text) => this.#query(text),
+    cited: (citation) => this.#leave(() => this.#cited(citation)),
     changed: () => this.#changed(),
     renamed: (collection, id) => this.#renamed(collection, id),
     browse: (collection, filter) => this.#open(collection, filter),
@@ -108,9 +120,30 @@ export class Workspace {
     const [first] = this.#schema.collections;
     const address = wantedHelp();
     if (address !== null) return this.#help(address);
+    const citation = waitingCitation();
+    if (citation && this.#schema.has(citation.collection)) return this.#cited(citation);
     if (place && await this.#return(place)) return;
     if (first) await this.#open(first.name);
     else this.#showEmpty();
+    if (citation !== undefined) this.#cited(null);
+  }
+
+  /** Shows the citation that came with the address. Before the collections are there, `load` does it. */
+  showCitation() {
+    if (!this.#schema) return;
+    const citation = waitingCitation();
+    if (citation !== undefined) this.#go.cited(citation);
+  }
+
+  /** Opens the record of a citation. One text is for a wrong citation, and for a collection that does not exist
+   * or that this account cannot see. */
+  async #cited(citation) {
+    if (citation && this.#schema.has(citation.collection)) return this.#record(citation.collection, citation.id, citation);
+    this.content.querySelector(".no-citation")?.remove();
+    const problem = make("p", { className: "problem no-citation",
+      textContent: "This is no citation of a record that you can see in this database." });
+    problem.setAttribute("role", "alert");
+    this.content.prepend(problem);
   }
 
   /** Goes to another screen, unless the person wants to keep an edit. */
@@ -279,11 +312,11 @@ export class Workspace {
     await screen.load();
   }
 
-  async #record(collection, id) {
+  async #record(collection, id, citation) {
     if (!(this.#screen instanceof Records && this.#screen.collection === collection)) {
       this.#open(collection);
     }
-    await this.#screen.open(id);
+    await this.#screen.open(id, citation);
   }
 
   async #query(text) {
@@ -297,7 +330,7 @@ export class Workspace {
   /** A window that finds a collection. The arrow keys move in the list, and Enter opens. */
   #find() {
     if (!this.#schema) return;
-    const input = make("input", { type: "text", placeholder: "Go to a collection", autocomplete: "off" });
+    const input = make("input", { type: "text", placeholder: "Go to a collection, or paste a citation", autocomplete: "off" });
     const list = make("ul", { id: "found" });
     const dialog = make("dialog", { className: "find" }, input, list);
     list.setAttribute("role", "listbox");
@@ -309,11 +342,19 @@ export class Workspace {
     let names = [];
     let at = 0;
     const open = (name) => {
+      const citation = citationIn(input.value);
       dialog.close();
+      if (citation) return this.#go.cited(citation);
       if (name) this.#leave(() => this.#open(name));
     };
     const draw = () => {
       const text = input.value.trim().toLowerCase();
+      if (citationIn(input.value)) {
+        names = [];
+        input.removeAttribute("aria-activedescendant");
+        list.replaceChildren(citationEntry(() => open()));
+        return;
+      }
       names = this.#schema.collections.map(({ name }) => name).filter((name) => name.toLowerCase().includes(text));
       at = Math.max(0, Math.min(at, names.length - 1));
       list.replaceChildren(...names.map((name, i) => {

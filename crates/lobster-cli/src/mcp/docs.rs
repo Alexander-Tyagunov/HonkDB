@@ -87,6 +87,11 @@ impl FromStr for WebAddress {
 }
 
 impl WebAddress {
+    /// The address of the web app, without a `/` at its end.
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+
     /// The link to a section. A second `#` in an address is not permitted, so it becomes `%23`.
     fn section(&self, address: &str) -> String {
         format!("{}/#help/{}", self.0, address.replace('#', "%23"))

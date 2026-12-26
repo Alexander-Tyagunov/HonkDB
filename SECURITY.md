@@ -135,6 +135,10 @@ Only `lobster serve`, `lobster web`, `lobster frames` and `lobster charts` use t
 - **The page loads nothing from another host**, and its policy permits no script in the text of a page.
 - **The help shows only the documents of the program.** The page has their SHA-256, and any other answer counts as the end of the
   server. A link to the help can come from a stranger, so the message about a wrong one does not repeat its text.
+- **A citation of a record gives no access.** It has names, an id and a time. The page takes it out of the address, keeps it in the memory of the tab for at
+  most 10 minutes, and forgets it at each end of a session. It reads the record with the rights of the person, and builds each query only from names
+  of the schema. A hidden record and a missing one give the same text. Only an account that can read the history learns if a record changed.
+  The history of the browser can still have the first address.
 - **It checks the database server before it sends a token.** With a Unix socket, the system must say that the
   same user runs the server. With TLS, the server must have one exact certificate and its private key. There is
   no option without a check.

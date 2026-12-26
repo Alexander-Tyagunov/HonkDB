@@ -68,6 +68,9 @@ name to an agent. For this reason the option takes only an address with `https:/
 A citation names the version, because another version can say something else. `lobster --version` shows yours. It proves only
 where a statement comes from. Read the section to see if the statement is correct.
 
+A statement about your data has another citation, of the record or of the query, see [Cite a record or a query](mcp.md#cite-a-record-or-a-query).
+The option `--web-address` works for both.
+
 ## Rules for a program that serves them
 
 - Build the file into the program. Then the text always belongs to the version that runs, and needs no network.

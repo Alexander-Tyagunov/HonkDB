@@ -23,6 +23,8 @@ New in the command and the server:
 - `lobster docs` prints the documents of this version, or one section of them, and searches in them.
 - The tool `docs` of `lobster mcp` and of the server gives `cite`, the text with which an agent names the section of a statement, and `more`
   for the other sections of a page.
+- `query` of `lobster mcp` and of the server has `cite`: a text for each record of the answer, or one for the query, so that a person can check a statement.
+  A citation has no value of a record and gives no access, see [Cite a record or a query](docs/mcp.md#cite-a-record-or-a-query).
 - `--web-address` of `lobster mcp` and `lobster serve` turns these citations into links that open the section in the web app.
 
 New installers, see [Install](docs/install.md):
@@ -34,6 +36,8 @@ New in the web app:
 
 - **Help** shows the documents without the internet. It searches, opens the section that an agent cites, and runs an example on your data.
   A message about a wrong query has a link to the common mistakes.
+- **Go to** and **Help** open the record that an agent cites, mark the cited fields, and say if they changed since then.
+- **Ask a query** shows the codes of signs in a query that nobody can see.
 
 New in the desktop app:
 

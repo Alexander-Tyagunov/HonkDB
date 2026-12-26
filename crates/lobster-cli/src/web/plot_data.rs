@@ -205,7 +205,7 @@ impl Rows {
         };
         let rows = self.rows.iter().map(row).collect::<anyhow::Result<_>>()?;
         let stats = Stats { truncated: self.stats.truncated, ..Stats::default() };
-        Ok(QueryResult { columns, rows, stats, versions: None })
+        Ok(QueryResult { columns, rows, stats, versions: None, source: None })
     }
 }
 
