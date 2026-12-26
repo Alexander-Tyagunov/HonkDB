@@ -4,17 +4,21 @@
 // `pretend` gives them in its place.
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import https from "node:https";
+import path from "node:path";
 import { after, afterEach, before, test } from "node:test";
 
 import { chrome, end, shop, sleep, web } from "./chrome.mjs";
 import { answer, until } from "./parts/covers.mjs";
 
+let data;
 let app;
 let browser;
 const pages = new Set();
 
 before(async () => {
-  const data = await shop();
+  data = await shop();
   [app, browser] = await Promise.all([web(data), chrome()]);
 });
 after(end);
@@ -306,6 +310,68 @@ test("a save without an answer is perhaps saved, and does not go out again", asy
   const open = await page.run(async () => [...(await import("/ui.js")).unsaved]);
   assert.deepEqual(open, ["The new field country in customers (its save had no answer yet, so it can be saved)"]);
   assert.equal(sent.length, 3);
+});
+
+/** Another program changes the structure over the API. The web app itself cannot rename. */
+function program() {
+  const token = data.run(["token", "add", "shop.lobster", "program", "--role", "write"]).toString().match(/lob_\S+/)[0];
+  const ca = fs.readFileSync(path.join(data.dir, "server-cert"));
+  // The certificate itself is the only one that counts here, and not its name.
+  const options = { method: "POST", ca, checkServerIdentity: () => undefined,
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" } };
+  return (change) => new Promise((done, fail) => {
+    const request = https.request(`https://${data.address}/v1/write`, options, (answer) => {
+      let text = "";
+      answer.on("data", (part) => (text += part));
+      answer.on("end", () => (answer.statusCode === 200 ? done() : fail(new Error(text))));
+    });
+    request.on("error", fail);
+    request.end(JSON.stringify({ changes: [change] }));
+  });
+}
+
+test("a rename by another program: no old name comes back, and no field goes to the wrong place", async () => {
+  const change = program();
+  const page = await signIn("anna");
+  await own(page, "parts");
+  await change({ op: "rename_field", collection: "parts", field: "name", to: "label" });
+  await page.reload();
+  await page.wait('[data-collection="parts"]');
+  await page.click('[data-collection="parts"]');
+  await page.wait('[aria-label="Records of parts"] .grid-row:not(.waiting)');
+  await openWindow(page);
+  await fill(page, 0, { name: "name" });
+  await page.click("#new-fields-check");
+  assert.match(await problem(page), /^Another field had the name name before, and programs can still use it\..*Choose another name\./);
+  await fill(page, 0, { name: "size" });
+  await next(page);
+  // The name goes to another collection now, between the summary and the save.
+  await change({ op: "rename_collection", collection: "parts", to: "pieces" });
+  await page.click("#new-fields-save");
+  assert.match(await problem(page), /^The collection parts is not there any more\. It can have another name now\. Nothing was saved\./);
+  assert.deepEqual(await names(page, "pieces"), ["label"]);
+});
+
+test("a name that now belongs to another collection gets no field", async () => {
+  const page = await signIn("anna");
+  const sent = await pretend(page, [200, dry()]);
+  await openWindow(page);
+  await fill(page, 0, { name: "country" });
+  await next(page);
+  await page.run(() => {
+    const real = window.fetch;
+    window.fetch = async (path, options) => {
+      const answer = await real(path, options);
+      if (path !== "/api/schema") return answer;
+      const schema = await answer.json();
+      const [customers, orders] = ["customers", "orders"].map((name) => schema.collections.find((one) => one.name === name));
+      [customers.name, orders.name] = ["orders", "customers"];
+      return new Response(JSON.stringify(schema), { status: answer.status, headers: answer.headers });
+    };
+  });
+  await page.click("#new-fields-save");
+  assert.match(await problem(page), /^The fields of customers changed in the meantime\. Nothing was saved\./);
+  assert.equal(sent.length, 1);
 });
 
 test("closing the window ends its work", async () => {

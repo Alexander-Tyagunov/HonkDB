@@ -94,6 +94,17 @@ test("WEB-15: values of the database are only text", async () => {
   assert.equal(await page.run(places), `${app.found} 0 0`);
 });
 
+test("a query in a low window shows its rows", async () => {
+  const page = await open("customers");
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 780, height: 430, deviceScaleFactor: 1, mobile: false });
+  await page.run(() => document.querySelectorAll(".side button")[1].click());
+  await page.wait("#query");
+  await page.type("#query", "customers");
+  await page.click(".records .main");
+  await page.wait(".grid-row:not(.waiting)");
+  assert.ok(await page.run(() => document.querySelector(".grid").clientHeight) >= 130);
+});
+
 test("a large table has few elements and shows the correct rows", async () => {
   const page = await open("orders");
   const total = await page.run(() => Number(document.querySelector(".grid").getAttribute("aria-rowcount")) - 1);

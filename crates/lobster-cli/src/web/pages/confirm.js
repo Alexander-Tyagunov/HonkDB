@@ -25,6 +25,25 @@ export function sameAs(schema, collection, refresh) {
   };
 }
 
+/**
+ * Gives a check for a window that only adds to a collection. It throws when the name now belongs to
+ * another collection or to none, for example after a rename. New fields of other people don't matter.
+ */
+export function stillThere(schema, collection, refresh) {
+  const shown = schema.fields(collection);
+  return async (signal) => {
+    const { collections } = await call("/api/schema", {}, signal);
+    const found = collections.find(({ name }) => name === collection);
+    const has = (field) => found.fields.some(({ name, type }) => name === field.name && type === field.type);
+    if (found && shown.every(has)) return;
+    refresh();
+    throw Object.assign(new Error(found
+      ? `The fields of ${collection} changed in the meantime. Nothing was saved.`
+      : `The collection ${collection} is not there any more. It can have another name now. Nothing was saved.`),
+    { hint: "Close this window and look at the list of collections." });
+  };
+}
+
 const CHANGED = { message: "This changed in the meantime. Nothing was saved.", hint: "You see how it is now. Look at it again before you save." };
 
 /**

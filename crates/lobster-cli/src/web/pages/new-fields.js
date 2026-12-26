@@ -3,7 +3,7 @@
 
 import { button, make, plural } from "./ui.js";
 import { canMake, Row } from "./collection.js";
-import { askInSteps } from "./confirm.js";
+import { askInSteps, stillThere } from "./confirm.js";
 import { checkDefault, readDefault } from "./rules.js";
 
 /** Types whose value the server cannot give to the records that are there. */
@@ -105,6 +105,9 @@ function explain(error, [change]) {
       "Add the field without this value and without Required. Then give the records their values in parts, for example with an import.");
   }
   for (const { name, type, unique, auto } of change.fields) {
+    if (error.code === "name_retired" && message.startsWith(`'${name}' is not free`)) {
+      return say(`Another field had the name ${name} before, and programs can still use it.`, "Choose another name.");
+    }
     if (error.code === "required" && message.startsWith(`'${name}' is required`)) {
       const canFill = !unique && !auto && type !== "json";
       return say(`${name} is required, but the existing records of ${change.collection} would have no value.`, canFill
@@ -191,7 +194,7 @@ export function askNewFields(schema, collection, done) {
       texts = rows.map(({ text, fillText }) => ({ text, fill: fillText }));
       return [{ op: "add_fields", collection, fields, ...(fill.length ? { fill: Object.fromEntries(fill) } : {}) }];
     },
-    describe, explain, isRepeated: true,
+    check: stillThere(schema, collection, done), describe, explain, isRepeated: true,
     agreed: (changes) => (hasAgreed ? changes.map((change) => ({ ...change, roles_can_use: true })) : changes),
     name: ([{ fields }]) => `The new ${fields.length === 1 ? "field" : "fields"} ${fields.map(({ name }) => name).join(", ")} in ${collection}`,
     done });
