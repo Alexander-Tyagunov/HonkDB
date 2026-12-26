@@ -185,6 +185,25 @@ Only `lobster serve`, `lobster web`, `lobster frames` and `lobster charts` use t
 - **The administrator of that computer sees all that you send to the server**, with the token. Use a token with only the rights
   that you need, and remove it when you do not trust the computer any more.
 
+The desktop app uses the same connection. It has no code for a network, and starts `lobster app-link` for it:
+
+- **The app starts only the `lobster` next to it**, by its full path and never through `PATH`. Both must have the same version.
+- **Only a program that holds both ends can use the link.** It is the input and the output of `lobster app-link`, which must be pipes. There
+  is no port, no file and no way to find it. At a terminal, the command ends.
+- **The link has a fixed list of calls.** Of all changes, it knows only a new, a changed and a deleted record, and the last two
+  must have the values that the person saw. It has no call for the schema, for scripts, for a purge or for an undo. The app cannot
+  select an address, a header or a file of the other computer. An unknown call, an unknown field or a wrong length ends the connection
+  or is an error.
+- **`ssh` asks nothing.** A key that this computer does not know and a key that changed are errors, with no button to go on. No
+  program for passwords starts, also when `SSH_ASKPASS` has one.
+- **The token goes through the pipe one time.** The field for it has no undo, and its memory gets empty after the use. The app shows it
+  nowhere and saves neither the token nor the path of its file. **Limit:** the system and the library for the window can have copies in the memory,
+  for example of the clipboard. An `admin` token does not work.
+- **Texts of `ssh` and of the server are plain text.** They have no link and no format, and a sign that nobody can see gets a code.
+- **The address of the other computer is always in the window.** When it is too long, its start goes away and never its end.
+- **A file from the server goes only to the place that the person selects.** The SHA-256 of a file in a record must fit.
+- **`lobster app-link` and `ssh` end with the app**, also after `kill -9`.
+
 ### Files, saves and sign-out in the web app
 
 - **A process of its own reads each uploaded file.** It gets no environment, no name of a file and no token, and it ends

@@ -1,12 +1,13 @@
 //! Charts that answer why and how, and not only how much: the cause of the last change, the share of
 //! the largest, and the days of the week.
 
-use lobster_core::{Collection, Date, Snapshot, Value};
+use lobster_core::{Collection, Date, Value};
 
 use crate::charts::{
     Chart, Kind, LEAST_SPREAD, MAX_GROUPS, Measure, TOP, Time, agg, fits, or_empty, percent, plain,
     run, sentence,
 };
+use crate::data::Snapshot;
 use crate::grid::{self, zone};
 use crate::scale::{month_name, parse_month, short};
 

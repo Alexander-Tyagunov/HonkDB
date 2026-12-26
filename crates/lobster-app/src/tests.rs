@@ -42,6 +42,8 @@ mod help;
 mod language;
 #[cfg(unix)]
 mod panel;
+#[cfg(unix)]
+mod remote;
 mod rename;
 
 /// An app with the demo shop in a private directory. Drop removes the directory.
@@ -912,9 +914,7 @@ fn a_query_becomes_an_excel_file() {
     let path = shop.dir.join("paid.xlsx");
     std::fs::write(&path, "an earlier file").unwrap();
     let ctx = shop.ui.ctx.clone();
-    let workspace = shop.ui.state_mut().workspace();
-    let db = workspace.database().clone();
-    workspace.export.as_mut().unwrap().start(&ctx, &db, path.clone());
+    shop.ui.state_mut().workspace().export_to(&ctx, path.clone());
     shop.settle();
     assert!(shop.has("Exported 9 rows to paid.xlsx"));
     let tabs = lobster_import::read_tabs(&path).unwrap();

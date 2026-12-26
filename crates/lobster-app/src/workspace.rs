@@ -7,13 +7,14 @@ use eframe::egui::{
     Ui, UiBuilder, Vec2,
 };
 use egui_phosphor::regular as icon;
-use lobster_core::{Database, Snapshot};
+
 use lobster_plot::Source;
 
 use crate::add_field::AddField;
 use crate::analyze::Analysis;
 use crate::app::Action;
 use crate::command::{Command, CommandMenu};
+use crate::data::{Database, Snapshot};
 use crate::export::{ExportView, Outcome};
 use crate::grid::with_separators;
 use crate::help::{self, Help};
@@ -29,7 +30,7 @@ use crate::rules::Rules;
 use crate::schema::{Answer, NewCollection};
 use crate::share::{self, ShareView};
 use crate::theme::{note, palette, shadow};
-use crate::ui::{Look, button, heading, icon_button, is_narrow, menu, nav, tabs};
+use crate::ui::{Look, button, heading, icon_button, is_narrow, menu, nav, problem, tabs};
 use crate::zones::Zones;
 
 mod sidebar;
@@ -81,11 +82,18 @@ impl View {
 }
 
 impl Workspace {
+    /// `path` is empty for a database on another computer.
     pub fn new(db: Database, path: &Path) -> Self {
-        let file_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let file_name = match &db {
+            Database::File(_) => {
+                path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+            }
+            Database::Cloud(cloud) => cloud.place().host.clone(),
+        };
         let first =
             db.read().ok().and_then(|s| Some(s.catalog().collections.first()?.name.clone()));
-        let view = if first.is_some() { View::Records } else { View::Import };
+        let view =
+            if first.is_some() || db.file().is_none() { View::Records } else { View::Import };
         Self {
             db,
             path: path.to_owned(),
@@ -116,12 +124,18 @@ impl Workspace {
     }
 
     pub fn is_encrypted(&self) -> bool {
-        self.db.is_encrypted()
+        self.db.file().is_some_and(lobster_core::Database::is_encrypted)
     }
 
     #[cfg(test)]
-    pub fn database(&self) -> &Database {
-        &self.db
+    pub fn database(&self) -> &lobster_core::Database {
+        self.db.file().expect("the test has a file open")
+    }
+
+    /// Writes the open export to this file, without the question for its place.
+    #[cfg(test)]
+    pub fn export_to(&mut self, ctx: &Context, path: PathBuf) {
+        self.export.as_mut().expect("an export is open").start(ctx, &self.db, path);
     }
 
     #[cfg(test)]
@@ -131,6 +145,9 @@ impl Workspace {
 
     /// Reads the data again after a change.
     pub fn reload(&mut self) {
+        if let Some(cloud) = self.db.cloud() {
+            cloud.reload();
+        }
         if let Some(records) = &mut self.records {
             records.reload();
         }
@@ -191,12 +208,14 @@ impl Workspace {
             | Action::Purged(_)
             | Action::Panel
             | Action::Close
+            | Action::Reload
+            | Action::Reconnect(_)
             | Action::Upgrade => {}
         }
     }
 
     pub fn show(&mut self, ui: &mut Ui) -> Vec<Action> {
-        let snapshot = match self.db.read() {
+        let snapshot = match self.db.look() {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 CentralPanel::default().show(ui, |ui| ui.label(error.to_string()));
@@ -208,13 +227,16 @@ impl Workspace {
         ui.painter().rect_filled(ui.max_rect(), 0.0, palette(ui).window);
         let open = self.records.as_ref().filter(|_| self.view.is_collection());
         let open = open.map(|records| records.collection.as_str());
-        if let Some(command) = self.menu.show(ui.ctx(), snapshot.catalog(), open) {
+        if let Some(command) =
+            self.menu.show(ui.ctx(), snapshot.catalog(), open, self.db.file().is_some())
+        {
             actions.extend(self.obey(command, &snapshot));
         }
         self.show_sidebar(ui, &snapshot, &mut actions);
         self.show_sheet(ui, &snapshot, &mut actions);
-        if let Some(dialog) = &mut self.new_collection {
-            match dialog.show(ui, &self.db, snapshot.catalog()) {
+        let file = self.db.file().zip(snapshot.file());
+        if let (Some(dialog), Some(db)) = (&mut self.new_collection, self.db.file()) {
+            match dialog.show(ui, db, snapshot.catalog()) {
                 Answer::Open => {}
                 Answer::Cancelled => self.new_collection = None,
                 Answer::Created(created) => {
@@ -223,8 +245,8 @@ impl Workspace {
                 }
             }
         }
-        if let Some(dialog) = &mut self.add_field {
-            match dialog.show(ui, &self.db, &snapshot) {
+        if let (Some(dialog), Some((db, file))) = (&mut self.add_field, file) {
+            match dialog.show(ui, db, file) {
                 Answer::Open => {}
                 Answer::Cancelled => self.add_field = None,
                 Answer::Created(created) => {
@@ -233,8 +255,8 @@ impl Workspace {
                 }
             }
         }
-        if let Some(dialog) = &mut self.rename {
-            match dialog.show(ui, &self.db, &snapshot) {
+        if let (Some(dialog), Some((db, file))) = (&mut self.rename, file) {
+            match dialog.show(ui, db, file) {
                 Answer::Open => {}
                 Answer::Cancelled => self.rename = None,
                 Answer::Created(created) => {
@@ -243,8 +265,8 @@ impl Workspace {
                 }
             }
         }
-        if let Some(dialog) = &mut self.history.delete {
-            match dialog.show(ui, &self.db) {
+        if let (Some(dialog), Some(db)) = (&mut self.history.delete, self.db.file()) {
+            match dialog.show(ui, db) {
                 Answer::Open => {}
                 Answer::Cancelled => self.history.delete = None,
                 Answer::Created(created) => {
@@ -254,8 +276,8 @@ impl Workspace {
                 }
             }
         }
-        if let Some(dialog) = &mut self.indexes {
-            match dialog.show(ui, &self.db, snapshot.catalog()) {
+        if let (Some(dialog), Some(db)) = (&mut self.indexes, self.db.file()) {
+            match dialog.show(ui, db, snapshot.catalog()) {
                 Answer::Open => {}
                 Answer::Cancelled => self.indexes = None,
                 Answer::Created(created) => {
@@ -264,8 +286,8 @@ impl Workspace {
                 }
             }
         }
-        if let Some(dialog) = &mut self.rules {
-            match dialog.show(ui, &self.db, snapshot.catalog()) {
+        if let (Some(dialog), Some(db)) = (&mut self.rules, self.db.file()) {
+            match dialog.show(ui, db, snapshot.catalog()) {
                 Answer::Open => {}
                 Answer::Cancelled => self.rules = None,
                 Answer::Created(created) => {
@@ -274,8 +296,8 @@ impl Workspace {
                 }
             }
         }
-        if let Some(dialog) = &mut self.zones {
-            match dialog.show(ui, &self.db, snapshot.catalog()) {
+        if let (Some(dialog), Some(db)) = (&mut self.zones, self.db.file()) {
+            match dialog.show(ui, db, snapshot.catalog()) {
                 Answer::Open => {}
                 Answer::Cancelled => self.zones = None,
                 Answer::Created(created) => {
@@ -304,7 +326,23 @@ impl Workspace {
                 }
             }
         }
+        if let Some(cloud) = self.db.cloud() {
+            cloud.end_frame();
+        }
         actions
+    }
+
+    /// Says that the connection ended. The windows keep the data that they have.
+    fn show_ended(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let Some((cloud, why)) = self.db.cloud().and_then(|cloud| Some((cloud, cloud.ended()?)))
+        else {
+            return;
+        };
+        problem(ui, &format!("There is no connection to {} now. {why}", self.file_name));
+        if button(ui, icon::PLUGS, "Connect again", Look::Main).clicked() {
+            actions.push(Action::Reconnect(cloud.place().clone()));
+        }
+        ui.add_space(8.0);
     }
 
     /// The content on one sheet, and the open record on the right side of it.
@@ -322,16 +360,23 @@ impl Workspace {
             self.show_record(ui, snapshot, actions);
             let frame =
                 Frame::new().inner_margin(Margin { left: 24, right: 24, top: 13, bottom: 12 });
-            CentralPanel::default().frame(frame).show(ui, |ui| match self.view {
-                View::Records | View::Charts | View::Plot => {
-                    self.show_collection(ui, snapshot, actions);
-                }
-                View::Query => actions.extend(self.query.show(ui, &self.db, snapshot)),
-                View::Import => actions.extend(self.import.show(ui, &self.db, snapshot)),
-                View::History => actions.extend(self.history.show(ui, &self.db, snapshot)),
-                View::Help => {
-                    let help = self.help.get_or_insert_default();
-                    actions.extend(help.show(ui, snapshot.catalog()));
+            CentralPanel::default().frame(frame).show(ui, |ui| {
+                self.show_ended(ui, actions);
+                match self.view {
+                    View::Records | View::Charts | View::Plot => {
+                        self.show_collection(ui, snapshot, actions);
+                    }
+                    View::Query => actions.extend(self.query.show(ui, &self.db, snapshot)),
+                    View::Import => {
+                        if let Some((db, file)) = self.db.file().zip(snapshot.file()) {
+                            actions.extend(self.import.show(ui, db, file));
+                        }
+                    }
+                    View::History => actions.extend(self.history.show(ui, &self.db, snapshot)),
+                    View::Help => {
+                        let help = self.help.get_or_insert_default();
+                        actions.extend(help.show(ui, snapshot.catalog()));
+                    }
                 }
             });
         });
@@ -339,8 +384,8 @@ impl Workspace {
 
     fn open_dropped_file(&mut self, ui: &Ui) {
         let dropped = ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_owned()));
-        if let Some(path) = dropped {
-            self.import.open(ui.ctx(), &self.db, path);
+        if let (Some(path), Some(db)) = (dropped, self.db.file()) {
+            self.import.open(ui.ctx(), db, path);
             self.view = View::Import;
         }
     }
@@ -421,7 +466,10 @@ impl Workspace {
 
     fn show_collection(&mut self, ui: &mut Ui, snapshot: &Snapshot, actions: &mut Vec<Action>) {
         let Some(records) = &mut self.records else {
-            ui.label("Select a collection, or import a file.");
+            ui.label(match &self.db {
+                Database::File(_) => "Select a collection, or import a file.",
+                Database::Cloud(_) => "Select a collection.",
+            });
             return;
         };
         let narrow = is_narrow(ui);
@@ -434,8 +482,9 @@ impl Workspace {
                 heading(ui, &records.collection);
             });
             let schema = snapshot.catalog().collection(&records.collection);
-            if let Some(schema) = schema.as_ref().ok().filter(|_| !narrow) {
-                let count = snapshot.count(schema).unwrap_or_default();
+            if let Some(schema) = schema.as_ref().ok().filter(|_| !narrow)
+                && let Ok(count) = snapshot.count(schema)
+            {
                 ui.label(note(with_separators(&count.to_string()), palette(ui)).size(14.0));
             }
             ui.add_space(if narrow { 0.0 } else { 12.0 });
@@ -447,6 +496,9 @@ impl Workspace {
             tabs(ui, "views", &views, &mut self.view);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let Ok(schema) = schema else { return };
+                if snapshot.file().is_none() {
+                    return;
+                }
                 let is_editing = self.record.as_ref().is_some_and(RecordPanel::is_editing);
                 ui.add_enabled_ui(!is_editing, |ui| {
                     let add = if narrow {
@@ -481,7 +533,7 @@ impl Workspace {
             View::Charts => {
                 if self.analysis.as_ref().is_none_or(|a| a.collection != *collection) {
                     let schema = snapshot.catalog().collection(collection).ok();
-                    self.analysis = schema.map(|schema| Analysis::new(snapshot, schema));
+                    self.analysis = schema.map(Analysis::new);
                 }
                 let analysis = self.analysis.as_mut();
                 actions.extend(analysis.and_then(|a| a.show(ui, &self.db, snapshot)));

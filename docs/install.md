@@ -36,6 +36,8 @@ sudo ln -s /Applications/LobsterDB.app/Contents/MacOS/lobster /usr/local/bin/lob
 Only this one command needs `sudo`. **Never start `lobster` itself with `sudo` on the Mac.** Each program that you run
 can replace the app in Applications, and `sudo` would then start the replacement with all rights.
 
+For a database on another computer, the app starts the `ssh` of your system, see [In the desktop app](server.md#in-the-desktop-app).
+
 **One program at a time can open a database.** Close the file in the app before you start `lobster serve` with it, and
 stop the server before you open the file in the app. When the file is in use, the app says so and changes nothing.
 

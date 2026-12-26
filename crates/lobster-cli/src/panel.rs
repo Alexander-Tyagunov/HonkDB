@@ -130,7 +130,7 @@ fn serve_remote(args: &Args, place: Place, is_told: &mut bool) -> Result<()> {
     }
     let host = place.host.to_string();
     let mut client = Client::new(Access::open(place)?)?;
-    client.check_for_browser()?;
+    client.check_role("A browser")?;
     let Access { mut tunnel, server, token } = client.into_access();
     let password = Zeroizing::new(hex(&random::<16>()?));
     let accounts = Accounts::held(NAME, &token, &password)?;

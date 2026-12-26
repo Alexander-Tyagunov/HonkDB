@@ -49,7 +49,7 @@ fn a_query_means_the_same_in_the_desktop_app() {
         let ctx = shop.ui.ctx.clone();
         shop.ui.state_mut().workspace().query.run(
             &ctx,
-            &db,
+            &db.clone().into(),
             json["query"].as_str().unwrap().into(),
         );
         let start = Instant::now();

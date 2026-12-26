@@ -173,6 +173,18 @@ impl File {
         text.len() == SHA256_DIGITS && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     }
 
+    /// Makes a file without its content from the parts that a server gives, or `None` when one is wrong.
+    pub fn known(name: &str, media_type: &str, size: u64, sha256: &str) -> Option<Self> {
+        if !Self::is_sha256_text(sha256) {
+            return None;
+        }
+        let mut hash = Hash::default();
+        for (i, byte) in hash.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&sha256[2 * i..2 * i + 2], 16).ok()?;
+        }
+        Self::stored(name, media_type, size, hash)
+    }
+
     /// Makes a file from the parts in a record, or gives `None` for a damaged one.
     pub(crate) fn stored(name: &str, media_type: &str, size: u64, hash: Hash) -> Option<Self> {
         let is_valid =

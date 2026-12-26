@@ -1,0 +1,250 @@
+//! The answers of `/v1` as the types that the windows use.
+//!
+//! The server can be a wrong one. So a name must have the form of a name in LobsterDB, and what does not
+//! fit is an error or is not there.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use lobster_core::{
+    Catalog, ChangeInfo, Choices, Collection, Column, Computed, Error, ErrorCode, Field, File,
+    FullRecord, InputError, QueryResult, RecordChange, State, Stats, Type, Value, Zone,
+    ZoneSetting,
+};
+use serde_json::{Value as Json, json};
+
+use super::link::shown;
+
+type Read<T> = Result<T, Error>;
+
+/// What the token may see.
+#[derive(Default)]
+pub struct Schema {
+    pub catalog: Catalog,
+    /// The collections of which the server gives the number of records.
+    pub counts: HashMap<String, u64>,
+    /// Without this right, the server does not show the history.
+    pub can_read_history: bool,
+}
+
+fn wrong(what: &str) -> Error {
+    InputError::new(format!("The database server sent {what} that this app does not know.")).into()
+}
+
+/// The schema without the fields that have a type of a later version.
+pub fn schema(json: &Json) -> Read<Schema> {
+    let mut schema = Schema::default();
+    let role = json["caller"]["role"].as_str().unwrap_or_default();
+    let is_owner = json["caller"]["database_role"].is_null();
+    for (number, part) in list(&json["collections"])?.iter().enumerate() {
+        let name = name(&part["name"])?;
+        let fields: Vec<Field> = list(&part["fields"])?
+            .iter()
+            .filter_map(|json| field(json).transpose())
+            .collect::<Read<_>>()?;
+        // The number is only for this one schema.
+        let collection = json!({ "number": number, "name": name, "fields": fields });
+        let mut collection: Collection =
+            serde_json::from_value(collection).map_err(|_| wrong("a collection"))?;
+        for json in list(&part["computed"])? {
+            let expression = json["expression"].as_str().unwrap_or_default().to_owned();
+            collection.computed.push(Computed { name: self::name(&json["name"])?, expression });
+        }
+        collection.memory = part["memory"] == true;
+        if let Some(count) = part["count"].as_u64() {
+            schema.counts.insert(name, count);
+        }
+        schema.catalog.collections.push(collection);
+    }
+    let zone = json["zone"].as_str().unwrap_or("UTC").to_owned();
+    schema.catalog.zone = Some(ZoneSetting { name: zone, rules: String::new() });
+    schema.catalog.zone()?;
+    schema.can_read_history = is_owner && role == "write";
+    schema.catalog.history = serde_json::from_value(json["history"].clone()).unwrap_or_default();
+    Ok(schema)
+}
+
+fn list(json: &Json) -> Read<&Vec<Json>> {
+    json.as_array().ok_or_else(|| wrong("a schema"))
+}
+
+/// A name goes into queries and into the names of files.
+fn name(json: &Json) -> Read<String> {
+    let is_name = |name: &&str| {
+        let is_word = |c: char| c.is_alphanumeric() || c == '_';
+        name.len() <= 100
+            && name.chars().all(is_word)
+            && !name.is_empty()
+            && !name.starts_with(char::is_numeric)
+    };
+    json.as_str().filter(is_name).map(str::to_owned).ok_or_else(|| wrong("a name"))
+}
+
+/// `None` for a type that this version does not know.
+fn field(json: &Json) -> Read<Option<Field>> {
+    let ty = match json["choices"].as_array() {
+        Some(names) => Choices::new(names.iter().filter_map(Json::as_str)).map(Type::Choice),
+        None => json["type"].as_str().unwrap_or_default().parse(),
+    };
+    let Ok(ty) = ty else { return Ok(None) };
+    let mut field = Field::new(name(&json["name"])?, ty);
+    let text = |name: &str| json[name].as_str().map(str::to_owned);
+    field.indexed = json["indexed"] == true;
+    field.required = json["required"] == true;
+    field.unique = json["unique"] == true;
+    field.default = json.get("default").cloned();
+    field.default_expression = text("default_expression");
+    field.auto = text("auto");
+    Ok(Some(field))
+}
+
+/// The rows of `/v1/query`. `known` has the exact types of some columns by their name: an answer does not
+/// have the list of a choice.
+pub fn rows(json: &Json, known: &HashMap<&str, &Type>, zone: Zone) -> Read<QueryResult> {
+    let unknown = || wrong("rows");
+    let names = json["columns"].as_array().ok_or_else(unknown)?;
+    let types = json["types"].as_array().filter(|types| types.len() == names.len());
+    let columns = names.iter().zip(types.ok_or_else(unknown)?).map(|(name, ty)| {
+        let name = name.as_str().ok_or_else(unknown)?;
+        let ty = match (known.get(name), ty.as_str().ok_or_else(unknown)?) {
+            (Some(ty), _) => (*ty).clone(),
+            (None, "choice") => Type::String,
+            (None, ty) => ty.parse()?,
+        };
+        Ok(Column { name: name.to_owned(), ty })
+    });
+    let columns: Vec<Column> = columns.collect::<Read<_>>()?;
+    let rows = json["rows"].as_array().ok_or_else(unknown)?.iter().map(|row| {
+        let row = row.as_array().filter(|row| row.len() == columns.len()).ok_or_else(unknown)?;
+        row.iter().zip(&columns).map(|(cell, column)| value(cell, &column.ty, zone)).collect()
+    });
+    let rows = rows.collect::<Read<_>>()?;
+    let stats = &json["stats"];
+    let plan = stats["plan"].as_str();
+    let stats = Stats {
+        plan: shown(plan.unwrap_or_default()),
+        scanned: stats["scanned"].as_u64().unwrap_or_default(),
+        truncated: stats["truncated"] == true,
+        elapsed: Duration::from_micros(stats["elapsed_us"].as_u64().unwrap_or_default()),
+        // A client with a role gets no numbers about the work.
+        is_hidden: plan.is_none(),
+    };
+    Ok(QueryResult { columns, rows, stats, versions: None, source: None })
+}
+
+/// One value of an answer.
+pub fn value(json: &Json, ty: &Type, zone: Zone) -> Read<Value<'static>> {
+    if *ty == Type::File {
+        if json.is_null() {
+            return Ok(Value::Null);
+        }
+        let text = |name: &str| json[name].as_str();
+        let file = || {
+            let (name, media_type) = (text("name")?, text("type")?);
+            File::known(name, media_type, json["size"].as_u64()?, text("sha256")?)
+        };
+        return file().map(|file| Value::File(Box::new(file))).ok_or_else(|| wrong("a file"));
+    }
+    Ok(Value::from_json(json, ty, zone)?.into_owned())
+}
+
+/// The answer to a request with an error.
+pub fn error(status: u64, body: &[u8]) -> Error {
+    let json: Json = serde_json::from_slice(body).unwrap_or_default();
+    let error = &json["error"];
+    let Some(message) = error["message"].as_str() else {
+        let text = match status {
+            401 => "The database server does not accept this token any more.".to_owned(),
+            _ => format!("The database server answered {status}."),
+        };
+        return InputError::new(text).into();
+    };
+    let mut input = InputError::new(shown(message));
+    input.hint = error["hint"].as_str().map(shown);
+    let at = |name: &str| error[name].as_u64().map(|at| at as usize);
+    input.span = at("start").zip(at("end")).map(|(start, end)| start..end);
+    // The windows look only for these.
+    input.code = match error["code"].as_str().unwrap_or_default() {
+        "unknown_name" => ErrorCode::UnknownName,
+        "record_changed" => ErrorCode::RecordChanged,
+        "record_not_found" => ErrorCode::RecordNotFound,
+        "result_too_large" => ErrorCode::QueryTooLarge,
+        _ => ErrorCode::default(),
+    };
+    input.into()
+}
+
+/// The lines of the log of all changes.
+pub fn changes(json: &Json) -> Read<Vec<ChangeInfo>> {
+    list(&json["changes"])?.iter().map(change).collect()
+}
+
+fn change(json: &Json) -> Read<ChangeInfo> {
+    let number = |name: &str| json[name].as_u64();
+    let text = |name: &str| json[name].as_str().map(shown);
+    let (Some(at), Some(change)) = (json["at"].as_str(), number("change")) else {
+        return Err(wrong("a change"));
+    };
+    let Value::Timestamp(at) = Value::from_text(at, &Type::Timestamp, Zone::UTC)? else {
+        return Err(wrong("a change"));
+    };
+    Ok(ChangeInfo {
+        number: change,
+        at,
+        by: text("by"),
+        reason: text("reason"),
+        undoes: number("undoes"),
+        records: number("records").unwrap_or_default(),
+        schema: json["schema"] == true,
+        renamed: Vec::new(),
+    })
+}
+
+/// The records of one change.
+pub fn changed_records(json: &Json, catalog: &Catalog) -> Read<Vec<RecordChange>> {
+    let change = change(json)?;
+    let record = |state: &Json| {
+        let collection = name(&state["collection"])?;
+        let id =
+            state["id"].as_str().and_then(|id| id.parse().ok()).ok_or_else(|| wrong("an id"))?;
+        both(state, catalog, change.clone(), collection, id)
+    };
+    list(&json["states"])?.iter().map(record).collect()
+}
+
+/// The changes of one record.
+pub fn record_history(
+    json: &Json,
+    catalog: &Catalog,
+    name: &str,
+    id: u64,
+) -> Read<Vec<RecordChange>> {
+    let one = |json: &Json| both(json, catalog, change(json)?, name.to_owned(), id);
+    list(&json["changes"])?.iter().map(one).collect()
+}
+
+fn both(
+    json: &Json,
+    catalog: &Catalog,
+    change: ChangeInfo,
+    collection: String,
+    id: u64,
+) -> Read<RecordChange> {
+    let schema = catalog.collection(&collection)?;
+    let zone = catalog.zone()?;
+    let state = |json: &Json| match json {
+        Json::Object(fields) => {
+            // A field of a type that this version does not know is not in the schema.
+            let known = fields.iter().filter_map(|(name, json)| {
+                let field = &schema.fields[schema.field(name).ok()?];
+                Some(value(json, &field.ty, zone).map(|value| (name.clone(), value)))
+            });
+            Ok(State::Record(known.collect::<Read<FullRecord>>()?))
+        }
+        Json::String(text) if text == "purged" => Ok(State::Purged),
+        Json::Null => Ok(State::Absent),
+        _ => Err(wrong("a state")),
+    };
+    let (before, after) = (state(&json["before"])?, state(&json["after"])?);
+    Ok(RecordChange { change, collection, id, before, after })
+}

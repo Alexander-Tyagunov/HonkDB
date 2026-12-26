@@ -6,10 +6,9 @@
 use std::fmt::Write;
 
 use eframe::egui::{Context, Event, RichText, Ui};
-use lobster_core::{
-    Catalog, Database, Error, Params, QueryOptions, Snapshot, Timestamp, Value, is_invisible,
-};
+use lobster_core::{Catalog, Error, QueryOptions, Timestamp, Value, is_invisible};
 
+use crate::data::{Database, Snapshot};
 use crate::grid;
 use crate::task::{Task, finished};
 use crate::theme::palette;
@@ -206,7 +205,7 @@ impl Cited {
     /// Says what was cited, and compares again after each change of the database. `collection` is the
     /// name of now.
     pub fn show(&mut self, ui: &mut Ui, db: &Database, snapshot: &Snapshot, collection: &str) {
-        let last = snapshot.last_change().unwrap_or_default();
+        let last = snapshot.last_change();
         if self.comparing.is_none() && (self.answer.is_none() || self.seen != last) {
             self.seen = last;
             let (db, citation) = (db.clone(), self.citation.clone());
@@ -269,11 +268,9 @@ fn compare(db: &Database, collection: &str, citation: &Citation) -> Result<Answe
         None => known.iter().map(String::as_str).collect(),
     };
     let collection = &snapshot.catalog().collection(collection)?.name;
-    let mut params = Params::default();
-    params.set("id", Value::Int(citation.id.cast_signed()));
-    let options = QueryOptions { params, ..QueryOptions::default() };
+    let options = QueryOptions::default();
     let read = |source: &str| {
-        let query = format!("{source} | where id = $id | select {}", names.join(", "));
+        let query = format!("{source} | where id = {} | select {}", citation.id, names.join(", "));
         snapshot.query(&query, &options)
     };
     let now = read(collection)?;

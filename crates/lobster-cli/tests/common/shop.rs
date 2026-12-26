@@ -2,6 +2,7 @@
 //! test carries the bytes between its socket and the server. So no test needs an SSH server.
 
 #![allow(dead_code, reason = "each test uses a part")]
+#![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -11,7 +12,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,6 +26,7 @@ pub const SSH: &str = r#"#!/bin/sh
 case "$*" in *-V*) exit 0 ;; esac
 for word in "$@"; do printf '%s\n' "$word"; done >"$HERE/words.new"
 echo $$ >"$HERE/pid"
+echo "$SSH_ASKPASS_REQUIRE$SSH_ASKPASS" >"$HERE/asks"
 /bin/mv "$HERE/words.new" "$HERE/words"
 exec /bin/sleep 60
 "#;
@@ -34,6 +36,8 @@ pub struct Shop {
     pub dir: Dir,
     server: Option<Child>,
     pub address: String,
+    /// A false server closes the connection without an answer.
+    pub is_silent: Arc<AtomicBool>,
 }
 
 impl Drop for Shop {
@@ -48,29 +52,38 @@ impl Drop for Shop {
 impl Shop {
     pub fn new(name: &str, more: &[&str]) -> Self {
         let mut shop = Self::empty(name);
-        let run = |args: &[&str]| {
-            let output = super::lobster().current_dir(&*shop.dir).args(args).output().unwrap();
-            assert!(output.status.success(), "{output:?}");
-            output.stdout
-        };
         fs::write(shop.dir.join("a.csv"), "name,total\nBo,1.50\nCy,12345678901.25\n\"D,e\",\n")
             .unwrap();
-        run(&["new", "db"]);
-        run(&["import", "db", "a.csv", "--into", "orders"]);
+        shop.finish(&["new", "db"]);
+        shop.finish(&["import", "db", "a.csv", "--into", "orders"]);
+        shop.serve(more);
+        shop
+    }
+
+    fn finish(&self, args: &[&str]) -> Vec<u8> {
+        let output = super::lobster().current_dir(&*self.dir).args(args).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    }
+
+    /// Makes a token for each role and starts the server of the database `db`.
+    pub fn serve(&mut self, more: &[&str]) {
         for role in ["read", "write", "admin"] {
-            private(&shop.dir.join(role), &run(&["token", "add", "db", role, "--role", role]));
+            private(
+                &self.dir.join(role),
+                &self.finish(&["token", "add", "db", role, "--role", role]),
+            );
         }
         let mut server = super::lobster();
-        server.current_dir(&*shop.dir).args(["serve", "db", "--listen", "127.0.0.1:0"]).args(more);
+        server.current_dir(&*self.dir).args(["serve", "db", "--listen", "127.0.0.1:0"]).args(more);
         let mut server = server.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
-        shop.dir.guard(&server);
+        self.dir.guard(&server);
         let mut line = String::new();
         let mut log = BufReader::new(server.stderr.take().unwrap());
         log.read_line(&mut line).unwrap();
         thread::spawn(move || io::copy(&mut log, &mut io::sink()));
-        shop.server = Some(server);
-        shop.address = line.split("://").nth(1).expect(&line).split('"').next().unwrap().into();
-        shop
+        self.server = Some(server);
+        self.address = line.split("://").nth(1).expect(&line).split('"').next().unwrap().into();
     }
 
     /// Without a database, for a false server.
@@ -82,14 +95,15 @@ impl Shop {
         }
         program(&dir.join("bin/ssh"), SSH);
         private(&dir.join("read"), b"marker_token\n");
-        Self { dir, server: None, address: String::new() }
+        Self { dir, server: None, address: String::new(), is_silent: Arc::default() }
     }
 
     pub fn command(&self, args: &[&str]) -> Command {
         let _ = fs::remove_file(self.dir.join("words"));
         let mut command = super::lobster();
         command.current_dir(&*self.dir).env("HERE", &*self.dir).env("TMPDIR", self.dir.join("tmp"));
-        command.env("PATH", self.dir.join("bin")).args(args).stdin(Stdio::null());
+        command.env("PATH", self.dir.join("bin")).env("SSH_ASKPASS", "/bin/false");
+        command.args(args).stdin(Stdio::null());
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         command
     }
@@ -97,6 +111,11 @@ impl Shop {
     /// What `ssh` does: the socket of its option -L leads to the server.
     pub fn carry(&self, child: &Child) {
         self.dir.guard(child);
+        self.connect();
+    }
+
+    /// The same for a program that another one started.
+    pub fn connect(&self) {
         let words = self.words();
         let at = words.iter().position(|word| word == "-L").unwrap();
         let (socket, place) = words[at + 1].split_once(':').unwrap();
@@ -123,6 +142,10 @@ impl Shop {
     pub fn words(&self) -> Vec<String> {
         until("ssh", || self.dir.join("words").exists());
         fs::read_to_string(self.dir.join("words")).unwrap().lines().map(str::to_owned).collect()
+    }
+
+    pub fn server(&self) -> Pid {
+        Pid::from_child(self.server.as_ref().unwrap())
     }
 
     pub fn ssh(&self) -> Pid {
@@ -185,7 +208,7 @@ pub fn false_server(
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     shop.address = listener.local_addr().unwrap().to_string();
     let count = Arc::new(AtomicUsize::new(0));
-    let counted = Arc::clone(&count);
+    let (counted, is_silent) = (Arc::clone(&count), Arc::clone(&shop.is_silent));
     thread::spawn(move || {
         let mut held = Vec::new();
         for mut stream in listener.incoming().map_while(Result::ok) {
@@ -207,6 +230,9 @@ pub fn false_server(
             let _ = reader.read_exact(&mut vec![0; length]);
             if !is_schema {
                 counted.fetch_add(1, Ordering::SeqCst);
+            }
+            if is_silent.load(Ordering::SeqCst) {
+                continue;
             }
             // An export asks for it first.
             let schema = &br#"{"zone":"UTC"}"#[..];

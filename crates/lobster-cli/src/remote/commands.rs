@@ -82,7 +82,8 @@ fn write_file(client: &mut Client, export: &Export<'_>, body: &str) -> Result<()
     let lines = client.export(body.as_bytes(), most)?;
     let name = query.split('|').next().unwrap_or_default().trim();
     let Some(path) = output else {
-        return Ok(write_table(lines, BufWriter::new(term::data()), kind, name, steps, zone)?);
+        write_table(lines, BufWriter::new(term::data()), kind, name, steps, zone)?;
+        return Ok(());
     };
     let file = {
         let mut unfinished = unfinished.lock().unwrap_or_else(PoisonError::into_inner);
@@ -97,7 +98,8 @@ fn write_file(client: &mut Client, export: &Export<'_>, body: &str) -> Result<()
         // This command made the file, and a part of the data looks like all of it.
         let _ = fs::remove_file(path);
     }
-    Ok(result?)
+    result?;
+    Ok(())
 }
 
 pub fn zone(client: &mut Client) -> Result<Zone> {

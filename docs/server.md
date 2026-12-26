@@ -468,6 +468,30 @@ Some things to know:
 - `role` shows the old and the new rule and asks. `trigger` and `schedule` ask when an action has `where true`. A script needs `--yes`.
 - The commands that need the file itself, such as `backup` and `token`, run on the computer with the file.
 
+### In the desktop app
+
+On macOS and Linux, the desktop app opens the same database in its own windows: select **Connect to a cloud database** on the
+start page. It asks for these values:
+
+| Field | Value |
+| --- | --- |
+| Computer | the `HOST` from above, such as `anna@db.example.com:2222` |
+| Port | the port of `lobster serve` on that computer, 7600 when you did not select another one |
+| Token | a [token](#tokens) with the role `read` or `write`, or a private file with it. The app refuses the role `admin` |
+| Certificate | the certificate of a server that uses TLS. No other server gets the token |
+
+You can read records, charts, plots, queries and the history, and export them to a file on your computer. The app cannot
+change a cloud database yet: use `lobster panel ssh://HOST` for that. Some things are different from a file:
+
+- The app asks no question of `ssh`. Your key must work without a password, or be in the agent of your system. Connect one time in
+  a terminal first, so that your computer knows the key of the other one.
+- The name of the other computer and a cloud are always at the top left.
+- The app does not see when another program changes the data. **Refresh** reads it again.
+- A list shows at most 100,000 records. Use a filter to see others.
+- When the connection ends, the data that you see stays. **Connect again** asks for the token again, because the app keeps no token.
+- An app from the Finder does not have the `PATH` of your terminal. When `~/.ssh/config` has a `ProxyCommand`, write its program with the
+  full path.
+
 ## Open it to other computers
 
 Another address needs TLS, because a token on an open network is not a secret:

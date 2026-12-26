@@ -88,9 +88,9 @@ fn an_import_and_an_export_say_a_fault() {
     assert_eq!(shop.value("towns | agg count()"), "2");
 
     shop.go(Action::Export("orders".into()));
-    let (ctx, db, path) = (shop.ui.ctx.clone(), shop.database(), shop.dir.join("orders.csv"));
+    let (ctx, path) = (shop.ui.ctx.clone(), shop.dir.join("orders.csv"));
     shop.fault(true);
-    shop.ui.state_mut().workspace().export.as_mut().unwrap().start(&ctx, &db, path);
+    shop.ui.state_mut().workspace().export_to(&ctx, path);
     shop.settle();
     shop.fault(false);
     assert!(shop.has(FILE_FAULT));
@@ -127,7 +127,7 @@ fn the_start_page_says_a_fault() {
             set_fault(ui.ctx(), true);
             start.open(ui, path.clone());
         }
-        assert!(start.show(ui).is_none());
+        assert!(start.show(ui, Path::new("")).is_none());
     };
     let mut ui =
         Harness::builder().with_size(vec2(1280.0, 820.0)).build_ui_state(show, Start::default());

@@ -3,16 +3,18 @@
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{Align, FontId, Layout, Margin, RichText, TextEdit, Ui};
 use egui_phosphor::regular as icon;
-use lobster_core::{Collection, Database, ID, QueryOptions, Snapshot, Type, Value};
+use lobster_core::{Collection, ID, QueryOptions, Type, Value};
 use lobster_plot::name_field;
 
 use crate::app::Action;
+use crate::data::{Database, Snapshot};
 use crate::grid::{self, Grid, with_separators};
 use crate::task::{Task, finished};
 use crate::theme::{icons, medium, note, palette};
 use crate::ui::{icon_button, problem};
 
-type Ids = Result<Vec<u64>, String>;
+/// The ids, and `true` when the database has more.
+type Ids = Result<(Vec<u64>, bool), String>;
 
 /// The table of one collection. It keeps only the ids and reads a record when a row is visible.
 pub struct Records {
@@ -24,6 +26,8 @@ pub struct Records {
     /// The field and `true` for the order from high to low.
     sort: Option<(String, bool)>,
     ids: Vec<u64>,
+    /// There are more records than a server gives.
+    is_cut: bool,
     loading: Option<Task<Ids>>,
     stale: bool,
     error: Option<String>,
@@ -37,6 +41,7 @@ impl Records {
             filter,
             sort: None,
             ids: Vec::new(),
+            is_cut: false,
             loading: None,
             stale: true,
             error: None,
@@ -84,8 +89,8 @@ impl Records {
             self.loading = Some(Task::start(ui.ctx(), move || read_ids(&db, &query)));
         }
         match finished(&mut self.loading) {
-            Some(Ok(ids)) => {
-                self.ids = ids;
+            Some(Ok((ids, is_cut))) => {
+                (self.ids, self.is_cut) = (ids, is_cut);
                 self.error = None;
             }
             Some(Err(error)) => self.error = Some(error),
@@ -151,6 +156,11 @@ impl Records {
         ui.add_space(4.0);
         if let Some(error) = &self.error {
             problem(ui, error);
+        }
+        if self.is_cut {
+            let count = with_separators(&self.ids.len().to_string());
+            let text = format!("These are the first {count} records. Use a filter to see others.");
+            ui.label(note(text, palette(ui)));
         }
 
         let id_type = Type::Int;
@@ -222,7 +232,7 @@ fn read_ids(db: &Database, query: &str) -> Ids {
         Some(Value::Int(id)) => u64::try_from(*id).ok(),
         _ => None,
     };
-    Ok(result.rows.iter().filter_map(id).collect())
+    Ok((result.rows.iter().filter_map(id).collect(), result.stats.truncated))
 }
 
 /// A condition that works for this collection.

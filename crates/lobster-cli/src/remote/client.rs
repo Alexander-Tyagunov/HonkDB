@@ -4,7 +4,7 @@
 //! limits, and no text of it controls the terminal, see [`crate::term`].
 
 use std::fs;
-use std::io::{self, BufRead, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -21,12 +21,12 @@ use tokio::runtime::Runtime;
 use zeroize::Zeroizing;
 
 use super::Place;
-use super::tunnel::Tunnel;
+use super::lines::Lines;
+use super::tunnel::{Questions, Tunnel};
 use crate::frames::store::token_text;
 use crate::panel::hangup;
 use crate::serve::stop_signal;
-use crate::web::chunks::Chunks;
-use crate::web::identity::{Server, Stream};
+use crate::web::identity::Server;
 use crate::web::memory::Memory;
 use crate::web::prompt;
 use crate::web::secret::ServerToken;
@@ -35,10 +35,6 @@ use crate::{files, target};
 
 /// For the answers that are in the memory at one time.
 const MEMORY: usize = 1 << 30;
-/// A server that is still at work sends a part of an export in this time.
-const PART_TIME: Duration = Duration::from_secs(45);
-/// A row of the server has at most 8 MiB, and a sign of it can need two in JSON.
-const MOST_LINE: usize = 20 << 20;
 
 /// The connection and the token. The token is only in the memory.
 pub struct Access {
@@ -50,9 +46,18 @@ pub struct Access {
 impl Access {
     /// The question for the token comes after the connection, so it names a computer that `ssh` checked.
     pub fn open(place: Place) -> Result<Self> {
+        Self::open_with(place, Questions::Terminal, ask)
+    }
+
+    /// `ask` gets the computer, the port and the certificate.
+    pub fn open_with(
+        place: Place,
+        questions: Questions,
+        ask: impl FnOnce(&str, u16, Option<&Path>) -> Result<Zeroizing<String>>,
+    ) -> Result<Self> {
         let Place { host, port, token_file, server_cert } = place;
         let name = host.to_string();
-        let tunnel = Tunnel::open(host, port)?;
+        let tunnel = Tunnel::open(host, port, questions)?;
         let server = Server::tunnel(tunnel.folder.to_path_buf(), server_cert.as_deref())?;
         let text = match token_file {
             Some(file) => token_text(&file)?,
@@ -183,7 +188,7 @@ impl Client {
             Ok(answer) => answer.context("the request did not go out"),
             Err(error) => {
                 let is_unknown = error.is::<NoAnswer>();
-                let error = self.explain(error);
+                let error = explain(&mut self.access.tunnel, error);
                 Err(if is_unknown { error.context(self.unknown.clone()) } else { error })
             }
         }
@@ -275,34 +280,35 @@ impl Client {
     }
 
     /// Starts an export.
-    pub fn export(&mut self, body: &[u8], most: Option<u64>) -> Result<Lines<'_>> {
+    pub fn export(
+        &mut self,
+        body: &[u8],
+        most: Option<u64>,
+    ) -> Result<Lines<impl FnMut(anyhow::Error) -> anyhow::Error + use<'_>>> {
         let work = self.upstream.open(&self.access.token, body, &self.memory, &|| true);
         match self.runtime.block_on(work) {
             Ok(Some(Opened::Lines(chunks))) => {
-                let left = most.unwrap_or(u64::MAX);
-                Ok(Lines { client: self, chunks, part: Bytes::new(), left })
+                let (runtime, tunnel) = (self.runtime.handle().clone(), &mut self.access.tunnel);
+                Ok(Lines::new(runtime, chunks, most, |error| explain(tunnel, error)))
             }
             Ok(Some(Opened::Refused(answer))) => match read(&answer)? {
                 Ok(_) => bail!("the database server answered an export in another form"),
                 Err(refused) => Err(refused.into_error()),
             },
             Ok(None) => bail!("the request did not go out"),
-            Err(error) => Err(self.explain(error)),
+            Err(error) => Err(explain(&mut self.access.tunnel, error)),
         }
     }
 
-    /// The web app takes no admin, because a page in a browser should not be able to do all of this.
-    pub fn check_for_browser(&mut self) -> Result<()> {
-        #[derive(Deserialize)]
-        struct Info {
-            token: Json,
-        }
-        let info = serde_json::from_str::<Info>(&self.get(Call::Info, b"")?);
-        let token = info.context("the database server did not describe the token")?.token;
-        match token["role"].as_str() {
-            Some("read" | "write") => Ok(()),
+    /// The answer to the call `info`. `program` takes no admin, because a page in a browser or a window
+    /// should not be able to do all of this.
+    pub fn check_role(&mut self, program: &str) -> Result<Json> {
+        let info = serde_json::from_str::<Json>(&self.get(Call::Info, b"")?);
+        let info = info.context("the database server did not describe the token")?;
+        match info["token"]["role"].as_str() {
+            Some("read" | "write") => Ok(info),
             Some("admin") => bail!(
-                "this token has the role admin. A browser cannot use this role: make one with read, \
+                "this token has the role admin. {program} cannot use this role: make one with read, \
                  write or a role of the database"
             ),
             _ => bail!("the database server gave the token an unknown role"),
@@ -313,17 +319,17 @@ impl Client {
     pub fn into_access(self) -> Access {
         self.access
     }
+}
 
-    fn explain(&mut self, error: anyhow::Error) -> anyhow::Error {
-        // The end of `ssh` and the end of its socket do not come at one time.
-        for _ in 0..4 {
-            if self.access.tunnel.is_over() {
-                return self.access.tunnel.lost();
-            }
-            thread::sleep(Duration::from_millis(50));
+fn explain(tunnel: &mut Tunnel, error: anyhow::Error) -> anyhow::Error {
+    // The end of `ssh` and the end of its socket do not come at one time.
+    for _ in 0..4 {
+        if tunnel.is_over() {
+            return tunnel.lost();
         }
-        error.context("there is no good answer from the database server")
+        thread::sleep(Duration::from_millis(50));
     }
+    error.context("there is no good answer from the database server")
 }
 
 fn read(answer: &Answer) -> Result<Answered> {
@@ -346,68 +352,4 @@ fn read(answer: &Answer) -> Result<Answered> {
         return Ok(Err(refused));
     }
     Err(refused.into_error())
-}
-
-/// The lines of an export, for a reader that is not `async`.
-pub struct Lines<'c> {
-    client: &'c mut Client,
-    chunks: Chunks<Stream>,
-    part: Bytes,
-    /// The bytes that may still come.
-    left: u64,
-}
-
-impl BufRead for Lines<'_> {
-    fn fill_buf(&mut self) -> io::Result<&[u8]> {
-        while self.part.is_empty() {
-            let next = self.chunks.next();
-            let next =
-                self.client.runtime.block_on(async { tokio::time::timeout(PART_TIME, next).await });
-            let next = next.map_err(|_| io::Error::other("the database server is too slow"))?;
-            match next.map_err(|error| io::Error::other(self.client.explain(error)))? {
-                Some(part) => self.part = part,
-                None => return Ok(&[]),
-            }
-            let after = self.left.checked_sub(self.part.len() as u64);
-            self.left = after.ok_or_else(|| {
-                io::Error::other("there are too many data for --step. Select fewer rows or fields")
-            })?;
-        }
-        Ok(&self.part)
-    }
-
-    fn consume(&mut self, count: usize) {
-        self.part = self.part.split_off(count);
-    }
-
-    fn read_line(&mut self, text: &mut String) -> io::Result<usize> {
-        let mut line = Vec::new();
-        loop {
-            let part = self.fill_buf()?;
-            if part.is_empty() {
-                break;
-            }
-            let end = part.iter().position(|byte| *byte == b'\n').map(|end| end + 1);
-            let size = end.unwrap_or(part.len());
-            line.extend_from_slice(&part[..size]);
-            self.consume(size);
-            if line.len() > MOST_LINE {
-                return Err(io::Error::other("the database server sent a line without an end"));
-            }
-            if end.is_some() {
-                break;
-            }
-        }
-        let line = String::from_utf8(line).map_err(io::Error::other)?;
-        text.push_str(&line);
-        Ok(line.len())
-    }
-}
-
-impl Read for Lines<'_> {
-    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        let size = self.fill_buf()?.read(out)?;
-        self.consume(size);
-        Ok(size)
-    }
 }

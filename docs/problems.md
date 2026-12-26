@@ -99,6 +99,15 @@ The error says where the problem is, and often what to write. [Errors](query-ref
 | `the SSH connection to HOST ended` | start the command again. Look at the history before you repeat a change |
 | `ssh cannot use the temporary folder` | set `TMPDIR` to a folder with a simple name |
 
+The desktop app shows the same messages, and these:
+
+| Message | What to do |
+| --- | --- |
+| `This computer does not know that computer yet` | run `ssh HOST` in a terminal, compare the key, and connect again |
+| `The key of that computer is not the one that this computer knows` | do not connect. Ask the person who runs that computer if its key is new |
+| `Permission denied` | the key needs a password that the app does not ask for. Add it to the agent with `ssh-add` |
+| `The program lobster next to this app has another version` | install LobsterDB again |
+
 ## The server refuses a request
 
 | Status | What to do |

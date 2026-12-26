@@ -158,7 +158,7 @@ mod tests {
 
     /// The form after a click on "Edit".
     fn open(db: &Database, collection: &str, id: u64) -> RecordPanel {
-        let snapshot = db.read().unwrap();
+        let snapshot = crate::data::Snapshot::File(db.read().unwrap().into());
         let record = snapshot.get(collection, id).unwrap().unwrap();
         let schema = snapshot.catalog().collection(collection).unwrap();
         let values: Vec<_> =

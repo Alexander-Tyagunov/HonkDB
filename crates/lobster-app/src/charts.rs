@@ -1,11 +1,12 @@
 //! The queries of the charts, and the answer that each chart gives in words.
 
-use lobster_core::{Collection, Date, QueryOptions, QueryResult, Snapshot, Type, Value};
+use lobster_core::{Collection, Date, QueryOptions, QueryResult, Type, Value};
 pub use lobster_plot::Measure;
 use lobster_plot::{
     Amount, Axis, Bars, Bucket, Fields, GroupKind, MAX_ROWS, Order, Plot, Shape, Source, short_name,
 };
 
+use crate::data::Snapshot;
 use crate::grid::{self, record_name, zone};
 use crate::insights::{self, signed};
 use crate::relief::{self, Table};

@@ -10,7 +10,9 @@ use eframe::egui::{
 };
 
 use egui_phosphor::regular::CARET_DOWN;
+use lobster_core::Error;
 
+use crate::cloud::is_waiting;
 use crate::theme::{Palette, fade, glide, icons, medium, palette, shadow};
 
 /// The height of a control.
@@ -302,6 +304,15 @@ pub fn problem(ui: &mut Ui, text: &str) {
         ui.label(sign.font(FontId::new(16.0, icons())).color(p.cooked));
         ui.add(Label::new(eframe::egui::RichText::new(text).color(p.cooked)).wrap());
     });
+}
+
+/// Why there is no data yet. An answer that is on its way from another computer is not a problem.
+pub fn no_data(ui: &mut Ui, error: &Error) {
+    if is_waiting(error) {
+        ui.spinner();
+    } else {
+        problem(ui, &error.to_string());
+    }
 }
 
 /// A dialog in the middle of the window.

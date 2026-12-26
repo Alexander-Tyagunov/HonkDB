@@ -516,7 +516,7 @@ pub fn write(mut lines: impl BufRead, out: File) -> Result<()> {
     let kind: FileKind = job.kind.parse()?;
     let steps = job.steps.iter().map(|step| Step::read(step)).collect::<Result<Vec<_>>>()?;
     let zone = Zone::find(&job.zone)?;
-    write_table(lines, BufWriter::new(out), kind, &job.name, &steps, zone)
+    write_table(lines, BufWriter::new(out), kind, &job.name, &steps, zone).map(drop)
 }
 
 /// Writes a file from the lines of `/v1/export`. `name` is the name of the sheet in Excel.
@@ -527,7 +527,7 @@ pub fn write_table(
     name: &str,
     steps: &[Step],
     zone: Zone,
-) -> Result<()> {
+) -> Result<usize> {
     let mut line = String::new();
     #[derive(Deserialize)]
     struct Head {
@@ -544,7 +544,7 @@ pub fn write_table(
     let columns = columns.collect::<Result<Vec<_>>>()?;
     let rows = Rows { lines, line, count: 0, is_done: false };
     let start = |columns| TableWriter::new(out, kind, name, columns);
-    write_rows(columns, rows, steps, zone, start).map(drop)
+    write_rows(columns, rows, steps, zone, start)
 }
 
 /// The server does not send the list of a choice, and sends only the description of a file.

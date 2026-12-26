@@ -2,11 +2,12 @@
 
 use eframe::egui::{Align, Layout, Margin, ScrollArea, Ui, UiBuilder, vec2};
 use egui_phosphor::regular as icon;
-use lobster_core::{Collection, Database, Snapshot, Type};
+use lobster_core::{Collection, Type};
 use lobster_plot::{Plot, short_name};
 
 use crate::app::Action;
 use crate::charts::{self, Chart, Fact, Kind, Measure, Page};
+use crate::data::{Database, Snapshot};
 use crate::draw;
 use crate::files;
 use crate::grid::is_number;
@@ -51,16 +52,19 @@ pub struct Analysis {
     pub measure: Option<Measure>,
     page: Page,
     look: Look,
-    loading: Option<Task<Result<Page, String>>>,
+    /// The first load also makes the space.
+    loading: Option<Task<Loaded>>,
     error: Option<String>,
 }
 
+type Loaded = Result<(Page, Option<Space>), String>;
+
 impl Analysis {
-    pub fn new(snapshot: &Snapshot, schema: &Collection) -> Self {
+    pub fn new(schema: &Collection) -> Self {
         Self {
             collection: schema.name.clone(),
             mode: Mode::Flat,
-            space: Space::new(snapshot, schema),
+            space: None,
             measure: None,
             page: Page::default(),
             look: Look::default(),
@@ -82,9 +86,13 @@ impl Analysis {
         if self.measure.is_none() {
             self.load(ui, db, first_measure(schema));
         }
-        if let Some(page) = finished(&mut self.loading) {
-            self.error = page.as_ref().err().cloned();
-            self.page = page.unwrap_or_default();
+        match finished(&mut self.loading) {
+            Some(Ok((page, space))) => {
+                (self.page, self.error) = (page, None);
+                self.space = self.space.take().or(space);
+            }
+            Some(Err(error)) => (self.page, self.error) = (Page::default(), Some(error)),
+            None => {}
         }
         self.show_measures(ui, db, schema);
         ui.add_space(4.0);
@@ -216,12 +224,14 @@ impl Analysis {
     fn load(&mut self, ui: &Ui, db: &Database, measure: Measure) {
         let (db, collection) = (db.clone(), self.collection.clone());
         self.measure = Some(measure.clone());
+        let is_new = self.space.is_none();
         self.loading = Some(Task::start(ui.ctx(), move || {
-            let Ok(snapshot) = db.read() else { return Ok(Page::default()) };
+            let Ok(snapshot) = db.read() else { return Ok(Default::default()) };
             let Ok(schema) = snapshot.catalog().collection(&collection) else {
-                return Ok(Page::default());
+                return Ok(Default::default());
             };
-            Ok(charts::select(&snapshot, schema, &measure))
+            let space = if is_new { Space::new(&snapshot, schema) } else { None };
+            Ok((charts::select(&snapshot, schema, &measure), space))
         }));
     }
 }

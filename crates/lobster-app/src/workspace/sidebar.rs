@@ -5,11 +5,11 @@ use eframe::egui::{
     UiBuilder, WidgetInfo, pos2, vec2,
 };
 use egui_phosphor::regular as icon;
-use lobster_core::Snapshot;
 
 use super::{View, Workspace};
 use crate::app::Action;
 use crate::command::Command;
+use crate::data::Snapshot;
 use crate::grid::with_separators;
 use crate::help;
 use crate::mascot;
@@ -43,24 +43,31 @@ impl Workspace {
             if nav(ui, icon::TERMINAL_WINDOW, "Ask a query", "", self.view == View::Query) {
                 self.view = View::Query;
             }
-            if nav(ui, icon::DOWNLOAD_SIMPLE, "Import a file", "", self.view == View::Import) {
+            let is_file = self.db.file().is_some();
+            if is_file
+                && nav(ui, icon::DOWNLOAD_SIMPLE, "Import a file", "", self.view == View::Import)
+            {
                 self.view = View::Import;
             }
             let is_history = self.view == View::History;
             if nav(ui, icon::CLOCK_COUNTER_CLOCKWISE, "History", "", is_history) {
                 self.view = View::History;
             }
+            // Other programs change this database, and the app does not see it.
+            if !is_file && nav(ui, icon::ARROWS_CLOCKWISE, "Refresh", "", false) {
+                actions.push(Action::Reload);
+            }
             ui.add_space(16.0);
             ui.horizontal(|ui| {
                 ui.add_space(9.0);
                 caption(ui, "Collections");
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if icon_button(ui, icon::PLUS, "New collection").clicked() {
+                    if is_file && icon_button(ui, icon::PLUS, "New collection").clicked() {
                         self.new_collection.get_or_insert_default();
                     }
                 });
             });
-            let is_old = self.db.is_old_format();
+            let is_old = self.db.file().is_some_and(lobster_core::Database::is_old_format);
             let height = (ui.available_height() - if is_old { 108.0 } else { 70.0 }).max(60.0);
             ScrollArea::vertical().max_height(height).auto_shrink([false, false]).show(ui, |ui| {
                 self.show_collections(ui, snapshot);
@@ -77,7 +84,7 @@ impl Workspace {
                 }
                 ui.add_space(8.0);
             }
-            if nav(ui, icon::BROWSER, "Admin panel", "", false) {
+            if is_file && nav(ui, icon::BROWSER, "Admin panel", "", false) {
                 actions.extend(self.open_panel());
             }
             if nav(ui, icon::QUESTION, "Help", "", self.view == View::Help)
@@ -88,7 +95,7 @@ impl Workspace {
         });
     }
 
-    /// The name of the file, and the menu for the whole database behind it.
+    /// The name of the file or of the other computer, and the menu for the whole database behind it.
     fn show_database(&self, ui: &mut Ui, snapshot: &Snapshot) -> Option<Command> {
         let p = palette(ui);
         let size = vec2(ui.available_width(), 36.0);
@@ -100,15 +107,42 @@ impl Workspace {
             ui.painter().rect_filled(rect, 7.0, p.ink.gamma_multiply(HOVER));
         }
         let place = rect.shrink2(vec2(8.0, (rect.height() - ICON) / 2.0));
-        mascot::show_icon(&mut ui.new_child(UiBuilder::new().max_rect(place)), ICON);
-        let short = self.file_name.strip_suffix(".lobster").unwrap_or(&self.file_name);
+        let is_file = self.db.file().is_some();
+        if is_file {
+            mascot::show_icon(&mut ui.new_child(UiBuilder::new().max_rect(place)), ICON);
+        } else {
+            // A person sees at any time that this is not a file here.
+            let at = pos2(place.left() + ICON / 2.0, place.center().y);
+            let font = FontId::new(ICON, icons());
+            ui.painter().text(at, Align2::CENTER_CENTER, icon::CLOUD, font, p.live);
+        }
         let y = rect.center().y;
         let mut clip = rect;
         clip.max.x -= 26.0;
         let at = pos2(rect.left() + ICON + 18.0, y);
         let font = FontId::new(14.0, strong());
         let painter = ui.painter();
-        painter.with_clip_rect(clip).text(at, Align2::LEFT_CENTER, short, font, p.ink);
+        let inside = painter.with_clip_rect(clip);
+        if is_file {
+            let short = self.file_name.strip_suffix(".lobster").unwrap_or(&self.file_name);
+            inside.text(at, Align2::LEFT_CENTER, short, font, p.ink);
+        } else {
+            // The end of an address says whose computer it is, so the start goes away.
+            let (user, host) = self.file_name.split_once('@').unwrap_or(("", &self.file_name));
+            let line = |mut text: &str, font: FontId, color| loop {
+                let sign = if text.len() < host.len() { "…" } else { "" };
+                let line = painter.layout_no_wrap(format!("{sign}{text}"), font.clone(), color);
+                if line.size().x <= clip.right() - at.x || text.len() < 2 {
+                    break line;
+                }
+                text = &text[1..];
+            };
+            let host_line = line(host, font, p.ink);
+            let up = if user.is_empty() { 0.0 } else { 7.0 };
+            inside.galley(at - vec2(0.0, up + host_line.size().y / 2.0), host_line, p.ink);
+            let small = FontId::proportional(11.0);
+            inside.text(at + vec2(0.0, 9.0), Align2::LEFT_CENTER, user, small, p.muted);
+        }
         let at = pos2(rect.right() - 14.0, y);
         let font = FontId::new(14.0, icons());
         painter.text(at, Align2::CENTER_CENTER, icon::CARET_UP_DOWN, font, p.muted);
@@ -117,7 +151,9 @@ impl Workspace {
         let shown = Popup::menu(&response).gap(4.0).show(|ui| {
             ui.set_width(rect.width() - 12.0);
             ui.spacing_mut().item_spacing.y = 1.0;
-            if nav(ui, icon::GLOBE, &format!("Time zone: {zone}"), "", false) {
+            if !is_file {
+                ui.label(format!("Time zone: {zone}"));
+            } else if nav(ui, icon::GLOBE, &format!("Time zone: {zone}"), "", false) {
                 return Some(Command::Zone);
             }
             nav(ui, icon::SIGN_OUT, "Close database", "", false).then_some(Command::Close)
@@ -127,10 +163,10 @@ impl Workspace {
 
     fn show_collections(&mut self, ui: &mut Ui, snapshot: &Snapshot) {
         for collection in &snapshot.catalog().collections {
-            let count = snapshot.count(collection).unwrap_or_default();
+            let count = snapshot.count(collection).ok();
             let shown = self.records.as_ref().map(|r| r.collection.as_str());
             let selected = shown == Some(collection.name.as_str()) && self.view.is_collection();
-            let number = with_separators(&count.to_string());
+            let number = count.map(|n| with_separators(&n.to_string())).unwrap_or_default();
             if nav(ui, "", &collection.name, &number, selected) {
                 self.select(collection.name.clone());
                 if !self.view.is_collection() {

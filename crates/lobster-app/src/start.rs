@@ -7,16 +7,19 @@ use eframe::egui::{
     WidgetInfo, pos2, vec2,
 };
 use egui_phosphor::regular as icon;
-use lobster_core::{DEFAULT_CACHE, Database, Secret, StoreError};
+use lobster_core::{DEFAULT_CACHE, Secret, StoreError};
 use lobster_import::demo;
 
+use crate::cloud::Place;
+use crate::connect::{self, Connect};
+use crate::data::Database;
 use crate::mascot;
 use crate::task::{Task, finished};
 use crate::theme::{fade, icons, medium, palette, title};
 use crate::ui::{HOVER, focus_ring, problem};
 use crate::unlock::{Answer, Unlock};
 
-type Opened = Result<(Database, PathBuf), Failure>;
+type Opened = Result<(lobster_core::Database, PathBuf), Failure>;
 
 /// The work can make a file, or write one again.
 const START_FAULT: &str = "An internal fault stopped this work, so a new or an upgraded file can be not complete. \
@@ -40,6 +43,8 @@ pub struct Start {
     opening: Option<Task<Opened>>,
     /// The question for a password, and what to do after it.
     unlock: Option<(Unlock, Choice)>,
+    /// The question for a database on another computer.
+    pub connect: Option<Box<Connect>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -50,9 +55,16 @@ enum Choice {
     CreateEncrypted,
     Demo,
     Upgrade,
+    /// A database on another computer.
+    Connect,
 }
 
 impl Start {
+    /// Asks for the token of a place again.
+    pub fn connect_again(place: Place) -> Self {
+        Self { connect: Some(Box::new(Connect::again(place))), ..Self::default() }
+    }
+
     /// Shows why a file did not open.
     pub fn with_error(path: &Path, error: &lobster_core::Error) -> Self {
         let mut start = Self::default();
@@ -73,12 +85,13 @@ impl Start {
         self.unlock = Some((Unlock::new(path, false, hint), choice));
     }
 
-    /// Returns the database when it is open.
-    pub fn show(&mut self, ui: &mut Ui) -> Option<(Database, PathBuf)> {
+    /// Returns the database when it is open. One on another computer has no path. `lobster` is the
+    /// program that connects to it.
+    pub fn show(&mut self, ui: &mut Ui, lobster: &Path) -> Option<(Database, PathBuf)> {
         let mut opened = None;
         if let Some(result) = finished(&mut self.opening) {
             match result {
-                Ok(database) => opened = Some(database),
+                Ok((db, path)) => opened = Some((db.into(), path)),
                 Err(Failure::Known(path, choice, error)) => self.failed(path, choice, &error),
                 Err(Failure::Fault(text)) => self.error = Some(text.to_owned()),
             }
@@ -95,7 +108,19 @@ impl Start {
         ui.scope_builder(UiBuilder::new().max_rect(half).layout(middle), show_name);
         let start = pos2(group.right() - right, group.top() + 20.0);
         let half = Rect::from_min_max(start, pos2(group.right(), window.bottom()));
-        ui.scope_builder(UiBuilder::new().max_rect(half), |ui| self.show_choices(ui));
+        ui.scope_builder(UiBuilder::new().max_rect(half), |ui| {
+            if let Some(connect) = &mut self.connect {
+                match connect.show(ui, lobster) {
+                    Some(connect::Answer::Open(cloud)) => {
+                        opened = Some((Database::Cloud(cloud), PathBuf::new()));
+                    }
+                    Some(connect::Answer::Cancel) => self.connect = None,
+                    None => {}
+                }
+                return;
+            }
+            self.show_choices(ui);
+        });
         opened
     }
 
@@ -126,7 +151,17 @@ impl Start {
                     "Create a demo shop",
                     "Sample customers, products and orders",
                 ),
+                (
+                    Choice::Connect,
+                    icon::CLOUD,
+                    "Connect to a cloud database",
+                    "Over SSH, to a computer with lobster serve",
+                ),
             ] {
+                // The program that connects needs macOS or Linux.
+                if choice == Choice::Connect && !cfg!(unix) {
+                    continue;
+                }
                 if show_choice(ui, icon, name, more, choice == Choice::Open) {
                     self.choose(ui, choice);
                 }
@@ -154,6 +189,11 @@ impl Start {
     fn choose(&mut self, ui: &Ui, choice: Choice) {
         let dialog = rfd::FileDialog::new().add_filter("LobsterDB", &["lobster"]);
         let path = match choice {
+            Choice::Connect => {
+                self.error = None;
+                self.connect = Some(Box::default());
+                return;
+            }
             Choice::Open | Choice::Upgrade => dialog.pick_file(),
             Choice::Create | Choice::CreateEncrypted => {
                 dialog.set_file_name("my-data.lobster").save_file()
@@ -223,14 +263,18 @@ fn show_choice(ui: &mut Ui, icon: &str, name: &str, more: &str, is_main: bool) -
     response.clicked()
 }
 
-fn open(path: &Path, choice: Choice, secret: Option<&Secret>) -> lobster_core::Result<Database> {
+fn open(
+    path: &Path,
+    choice: Choice,
+    secret: Option<&Secret>,
+) -> lobster_core::Result<lobster_core::Database> {
     if matches!(choice, Choice::Upgrade) {
-        Database::upgrade_as(path, secret)?;
+        lobster_core::Database::upgrade_as(path, secret)?;
     }
     if matches!(choice, Choice::Open | Choice::Upgrade) {
-        return Database::open_as(path, secret, DEFAULT_CACHE);
+        return lobster_core::Database::open_as(path, secret, DEFAULT_CACHE);
     }
-    let db = Database::create_with_history_as(path, secret)?;
+    let db = lobster_core::Database::create_with_history_as(path, secret)?;
     db.change(|writer| writer.set_zone(crate::zones::local()))?;
     if matches!(choice, Choice::Demo) {
         demo::fill(&db)?;

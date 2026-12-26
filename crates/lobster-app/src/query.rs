@@ -8,13 +8,11 @@ use eframe::egui::{
     TextBuffer, TextEdit, Ui, accesskit::Live,
 };
 use egui_phosphor::regular as icon;
-use lobster_core::{
-    Collection, Database, Error, Field, InputError, QueryOptions, QueryResult, Snapshot, Type,
-    stages,
-};
+use lobster_core::{Collection, Error, Field, InputError, QueryOptions, QueryResult, Type, stages};
 
 use crate::app::Action;
 use crate::cited::{CitedQuery, with_codes};
+use crate::data::{Database, Snapshot};
 use crate::grid::{self, with_separators};
 use crate::plates::{self, Plate};
 use crate::plot::PlotView;

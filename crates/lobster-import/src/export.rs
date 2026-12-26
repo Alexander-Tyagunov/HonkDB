@@ -394,8 +394,13 @@ impl Export {
     /// The first rows with the steps, for a preview.
     pub fn preview(&self, snapshot: &Snapshot, rows: usize) -> Result<Source> {
         let options = lobster_core::QueryOptions { max_rows: rows, ..Default::default() };
-        let mut table = Source::from_result(&snapshot.query(&self.query, &options)?)?;
-        table.clean(&self.steps, snapshot.catalog().zone()?)?;
+        self.preview_of(&snapshot.query(&self.query, &options)?, snapshot.catalog().zone()?)
+    }
+
+    /// The same for the first rows of the query, when the database is on another computer.
+    pub fn preview_of(&self, rows: &QueryResult, zone: Zone) -> Result<Source> {
+        let mut table = Source::from_result(rows)?;
+        table.clean(&self.steps, zone)?;
         Ok(table)
     }
 }

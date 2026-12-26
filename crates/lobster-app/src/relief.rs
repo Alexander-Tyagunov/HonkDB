@@ -7,11 +7,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use eframe::egui::{
     Align2, CursorIcon, FontId, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2,
 };
-use lobster_core::{Collection, Snapshot, Type, Value, Zone};
+use lobster_core::{Collection, Type, Value, Zone};
 use lobster_plot::{Bucket, Kind, Plot, Source};
 
 use crate::app::Action;
 use crate::charts::{Measure, agg, categories, fits, full_months, or_empty, plain, run, sentence};
+use crate::data::Snapshot;
 use crate::grid;
 use crate::scale::{
     Tick, exact, month_name, month_short, month_step, numbers, parse_month, round_step, short,
@@ -552,7 +553,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let db = Database::create(&path).unwrap();
         lobster_import::demo::fill(&db).unwrap();
-        let snapshot = db.read().unwrap();
+        let snapshot = Snapshot::File(db.read().unwrap().into());
         let schema = |name: &str| snapshot.catalog().collection(name).unwrap();
         let sum = Measure::Sum("quantity".into());
         let by_month = select(&snapshot, schema("items"), &sum).unwrap();

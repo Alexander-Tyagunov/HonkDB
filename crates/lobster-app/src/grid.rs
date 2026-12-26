@@ -6,11 +6,12 @@ use eframe::egui::{
 };
 use egui_extras::{Column, TableBuilder};
 use egui_phosphor::regular as icon;
-use lobster_core::{ID, QueryResult, Snapshot, Type, Value, Zone};
+use lobster_core::{ID, QueryResult, Type, Value, Zone};
 use lobster_plot::name_field;
 pub use lobster_plot::scale::with_separators;
 
 use crate::app::Action;
+use crate::data::Snapshot;
 use crate::theme::{icons, note, palette};
 
 pub const ROW_HEIGHT: f32 = 36.0;

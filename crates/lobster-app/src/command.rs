@@ -34,6 +34,23 @@ pub enum Command {
     Close,
 }
 
+impl Command {
+    /// Only the program that has the file open can do these.
+    fn needs_file(&self) -> bool {
+        matches!(
+            self,
+            Self::Go(View::Import)
+                | Self::NewCollection
+                | Self::Rules
+                | Self::Rename
+                | Self::NewField
+                | Self::Indexes
+                | Self::Zone
+                | Self::Panel
+        )
+    }
+}
+
 #[derive(Default)]
 pub struct CommandMenu {
     /// `None` when the menu is closed.
@@ -62,12 +79,14 @@ impl CommandMenu {
     }
 
     /// Opens the menu with its key and shows it. Returns the selected command.
-    /// `open` is the collection that the person sees.
+    /// `open` is the collection that the person sees. `has_file` is `false` for a database on another
+    /// computer.
     pub fn show(
         &mut self,
         ctx: &Context,
         catalog: &Catalog,
         open: Option<&str>,
+        has_file: bool,
     ) -> Option<Command> {
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K)) {
             if self.text.is_some() { self.text = None } else { self.open() }
@@ -77,7 +96,9 @@ impl CommandMenu {
             self.text = None;
             return Some(Command::CitedQuery(query));
         }
-        let entries = find(catalog, open, &text, is_motion_reduced(ctx));
+        let mut entries = find(catalog, open, &text, is_motion_reduced(ctx));
+        entries
+            .retain(|entry| has_file || !entry.command.as_ref().is_some_and(Command::needs_file));
         self.selected = self.selected.min(entries.len().saturating_sub(1));
         let mut chosen = None;
         ctx.input_mut(|i| {

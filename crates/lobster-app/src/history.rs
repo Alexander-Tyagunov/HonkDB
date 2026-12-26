@@ -2,16 +2,14 @@
 
 use eframe::egui::{Align, Layout, RichText, ScrollArea, Ui};
 use egui_phosphor::regular as icon;
-use lobster_core::{
-    ChangeInfo, Database, FullRecord, History, RecordChange, Snapshot, State, Timestamp, Type,
-    Value,
-};
+use lobster_core::{ChangeInfo, FullRecord, History, RecordChange, State, Timestamp, Type, Value};
 
 use crate::app::Action;
+use crate::data::{Database, Snapshot};
 use crate::delete_history::DeleteHistory;
 use crate::grid::{self, record_name, with_separators};
 use crate::theme::{note, palette};
-use crate::ui::{Look, button, caption, card, heading, problem};
+use crate::ui::{Look, button, caption, card, heading, no_data, problem};
 
 /// The name of this program in the history.
 pub const BY: &str = "app";
@@ -45,11 +43,18 @@ impl HistoryView {
         let p = palette(ui);
         let mut actions = Vec::new();
         heading(ui, "History");
+        if !snapshot.can_read_history() {
+            ui.add_space(6.0);
+            ui.label("This token cannot read the history. It needs the role write.");
+            return actions;
+        }
         let Some(history) = snapshot.catalog().history else {
             ui.add_space(6.0);
             ui.label("This database does not keep its earlier changes.");
             ui.add_space(8.0);
-            if button(ui, icon::CLOCK_COUNTER_CLOCKWISE, "Keep a history", Look::Main).clicked() {
+            if let Some(db) = db.file()
+                && button(ui, icon::CLOCK_COUNTER_CLOCKWISE, "Keep a history", Look::Main).clicked()
+            {
                 let result = db.change_alone(|writer| {
                     writer.sign(BY, None);
                     writer.set_history(Some(History { days: Some(DAYS) }))
@@ -65,16 +70,21 @@ impl HistoryView {
             Some(days) => format!("Each change stays here for {days} days."),
             None => "Each change stays here.".to_owned(),
         };
-        ui.label(note(format!("{kept} To take one back is a change too, so nothing is lost."), p));
-        ui.add_space(6.0);
-        if button(ui, icon::TRASH, "Delete the history", Look::Quiet).clicked() {
-            self.delete = Some(DeleteHistory::default());
+        if db.file().is_some() {
+            let more = "To take one back is a change too, so nothing is lost.";
+            ui.label(note(format!("{kept} {more}"), p));
+            ui.add_space(6.0);
+            if button(ui, icon::TRASH, "Delete the history", Look::Quiet).clicked() {
+                self.delete = Some(DeleteHistory::default());
+            }
+        } else {
+            ui.label(note(kept, p));
         }
         ui.add_space(12.0);
-        let changes = match snapshot.changes(None, self.limit) {
+        let changes = match snapshot.changes(self.limit) {
             Ok(changes) => changes,
             Err(error) => {
-                problem(ui, &error.to_string());
+                no_data(ui, &error);
                 return actions;
             }
         };
@@ -129,7 +139,7 @@ impl HistoryView {
         let records = match snapshot.changed_records(change.number, RECORDS) {
             Ok(records) => records,
             Err(error) => {
-                problem(ui, &error.to_string());
+                no_data(ui, &error);
                 return;
             }
         };
@@ -177,13 +187,13 @@ pub fn show_record(
     error: &mut Option<(u64, String)>,
     actions: &mut Vec<Action>,
 ) {
-    if snapshot.catalog().history.is_none() {
+    if snapshot.catalog().history.is_none() || !snapshot.can_read_history() {
         return;
     }
     let changes = match snapshot.record_history(collection, id, LAST) {
         Ok(changes) => changes,
         Err(error) => {
-            problem(ui, &error.to_string());
+            no_data(ui, &error);
             return;
         }
     };
@@ -219,6 +229,7 @@ fn take_back(
     error: &mut Option<(u64, String)>,
     actions: &mut Vec<Action>,
 ) {
+    let Some(db) = db.file() else { return };
     let number = change.number;
     let hover = match change.records {
         1 => "Gives this record its earlier values".to_owned(),

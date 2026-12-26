@@ -5,6 +5,7 @@
 //! 2. [`tunnel`] starts `ssh`, which connects a private socket here with the port of the server there.
 //! 3. [`client`] asks for a token and sends the requests of a command. The token decides what a person
 //!    can read, as for each client of the server.
+//! 4. [`link`] does the same for the desktop app, which has no code for a network.
 //!
 //! The commands that change data use a [`crate::target::Target`], which sends the same changes to a file
 //! here or to the server.
@@ -16,6 +17,10 @@ pub mod commands;
 pub mod host;
 #[cfg(unix)]
 pub mod import;
+#[cfg(unix)]
+mod lines;
+#[cfg(unix)]
+pub mod link;
 #[cfg(unix)]
 pub mod tunnel;
 

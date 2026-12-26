@@ -221,6 +221,10 @@ enum Command {
     #[cfg(unix)]
     #[command(hide = true)]
     SshGuard(remote::tunnel::Guard),
+    /// Connects the desktop app with <ssh://HOST>. Only the app starts this
+    #[cfg(unix)]
+    #[command(hide = true)]
+    AppLink(remote::link::Args),
     /// Open a database in the browser of this computer, without an account
     #[cfg(unix)]
     Panel(panel::Args),
@@ -289,6 +293,8 @@ impl Command {
             Self::History(args) => is_remote(&args.db),
             #[cfg(unix)]
             Self::Panel(args) => is_remote(&args.db),
+            #[cfg(unix)]
+            Self::AppLink(_) => true,
             _ => false,
         }
     }
@@ -344,6 +350,8 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Export(args) => export::run(&args)?,
         #[cfg(unix)]
         Command::SshGuard(args) => return remote::tunnel::guard(&args),
+        #[cfg(unix)]
+        Command::AppLink(args) => return remote::link::run(&args),
         Command::Describe { db, remote } => {
             if let Some(place) = remote.place(&db)? {
                 return remote::run(place, Task::Describe);

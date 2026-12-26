@@ -67,6 +67,18 @@ pub struct Guard {
     host: PathBuf,
     port: u16,
     folder: PathBuf,
+    /// Without a question, also when there is a terminal or a program that asks in a window
+    #[arg(long)]
+    silent: bool,
+}
+
+/// Who answers when `ssh` asks for a password or for the key of a new computer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Questions {
+    /// The person at the terminal, when there is one.
+    Terminal,
+    /// Nobody. The desktop app has no place for them, also when a terminal started it.
+    Never,
 }
 
 pub struct Tunnel {
@@ -78,12 +90,15 @@ pub struct Tunnel {
 impl Tunnel {
     /// Returns when the socket is there. `ssh` can ask the person for a password before that, so this has
     /// no limit of time.
-    pub fn open(host: Host, port: u16) -> Result<Self> {
+    pub fn open(host: Host, port: u16, questions: Questions) -> Result<Self> {
         let temp = env::temp_dir();
         check_folder(&temp)?;
         let folder = Folder::new(&temp)?;
         let mut guard = Command::new(env::current_exe()?);
         guard.arg("ssh-guard").arg(format!("ssh://{host}")).arg(port.to_string()).arg(&*folder);
+        if questions == Questions::Never {
+            guard.arg("--silent");
+        }
         guard.stdin(Stdio::piped()).stdout(Stdio::null());
         let guard = guard.spawn().context("cannot start the process for ssh")?;
         let mut tunnel = Self { guard, folder, host };
@@ -184,6 +199,11 @@ pub fn guard(guard: &Guard) -> Result<ExitCode> {
 fn hold(guard: &Guard) -> Result<()> {
     let host = Host::read(&guard.host)?.context("this is not an address for ssh")?;
     check_folder(&guard.folder)?;
+    if guard.silent {
+        // `ssh` starts a second one for a ProxyJump, and that one does not get our options. Without this
+        // terminal it cannot ask there either.
+        rustix::process::setsid()?;
+    }
     let ssh = find_ssh()?;
     let mut knows = Command::new(&ssh);
     knows.args(["-o", NEW, "-V"]);
@@ -198,12 +218,14 @@ fn hold(guard: &Guard) -> Result<()> {
         let mut terminate = signal(SignalKind::terminate())?;
         let mut hangup = signal(SignalKind::hangup())?;
         let mut quit = signal(SignalKind::quit())?;
-        let mut ssh = Command::new(&ssh)
-            .args(arguments(guard, &host, has_terminal, knows_new))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .spawn()
-            .context("cannot start ssh")?;
+        let mut ssh = Command::new(&ssh);
+        ssh.args(arguments(guard, &host, has_terminal, knows_new));
+        if guard.silent {
+            // The same for a question in a window.
+            ssh.env_remove("SSH_ASKPASS").env("SSH_ASKPASS_REQUIRE", "never");
+        }
+        let ssh = ssh.stdin(Stdio::null()).stdout(Stdio::null()).spawn();
+        let mut ssh = ssh.context("cannot start ssh")?;
         let ended = async {
             while matches!(ssh.try_wait(), Ok(None)) {
                 tokio::time::sleep(LOOK).await;
@@ -244,7 +266,7 @@ mod tests {
     #[test]
     fn the_address_is_the_last_argument_and_never_an_option() {
         let host = Host::read(Path::new("ssh://anna@db:2222")).unwrap().unwrap();
-        let guard = Guard { host: "".into(), port: 7600, folder: "/tmp/x".into() };
+        let guard = Guard { host: "".into(), port: 7600, folder: "/tmp/x".into(), silent: false };
         let all = arguments(&guard, &host, false, true);
         let end = ["-L", "/tmp/x/lobster.sock:127.0.0.1:7600", "-p", "2222", "--", "anna@db"];
         assert_eq!(all[all.len() - 6..], end);

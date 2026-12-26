@@ -7,17 +7,18 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icon;
 use lobster_core::{
-    AFTER_PURGE, Catalog, Choices, Collection, Database, Field, File, QueryOptions, Snapshot, Type,
-    Value, Zone,
+    AFTER_PURGE, Catalog, Choices, Collection, Field, File, QueryOptions, Type, Value, Zone,
 };
 
 use crate::app::Action;
 use crate::cited::{Citation, Cited};
+use crate::data::{Database, Snapshot};
 use crate::grid::{self, record_name, with_separators};
 use crate::history;
 use crate::schema::type_name;
+use crate::task::{FILE_FAULT, Task, finished};
 use crate::theme::{note, palette, title};
-use crate::ui::{CONTROL, Look, button, caption, icon_button, menu, nav, picker, problem};
+use crate::ui::{CONTROL, Look, button, caption, icon_button, menu, nav, no_data, picker, problem};
 
 mod save;
 
@@ -53,7 +54,9 @@ pub struct RecordPanel {
     /// The new files of the draft by the position of the field. `None` removes the file.
     files: HashMap<usize, Option<File>>,
     /// The file that the user wants to save on the disk.
-    wanted: Option<File>,
+    wanted: Option<(String, File)>,
+    /// The file on its way to the disk.
+    saving: Option<Task<Result<String, String>>>,
     /// The values that the user saw at the click on "Delete", until the answer.
     asks_delete: Option<Vec<Value<'static>>>,
     error: Option<String>,
@@ -81,6 +84,7 @@ impl RecordPanel {
             changed: Vec::new(),
             files: HashMap::new(),
             wanted: None,
+            saving: None,
             asks_delete: None,
             error: None,
             undo_error: None,
@@ -101,7 +105,7 @@ impl RecordPanel {
 
     #[cfg(test)]
     pub fn is_ready(&self) -> bool {
-        self.cited.as_ref().is_none_or(Cited::is_ready)
+        self.saving.is_none() && self.cited.as_ref().is_none_or(Cited::is_ready)
     }
 
     /// Starts a new record. Its fields have their default values.
@@ -211,7 +215,7 @@ impl RecordPanel {
             answer.close = true;
             return answer;
         };
-        let ask = self.show_head(ui, snapshot, &mut answer);
+        let ask = self.show_head(ui, db, snapshot, &mut answer);
         ui.add_space(6.0);
         ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if self.draft.is_some() {
@@ -238,15 +242,13 @@ impl RecordPanel {
                             cited.show(ui, db, snapshot, &self.collection);
                         }
                         self.show_fields(ui, snapshot, schema, &values, &mut answer);
-                        self.save_file(snapshot, &mut answer);
+                        self.save_file(ui, db, id, &mut answer);
                         self.show_inbound(ui, snapshot, id, &mut answer);
                     }
                     Ok(None) => {
                         ui.label("This record does not exist anymore.");
                     }
-                    Err(error) => {
-                        problem(ui, &error.to_string());
-                    }
+                    Err(error) => no_data(ui, &error),
                 }
             }
             if let Some(error) = &self.error {
@@ -266,6 +268,7 @@ impl RecordPanel {
     fn show_head(
         &mut self,
         ui: &mut Ui,
+        db: &Database,
         snapshot: &Snapshot,
         answer: &mut PanelAnswer,
     ) -> Option<Ask> {
@@ -283,7 +286,7 @@ impl RecordPanel {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 answer.close = icon_button(ui, icon::X, "Close").clicked();
-                if self.id.is_some() && self.draft.is_none() {
+                if self.id.is_some() && self.draft.is_none() && db.file().is_some() {
                     let more = icon_button(ui, icon::DOTS_THREE, "More for this record");
                     ask = menu(&more, |ui| {
                         nav(ui, icon::TRASH, "Delete", "", false).then_some(Ask::Delete)
@@ -358,7 +361,7 @@ impl RecordPanel {
                 ui.horizontal(|ui| {
                     let text = format!("Save a copy of {name}");
                     if icon_button(ui, icon::DOWNLOAD_SIMPLE, &text).clicked() {
-                        self.wanted = Some((**file).clone());
+                        self.wanted = Some((name.to_owned(), (**file).clone()));
                     }
                     ui.add(Label::new(file.to_string()).truncate());
                 });
@@ -388,19 +391,29 @@ impl RecordPanel {
 
     /// Asks for a place on the disk and writes the wanted file. The app never opens a file, because
     /// it can come from anyone.
-    fn save_file(&mut self, snapshot: &Snapshot, answer: &mut PanelAnswer) {
-        let Some(file) = self.wanted.take() else { return };
+    fn save_file(&mut self, ui: &Ui, db: &Database, id: u64, answer: &mut PanelAnswer) {
+        match finished(&mut self.saving) {
+            Some(Ok(message)) => {
+                self.error = None;
+                answer.actions.push(Action::Saved(message));
+            }
+            Some(Err(error)) => self.error = Some(error),
+            None => {}
+        }
+        let Some((field, file)) = self.wanted.take() else { return };
+        // The name can come from another computer, and it has no folder.
         let Some(path) = rfd::FileDialog::new().set_file_name(file.name()).save_file() else {
             return;
         };
-        let result = snapshot.content(&file).map_err(|error| error.to_string());
-        match result.and_then(|bytes| replace_with(&path, &bytes).map_err(|e| e.to_string())) {
-            Ok(()) => {
-                self.error = None;
-                answer.actions.push(Action::Changed(format!("Saved {file} on the disk")));
-            }
-            Err(error) => self.error = Some(format!("Cannot save {}: {error}", file.name())),
-        }
+        let (db, collection) = (db.clone(), self.collection.clone());
+        let task = Task::start(ui.ctx(), move || {
+            let read = || db.read()?.content((&collection, id, &field), &file);
+            let bytes = read().map_err(|error| error.to_string());
+            let saved = bytes.and_then(|b| replace_with(&path, &b).map_err(|e| e.to_string()));
+            saved.map_err(|error| format!("Cannot save {}: {error}", file.name()))?;
+            Ok(format!("Saved {file} on the disk"))
+        });
+        self.saving = Some(task.on_fault(FILE_FAULT));
     }
 
     /// Shows how many records link to this one.
@@ -444,7 +457,7 @@ impl RecordPanel {
         id: u64,
         answer: &mut PanelAnswer,
     ) {
-        let Some(seen) = self.asks_delete.take() else { return };
+        let (Some(seen), Some(file)) = (self.asks_delete.take(), db.file()) else { return };
         let has_history = snapshot.catalog().history.is_some();
         ui.label(if has_history {
             "Delete this record? You can take it back in the history."
@@ -459,7 +472,7 @@ impl RecordPanel {
                 && button(ui, "", "Delete for ever", Look::Ghost).on_hover_text(hint).clicked();
             let is_kept = button(ui, "", "Keep it", Look::Quiet).clicked();
             if is_delete || is_purge {
-                match delete(db, snapshot.catalog(), &self.collection, id, &seen, is_purge) {
+                match delete(file, snapshot.catalog(), &self.collection, id, &seen, is_purge) {
                     Ok(true) => {
                         answer.close = true;
                         let message = format!("Deleted record {id} from {}", self.collection);
@@ -488,7 +501,7 @@ impl RecordPanel {
         answer: &mut PanelAnswer,
     ) {
         let p = palette(ui);
-        let Some(draft) = &mut self.draft else { return };
+        let (Some(draft), Some(file)) = (&mut self.draft, db.file()) else { return };
         for (f, (field, text)) in schema.fields.iter().zip(draft.iter_mut()).enumerate() {
             ui.add_space(5.0);
             let needed = if field.required { ", required" } else { "" };
@@ -557,7 +570,7 @@ impl RecordPanel {
             let text = if self.id.is_some() { "Save changes" } else { "Save record" };
             if button(ui, "", text, Look::Main).clicked() {
                 let seen = self.seen.as_ref().unwrap_or(snapshot.catalog());
-                match save(db, seen, schema, self.id, &draft, &self.start, &self.files) {
+                match save(file, seen, schema, self.id, &draft, &self.start, &self.files) {
                     Ok(Saved::Done(id)) => {
                         let message = format!("Saved record {id} in {}", schema.name);
                         answer.actions.push(Action::Changed(message));

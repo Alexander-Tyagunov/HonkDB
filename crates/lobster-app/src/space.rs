@@ -7,7 +7,7 @@ use eframe::egui::{
     TextFormat, Ui, UiBuilder, pos2, text::LayoutJob, vec2,
 };
 use egui_phosphor::regular as icon;
-use lobster_core::{Collection, Database, ID, QueryOptions, Snapshot, Type};
+use lobster_core::{Collection, ID, QueryOptions, Type};
 use lobster_plot::Framed;
 use lobster_plot::cloud::{
     self, Axis, COLORS, Data, Layout, Shape, View, random, ring_axes, value_text,
@@ -16,6 +16,7 @@ use lobster_plot::short_name;
 
 use crate::app::Action;
 use crate::charts::{categories, or_empty};
+use crate::data::{Database, Snapshot};
 use crate::files;
 use crate::grid::{self, record_name};
 use crate::scene::{self, Camera, Frame, Model, Vec3};
