@@ -24,6 +24,11 @@ New in the command and the server:
 - The tool `docs` of `lobster mcp` and of the server gives `cite`, the text with which an agent names the section of a statement, and `more`
   for the other sections of a page.
 
+New installers, see [Install](docs/install.md):
+
+- A disk image for a Mac with an Apple processor has the app and the command. A Debian package installs the server as a service on Ubuntu and
+  Debian. There is no public download yet: `scripts/release.sh build` makes both files.
+
 New in the web app:
 
 - **Help** shows the documents without the internet. It searches, opens the section that an agent cites, and runs an example on your data.
