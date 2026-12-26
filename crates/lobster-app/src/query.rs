@@ -250,15 +250,20 @@ impl QueryView {
         ui.add_space(6.0);
     }
 
-    fn show_editor(&mut self, ui: &mut Ui, snapshot: &Snapshot) {
-        let p = palette(ui);
-        // The mark is right only while the text is the one that ran.
-        let mark = match &self.answer {
-            Some(Err(problem)) if self.text == self.ran => {
-                problem.input.as_ref().and_then(|input| input.span.clone())
+    /// The place of the error in the editor. It is right only while the text is the one that ran and its
+    /// answer is there: the place of an earlier error can be behind the end of a new text.
+    fn mark(&self) -> Option<Range<usize>> {
+        match &self.answer {
+            Some(Err(problem)) if self.text == self.ran && self.running.is_none() => {
+                problem.input.as_ref()?.span.clone()
             }
             _ => None,
-        };
+        }
+    }
+
+    fn show_editor(&mut self, ui: &mut Ui, snapshot: &Snapshot) {
+        let p = palette(ui);
+        let mark = self.mark();
         let mut layouter = |ui: &Ui, text: &dyn TextBuffer, width: f32| {
             let mut job = highlight(text.as_str(), mark.as_ref(), p);
             job.wrap.max_width = width;
@@ -482,4 +487,35 @@ fn highlight(text: &str, mark: Option<&Range<usize>>, p: &Palette) -> LayoutJob 
         job.append(&text[start..end], 0.0, format);
     }
     job
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
+    use std::sync::mpsc::channel;
+
+    use super::*;
+
+    #[test]
+    fn an_earlier_error_marks_nothing_in_a_new_text() {
+        let mut error = InputError::new("no such field");
+        error.span = Some(8..14);
+        let mut view = QueryView {
+            text: "things | nothing".into(),
+            ran: "things | nothing".into(),
+            answer: Some(Err(Error::Input(error).into())),
+            ..QueryView::default()
+        };
+        assert_eq!(view.mark(), Some(8..14));
+        // The new query has no answer yet, and the old one is still on the screen.
+        let (send, wait) = channel::<()>();
+        (view.text, view.ran) = ("x".into(), "x".into());
+        view.running = Some(Task::start(&Context::default(), move || {
+            let _ = wait.recv();
+            Err(Problem::from("never"))
+        }));
+        assert_eq!(view.mark(), None);
+        drop(send);
+    }
 }

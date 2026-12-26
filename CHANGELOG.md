@@ -62,6 +62,7 @@ New in the desktop app:
   The query page has links to the guide, the common mistakes and the list of functions.
 - **Go to** and **Help** open a record that an agent cites, mark the cited fields, and say if they changed since then. A cited query goes into the
   editor and waits there. The editor shows the codes of signs that nobody can see.
+- The app does not stop any more when you run a shorter query directly after one with an error.
 
 Changed:
 
