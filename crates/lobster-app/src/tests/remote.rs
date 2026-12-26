@@ -292,6 +292,11 @@ fn a_change_reaches_the_other_computer_and_never_replaces_another_one() {
     remote.click("More for this record");
     remote.click("Delete");
     remote.wait("Delete this record from the database on anna@db.example.com?");
+    let unknown = "This record has a field that this version of the app does not know";
+    assert!(!remote.shop.has(unknown));
+    let db = remote.shop.ui.state_mut().workspace().db().clone();
+    db.cloud().unwrap().add_unknown_field("customers");
+    remote.wait(unknown);
     assert!(!remote.shop.has("Delete for ever"));
     remote.elsewhere(
         "/v1/write",

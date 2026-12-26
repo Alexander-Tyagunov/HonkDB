@@ -216,6 +216,13 @@ impl Cloud {
         self.0.link.ended()
     }
 
+    /// As if this collection has a field with a type of a later version.
+    #[cfg(test)]
+    pub fn add_unknown_field(&self, collection: &str) {
+        let mut state = self.state();
+        Arc::make_mut(&mut state.schema).with_unknown.insert(collection.to_owned());
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
     }

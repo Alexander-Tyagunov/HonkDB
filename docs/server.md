@@ -490,7 +490,8 @@ can also add, change and delete records. For all other changes, such as an impor
 - The app does not see when another program changes the data. **Refresh** reads it again.
 - A list shows at most 100,000 records. Use a filter to see others.
 - A save and a delete compare the values that you saw with the ones on the server. When somebody changed them, nothing is saved, and the form
-  marks the new values. The server cannot compare fields with JSON.
+  marks the new values. The server cannot compare fields with JSON, and the app does not
+  know a field with a type of a later version. The question before a delete says so.
 - When no answer comes to a change, the app says that nobody knows if it was saved. It never sends the change again. Load the
   record again before you try once more.
 - When the connection ends, the data that you see stays. **Connect again** asks for the token again, because the app keeps no token.

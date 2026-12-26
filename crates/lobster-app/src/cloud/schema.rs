@@ -18,7 +18,7 @@ use super::link::shown;
 type Read<T> = Result<T, Error>;
 
 /// What the token may see.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Schema {
     pub catalog: Catalog,
     /// The collections in which the token can change records.
@@ -27,6 +27,8 @@ pub struct Schema {
     pub counts: HashMap<String, u64>,
     /// Without this right, the server does not show the history.
     pub can_read_history: bool,
+    /// The collections with a field of a type that this version does not know. It is not in the catalog.
+    pub with_unknown: HashSet<String>,
 }
 
 fn wrong(what: &str) -> Error {
@@ -40,10 +42,12 @@ pub fn schema(json: &Json) -> Read<Schema> {
     let is_owner = json["caller"]["database_role"].is_null();
     for (number, part) in list(&json["collections"])?.iter().enumerate() {
         let name = name(&part["name"])?;
-        let fields: Vec<Field> = list(&part["fields"])?
-            .iter()
-            .filter_map(|json| field(json).transpose())
-            .collect::<Read<_>>()?;
+        let all = list(&part["fields"])?;
+        let fields: Vec<Field> =
+            all.iter().filter_map(|json| field(json).transpose()).collect::<Read<_>>()?;
+        if fields.len() < all.len() {
+            schema.with_unknown.insert(name.clone());
+        }
         // The number is only for this one schema.
         let collection = json!({ "number": number, "name": name, "fields": fields });
         let mut collection: Collection =
@@ -349,6 +353,16 @@ mod tests {
 
     fn read(collections: &[Json]) -> Read<Schema> {
         schema(&json!({ "collections": collections }))
+    }
+
+    #[test]
+    fn a_schema_says_where_a_field_is_missing() {
+        let mut new = collection("new", &["x"], &[]);
+        let field = json!({ "name": "y", "type": "of a later version" });
+        new["fields"].as_array_mut().unwrap().push(field);
+        let schema = read(&[collection("old", &["x"], &[]), new]).unwrap();
+        assert_eq!(schema.with_unknown, HashSet::from(["new".to_owned()]));
+        assert_eq!(schema.catalog.collections[1].fields.len(), 1);
     }
 
     #[test]

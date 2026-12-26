@@ -134,6 +134,11 @@ impl Workspace {
 
     /// Writes the open export to this file, without the question for its place.
     #[cfg(test)]
+    pub fn db(&self) -> &Database {
+        &self.db
+    }
+
+    #[cfg(test)]
     pub fn export_to(&mut self, ctx: &Context, path: PathBuf) {
         self.export.as_mut().expect("an export is open").start(ctx, &self.db, path);
     }
