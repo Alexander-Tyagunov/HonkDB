@@ -175,7 +175,7 @@ The service takes each backup through `/srv/lobster/upload`. The container does 
 container cannot make the service upload another file. If the command line tool of your cloud is not from a snap, you can
 limit the service more with `sudo systemctl edit lobster-backup`:
 
-```ini
+```text
 [Service]
 NoNewPrivileges=yes
 CapabilityBoundingSet=
