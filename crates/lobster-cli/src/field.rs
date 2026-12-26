@@ -306,7 +306,12 @@ pub fn agree_to_roles(changed: &[RoleChange], has_yes: bool) -> Result<bool> {
 
 /// Prints each text on a line of its own, and then asks. There is no question without a text, or when
 /// the person said yes with the option.
-fn agree_to_lines(lines: &[String], has_yes: bool, question: &str, option: &str) -> Result<bool> {
+pub fn agree_to_lines(
+    lines: &[String],
+    has_yes: bool,
+    question: &str,
+    option: &str,
+) -> Result<bool> {
     let Some((last, others)) = lines.split_last() else { return Ok(true) };
     for line in others {
         term::line(format_args!("{line}"))?;

@@ -61,7 +61,7 @@ impl HistoryArgs {
                 None => format!("This removes the whole history of {name} for ever."),
                 Some(_) => format!("This can remove the older history of {name} for ever."),
             };
-            if !is_sure(&self.db, &text, self.yes)? {
+            if !is_sure(&self.db, &[text], self.yes)? {
                 bail!("nothing was changed");
             }
             let change = match history {
@@ -94,9 +94,10 @@ impl HistoryArgs {
 }
 
 /// Asks before a change that nobody can take back, when the database is on another computer. A command
-/// for a file here names the file itself.
-fn is_sure(db: &Path, text: &str, has_yes: bool) -> Result<bool> {
-    Ok(has_yes || !is_remote(db) || field::ask(text, "Continue?", "--yes")?)
+/// for a file here names the file itself. Each text is a line, and a sign inside of one starts no new line.
+fn is_sure(db: &Path, text: &[String], has_yes: bool) -> Result<bool> {
+    let is_agreed = has_yes || !is_remote(db);
+    Ok(is_agreed || field::agree_to_lines(text, false, "Continue?", "--yes")?)
 }
 
 /// The name of a person at the command line in the history.
@@ -138,8 +139,9 @@ impl SchemaCommand {
         let changes: Changes = serde_json::from_slice(&text).with_context(wrong)?;
         if let Some(place) = remote.place(&db)? {
             let losses = changes.losses();
-            let question = format!("In {}, this file\n{}", db.display(), losses.join("\n"));
-            if !losses.is_empty() && !is_sure(&db, &question, yes)? {
+            let mut lines = vec![format!("In {}, this file", db.display())];
+            lines.extend(losses);
+            if lines.len() > 1 && !is_sure(&db, &lines, yes)? {
                 bail!("nothing was changed");
             }
             return remote::run(place, Task::Write { body: &text }).map(drop);
@@ -431,7 +433,7 @@ impl PurgeArgs {
     pub fn run(self, open: impl FnOnce(&Path) -> Result<Database>) -> Result<()> {
         let Self { db, collection, id, yes, remote } = self;
         let text = format!("This removes {collection} {id} from {} for ever.", db.display());
-        if !is_sure(&db, &text, yes)? {
+        if !is_sure(&db, &[text], yes)? {
             bail!("nothing was changed");
         }
         purge(&mut Target::open(&db, &remote, open)?, &collection, id)

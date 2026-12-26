@@ -141,6 +141,7 @@ fn the_other_commands_change_the_server() {
         let output = shop.command(&args).output().unwrap();
         let shown = text(&output.stdout);
         assert!(shown.contains(loss) && shown.contains(HOST), "{output:?}");
+        assert!(shown.contains("this file\n- "), "each loss has its line: {output:?}");
         assert!(text(&output.stderr).contains("--yes") && !output.status.success(), "{output:?}");
         assert!(!shop.dir.join("words").exists(), "ssh started");
     }
