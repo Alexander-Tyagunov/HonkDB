@@ -197,7 +197,6 @@ Write `/etc/lobster/backup.conf` as root, for example with `sudo nano`, and with
 
 ```sh
 BACKUP_DIR=/srv/lobster/backups
-export HOME=/root
 upload() {
     az login --identity --output none
     az storage blob upload --account-name mylobster4711 --container-name backups \
@@ -264,7 +263,6 @@ On the machine, write `/etc/lobster/key.conf` as root, with the name of your vau
 ([secret](https://learn.microsoft.com/en-us/cli/azure/keyvault/secret)). The Azure CLI is from step 5:
 
 ```sh
-export HOME=/root
 load() {
     az login --identity --output none &&
         az keyvault secret show --vault-name mylobster4711-key --name lobster-key --query value --output tsv

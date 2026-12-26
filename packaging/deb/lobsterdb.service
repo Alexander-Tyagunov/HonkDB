@@ -1,0 +1,43 @@
+[Unit]
+Description=LobsterDB server
+Documentation=https://github.com/Alexander-Tyagunov/LobsterDB
+After=network.target
+
+[Service]
+Type=exec
+User=lobsterdb
+Group=lobsterdb
+UMask=0077
+StateDirectory=lobsterdb
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/lobsterdb
+# It listens on 127.0.0.1:7600. For another address or TLS, use "systemctl edit lobsterdb".
+ExecStart=/usr/bin/lobster serve /var/lib/lobsterdb/main.lobster
+# The reason is in the Dockerfile.
+Environment=MALLOC_ARENA_MAX=8
+Restart=on-failure
+RestartSec=2
+# The server finishes the running requests first.
+TimeoutStopSec=40
+
+CapabilityBoundingSet=
+LockPersonality=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

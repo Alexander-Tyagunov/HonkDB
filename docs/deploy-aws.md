@@ -225,7 +225,6 @@ Write `/etc/lobster/backup.conf` as root, for example with `sudo nano`, and with
 
 ```sh
 BACKUP_DIR=/srv/lobster/backups
-export HOME=/root
 PATH=$PATH:/snap/bin
 upload() { aws s3 cp --only-show-errors "$1" s3://my-lobster-backups-4711/backups/; }
 ```
@@ -273,7 +272,7 @@ On the machine, write `/etc/lobster/key.conf` as root, with your region
 AWS CLI is from step 6:
 
 ```sh
-export HOME=/root
+PATH=$PATH:/snap/bin
 load() { aws secretsmanager get-secret-value --region us-east-1 --secret-id lobster-key --query SecretString --output text; }
 ```
 

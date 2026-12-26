@@ -1,0 +1,96 @@
+# Packages
+
+How LobsterDB gets to a computer, and why. [docs/install.md](../docs/install.md) is the page for users.
+`scripts/release.sh build` makes all files, and publishes nothing.
+
+| Package | State |
+| --- | --- |
+| `macos/`: a disk image with the app and the command | built, and tested on one Mac |
+| `deb/`: a Debian package with the server as a service | built for arm64 and amd64, not tested yet |
+| `Dockerfile`: an image with the server | exists |
+| An image with the web app, for the administration | waits, see below |
+| A package for Amazon Linux and Fedora (`.rpm`) | later, with the same service |
+| Windows | no build. Nothing has run there since the server exists |
+
+## Rules for each package
+
+- The server listens only on this computer. A package never opens it to others, and makes no token.
+- The server does not run as root. Only its user can open the folder with the data.
+- An update or a removal never deletes a database.
+- A package has the programs that `scripts/release.sh` made, and builds nothing itself.
+
+## Tests of the Debian package
+
+None ran yet. Each needs a new container or machine, with systemd if the test does not say otherwise, and example data
+only:
+
+1. A new installation on Ubuntu 22.04, Ubuntu 24.04 and Debian 12. The program starts, and the package has the licenses.
+2. The rights: the folder is `lobsterdb:lobsterdb 700`, and the database and the tokens file are `600`. Another user
+   can read neither, and cannot make a token.
+3. The service runs as `lobsterdb` without capabilities and under the limits of its unit. It starts with the machine,
+   and again after a crash.
+4. Port 7600 answers only on `127.0.0.1` and `::1`, and not on the address of the machine. A request without a token or
+   with a wrong one gets 401. The log has no token.
+5. An update while the server runs starts it again. An update while it is stopped leaves it stopped. Both keep the
+   database and the tokens.
+6. A removal and a purge keep the database and the tokens. A new installation after each of them uses them again, and
+   starts the server.
+7. The folder exists already with another owner, with other rights, or as a link: the installation stops, says why, and
+   changes nothing in it.
+8. Another program has port 7600: the installation ends, and the message names the log.
+9. The tests 1, 5, 6 and 7 with another system language, such as `de_DE.UTF-8`.
+10. The owner disabled or masked the service. After an update, and after a removal and a new installation, it is still
+   off, and no script ends with an error. A service that was enabled starts again after a new installation.
+11. A container without systemd: the installation, an update and a removal end without an error, and start nothing.
+12. An installation that fails, at the unpacking and at the check of the folder. After the correction, a repeat works. A
+    later update does not start a server that the owner stopped.
+13. A removal that fails after `prerm`: the server that was enabled runs again.
+14. A downgrade works like an update, and keeps the database and the tokens.
+15. A normal account with the name `lobsterdb` exists: the installation stops and says why.
+16. `/var/lib/lobsterdb.enabled` is there only between a removal and the next installation, and not after a purge.
+17. After a purge and a new installation, the old token and the changes from `systemctl edit` work again, as the guide
+    says. A service that was disabled before the purge runs, and one that was masked stays off.
+
+## Tests of the disk image
+
+Use example data only, and a test folder in place of Applications:
+
+1. The checksum and both signatures are right, and the app has the licenses.
+2. "About LobsterDB" shows the version, the number of the build and the commit. `lobster --version` shows the same commit.
+3. The new app replaces an older one, and Finder asks before it does. A link to the command still works.
+4. The new version opens a database of the older one with all records.
+5. After a rename of a field, the older version refuses the file and names `changed_schema`. The copy from before opens.
+6. `lobster serve` and `lobster web` run from inside the app. An import of an Excel file works in the web app: for this,
+   `lobster` starts itself a second time.
+7. `lobster` is beside the program of the app in `Contents/MacOS`, because the button "Open admin panel" looks there.
+   Both have a signature and come from the same commit.
+8. The button works from Applications, also for a database in Documents: it opens the browser, and the person is signed
+   in without typing. The password is not in the address after that, and not in the list of processes (`ps -axww`).
+9. **Stop** ends both servers, removes the temporary account, and the app opens the database again.
+10. After a crash of the app (`kill -KILL`), no `lobster` process of the panel is left, and the app can open the
+    database.
+11. The panel answers only on this computer, and another user cannot open the folder of its socket.
+
+## The app and a server on one Mac
+
+Only one process can open a file, so the app cannot look into a file that `lobster serve` has. It also cannot connect
+to a server: it only opens files. With the first disk image, a person uses one of the two at a time.
+
+Two changes can remove this limit, and none is decided:
+
+- The app starts the server inside its own process, with the database that is open already. The server stops with the
+  app, as in Postgres.app.
+- The app connects to a server, as pgAdmin does. A database in a container or in a cloud needs this one.
+
+## The image for the administration
+
+`lobster web` listens only on this computer, and refuses each other address until the security rules in its
+`check_listen` are complete. In a container, a browser comes from outside, so the image cannot work before that.
+Do not go around this with a proxy in the container.
+
+## Signatures for the Mac
+
+The bundle has a signature without a name. macOS checks files that came from another place, such as a download, and
+blocks an app with such a signature. For other people, the owner needs an account of the Apple Developer Program, for a
+certificate "Developer ID Application". Then sign the two programs with `--options runtime --timestamp`, send the disk
+image to `notarytool`, and attach the answer with `stapler`.

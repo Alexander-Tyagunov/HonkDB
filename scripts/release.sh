@@ -36,6 +36,35 @@ pack() {
     rm -r "$folder"
 }
 
+# The app and the command in one bundle, on a disk image. The signature "-" has no name: it is good on the
+# Mac that builds. See packaging/README.md for other Macs.
+dmg() {
+    folder=$out/dmg
+    contents=$folder/LobsterDB.app/Contents
+    mkdir -p "$contents/MacOS" "$contents/Resources"
+    cp "$1" "$contents/MacOS/lobster"
+    cp "$2" "$contents/MacOS/LobsterDB"
+    cp assets/mascot/LobsterDB.icns LICENSE "$out/THIRD-PARTY.txt" "$contents/Resources"
+    # Two builds can have one version, so the number of commits is the number of the build. "About" shows both.
+    sed -e "s/@VERSION@/$version/" -e "s/@BUILD@/$(git rev-list --count "$commit")/" packaging/macos/Info.plist \
+        >"$contents/Info.plist"
+    short=$(git rev-parse --short=8 "$commit")
+    sed "s/@COMMIT@/$short/" packaging/macos/Credits.rtf >"$contents/Resources/Credits.rtf"
+    plutil -lint "$contents/Info.plist"
+    # "Open admin panel" in the app starts the program beside it, so both must come from one commit.
+    "$contents/MacOS/lobster" --version | grep -qF "$commit" || fail "lobster is not from this commit"
+    # The inner program first: the signature of the bundle covers it.
+    codesign --force --sign - "$contents/MacOS/lobster"
+    codesign --force --sign - "$folder/LobsterDB.app"
+    codesign --verify --deep --strict "$folder/LobsterDB.app"
+    # A signature changes a program, so its checksum is not the one of the archive.
+    (cd "$folder" && shasum -a 256 LobsterDB.app/Contents/MacOS/*) >"$out/signed"
+    ln -s /Applications "$folder/Applications"
+    hdiutil create -quiet -volname "LobsterDB $version $short" -srcfolder "$folder" -format UDZO \
+        "$out/lobsterdb-$version-$short-macos-arm64.dmg"
+    rm -r "$folder"
+}
+
 macos() {
     # Without this, the texts of a panic have the name and the folders of the person who builds.
     home=$(cd ~ && pwd -P)
@@ -46,17 +75,21 @@ macos() {
         fail "a program has the path of the home folder"
     fi
     pack macos-arm64 target/publish/release/lobster target/publish/release/lobster-app
+    dmg target/publish/release/lobster target/publish/release/lobster-app
 }
 
 linux() {
     case $1 in arm64) from=$arm64 ;; amd64) from=$amd64 ;; *) fail "unknown platform $1" ;; esac
     mkdir -p "$out/$1"
+    cp "$out/THIRD-PARTY.txt" "$out/$1"
     git archive "$commit" | docker run --rm -i --platform "linux/$1" -v "$PWD/$out/$1:/out" \
         -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" -e RUSTUP_TOOLCHAIN=1.100.1 \
         -e LOBSTER_COMMIT="$commit" "$from" \
         sh -euc 'mkdir /src && cd /src && tar -x
-            cargo build --release --locked -p lobster-cli && cp target/release/lobster /out/'
+            cargo build --release --locked -p lobster-cli && cp target/release/lobster /out/
+            packaging/deb/build.sh /out/lobster /out/THIRD-PARTY.txt '"$version $1"' /out'
     pack "linux-$1" "$out/$1/lobster"
+    mv "$out/$1/lobsterdb_${version}_$1.deb" "$out"
     rm -r "${out:?}/$1"
 }
 
@@ -101,7 +134,12 @@ build() {
                 echo "  $(tar -xzOf "$archive" "$file" | shasum -a 256 | cut -d' ' -f1)  $file"
             done
         done
+        if test -e "$out/signed"; then
+            echo "sha256 of each program in the disk image, after its signature:"
+            sed 's/^/  /' "$out/signed"
+        fi
     } >"$out/BUILD.txt"
+    rm -f "$out/signed"
     (cd "$out" && shasum -a 256 -- * >SHA256SUMS)
     cat "$out/SHA256SUMS"
 }

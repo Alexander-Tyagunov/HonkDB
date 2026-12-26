@@ -166,7 +166,6 @@ Write `/etc/lobster/backup.conf` as root, for example with `sudo nano`, and with
 
 ```sh
 BACKUP_DIR=/srv/lobster/backups
-export HOME=/root
 PATH=$PATH:/snap/bin
 export CLOUDSDK_STORAGE_PARALLEL_COMPOSITE_UPLOAD_ENABLED=False
 upload() { gcloud storage cp --quiet "$1" gs://my-lobster-backups-4711; }
@@ -229,7 +228,6 @@ On the machine, write `/etc/lobster/key.conf` as root
 ([read a version](https://docs.cloud.google.com/secret-manager/docs/access-secret-version)):
 
 ```sh
-export HOME=/root
 PATH=$PATH:/snap/bin
 load() { gcloud secrets versions access latest --secret=lobster-key --quiet; }
 ```

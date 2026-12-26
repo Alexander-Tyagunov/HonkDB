@@ -1,6 +1,6 @@
 #!/bin/sh
 # Makes one checked backup and copies it to another place. A systemd timer runs it.
-# The directory /etc/lobster has two files:
+# The directory /etc/lobster has two files, which systemd gives to the service in another place:
 #   backup.conf     BACKUP_DIR=   the directory of --backup-dir on this computer
 #                   upload()      a function that copies the file $1 to the storage of the cloud
 #                   LOBSTER_URL=  only when the address is not http://127.0.0.1:7600. Another name needs https
