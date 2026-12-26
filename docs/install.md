@@ -73,7 +73,7 @@ database that the older version refuses.
 
 ## Ubuntu and Debian
 
-This package was tested only in containers, and not on a real machine yet. It needs Ubuntu 22.04, Debian 12 or a later
+We tested this package in containers and on one real machine, with Debian 12 on Intel. It needs Ubuntu 22.04, Debian 12 or a later
 version, on ARM (`arm64`) or on Intel and AMD (`amd64`):
 
 ```bash
@@ -163,6 +163,96 @@ sudo systemctl start lobsterdb
 
 The earlier database is now `main.lobster.before-restore`. When all is well, delete it and `restore.lobster`,
 because the next restore stops when the first one is still there. See [Restore](backup.md#restore).
+
+### Back up each hour
+
+The package has no backup of its own. The files in `deploy/` of the source make one each hour and copy it to the storage of a cloud. They are
+written for [the server in a container](deploy.md#4-back-up-each-hour), so the package needs other settings. We tested these on Debian 12 on
+Google Cloud, on 26 December 2026: one backup by hand, one from the timer and a restore.
+
+**The server and the backup are the same user here, `lobsterdb`.** So somebody who takes over the server can perhaps also use the
+backup and its login for the cloud. The guide with the container separates them better. For real data on a server that
+other computers can reach, use that guide. In both, this login must only be able
+to add files to the storage, and not to read or delete them: see [Google Cloud](deploy-gcp.md#2-the-identity-of-the-machine).
+
+The disk needs five times the size of the database. Make the folders first, because the server does not start without them. Both must be on one disk:
+
+```bash
+sudo install -d -o root -g root -m 755 /srv/lobster && sudo install -d -o lobsterdb -g lobsterdb -m 700 /srv/lobster/backups /srv/lobster/upload
+```
+
+Open the settings of the server with `sudo systemctl edit lobsterdb`, and add these lines. If you changed `ExecStart` before, keep your line and
+add only `--backup-dir /srv/lobster/backups` to it:
+
+```text
+[Service]
+ExecStart=
+ExecStart=/usr/bin/lobster serve /var/lib/lobsterdb/main.lobster --backup-dir /srv/lobster/backups
+ReadWritePaths=/srv/lobster/backups
+InaccessiblePaths=/srv/lobster/upload
+IPAddressDeny=169.254.169.254
+```
+
+Without `ReadWritePaths`, the server cannot write there. The last line keeps the server away from the address where a machine in a cloud
+gets its login. If the machine has IPv6, also add `IPAddressDeny=fd00:ec2::254` on AWS, or `IPAddressDeny=fd20:ce::254` on Google Cloud. Start the server again and look at it:
+
+```bash
+sudo systemctl restart lobsterdb; systemctl status lobsterdb --no-pager
+```
+
+Copy `deploy/` to the machine, for example with `scp -r deploy HOST:`, and install the script, its service and its timer:
+
+```bash
+sudo install -m 755 deploy/lobster-backup.sh /usr/local/bin/lobster-backup && sudo install -m 644 deploy/lobster-backup.service deploy/lobster-backup.timer /etc/systemd/system/ && sudo systemctl daemon-reload
+```
+
+Then `sudo systemctl edit lobster-backup.service`, with these lines. The last two are not for a command line tool from a snap:
+
+```text
+[Service]
+User=lobsterdb
+Group=lobsterdb
+InaccessiblePaths=/var/lib/lobsterdb
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+```
+
+Make the token in a file that only root can read. `--no-end` is for this one token, because a backup that stops after 90 days without
+a word is the larger danger. Only the role `admin` can make a backup, and it can also remove the history. So this file must stay with root:
+
+```bash
+sudo install -d -o root -g root -m 700 /etc/lobster && sudo install -m 600 /dev/null /etc/lobster/backup.header
+```
+
+```bash
+(cd / && token="$(sudo -u lobsterdb lobster token add /var/lib/lobsterdb/main.lobster backup --role admin --no-end)" && printf 'Authorization: Bearer %s\n' "$token" | sudo tee /etc/lobster/backup.header >/dev/null)
+```
+
+Write `/etc/lobster/backup.conf` as root. This is the one for Google Cloud, with the name of your bucket:
+
+```sh
+BACKUP_DIR=/srv/lobster/backups
+export CLOUDSDK_CONFIG=/tmp/gcloud
+export CLOUDSDK_STORAGE_PARALLEL_COMPOSITE_UPLOAD_ENABLED=False
+upload() { gcloud storage cp --quiet "$1" gs://my-lobster-backups-4711; }
+```
+
+`gcloud` writes its settings into the home folder, which the backup cannot open here. `CLOUDSDK_CONFIG` gives it another folder, and `/tmp`
+belongs to this service alone. The tools of AWS and Azure can need the same. We did not test them with the package.
+
+Try it. It must say `uploaded main-….lobster`. Look for the file in the storage, and then start the timer:
+
+```bash
+sudo systemctl start lobster-backup; sudo journalctl -u lobster-backup -n 5 --no-pager
+```
+
+```bash
+sudo systemctl enable --now lobster-backup.timer
+```
+
+If the server uses TLS, the backup needs its name and its certificate, see
+[Charts on Google Cloud](charts-gcp.md#3-tls-on-the-machine-of-the-database).
+[Commands on the database of the service](#commands-on-the-database-of-the-service) shows how to restore.
 
 ### Before you install it again
 

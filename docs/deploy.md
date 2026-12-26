@@ -130,6 +130,8 @@ and `lobster shell ssh://HOST` [make their own](server.md#use-it-from-your-compu
 
 ## 4. Back up each hour
 
+Did you install the Debian package and no container? Then use [its own steps](install.md#back-up-each-hour).
+
 The disk must have five times the size of the database: the database, three copies, and the next one.
 
 Copy `deploy/` to the machine, for example with `scp -r deploy HOST:`. On the machine:
@@ -316,7 +318,8 @@ upload: one hour with the timer as it is.
 | The backup script | `tests/backup_script.rs` runs it with a real server, and a directory takes the place of the cloud |
 | Step 8 | Ran in Docker on an ARM computer: the script for the key, `key set`, the server after a stop by force, an encrypted backup, and a restore of a backup from before. **Did not run:** the command that makes the key, and the last two parts, which delete the old copies and the key |
 | The token over SSH in step 3, a new token for the backup, the last check of step 6 | **Did not run** in this form |
-| The systemd units | **Did not run** as the user `lobster` or with their limits, also not with the command line tool of a cloud |
+| The systemd units of the backup | Ran on Debian 12 on Google Cloud with `gcloud`, by hand and from the timer, but with the [Debian package](install.md#back-up-each-hour) and the user `lobsterdb`. **Did not run** as the user `lobster` beside a container |
+| The systemd unit of the key | **Did not run** |
 | TLS and a new certificate | Tests with a certificate made for the test. Certbot did not run |
 | The commands of a cloud, the tunnel | **Did not run.** They were compared with the official documents that each guide links |
 
