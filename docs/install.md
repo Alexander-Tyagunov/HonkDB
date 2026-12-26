@@ -127,6 +127,42 @@ The package does not start [the web app](web.md).
 A newer package starts the service again and keeps the data. `sudo apt remove lobsterdb` and `sudo apt purge lobsterdb`
 keep `/var/lib/lobsterdb` too. Delete this folder yourself when you do not need the data.
 
+### Commands on the database of the service
+
+**Run each `lobster` command on this database as the user `lobsterdb`: `sudo -u lobsterdb lobster ...`, and never
+`sudo lobster ...`.** A file that `root` writes belongs to `root`, and the server cannot open it:
+
+- After `sudo lobster token add`, the server refuses every token with 401.
+- After `sudo lobster restore --replace`, the server cannot open the database.
+
+If this happened, give the files back. The server then reads the tokens again by itself. After a restore, also run
+`sudo systemctl restart lobsterdb`:
+
+```bash
+sudo sh -c 'chown -h lobsterdb:lobsterdb /var/lib/lobsterdb/main.lobster*'
+```
+
+To restore a backup, stop the service and give the backup to `lobsterdb`:
+
+```bash
+sudo systemctl stop lobsterdb
+```
+
+```bash
+sudo install -o lobsterdb -g lobsterdb -m 600 BACKUP.lobster /var/lib/lobsterdb/restore.lobster
+```
+
+```bash
+sudo -u lobsterdb lobster restore /var/lib/lobsterdb/restore.lobster /var/lib/lobsterdb/main.lobster --replace
+```
+
+```bash
+sudo systemctl start lobsterdb
+```
+
+The earlier database is now `main.lobster.before-restore`. When all is well, delete it and `restore.lobster`,
+because the next restore stops when the first one is still there. See [Restore](backup.md#restore).
+
 ### Before you install it again
 
 A removal and a purge keep the database, the tokens and your changes from `systemctl edit`. **So a new installation can

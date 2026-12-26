@@ -7,7 +7,8 @@ to a bucket. A load balancer shows the pages **to everybody on the internet**. F
 
 These commands cost money from the first hour, see [Cost](#cost). **No command with `gcloud` on
 this page has run in a real project.** They were compared with the official documents on 2026-12-26. The parts that ran are the
-script for the copy, with a folder in place of the bucket, and the certificate of step 3 with the script for the backup.
+script for the copy, with a folder in place of the bucket, and the certificate of step 3 with the script for the backup and a
+stand-in for `gcloud`.
 
 Do all steps in one terminal, because they use these names. Bucket names are unique in all of Google Cloud:
 
@@ -92,14 +93,32 @@ The backup must use TLS too. Give the name to the machine itself:
 echo "127.0.0.1 lobster.internal" | sudo tee -a /etc/hosts
 ```
 
-Add these two lines to `/etc/lobster/backup.conf`, and try `sudo lobster-backup`:
+The service of the backup cannot open `/srv/lobster/tls`, because the private key is there. So give it a copy of the certificate, and make
+this copy again when you change the certificate:
+
+```bash
+sudo install -o root -g root -m 644 /srv/lobster/tls/fullchain.pem /etc/lobsterdb-server.pem
+```
+
+**Never put this certificate in `/etc/ssl/certs`.** It can sign other certificates. After the next update of that folder, programs
+on the machine would trust it for every website, and the server has its private key.
+
+In `/etc/lobster/backup.conf`, add the first two lines, and replace the line `upload` with the third one, with the name of your bucket:
 
 ```sh
 LOBSTER_URL=https://lobster.internal:7600
-export CURL_CA_BUNDLE=/srv/lobster/tls/fullchain.pem
+export CURL_CA_BUNDLE=/etc/lobsterdb-server.pem
+upload() { env -u CURL_CA_BUNDLE gcloud storage cp --quiet "$1" gs://my-lobster-backups-4711; }
 ```
 
-Show the certificate with `sudo cat /srv/lobster/tls/fullchain.pem`. It is not secret. The file `privkey.pem` is, so it stays there.
+`gcloud` uses the variable `CURL_CA_BUNDLE` too. Without `env -u`, it trusts only your certificate, refuses the servers of Google and
+uploads nothing. Try the backup, which must say `uploaded main-….lobster`, and look for the file in the bucket:
+
+```bash
+sudo systemctl start lobster-backup; sudo journalctl -u lobster-backup -n 5 --no-pager
+```
+
+Show the certificate with `cat /etc/lobsterdb-server.pem`. It is not secret. The file `privkey.pem` is, so it stays in its folder.
 
 ## 4. The programs on the second machine
 
