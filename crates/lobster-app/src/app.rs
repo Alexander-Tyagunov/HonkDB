@@ -55,6 +55,8 @@ pub enum Action {
     Share(Box<Picture>),
     /// A file with a chart is there. The data is as before.
     Saved(String),
+    /// The collection, or a field of it, has another name. `now` is the name of the collection.
+    Renamed { collection: String, now: String },
     /// The data changed, so all views must read it again.
     Changed(String),
     /// Like `Changed`, but the text has the steps after a purge and stays longer.

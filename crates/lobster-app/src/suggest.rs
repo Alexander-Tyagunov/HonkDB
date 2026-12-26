@@ -3,7 +3,7 @@
 use lobster_core::{Catalog, Collection, ID, Type};
 
 const STAGES: [&str; 7] = ["where", "select", "sort", "group", "agg", "take", "skip"];
-const WORDS: [&str; 23] = [
+const WORDS: [&str; 27] = [
     "and",
     "or",
     "not",
@@ -27,6 +27,10 @@ const WORDS: [&str; 23] = [
     "workdays(",
     "lower(",
     "round(",
+    "upper(",
+    "weekday(",
+    "date(",
+    "has(",
 ];
 /// What can come directly after the collection.
 const EARLIER: [&str; 3] = ["as of today()", "as of \"", "as of change "];

@@ -127,6 +127,8 @@ New in the desktop app:
   the field.
 - **Open admin panel** opens the web app for the database, and signs you in. The database is closed in the desktop app until you select **Stop**.
   An encrypted database cannot do this yet.
+- **Rename** gives a collection or a field another name. Before it saves, it shows the links and the saved rules that get the name.
+- **Ask a query** also suggests `upper`, `weekday`, `date` and `has`.
 
 New for agents, see [pictures](docs/mcp.md#pictures):
 

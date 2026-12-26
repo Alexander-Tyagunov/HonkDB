@@ -22,6 +22,7 @@ use crate::plot::PlotView;
 use crate::query::QueryView;
 use crate::record::RecordPanel;
 use crate::records::Records;
+use crate::rename::Rename;
 use crate::rules::Rules;
 use crate::schema::{Answer, NewCollection};
 use crate::share::{self, ShareView};
@@ -45,6 +46,7 @@ pub struct Workspace {
     record: Option<RecordPanel>,
     new_collection: Option<NewCollection>,
     pub add_field: Option<AddField>,
+    pub rename: Option<Rename>,
     pub indexes: Option<Indexes>,
     pub rules: Option<Rules>,
     zones: Option<Zones>,
@@ -91,6 +93,7 @@ impl Workspace {
             record: None,
             new_collection: None,
             add_field: None,
+            rename: None,
             indexes: None,
             zones: None,
             rules: None,
@@ -144,6 +147,18 @@ impl Workspace {
             }
             Action::Export(query) => self.export = Some(ExportView::new(query)),
             Action::Share(picture) => self.share = Some(ShareView::new(*picture)),
+            Action::Renamed { collection, now } => {
+                if let Some(panel) = &mut self.record {
+                    panel.rename(&collection, &now);
+                }
+                if let Some(records) = &mut self.records
+                    && records.collection == collection
+                {
+                    records.rename(now);
+                }
+                // Its settings have the old name.
+                self.plot = None;
+            }
             // The app handles these.
             Action::Changed(_)
             | Action::Saved(_)
@@ -196,6 +211,16 @@ impl Workspace {
                 Answer::Created(created) => {
                     actions.extend(created);
                     self.add_field = None;
+                }
+            }
+        }
+        if let Some(dialog) = &mut self.rename {
+            match dialog.show(ui, &self.db, &snapshot) {
+                Answer::Open => {}
+                Answer::Cancelled => self.rename = None,
+                Answer::Created(created) => {
+                    actions.extend(created);
+                    self.rename = None;
                 }
             }
         }
@@ -430,6 +455,9 @@ impl Workspace {
                 }
                 if icon_button(ui, icon::TEXT_COLUMNS, "New field").clicked() {
                     self.add_field = Some(AddField::new(records.collection.clone()));
+                }
+                if icon_button(ui, icon::PENCIL_SIMPLE, "Rename").clicked() {
+                    self.rename = Some(Rename::new(records.collection.clone()));
                 }
                 if icon_button(ui, icon::SHIELD_CHECK, "Rules").clicked() {
                     self.rules = Some(Rules::new(schema, snapshot.catalog()));

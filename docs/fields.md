@@ -83,6 +83,9 @@ the name `old` or `new`. A database that has such a name already still opens.
 the links, the groups of `unique_together` and all saved rules: defaults, checks, computed fields, triggers, scheduled actions and roles. If a rule
 would then mean something else, or be too long, nothing changes.
 
+In the desktop app, open the collection and select **Rename**. The app shows the links and the rules that change, and saves nothing before you select
+**Save the new name**. It cannot permit an old name again: use the command or the API for that.
+
 These keep the old name, so correct them yourself:
 
 - programs, import recipes, published frames and the code of an SDK
