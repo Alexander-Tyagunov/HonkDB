@@ -13,13 +13,15 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value as Json, json};
 
 use super::accounts::Accounts;
+use super::builds::Builds;
 use super::clock::Clock;
 use super::content::Content;
 use super::errors;
 use super::files::LIMITS;
 use super::guard::{Site, is_from, proof};
 use super::lane::Lane;
-use super::memory::Memory;
+use super::listen::Service;
+use super::memory::{Full, Memory, Room};
 use super::places::Place;
 use super::route::{Reply, Route, Step};
 use super::sessions::{Sessions, Signed, session_value};
@@ -57,12 +59,13 @@ pub struct App {
     pub accounts: Arc<Accounts>,
     pub sessions: Sessions,
     pub upstream: Upstream,
-    pub memory: Memory,
+    pub memory: Arc<Memory>,
     pub throttle: Throttle,
     /// Strangers cannot take the places of browsers that signed in before.
     pub strangers: Lane,
     pub known: Lane,
     pub files: Files,
+    pub builds: Arc<Builds>,
 }
 
 impl App {
@@ -79,11 +82,12 @@ impl App {
             accounts: Arc::new(accounts),
             sessions: Sessions::new(clock.clone()),
             upstream,
-            memory,
+            memory: Arc::new(memory),
             throttle: Throttle::new(clock),
             strangers: Lane::new(),
             known: Lane::new(),
             files,
+            builds: Arc::new(Builds::new()),
         }
     }
 
@@ -125,11 +129,23 @@ impl App {
     }
 
     /// Sends a request to the server with the token of the person.
-    async fn call(&self, call: Call, from: &From, body: &[u8]) -> Step<Reply> {
+    pub async fn call(&self, call: Call, from: &From, body: &[u8]) -> Step<Reply> {
+        self.call_in(self.memory.room(0), call, from, body).await
+    }
+
+    /// The same, with the memory of `room` for the answer.
+    pub async fn call_in(
+        &self,
+        room: Room<'_>,
+        call: Call,
+        from: &From,
+        body: &[u8],
+    ) -> Step<Reply> {
         let From { headers, signed } = from;
         let may_go = || self.is_still_signed(headers, signed);
-        let answer = self.upstream.send(call, &signed.token, body, &self.memory, &may_go).await;
-        let answer = answer.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;
+        let answer = self.upstream.send(call, &signed.token, body, room, &may_go).await;
+        let answer =
+            answer.map_err(|error| no_answer(call, &error))?.ok_or_else(Reply::signed_out)?;
         // A write is done, so the page must get its result. Data must not go to an old session.
         if !call.is_write() && !may_go() {
             return Err(Reply::signed_out());
@@ -167,6 +183,7 @@ impl App {
                 Ok(Reply::json(&json!({ "schema_changes": schema_changes(&info) })))
             }
             Route::Export => self.export(&from, &body, gone).await,
+            Route::Plot => self.plot(&from, &body).await,
             Route::Limits => {
                 Ok(Reply::json(&json!({ "file_bytes": self.file_bytes(&from).await? })))
             }
@@ -201,6 +218,21 @@ impl App {
     }
 }
 
+impl Service for App {
+    async fn answer(
+        self: Arc<Self>,
+        from: IpAddr,
+        place: Arc<Place>,
+        request: Request<Incoming>,
+    ) -> Response<Content> {
+        answer(self, from, place, request).await
+    }
+
+    fn end_all(&self) {
+        self.sessions.clear();
+    }
+}
+
 /// A request with data: its session, and the headers that prove it.
 pub struct From {
     pub headers: HeaderMap,
@@ -219,8 +251,12 @@ pub fn schema_changes(info: &Json) -> Vec<&str> {
 fn allowed(body: &[u8]) -> Step<Json> {
     let changes = object(body)?;
     let list = changes.get("changes").and_then(Json::as_array).ok_or_else(not_valid)?;
-    let op = |change: &Json| change.get("op").and_then(Json::as_str).map(str::to_owned);
-    if !list.iter().all(|change| op(change).is_some_and(|op| CHANGES.contains(&op.as_str()))) {
+    let is_allowed = |change: &Json| {
+        let op = change.get("op").and_then(Json::as_str);
+        // Only the owner can use an old name again, and only with the command or the API.
+        op.is_some_and(|op| CHANGES.contains(&op)) && change.get("reuse_names").is_none()
+    };
+    if !list.iter().all(is_allowed) {
         let message = "The web app cannot make this change. Use the lobster command.";
         return Err(Reply::error(StatusCode::FORBIDDEN, message));
     }
@@ -265,6 +301,13 @@ pub fn defect(error: &anyhow::Error) -> Reply {
     broken(&format!("{error:#}"))
 }
 
+/// The error of a call without an answer. A full memory is a reason to try again later. But a write is
+/// done when its answer has no memory, so nobody may send it again.
+pub fn no_answer(call: Call, error: &anyhow::Error) -> Reply {
+    let is_busy = error.is::<Full>() && !call.is_write();
+    if is_busy { Reply::busy() } else { no_server(error) }
+}
+
 /// The status is the same with [`NoAnswer`]: from 500 on, the page takes a change for perhaps saved.
 pub fn no_server(error: &anyhow::Error) -> Reply {
     log::error(&format!("no answer from the database server: {error:#}"));
@@ -277,7 +320,7 @@ pub fn no_server(error: &anyhow::Error) -> Reply {
 }
 
 /// Checks and runs one request, and writes one line to the log.
-pub async fn answer(
+async fn answer(
     app: Arc<App>,
     from: IpAddr,
     place: Arc<Place>,
@@ -453,13 +496,17 @@ async fn check_and_run(
 }
 
 async fn read(app: &App, route: Route, body: Incoming) -> Step<Bytes> {
-    let most = route.most();
+    body_of(&app.memory, route.most(), body).await
+}
+
+/// Reads a body of at most this number of bytes.
+pub async fn body_of(memory: &Memory, most: usize, body: Incoming) -> Step<Bytes> {
     let size = body.size_hint();
     if size.lower() > most as u64 {
         return Err(too_large(most));
     }
     let reserve = size.upper().map_or(most, |upper| upper.min(most as u64) as usize);
-    let _held = app.memory.request(reserve).await.ok_or_else(Reply::busy)?;
+    let _held = memory.request(reserve).await.ok_or_else(Reply::busy)?;
     let read = tokio::time::timeout(BODY_TIME, Limited::new(body, most).collect()).await;
     let read = read.map_err(|_| {
         Reply::error(StatusCode::REQUEST_TIMEOUT, "The request did not arrive in time.")

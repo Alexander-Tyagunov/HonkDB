@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/lobster-store", "crates/lobster-core", "crates/lobster-import", "crates/lobster-cli", "crates/lobster-app"]
+members = ["crates/lobster-store", "crates/lobster-core", "crates/lobster-import", "crates/lobster-plot", "crates/lobster-cli", "crates/lobster-app"]
 
 [workspace.package]
 version = "0.2.0"
@@ -14,6 +14,7 @@ aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"]
 lobster-store = { path = "crates/lobster-store" }
 lobster-core = { path = "crates/lobster-core" }
 lobster-import = { path = "crates/lobster-import" }
+lobster-plot = { path = "crates/lobster-plot" }
 anyhow = "1"
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 bytemuck = "1"
@@ -32,6 +33,8 @@ hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+regex-automata = { version = "0.4", default-features = false, features = ["std", "meta", "hybrid", "nfa", "dfa-onepass", "perf-inline"] }
+regex-syntax = { version = "0.8", default-features = false, features = ["std", "unicode-case"] }
 rfd = "0.18"
 rustix = { version = "1", features = ["fs", "process", "termios"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }

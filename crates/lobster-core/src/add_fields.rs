@@ -10,6 +10,7 @@ use crate::catalog::check_indexable;
 use crate::database::damaged_schema;
 use crate::error::{ErrorCode, InputError, cut};
 use crate::record;
+use crate::rule_time::RuleTime;
 use crate::writer::check_index_text;
 use crate::{Catalog, Collection, Error, Field, Result, Type, Value, Writer, keys};
 
@@ -106,6 +107,7 @@ impl Writer<'_> {
                 let error = format!("{} has a {kind} '{}' already", new.name, cut(name));
                 return Err(InputError::new(error).into());
             }
+            self.check_not_retired(Some(c), name, None)?;
             if let Some(default) = &field.default {
                 let exact = self.check_exact(&field.ty, default);
                 exact.map_err(|error| error.context(format!("field '{}'", cut(name))))?;
@@ -123,7 +125,8 @@ impl Writer<'_> {
             new.fields.push(field);
         }
         new.validate()?;
-        self.catalog.default_formulas(&new)?;
+        new.check_patterns()?;
+        self.in_time(|_| Ok(self.catalog.default_formulas(&new)?))?;
         Ok((new, second_links))
     }
 
@@ -300,8 +303,10 @@ impl Writer<'_> {
             if !field.needs_value() {
                 continue;
             }
-            let found = self.catalog.inserts_without(&collection.name, &field.name);
-            if let Some(rule) = found.map_err(|error| self.hide_rule(error.into()))? {
+            // The rules can have patterns, which need time to build.
+            let found = self
+                .in_time(|_| Ok(self.catalog.inserts_without(&collection.name, &field.name)?));
+            if let Some(rule) = found.map_err(|error| self.hide_rule(error))? {
                 let rule = if self.is_owner() { rule } else { SOME_RULE.to_owned() };
                 let (name, field) = (&collection.name, &field.name);
                 let error =
@@ -314,7 +319,7 @@ impl Writer<'_> {
         Ok(())
     }
 
-    fn is_owner(&self) -> bool {
+    pub(crate) fn is_owner(&self) -> bool {
         self.change.guarded.is_none()
     }
 
@@ -323,13 +328,17 @@ impl Writer<'_> {
         if self.is_owner() || !self.change.adds_fields || !matches!(error, Error::Input(_)) {
             return error;
         }
+        // It names no rule, and the rules can be good.
+        if RuleTime::is_over(&error) {
+            return error;
+        }
         let hint = "a query with has() can need the name of a link now. The owner can see the rule";
         InputError::new(format!("{SOME_RULE} does not work with the new fields")).hint(hint).into()
     }
 }
 
 /// Stands for the name of a rule in an error for a client that is not the owner.
-const SOME_RULE: &str = "a saved rule";
+pub(crate) const SOME_RULE: &str = "a saved rule";
 
 impl Catalog {
     /// Finds a trigger or a scheduled action that adds records to a collection and gives no value to a

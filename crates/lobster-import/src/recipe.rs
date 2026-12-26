@@ -18,6 +18,8 @@
 //! ```
 
 use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use lobster_core::{Catalog, Database, ID, InputError, Snapshot, Type, Value, Writer, Zone};
 
@@ -107,6 +109,17 @@ impl Recipe {
         self.tabs.iter().map(|recipe| recipe.table(tabs, zone)).collect()
     }
 
+    /// The same, but fails when somebody sets `stop`.
+    pub fn tables_until(
+        &self,
+        tabs: &[Tab],
+        zone: Zone,
+        stop: &Arc<AtomicBool>,
+    ) -> Result<Vec<Source>> {
+        let one = |recipe: &TabRecipe| recipe.read(tabs, zone, usize::MAX, Some(stop));
+        self.tabs.iter().map(one).collect()
+    }
+
     /// Imports all tabs in one transaction.
     ///
     /// `progress` gets the number of records that are done. The import stops without a change
@@ -114,10 +127,27 @@ impl Recipe {
     pub fn run(
         &self,
         db: &Database,
+        tables: Vec<Source>,
+        progress: impl FnMut(usize) -> bool,
+    ) -> Result<Vec<Imported>> {
+        self.run_if(db, tables, |_, _| true, progress)
+    }
+
+    /// Imports all tabs like [`Recipe::run`], but only when `agrees` returns `true`.
+    ///
+    /// `agrees` gets the schema and the tables of the import before the first write. Nobody else can
+    /// change the schema until the import ends. After `false`, the error is [`Error::Stopped`].
+    pub fn run_if(
+        &self,
+        db: &Database,
         mut tables: Vec<Source>,
+        agrees: impl FnOnce(&Catalog, &[Source]) -> bool,
         mut progress: impl FnMut(usize) -> bool,
     ) -> Result<Vec<Imported>> {
         let mut writer = db.write()?;
+        if !agrees(writer.catalog(), &tables) {
+            return Err(Error::Stopped);
+        }
         writer.sign("import", None);
         let before = db.read()?;
         let mut keys = Keys::read(&before, self)?;
@@ -271,9 +301,20 @@ impl TabRecipe {
 
     /// Reads at most `most` rows of the tab, and applies the steps to them.
     pub fn preview(&self, tabs: &[Tab], zone: Zone, most: usize) -> Result<Source> {
+        self.read(tabs, zone, most, None)
+    }
+
+    fn read(
+        &self,
+        tabs: &[Tab],
+        zone: Zone,
+        most: usize,
+        stop: Option<&Arc<AtomicBool>>,
+    ) -> Result<Source> {
         let tab = self.find(tabs)?;
         let clean = || {
             let mut source = tab.start(self.header.unwrap_or(tab.header), most)?;
+            source.stop = stop.cloned();
             source.clean(&self.steps, zone)?;
             Ok(source)
         };

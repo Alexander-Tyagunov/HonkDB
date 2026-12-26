@@ -106,7 +106,7 @@ impl Writer<'_> {
                 other => other,
             };
             // The expression cannot use the id.
-            let value = formula.value(0, values).map_err(wrong)?;
+            let value = self.in_time(|end| formula.value(0, values, end)).map_err(wrong)?;
             values[*f] = field.take(value, zone).map_err(|error| wrong(error.into()))?;
         }
         Ok(())

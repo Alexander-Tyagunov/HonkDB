@@ -9,7 +9,8 @@ use crate::history::{
     decode_number, find_run, is_run, no_change, no_history, parts, read_info, read_log, read_run,
     two,
 };
-use crate::{Catalog, Collection, Result, Snapshot, Timestamp};
+use crate::record::Reader;
+use crate::{Catalog, Choices, Collection, Field, Result, Snapshot, Timestamp};
 
 impl Snapshot {
     fn log(&self) -> Result<Log> {
@@ -163,11 +164,13 @@ impl Snapshot {
     }
 
     fn state_now(&self, collection: &Collection, id: u64) -> Result<State> {
-        let Some(mut record) = self.full_record(&collection.name, id)? else {
-            return Ok(State::Absent);
+        let Some(bytes) = self.stored(collection, id)? else { return Ok(State::Absent) };
+        let mut reader = Reader::new(&bytes, 0);
+        let mut one = |field: &Field| {
+            let value = Choices::decode(reader.value()?, &field.ty)?.into_owned();
+            Ok((field.name.clone(), value))
         };
-        record.truncate(collection.fields.len());
-        Ok(State::Record(record))
+        Ok(State::Record(collection.fields.iter().map(&mut one).collect::<Result<_>>()?))
     }
 }
 

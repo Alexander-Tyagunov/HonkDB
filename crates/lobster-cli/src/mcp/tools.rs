@@ -25,6 +25,8 @@ collection | stage | stage ...
   orders as of "2025-01-31" | ...  as of change 12    earlier data, if the client can write
 AGG: count() sum(x) avg(x) min(x) max(x); sum(x) gets the name sum_x; name = sum(x) sets a name
 CONDITION: = != < <= > >=  and or not  in [1, 2]  contains  starts_with  = null
+  code matches "[A-Z]{2}-\d+": the complete text fits this regex. To find a part, use contains,
+  or [\s\S]* on both sides: .* stops at the end of a line
   has(orders)  not has(orders): whether a record of orders links to this one
 EXPR: + - * /  lower(x) upper(x) round(x, 2) today() now() date(t) year(d)
   quarter(d) "2025-Q1"  month(d) "2025-03"  week(d) "2025-W09"  weekday(d) 1 is Monday
@@ -134,7 +136,8 @@ pub fn history() -> Tool {
 fn change_fields() -> Json {
     serde_json::json!({
         "op": { "enum": [
-            "insert", "update", "delete", "create_collection", "add_fields", "create_index",
+            "insert", "update", "delete", "create_collection", "add_fields", "rename_field",
+            "rename_collection", "create_index",
             "set_rules", "set_choices", "set_numbers",
             "set_currency", "set_checks", "set_computed",
             "set_unique_together", "set_time_zone", "set_triggers", "set_schedules", "set_roles", "undo"
@@ -159,7 +162,15 @@ fn change_fields() -> Json {
             "description": "For update and delete: values of the record that you read before. For a file, only its sha256, or null for no file. If one is different now, nothing is saved, and the error is record_changed. Then read the record again"
         },
         "field": {
-            "type": "string", "description": "For create_index and all set_ operations"
+            "type": "string", "description": "For create_index, rename_field and all set_ operations"
+        },
+        "to": {
+            "type": "string",
+            "description": "For rename_field and rename_collection: the new name. Records and saved rules keep their meaning. Programs, import recipes and frames outside the database keep the old name and can break. Do a dry run, tell the person this, and ask before you save"
+        },
+        "reuse_names": {
+            "type": "array", "items": { "type": "string" },
+            "description": "Permits names that were used before a rename, after the error name_retired. Only the owner can send it. A program that still uses the old name would then get other data, so ask the person first. Another name is better"
         },
         "required": {
             "type": "boolean",
@@ -201,7 +212,7 @@ fn change_fields() -> Json {
                 "properties": {
                     "condition": {
                         "type": "string",
-                        "description": "Must be true for each record, such as total >= 0. Only fields of the same record; false for null"
+                        "description": "Must be true for each record, such as total >= 0. Only fields of the same record; false for null. In matches, .* stops at the end of a line: use contains or [\\s\\S]*"
                     },
                     "message": { "type": "string", "description": "The error for a wrong record" }
                 },
@@ -247,7 +258,7 @@ fn change_fields() -> Json {
                     "name": { "type": "string" },
                     "rule": {
                         "type": "string",
-                        "description": "Such as: read customers, products; write orders where owner = me(). me() is the name of the token. Who can write a record can read it. A collection that the rule does not name does not exist for the role"
+                        "description": "Such as: read customers, products; write orders where owner = me(). me() is the name of the token. To hide a text, use contains, or [\\s\\S]* in matches: .* stops at the end of a line. Who can write a record can read it. A collection that the rule does not name does not exist for the role"
                     }
                 },
                 "required": ["name", "rule"]

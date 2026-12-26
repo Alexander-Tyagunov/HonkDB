@@ -2,6 +2,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use lobster_core::{Choices, ID, InputError, MAX_FIELDS, Type, clean_name};
 use serde_json::{Map, Value as Json};
@@ -23,6 +25,8 @@ pub struct Source {
     /// The types that a step set, or `None` to find the type from the cells.
     pub(crate) types: Vec<Option<Type>>,
     pub(crate) text_only: bool,
+    /// Stops the patterns in the steps when somebody sets it.
+    pub(crate) stop: Option<Arc<AtomicBool>>,
 }
 
 impl Source {
@@ -51,7 +55,7 @@ impl Source {
             names.push(unique);
         }
         let types = vec![None; names.len()];
-        Self { names, rows, types, text_only }
+        Self { names, rows, types, text_only, stop: None }
     }
 
     pub(crate) fn from_records(records: Vec<Json>) -> Result<Self> {
@@ -100,6 +104,7 @@ impl Source {
             rows: rows.to_vec(),
             types: self.types.clone(),
             text_only: self.text_only,
+            stop: self.stop.clone(),
         }
     }
 
@@ -111,6 +116,7 @@ impl Source {
             rows: self.rows.iter().map(|row| vec![row[column].clone()]).collect(),
             types: vec![self.types[column].clone()],
             text_only: self.text_only,
+            stop: self.stop.clone(),
         })
     }
 

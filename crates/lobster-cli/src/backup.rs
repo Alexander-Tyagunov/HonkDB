@@ -83,6 +83,12 @@ pub fn repair(db: &Path, remove: bool) -> Result<()> {
     for one in &refused {
         term::line(format_args!("{one}"))?;
         term::line(format_args!("  refused: {}", one.reason))?;
+        if let Some(why) = &one.lost_name {
+            term::line(format_args!(
+                "  its name does not go into the list of old names: {why}. Do not give the name to \
+                 another field"
+            ))?;
+        }
     }
     match copy {
         _ if refused.is_empty() => term::line(format_args!("there is nothing to repair")),
@@ -90,7 +96,9 @@ pub fn repair(db: &Path, remove: bool) -> Result<()> {
             term::line(format_args!("to remove them: lobster repair --remove {}", db.display()))
         }
         Some(copy) => term::line(format_args!(
-            "removed. No record changed. The earlier database is {}",
+            "removed. No record changed. The earlier database is {}\n\
+             Write the removed rules again in a form that this version accepts. Until then, no write \
+             is tested by a removed check, and a token with a removed role does not work",
             copy.display()
         )),
     }?;

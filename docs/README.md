@@ -25,6 +25,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 
 - [The server](server.md): requests, tokens, roles, files, history and limits of `lobster serve`.
 - [The web app](web.md): start `lobster web`, add people, and look at and change records in a browser on the same computer.
+- [Live frames](frames.md): show a plot with its newest numbers in a website on the same computer.
 - [The MCP server](mcp.md): connect an agent, the tools, the rights and the limits for agents.
 - [Install in a cloud](deploy.md): the steps that are the same for AWS, Google Cloud and Azure.
 - [AWS](deploy-aws.md): the machine, disk, firewall and bucket on AWS.
@@ -34,6 +35,8 @@ An agent reads the same pages through [llms.txt](llms.txt).
 ## Keep data safe
 
 - [Back up and restore](backup.md): make a copy, check it, and use it again.
+- [After a purge or a deleted history](after-purge.md): write the file again, make and check a new backup, and delete the older copies.
+- [Erase a record from a damaged file](erase.md): save the newer data, purge the record in a new database, and delete the old files last.
 - [Problems](problems.md): the messages of the program, their reasons and what to do.
 - [Encryption](encryption.md): encrypt the file, which is experimental, and what this does not protect.
 - [Security](../SECURITY.md): what the program protects, against what, and what stays your task.
@@ -47,6 +50,9 @@ An agent reads the same pages through [llms.txt](llms.txt).
 - [Pages for the SDKs](sdk/README.md): what the documents of each SDK must cover. None has a release yet.
 - [Go](sdk/go.md): what the client for Go does, its Go versions, and how to keep the token safe. It has no release yet.
 - [Java](sdk/java.md): what the client for Java does, its Java versions, and how to keep the token safe. It has no release yet.
+- [Python](sdk/python.md): what the client for Python does, its Python versions, and how to keep the token safe. It has no release yet.
+- [JavaScript and TypeScript](sdk/javascript.md): what the client for Node.js does, its Node.js versions, and how to keep the token safe. It has no release yet.
+- [Rust](sdk/rust.md): what the client for Rust does, its Rust versions, and how to keep the token safe. It has no release yet.
 - [File format](format.md): each byte of the file.
 - [Release-ready](release-ready.md): the definition of a release, with proofs.
 - [Business features](business-features.md): the plan of the features, with sources. Some do not exist yet.

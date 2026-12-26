@@ -12,7 +12,7 @@ use lobster_core::{
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
 
-use crate::changes::{Author, TRIGGER_TIME, refuse_old};
+use crate::changes::{Author, RULE_TIME, TRIGGER_TIME, refuse_old};
 use crate::{owner, term, values, visible};
 
 /// The largest file that an agent can read as text or base64. A larger one fills its context and
@@ -252,6 +252,7 @@ impl Target {
                 writer.limit_to(access)?;
             }
             writer.limit_triggers(TRIGGER_TIME);
+            writer.limit_rules(RULE_TIME);
             let source = writer.catalog().collection(&collection)?;
             let f = source.field(&field)?;
             // For another type, the update has the error. A comparison would read the hash as a value

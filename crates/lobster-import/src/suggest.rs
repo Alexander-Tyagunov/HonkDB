@@ -50,6 +50,9 @@ pub struct Note {
     pub tab: String,
     /// The remark.
     pub text: String,
+    /// For a column without a field: only the problem, for a program that cannot add fields. The text
+    /// also says which line of the recipe adds the field.
+    pub problem: Option<String>,
 }
 
 /// Suggests a recipe for all tabs of a file.
@@ -69,8 +72,8 @@ pub fn suggest(tabs: &[Tab], catalog: &Catalog) -> Result<Suggestion> {
         }
         // The texts have parts of the file, which must not control a terminal.
         let clean = |text: &str| text.replace(char::is_control, " ");
-        let notes = notes.iter().map(|text| Note { tab: clean(&tab.name), text: clean(text) });
-        suggestion.notes.extend(notes);
+        let note = |text: &String| Note { tab: clean(&tab.name), text: clean(text), problem: None };
+        suggestion.notes.extend(notes.iter().map(note));
         suggestion.recipe.tabs.push(recipe);
         tables.push(table);
     }
@@ -83,12 +86,11 @@ pub fn suggest(tabs: &[Tab], catalog: &Catalog) -> Result<Suggestion> {
         if let Ok(known) = catalog.collection(&recipe.into) {
             recipe.links = known_links(known, &tables[i], &into, &keys);
             for field in recipe.missing_fields(&tables[i], catalog) {
-                let text = format!(
-                    "{} has no field '{}'. To add it as {}, write: new fields {1}",
-                    recipe.into, field.name, field.ty
-                );
+                let (name, ty) = (&field.name, &field.ty);
+                let problem = format!("{} has no field '{name}'.", recipe.into);
+                let text = format!("{problem} To add it as {ty}, write: new fields {name}");
                 let tab = recipe.tab.replace(char::is_control, " ");
-                suggestion.notes.push(Note { tab, text });
+                suggestion.notes.push(Note { tab, text, problem: Some(problem) });
             }
             continue;
         }

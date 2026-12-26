@@ -7,7 +7,7 @@ use std::path::Path;
 use crate::file::{self, PageFile, sync_parent};
 use crate::freelist::Freelist;
 use crate::meta::{FIRST_DATA_PAGE, Meta};
-use crate::page::PAGE_SIZE;
+use crate::page::{PAGE_SIZE, Page};
 use crate::{Error, Result, Store};
 
 /// 1 MiB.
@@ -75,6 +75,11 @@ impl Store {
             for (id, page) in (first..end).zip(bytes.as_chunks_mut::<PAGE_SIZE>().0) {
                 if unused.contains(&id) {
                     page.fill(0);
+                } else if let Ok(mut used) = Page::from_disk(*page, id, from.0.reserved()) {
+                    // The copy has the same content and commit number, but no unused bytes.
+                    used.clear_unused();
+                    used.seal(id, used.txid());
+                    *page = *used.bytes();
                 }
             }
             to.write(first, &bytes)?;

@@ -31,8 +31,9 @@ function replaced(text, start, end, word) {
 
 export class Query {
   #request = null;
+  #isStopped = false;
 
-  /** `go.changed()` reads the collections again after a new rule. */
+  /** `go.plot(of)` makes a plot of the result, and `go.changed()` reads the collections again after a new rule. */
   constructor(schema, go) {
     this.schema = schema;
     this.input = make("textarea", { id: "query", rows: 4, spellcheck: false, autocomplete: "off" });
@@ -57,12 +58,17 @@ export class Query {
       const query = this.input.value.trim();
       if (query) askExport(query, query.match(/^[\p{L}\p{N}_]+/u)?.[0] ?? "result");
     });
+    const plot = button({ name: "pie", text: "Plot", title: "Makes a plot from the result of this query." }, () => {
+      const query = this.input.value.trim();
+      if (query) go.plot({ query });
+    });
     const pattern = button({ name: "braces", text: "Test a pattern", id: "test-pattern", title: "Explains a pattern for texts and tries it on your records." },
       () => askPattern(this.schema, { done: () => go.changed() }));
     this.element = make("section", { className: "records" },
       make("p", { className: "note", textContent: "Reads your data and never changes it." }),
       make("div", { className: "editor" }, this.input, this.suggestions.element),
-      make("div", { className: "filter" }, run, save, pattern, this.status), this.error, this.examples, this.grid.element);
+      make("div", { className: "filter" }, run, plot, save, pattern, this.status), this.error, this.examples,
+      this.grid.element);
   }
 
   async load() {
@@ -78,6 +84,8 @@ export class Query {
 
   /** Puts a query in the editor and runs it. */
   set(text) {
+    // The examples can come after the end of the screen, and a query for this screen comes after them.
+    if (this.#isStopped) return;
     this.input.value = text;
     return this.run();
   }
@@ -130,7 +138,11 @@ export class Query {
   }
 
   stop() {
+    this.#isStopped = true;
     this.#request?.abort();
     this.grid.stop();
+    this.suggestions.stop();
+    // A query can contain a value of a record.
+    this.input.value = "";
   }
 }

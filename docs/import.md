@@ -80,8 +80,14 @@ starts with `#` is a remark.
 | `update by email` | Changes the record with the same email, and adds the others. `update by id` works too |
 
 A collection that exists gets no new field without a yes. For each column without a field, the command shows the name, the type and an example, and asks. It
-also says which roles can use the new field. The line `new fields` keeps this answer for the next file. A script can use `--add-fields` and
-`--roles-can-use`. The app does not ask: write the line in the recipe. The records that were there have null in a new field.
+also says which roles can use the new field. A script can use `--add-fields` and `--roles-can-use`. The records that were there have null in a new field.
+
+The line `new fields` keeps the names for the next file. It never permits another column: the command asks again for a column that the line does not
+have. When a role can use the collection, the command also asks about the roles each time. In the app, write the line in the recipe. The app then shows
+the fields and the roles that can read and write them, and the import starts only after you select **Add these fields**.
+
+A recipe that you saved keeps its names when somebody [renames a field](fields.md#rename-a-field-or-a-collection) in the database. The import then stops, and
+the error names the column. The command also says the new name and the step to add, such as `rename phone to mobile`.
 
 ### A column with files
 

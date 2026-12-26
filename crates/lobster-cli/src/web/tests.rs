@@ -27,14 +27,14 @@ use super::identity::{SOCKET, Server};
 use super::memory::Memory;
 use super::ports::Ports;
 use super::proofs::Browser;
-use super::serve;
 use super::upload::{Files, Turn};
 use super::upstream::Upstream;
+use super::{MEMORY, serve};
 use crate::token::{self, hex};
 
 mod answers;
 #[path = "../../tests/common/dir.rs"]
-mod dir;
+pub mod dir;
 mod ends;
 mod file_limits;
 mod file_races;
@@ -42,6 +42,8 @@ mod files;
 mod identity;
 mod limits;
 mod new_fields;
+mod plots;
+mod plots_of_files;
 mod record_files;
 mod requests;
 mod review;
@@ -73,18 +75,18 @@ struct Web {
 }
 
 /// An answer: the status, the head in lower case, and the body.
-struct Answer {
-    status: u16,
-    headers: HashMap<String, Vec<String>>,
-    body: String,
+pub struct Answer {
+    pub status: u16,
+    pub headers: HashMap<String, Vec<String>>,
+    pub body: String,
 }
 
 impl Answer {
-    fn header(&self, name: &str) -> Option<&str> {
+    pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.get(name).and_then(|all| all.first()).map(String::as_str)
     }
 
-    fn json(&self) -> Json {
+    pub fn json(&self) -> Json {
         serde_json::from_str(&self.body).unwrap()
     }
 
@@ -162,7 +164,7 @@ impl Web {
         let ports = Ports::open(0).unwrap();
         let port = ports.port();
         let upstream = Upstream::new(Server::socket(socket).unwrap());
-        let (site, memory) = (Site::new(port, Some(LABEL)), Memory::new(256 << 20));
+        let (site, memory) = (Site::new(port, Some(LABEL)), Memory::new(MEMORY));
         let (files, hands) = (Files::new(program), Hands::running());
         let app = App::new(site, Accounts::of(&path), upstream, memory, files, hands.clock());
         let app = Arc::new(app);
@@ -241,7 +243,7 @@ impl Web {
     }
 }
 
-fn request(method: &str, path: &str, host: &str, head: &str, body: &str) -> String {
+pub fn request(method: &str, path: &str, host: &str, head: &str, body: &str) -> String {
     let is_file = ["/api/import", "/api/file-change"].contains(&path);
     let kind = if is_file { "octet-stream" } else { "json" };
     format!(
@@ -251,7 +253,7 @@ fn request(method: &str, path: &str, host: &str, head: &str, body: &str) -> Stri
     )
 }
 
-fn read(bytes: &[u8]) -> Answer {
+pub fn read(bytes: &[u8]) -> Answer {
     let text = String::from_utf8_lossy(bytes);
     let (head, body) = text.split_once("\r\n\r\n").unwrap_or_default();
     let mut headers: HashMap<String, Vec<String>> = HashMap::new();
@@ -272,7 +274,7 @@ fn program() -> PathBuf {
         .expect("run `cargo test` for the whole package")
 }
 
-fn new_dir() -> Dir {
+pub fn new_dir() -> Dir {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let next = NEXT.fetch_add(1, Ordering::Relaxed);
     // The usual directory for tests has a path that is too long for a socket.
@@ -280,7 +282,7 @@ fn new_dir() -> Dir {
 }
 
 /// Makes the directory and the socket as `lobster serve` must make them.
-fn listen(dir: &Path) -> UnixListener {
+pub fn listen(dir: &Path) -> UnixListener {
     fs::create_dir_all(dir).unwrap();
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
     UnixListener::bind(dir.join(SOCKET)).unwrap()

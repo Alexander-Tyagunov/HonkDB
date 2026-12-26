@@ -1,8 +1,10 @@
 //! The syntax tree of a query, before the type check.
 
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
+use crate::error::InputError;
+use crate::pattern::Pattern;
 use crate::{Type, Value};
 
 pub(crate) type Span = Range<usize>;
@@ -85,16 +87,39 @@ pub(crate) enum ExprKind {
 }
 
 /// A value in the text or in a parameter. All uses of a parameter share it.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub(crate) struct Literal {
     pub(crate) value: Value<'static>,
     /// Only when the value does not have all of its type: a currency or a link.
     pub(crate) ty: Option<Type>,
+    /// A trigger checks its types before each run, and must not build its patterns again.
+    pattern: OnceLock<Arc<Pattern>>,
+}
+
+impl Literal {
+    pub(crate) fn new(value: Value<'static>, ty: Option<Type>) -> Self {
+        Self { value, ty, pattern: OnceLock::new() }
+    }
+
+    /// The pattern with this text. The first call builds it.
+    pub(super) fn pattern(&self, text: &str) -> Result<Arc<Pattern>, InputError> {
+        if let Some(built) = self.pattern.get() {
+            return Ok(Arc::clone(built));
+        }
+        let built = Arc::new(Pattern::new(text)?);
+        Ok(Arc::clone(self.pattern.get_or_init(|| built)))
+    }
+}
+
+impl PartialEq for Literal {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value && self.ty == other.ty
+    }
 }
 
 impl From<Value<'static>> for Literal {
     fn from(value: Value<'static>) -> Self {
-        Self { value, ty: None }
+        Self::new(value, None)
     }
 }
 
@@ -110,6 +135,8 @@ pub(crate) enum BinaryOp {
     Ge,
     Contains,
     StartsWith,
+    /// The right side is a pattern.
+    Matches,
     Add,
     Sub,
     Mul,

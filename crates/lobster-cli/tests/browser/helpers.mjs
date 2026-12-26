@@ -75,6 +75,7 @@ test("the editor suggests the words that fit, and the keyboard takes one", async
   assert.deepEqual(await words("cust"), ["customers"]);
   assert.deepEqual(await words("orders | wh"), ["where"]);
   assert.deepEqual(await words("orders | where customer.na"), ["customer.name"]);
+  assert.deepEqual(await words("orders | where status mat"), ["matches"]);
   assert.deepEqual(await words('orders | where status = "wh'), []);
   assert.deepEqual(await words("nothing | where a"), []);
 
@@ -90,6 +91,107 @@ test("the editor suggests the words that fit, and the keyboard takes one", async
   await key("Enter");
   assert.equal(await page.run(() => document.querySelector("#query").value), "customers");
   assert.equal(await page.run(() => document.querySelector("#suggestions").hidden), true);
+});
+
+test("Tab takes the word with the hint, and moves the focus without a hint", async () => {
+  const page = await signIn("anna");
+  await page.run(() => [...document.querySelectorAll("button")].find((one) => one.textContent === "Ask a query").click());
+  await page.wait("#query");
+  // The browser moves the focus only for a real key.
+  const press = async (key, modifiers = 0) => {
+    const code = { Tab: 9, Escape: 27, ArrowDown: 40, ArrowLeft: 37 }[key];
+    const event = { key, code: key, windowsVirtualKeyCode: code, modifiers };
+    await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...event });
+    await page.send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+  };
+  const state = () => page.run(() => {
+    const input = document.querySelector("#query");
+    const hint = document.querySelector("#suggestions:not([hidden]) .note");
+    return { text: input.value, hint: hint?.parentElement.firstChild.data ?? null, focus: document.activeElement === input,
+      said: input.getAttribute("aria-description") };
+  });
+  const type = async (text) => {
+    await page.run(() => {
+      const input = document.querySelector("#query");
+      input.value = "";
+      input.focus();
+    });
+    await page.send("Input.insertText", { text });
+  };
+  const none = { hint: null, said: null };
+
+  await type("custo");
+  assert.deepEqual(await state(), { text: "custo", hint: "customers", focus: true, said: "Press Tab to autofill customers" });
+  await press("Tab");
+  assert.deepEqual(await state(), { text: "customers", focus: true, ...none });
+  await press("Tab");
+  assert.equal((await state()).focus, false);
+
+  await type("orders | s");
+  assert.equal((await state()).hint, "select");
+  await press("ArrowDown");
+  await press("ArrowDown");
+  assert.equal((await state()).hint, "sort");
+  await press("Tab");
+  assert.deepEqual(await state(), { text: "orders | sort", focus: true, ...none });
+
+  await type("custo");
+  await press("Tab", 8);
+  assert.deepEqual(await state(), { text: "custo", focus: false, ...none });
+
+  await type("custo");
+  await press("Escape");
+  assert.deepEqual(await state(), { text: "custo", focus: true, ...none });
+  await press("Tab");
+  assert.deepEqual(await state(), { text: "custo", focus: false, ...none });
+
+  await type("custo");
+  await press("ArrowLeft");
+  await press("Tab");
+  assert.deepEqual(await state(), { text: "custo", focus: false, ...none });
+
+  await type("orders | ");
+  assert.deepEqual(await state(), { text: "orders | ", focus: true, ...none });
+  await press("Tab");
+  assert.deepEqual(await state(), { text: "orders | ", focus: false, ...none });
+});
+
+test("a query and its suggestions do not stay in memory after the screen", async () => {
+  const page = await signIn("anna");
+  await page.run(() => [...document.querySelectorAll("button")].find((one) => one.textContent === "Ask a query").click());
+  await page.wait("#query");
+  await page.type("#query", "custo");
+  await page.wait("#suggestions:not([hidden]) .note");
+  await page.run(() => {
+    window.left = [document.querySelector("#query"), document.querySelector("#suggestions")];
+    document.querySelector('[data-collection="orders"]').click();
+  });
+  await page.wait('[aria-label="Records of orders"]');
+  assert.deepEqual(await page.run(() => {
+    const [input, list] = window.left;
+    return [input.isConnected, input.value, input.getAttribute("aria-description"), list.childElementCount];
+  }), [false, "", null, 0]);
+});
+
+test("the result of a query keeps its rows in a low window", async () => {
+  const page = await signIn("anna");
+  await page.run(() => [...document.querySelectorAll("button")].find((one) => one.textContent === "Ask a query").click());
+  await page.wait("#query");
+  await page.type("#query", "orders | take 20");
+  await page.click(".records .main");
+  await page.wait('[aria-label="Result of the query"] .grid-row:not(.waiting)');
+  for (const [width, height] of [[1280, 437], [800, 600], [1280, 300], [1280, 800]]) {
+    await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    const found = await page.run(() => {
+      const [screen, grid] = [".records", ".records > .grid"].map((name) => document.querySelector(name));
+      screen.scrollTop = screen.scrollHeight;
+      const [area, box] = [screen, grid].map((part) => part.getBoundingClientRect());
+      // The head has 38 pixels, and a row has 34.
+      return { hasRows: box.height >= 38 + 3 * 34, isInside: box.bottom <= area.bottom + 1,
+        isWide: screen.scrollWidth > screen.clientWidth };
+    });
+    assert.deepEqual(found, { hasRows: true, isInside: true, isWide: false }, `${width} ${height}`);
+  }
 });
 
 test("a removed choice needs a new one, and nothing changes before the yes", async () => {

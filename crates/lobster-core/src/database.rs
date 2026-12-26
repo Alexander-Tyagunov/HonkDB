@@ -3,10 +3,12 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 use std::{fs, io};
 
 use lobster_store::{
-    Bytes, Error as StoreError, PAGE_SIZE, ReadTxn, Storage, Store, Tree, Usage, sync_parent,
+    Bytes, Error as StoreError, Feature, PAGE_SIZE, ReadTxn, Storage, Store, Tree, Usage,
+    sync_parent,
 };
 
 use crate::ages::Ages;
@@ -14,14 +16,14 @@ use crate::catalog::INDEX_PREFIX;
 use crate::check::{self, CheckReport};
 use crate::crypt::{self, Secret};
 use crate::error::{ErrorCode, InputError};
-use crate::query::{self, QueryOptions, QueryResult, RowSink};
+use crate::query::{self, Deadline, QueryOptions, QueryResult, RowSink};
 use crate::record::Reader;
-use crate::repair::is_too_deep;
 use crate::roles::{Access, Limits};
+use crate::rule_time::RuleTime;
 use crate::seen::LastChanges;
 use crate::shared::Queue;
 use crate::writer::{COMPACT_INDEXES, Writer};
-use crate::{Catalog, Choices, Collection, Result, Value, keys};
+use crate::{Catalog, Choices, Collection, Error, Result, Value, keys};
 
 /// The tree for the schema and the id counters.
 pub(crate) const SCHEMA_TREE: &str = "schema";
@@ -116,6 +118,10 @@ impl Database {
     pub fn read(&self) -> Result<Snapshot> {
         let txn = self.store.read()?;
         let catalog = self.load_catalog(&txn.tree(SCHEMA_TREE)?)?;
+        // A commit after the open can add the feature, and only the writer can see that without a wait.
+        if self.store.opened_with(Feature::ChangedSchema) {
+            catalog.check_retired(true)?;
+        }
         let (last_changes, ages) = (self.last_changes.clone(), self.ages.clone());
         Ok(Snapshot { txn, catalog, limits: None, last_changes, ages })
     }
@@ -135,6 +141,7 @@ impl Database {
     pub fn write(&self) -> Result<Writer<'_>> {
         let txn = self.store.write()?;
         let catalog = self.load_catalog(&txn.tree(SCHEMA_TREE)?)?;
+        catalog.check_retired(txn.has_feature(Feature::ChangedSchema))?;
         let (last_changes, ages) = (self.last_changes.clone(), self.ages.clone());
         Ok(Writer::new(txn, catalog, last_changes, ages))
     }
@@ -153,7 +160,15 @@ impl Database {
     /// Reads the complete file and checks pages, records, indexes and links. Writers can work
     /// while it runs.
     pub fn check(&self) -> Result<CheckReport> {
-        check::run(&self.store.check()?, &self.read()?)
+        let report = self.store.check()?;
+        let has_feature = || self.store.features().contains(&Feature::ChangedSchema);
+        let had_feature = has_feature();
+        let snapshot = self.read()?;
+        // Another writer can add the feature at this moment.
+        if had_feature == has_feature() {
+            snapshot.catalog.check_retired(had_feature)?;
+        }
+        check::run(&report, &snapshot, &RuleTime::default())
     }
 
     /// Copies the last commit to a new file, and checks all of the copy. Writers can work while it
@@ -162,14 +177,24 @@ impl Database {
     /// The copy has the name `path` with `.partial` until the check is complete. Thus a file with
     /// the name `path` is always a good backup.
     pub fn backup(&self, path: impl AsRef<Path>) -> Result<CheckReport> {
-        self.copy_to(path.as_ref(), |to| self.store.backup(to))
+        self.backup_within(path, None)
+    }
+
+    /// The same, but fails when the rules need more than this time to check the copy. The time to
+    /// copy and to read the records does not count. A server needs such a limit for slow patterns.
+    pub fn backup_within(
+        &self,
+        path: impl AsRef<Path>,
+        rules: Option<Duration>,
+    ) -> Result<CheckReport> {
+        self.copy_to(path.as_ref(), rules, |to| self.store.backup(to))
     }
 
     /// Writes the last commit to a new file as [`Self::backup`] does, but in the newest format and
     /// without free pages.
     pub(crate) fn rebuild(&self, path: &Path, protect: Protect<'_>) -> Result<CheckReport> {
         let has_ids = |tree: &str| COMPACT_INDEXES && tree.starts_with(INDEX_PREFIX);
-        self.copy_to(path, |to| match protect {
+        self.copy_to(path, None, |to| match protect {
             Protect::Same => self.store.rebuild(to, has_ids),
             Protect::New(secret) => {
                 self.store.rebuild_with(to, has_ids, |file| crypt::create(file, secret))
@@ -180,6 +205,7 @@ impl Database {
     fn copy_to(
         &self,
         path: &Path,
+        rules: Option<Duration>,
         copy: impl FnOnce(&Path) -> lobster_store::Result<Store>,
     ) -> Result<CheckReport> {
         if path.try_exists().map_err(StoreError::from)? {
@@ -188,7 +214,11 @@ impl Database {
         let mut partial = path.as_os_str().to_owned();
         partial.push(".partial");
         let copy = Self::new(copy(partial.as_ref())?);
-        let report = copy.check();
+        let report = copy
+            .store
+            .check()
+            .map_err(Error::from)
+            .and_then(|pages| check::run(&pages, &copy.read()?, &RuleTime::new(rules)));
         drop(copy);
         let report = report.and_then(|report| {
             fs::rename(&partial, path)
@@ -226,11 +256,11 @@ impl Database {
         let catalog: Catalog = serde_json::from_slice(&bytes).map_err(|_| damaged_schema())?;
         let valid = catalog.validate();
         if let Err(error) = &valid
-            && is_too_deep(error)
+            && error.by_version
         {
-            // An earlier version had a higher limit. The file is good.
-            let hint =
-                "this version permits fewer levels. To see and remove it: lobster repair FILE";
+            // Another version had other limits or other patterns. The file is good.
+            let hint = "another version saved it, and this one refuses it. To see and remove what \
+                        this version refuses: lobster repair FILE";
             return Err(InputError::new(&error.message).hint(hint).into());
         }
         if valid.is_err() || catalog.version != version {
@@ -247,7 +277,7 @@ pub(crate) fn decode_u64(bytes: &[u8]) -> Result<u64> {
     Ok(u64::from_le_bytes(bytes))
 }
 
-pub(crate) fn damaged_schema() -> crate::Error {
+pub(crate) fn damaged_schema() -> Error {
     lobster_store::Error::Corrupt("the schema is not valid".into()).into()
 }
 
@@ -310,9 +340,19 @@ impl Snapshot {
 
     /// The bytes of a record, or `None` when it does not exist for this client.
     pub(crate) fn stored(&self, collection: &Collection, id: u64) -> Result<Option<Bytes>> {
+        self.stored_until(collection, id, Deadline::for_one_record())
+    }
+
+    /// The same, when the condition of a role must stop at a time.
+    pub(crate) fn stored_until(
+        &self,
+        collection: &Collection,
+        id: u64,
+        end: Deadline,
+    ) -> Result<Option<Bytes>> {
         let bytes = self.records(collection)?.get(&keys::record(id))?;
         if let (Some(limits), Some(bytes)) = (&self.limits, &bytes)
-            && !limits.shows(collection, id, bytes)?
+            && !limits.shows(collection, id, bytes, end)?
         {
             return Ok(None);
         }

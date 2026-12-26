@@ -55,6 +55,16 @@ pub enum ErrorCode {
     WriteTooLarge,
     /// A role can use the new fields, and the caller did not say yes to this.
     RolesCanUse,
+    /// A rename to the name that is there already.
+    SameName,
+    /// A collection or a field had this name before, see [`crate::Writer::reuse_names`].
+    NameRetired,
+    /// Only the owner of the database can do this.
+    OwnerOnly,
+    /// The list of old names is full.
+    TooManyRenames,
+    /// The write was saved earlier, and the client cannot see its answer any more.
+    SavedAnswerUnavailable,
     /// The caller stopped the query.
     Canceled,
 }
@@ -78,6 +88,11 @@ impl ErrorCode {
             Self::QueryTimeout => "query_timeout",
             Self::WriteTooLarge => "write_too_large",
             Self::RolesCanUse => "roles_can_use",
+            Self::SameName => "same_name",
+            Self::NameRetired => "name_retired",
+            Self::OwnerOnly => "owner_only",
+            Self::TooManyRenames => "too_many_renames",
+            Self::SavedAnswerUnavailable => "saved_answer_unavailable",
             Self::Canceled => "canceled",
         }
     }
@@ -101,6 +116,8 @@ pub struct InputError {
     pub(crate) public: Option<Box<str>>,
     /// The link that goes to no record, only for the program. Its ids can be a secret.
     pub link: Option<Box<BrokenLink>>,
+    /// Another version of this program could accept the same rule, so its file is not damaged.
+    pub(crate) by_version: bool,
 }
 
 impl InputError {
@@ -114,6 +131,7 @@ impl InputError {
             position: None,
             public: None,
             link: None,
+            by_version: false,
         }
     }
 
@@ -121,6 +139,14 @@ impl InputError {
     #[must_use]
     pub fn code(mut self, code: ErrorCode) -> Self {
         self.code = code;
+        self
+    }
+
+    /// Tells that another version could accept the same text, because its limits or its patterns are
+    /// different.
+    #[must_use]
+    pub(crate) fn by_version(mut self) -> Self {
+        self.by_version = true;
         self
     }
 

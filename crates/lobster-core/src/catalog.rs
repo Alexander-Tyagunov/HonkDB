@@ -9,6 +9,7 @@ use crate::computed::MAX_COMPUTED;
 use crate::error::{InputError, cut};
 use crate::history::History;
 use crate::query::{Token, tokenize};
+use crate::retired::Retired;
 use crate::{Check, Computed, Role, Schedule, Together, Trigger, Type, ZoneSetting};
 
 /// The name of the record id. It is not in the field list.
@@ -24,9 +25,9 @@ pub(crate) const MAX_NAME: usize = 100;
 const RESERVED: [&str; 11] =
     [ID, "and", "or", "not", "in", "contains", "starts_with", "true", "false", "null", "desc"];
 
-/// A query reads these words the same way in small and in capital letters, so a query cannot use a
-/// field with such a name.
-const RESERVED_IN_EACH_CASE: [&str; 4] = ["true", "false", "null", "not"];
+/// A query that starts with one of these words is SQL, so no collection can have the name.
+pub(crate) const SQL_WORDS: [&str; 2] = ["select", "from"];
+
 /// In a trigger, `old.x` and `new.x` are values of the record, so a link cannot have such a name.
 const RESERVED_FOR_LINKS: [&str; 2] = ["old", "new"];
 
@@ -84,15 +85,20 @@ impl Field {
 
     /// Checks the name of a new field, and sets what follows from its other parts.
     pub(crate) fn make_new(&mut self) -> Result<(), InputError> {
-        validate_new_name(&self.name)?;
-        let is_link = matches!(self.ty, Type::Link(_));
-        if is_link && is_one_of(&self.name, &RESERVED_FOR_LINKS) {
-            let error = format!("'{}' is a reserved name for a link", self.name);
+        self.check_new_name(&self.name)?;
+        self.unique |= self.auto.is_some();
+        self.indexed |= self.unique || matches!(self.ty, Type::Link(_));
+        Ok(())
+    }
+
+    /// Checks a new name for this field.
+    pub(crate) fn check_new_name(&self, name: &str) -> Result<(), InputError> {
+        validate_new_name(name)?;
+        if matches!(self.ty, Type::Link(_)) && is_one_of(name, &RESERVED_FOR_LINKS) {
+            let error = format!("'{name}' is a reserved name for a link");
             return Err(InputError::new(error)
                 .hint("in a trigger it means the record before or after the write"));
         }
-        self.unique |= self.auto.is_some();
-        self.indexed |= self.unique || is_link;
         Ok(())
     }
 }
@@ -120,6 +126,9 @@ pub struct Collection {
     /// The writes after a write, see [`crate::Writer::set_triggers`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub triggers: Vec<Trigger>,
+    /// The old names of its fields. It is there in each collection after the first rename in the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) retired: Option<Vec<Retired>>,
 }
 
 impl Collection {
@@ -133,6 +142,7 @@ impl Collection {
             computed: Vec::new(),
             together: Vec::new(),
             triggers: Vec::new(),
+            retired: None,
         }
     }
 
@@ -220,12 +230,25 @@ pub struct Catalog {
     /// What some clients can read and write, see [`crate::Writer::set_roles`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<Role>,
+    /// The old names of the collections. It is there after the first rename in the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) retired: Option<Vec<Retired>>,
 }
 
 impl Catalog {
     /// Finds a collection by name.
     pub fn collection(&self, name: &str) -> Result<&Collection, InputError> {
         self.position(name).map(|i| &self.collections[i])
+    }
+
+    /// Finds a collection by the number that it keeps for good.
+    pub(crate) fn numbered(&self, number: u32) -> Option<&Collection> {
+        self.collections.iter().find(|collection| collection.number == number)
+    }
+
+    /// Finds the collection that has this name in the schema `other`. It can have another name here.
+    pub fn same_collection(&self, other: &Self, name: &str) -> Option<&Collection> {
+        self.numbered(other.collection(name).ok()?.number)
     }
 
     /// Checks a catalog that comes from a file. The names go into queries and into the context
@@ -238,6 +261,9 @@ impl Catalog {
             return Err(InputError::new("two collections are the same"));
         }
         self.zone()?;
+        // First, because each pattern needs time to build.
+        self.check_patterns()?;
+        self.validate_retired()?;
         for collection in &self.collections {
             collection.validate()?;
             self.computed(collection)?;
@@ -253,8 +279,8 @@ impl Catalog {
             }
         }
         self.plans()?;
-        self.check_roles()?;
-        Ok(())
+        // Only the clients of a role need its rule, so one that does not work never closes the file.
+        self.check_role_names()
     }
 
     /// Whether a saved rule or expression has a number with an exponent.
@@ -297,8 +323,14 @@ impl Catalog {
             computed: Vec::new(),
             together: Vec::new(),
             triggers: Vec::new(),
+            retired: self.retired.as_ref().map(|_| Vec::new()),
         };
         collection.validate()?;
+        if is_one_of(name, &SQL_WORDS) {
+            return Err(InputError::new(format!("'{name}' is a reserved name"))
+                .hint("a query cannot start with this word: use another name"));
+        }
+        collection.check_patterns()?;
         self.default_formulas(&collection)?;
         self.collections.push(collection);
         let added = &self.collections[self.collections.len() - 1];
@@ -340,14 +372,18 @@ pub(crate) fn validate_name(name: &str) -> Result<(), InputError> {
     Ok(())
 }
 
-/// Checks the name of a new collection, field or computed field. A file from an earlier version can
-/// have a field with the name `True`, so [`validate_name`] permits it.
+/// Refuses a new name that a query reads as a word of the language. Such words ignore upper and lower
+/// case, so a field `True` would give the value `true`.
+///
+/// It is not in [`validate_name`], because an earlier version made files with such names.
 pub(crate) fn validate_new_name(name: &str) -> Result<(), InputError> {
     validate_name(name)?;
-    if is_one_of(name, &RESERVED_IN_EACH_CASE) {
-        return Err(InputError::new(format!("'{name}' is a reserved name")));
+    match RESERVED.into_iter().find(|word| word.eq_ignore_ascii_case(name)) {
+        // A query reads `ID` as another name than `id`.
+        Some(word) if word != ID => Err(InputError::new(format!("'{name}' is a reserved name"))
+            .hint(format!("a query reads it as the word {word}"))),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 fn is_one_of(name: &str, words: &[&str]) -> bool {
@@ -369,4 +405,50 @@ pub fn clean_name(text: &str) -> String {
         return format!("f_{name}");
     }
     name.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
+    use super::*;
+    use crate::{Computed, Database, Value};
+
+    #[test]
+    fn a_file_with_a_name_that_is_a_word_still_opens() {
+        let path = std::env::temp_dir().join(format!("lobster-old-names-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let db = Database::create(&path).unwrap();
+        db.change(|w| {
+            w.create_collection(
+                "old",
+                vec![Field::new("a", Type::Int), Field::new("b", Type::Int)],
+            )?;
+            w.insert("old", None, &[Value::Int(7), Value::Int(8)])?;
+            // Earlier versions accepted these names.
+            w.catalog.collections[0].fields[0].name = "True".into();
+            w.catalog.collections[0].fields[1].name = "matches".into();
+            w.catalog.add("select", vec![Field::new("a", Type::Int)]).unwrap_err();
+            w.create_collection("other", vec![Field::new("a", Type::Int)])?;
+            w.catalog.collections[1].name = "Select".into();
+            w.change_schema();
+            Ok(())
+        })
+        .unwrap();
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let computed = |name: &str| vec![Computed { name: name.into(), expression: "id".into() }];
+        assert!(db.query("Select", &crate::QueryOptions::default()).is_err());
+        // The other parts of the schema can still change.
+        db.change(move |w| w.set_computed("old", computed("same"))).unwrap();
+        assert!(db.change(move |w| w.set_computed("old", computed("Not"))).is_err());
+        db.change(|w| w.update("old", 1, &[(0, Value::Int(9))])).unwrap();
+        let rows = |text: &str| db.query(text, &crate::QueryOptions::default()).unwrap().rows;
+        assert_eq!(rows("old"), [[1, 9, 8, 1].map(Value::Int)]);
+        // This is why nobody can add such a name now: it is the value `true`.
+        assert!(db.query("old | where True = 9", &crate::QueryOptions::default()).is_err());
+        assert_eq!(rows("old | where matches = 8 | select matches"), [[Value::Int(8)]]);
+        db.check().unwrap();
+    }
 }

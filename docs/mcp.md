@@ -43,6 +43,7 @@ Give an agent the smallest right that is sufficient:
   `-32602`.
 - An agent is never the owner. It can try a trigger or a scheduled action with `dry_run`, but not save it. It cannot save
   a role, make a token or a backup, or remove history.
+- `describe` shows the roles and their rules only with a token that has the role `admin`.
 - The `id` of a new record can show about how many records a collection has, also the ones that the role hides.
 - The history has the name of the token for each change, or `agent` for a local one.
 
@@ -66,7 +67,19 @@ rules.
 
 1. Read `describe`, and use a field that is there when it fits.
 2. Do a dry run. It shows who can read and write the new field in `visible_to_roles` and `writable_by_roles`.
-3. Tell the person who can use the field. Ask before you send `"roles_can_use": true`.
+3. Tell the person who can use the field. The owner of the database decides if these roles can use it, and not the agent.
+
+### Rename a field or a collection
+
+`write` with `rename_field` or `rename_collection` [gives another name](fields.md#rename-a-field-or-a-collection). An agent does it in this order:
+
+1. Do a dry run. `outside` says what keeps the old name, and `older_versions` is there when older versions cannot open the file afterwards.
+2. Tell the person both, and that programs with the old name can break. Ask before you save.
+3. After the error `name_retired`, use another name. Only the owner can permit an old one with `reuse_names`, and an agent is the owner only with a token
+   with the role `admin`. Ask the person before you send it.
+
+The error `owner_only` means that the rename changes a role, a trigger or a scheduled action. Give the command to the owner:
+`lobster field rename` or `lobster collection rename`.
 
 ### Change a record only when it is still the same
 
@@ -179,6 +192,14 @@ Over a limit of calls, the answer is an error that says so, and nothing runs.
 - **A write that has started runs to its end** in both cases, and it can be saved without an answer to the client. Before
   you send it again, read the records, or `history` if the client has this tool. Without that, the same change can be
   there two times.
+
+### When the disk fails
+
+When the disk fails at the end of a write, nobody knows if the write was saved. The answer says that the outcome is unknown,
+and then `lobster mcp` and `lobster serve` stop. Start LobsterDB again, look at the data, and only then decide if you send
+the write again. Before the new start, nobody can read the data.
+
+### Files and many records
 
 A file in a `write` is base64, which is a third longer, so it can have about 750 KB. A larger file goes through `/v1/file`
 of the server, or `lobster file put` for a local database. A program that writes many records uses `/v1/write`, where a

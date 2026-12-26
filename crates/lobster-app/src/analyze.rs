@@ -5,14 +5,18 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icon;
 use lobster_core::{Collection, Database, Snapshot, Type};
+use lobster_plot::{Plot, short_name};
 
 use crate::app::Action;
 use crate::charts::{self, Chart, Fact, Kind, Measure, Page};
 use crate::draw;
+use crate::files;
 use crate::grid::is_number;
 use crate::lanes;
 use crate::mascot;
-use crate::relief::Look;
+use crate::relief::{Look, Table};
+use crate::share::{Data, Picture, picture_id};
+use crate::shot;
 use crate::space::Space;
 use crate::task::{Task, finished};
 use crate::theme::{display, note, palette, title};
@@ -25,6 +29,8 @@ const GAP: f32 = 40.0;
 /// The room for the scroll bar.
 const BAR: f32 = 16.0;
 const HEIGHT: f32 = 236.0;
+const NO_PLOT: &str = "No kind of plot can show this chart, so you cannot open it as a plot or make a live \
+    frame from it.";
 
 /// How the page shows the data.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -42,7 +48,7 @@ pub struct Analysis {
     /// `None` when the collection has no number and no date.
     pub space: Option<Space>,
     /// `None` until the first frame, which selects a field from the schema.
-    measure: Option<Measure>,
+    pub measure: Option<Measure>,
     page: Page,
     look: Look,
     loading: Option<Task<Page>>,
@@ -81,11 +87,17 @@ impl Analysis {
         ui.add_space(4.0);
         match (self.mode, &self.page.table, &mut self.space) {
             (Mode::Blocks, Some(table), _) => {
-                let action = show_head(ui, &table.title, 22.0, &table.what, &table.query);
-                let height = ui.available_height().max(240.0);
-                return action.or(table.show_blocks(ui, &mut self.look, height));
+                return shot::frame(ui, picture_id(&table.title, &table.query), |ui| {
+                    let data = || Data::Solid(files::of_table(table));
+                    let head = Head::of_table(table);
+                    let action = show_head(ui, 22.0, head, data);
+                    let height = ui.available_height().max(240.0);
+                    action.or(table.show_blocks(ui, &mut self.look, height))
+                });
             }
-            (Mode::Records, _, Some(space)) => return space.show(ui, db, snapshot),
+            (Mode::Records, _, Some(space)) => {
+                return shot::frame(ui, space.picture_id(), |ui| space.show(ui, db, snapshot));
+            }
             _ => {}
         }
         let mut action = None;
@@ -100,9 +112,13 @@ impl Analysis {
             ui.add_space(2.0);
             show_facts(ui, &self.page.facts);
             if let Some(table) = &self.page.table {
-                action = show_head(ui, &table.title, 22.0, &table.what, &table.query);
-                ui.add_space(8.0);
-                action = action.take().or(lanes::show(ui, table));
+                action = shot::frame(ui, picture_id(&table.title, &table.query), |ui| {
+                    let data = || Data::Flat(files::of_table(table));
+                    let head = Head::of_table(table);
+                    let action = show_head(ui, 22.0, head, data);
+                    ui.add_space(8.0);
+                    action.or(lanes::show(ui, table))
+                });
                 ui.add_space(GAP);
             }
             let charts = &self.page.charts;
@@ -137,7 +153,10 @@ impl Analysis {
             }
         });
         let edge = area.expand2(vec2(24.0, 0.0));
-        fade_top(&page, edge, shown.state.clamped_offset().y);
+        // The first chart of the page could be under it in a picture.
+        if !shot::is_on(ui.ctx()) {
+            fade_top(&page, edge, shown.state.clamped_offset().y);
+        }
         action
     }
 
@@ -219,31 +238,81 @@ fn show_facts(ui: &mut Ui, facts: &[Fact]) {
     ui.add_space(18.0);
 }
 
-/// The answer, what it is about, and the way to its query.
-fn show_head(ui: &mut Ui, text: &str, size: f32, what: &str, query: &str) -> Option<Action> {
+/// What stands over a chart.
+#[derive(Clone, Copy)]
+struct Head<'a> {
+    title: &'a str,
+    what: &'a str,
+    query: &'a str,
+    plot: Option<&'a Plot>,
+}
+
+impl<'a> Head<'a> {
+    fn of_table(table: &'a Table) -> Self {
+        let Table { title, what, query, plot, .. } = table;
+        Self { title, what, query, plot: plot.as_ref() }
+    }
+
+    fn of_chart(chart: &'a Chart) -> Self {
+        let Chart { title, what, query, plot, .. } = chart;
+        Self { title, what, query, plot: plot.as_ref() }
+    }
+}
+
+/// The answer, what it is about, and the ways to its query, to the Plot page and to a file. `data`
+/// gives the numbers for a file, after a click.
+fn show_head(
+    ui: &mut Ui,
+    size: f32,
+    head: Head<'_>,
+    data: impl FnOnce() -> Data,
+) -> Option<Action> {
+    let Head { title: text, what, query, plot } = head;
     let p = palette(ui);
     let head = ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
-        ui.set_max_width(ui.available_width() - 40.0);
-        ui.label(title(text, size));
+        ui.set_max_width(ui.available_width() - 120.0);
+        // The title is in the picture of a chart too, so it is the one of the other files.
+        ui.label(title(short_name(text), size));
         ui.label(note(what, p));
     });
+    let id = picture_id(text, query);
+    if shot::is_of(ui.ctx(), id) {
+        return None;
+    }
     let mut corner = head.response.rect;
     corner.max.x = ui.max_rect().right();
-    let open = ui.scope_builder(UiBuilder::new().max_rect(corner), |ui| {
+    let mut action = None;
+    ui.scope_builder(UiBuilder::new().max_rect(corner), |ui| {
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-            icon_button(ui, icon::TERMINAL_WINDOW, "Open as a query").clicked()
-        })
+            if icon_button(ui, icon::TERMINAL_WINDOW, "Open as a query").clicked() {
+                action = Some(Action::Query(query.to_owned()));
+            }
+            if icon_button(ui, icon::EXPORT, "Export this chart").clicked() {
+                let note = plot.is_none().then_some(NO_PLOT);
+                let (title, data) = (text.to_owned(), data());
+                let picture = Picture { id, title, data, note, shows: None };
+                action = Some(Action::Share(Box::new(picture)));
+            }
+            if let Some(plot) = plot
+                && icon_button(ui, icon::CHART_PIE_SLICE, "Open as a plot").clicked()
+            {
+                action = Some(Action::Plot(Box::new(plot.clone())));
+            }
+        });
     });
-    open.inner.inner.then(|| Action::Query(query.to_owned()))
+    action
 }
 
 /// Space separates the charts, and not boxes.
 fn show_chart(ui: &mut Ui, chart: &Chart) -> Option<Action> {
-    let action = show_head(ui, &chart.title, 16.0, &chart.what, &chart.query);
-    ui.add_space(10.0);
-    draw::draw(ui, chart, HEIGHT);
-    action
+    shot::frame(ui, picture_id(&chart.title, &chart.query), |ui| {
+        let action =
+            show_head(ui, 16.0, Head::of_chart(chart), || Data::Flat(files::of_chart(chart)));
+        ui.add_space(10.0);
+        draw::draw(ui, chart, HEIGHT);
+        action
+    })
 }
 
 /// The sum of the first amount, or the number of records.

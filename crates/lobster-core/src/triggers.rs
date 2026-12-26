@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::validate_name;
 use crate::database::View;
 use crate::error::InputError;
-use crate::query::{Action, On, Rule, Write, rule};
+use crate::query::{Action, Deadline, On, Rule, Write, rule};
 use crate::writer::Writer;
 use crate::{Catalog, Collection, Error, QueryOptions, Result, Value, Zone};
 
@@ -108,6 +108,18 @@ impl Triggers {
     pub(crate) fn is_running(&self) -> bool {
         !self.running.is_empty()
     }
+
+    /// Gives a collection its new name in the runs until now.
+    pub(crate) fn rename(&mut self, collection: &str, to: &str) {
+        for run in &mut self.runs {
+            if run.collection.as_deref() == Some(collection) {
+                run.collection = Some(to.to_owned());
+            }
+            if let Some(ids) = run.changed.remove(collection) {
+                run.changed.insert(to.to_owned(), ids);
+            }
+        }
+    }
 }
 
 impl Catalog {
@@ -154,7 +166,8 @@ impl Writer<'_> {
     pub fn set_triggers(&mut self, collection: &str, triggers: Vec<Trigger>) -> Result<()> {
         let c = self.catalog.position(collection)?;
         let new = Collection { triggers, ..self.catalog.collections[c].clone() };
-        self.catalog.triggers(&new)?;
+        new.check_patterns()?;
+        self.in_time(|_| Ok(self.catalog.triggers(&new)?))?;
         if new == self.catalog.collections[c] {
             return Ok(());
         }
@@ -196,7 +209,7 @@ impl Writer<'_> {
         }
         self.load_formulas(c)?;
         let all = Arc::clone(&self.formulas[&c].triggers);
-        for (i, Ready { name, rule }) in all.iter().enumerate() {
+        for (i, Ready { name, rule }) in all.all.iter().enumerate() {
             // A trigger does not start itself, also not over another one.
             if !rule.is_on(on) || self.change.triggers.running.contains(&(c, i)) {
                 continue;
@@ -237,7 +250,8 @@ impl Writer<'_> {
     ) -> Result<()> {
         let (id, old, new) = written;
         let event = rule.event(&self.catalog.collections[c], id, old, new);
-        if !rule.applies(&self.catalog, event)? {
+        let end = self.deadline()?;
+        if !rule.applies(&self.catalog, event, end)? {
             return Ok(());
         }
         let state = &mut self.change.triggers;
@@ -305,8 +319,10 @@ impl Writer<'_> {
                 // The changes of an index wait in memory, and the search must see them.
                 self.write_indexes(*read)?;
             }
+            let (started, limit) = self.time()?;
             let options = QueryOptions {
-                timeout: Some(self.time_left()?),
+                timeout: Some(limit),
+                started: Some(started),
                 max_memory: MAX_MEMORY,
                 ..QueryOptions::default()
             };
@@ -345,7 +361,9 @@ impl Writer<'_> {
                     }
                     self.count_write()?;
                     let record = self.load(c, id)?;
-                    let new = set.of(id, &record, &self.catalog.collections[c].fields)?;
+                    let end = self.deadline()?;
+                    let fields = &self.catalog.collections[c].fields;
+                    let new = set.of(id, &record, fields, end)?;
                     self.update(&name, id, &new)?;
                     self.note_write(place, &name, id);
                 }
@@ -367,7 +385,7 @@ impl Writer<'_> {
 
     /// Counts one write of a trigger before it happens.
     fn count_write(&mut self) -> Result<()> {
-        self.time_left()?;
+        self.time()?;
         let most = self.limits().0;
         let state = &mut self.change.triggers;
         state.changed += 1;
@@ -397,18 +415,26 @@ impl Writer<'_> {
         }
     }
 
-    fn time_left(&self) -> Result<Duration> {
+    fn deadline(&self) -> Result<Deadline> {
+        let (started, limit) = self.time()?;
+        Ok(Deadline::since(started, Some(limit)))
+    }
+
+    /// A start and a limit that end with the time of the triggers. An error names this limit and not
+    /// the time that was left.
+    fn time(&self) -> Result<(Instant, Duration)> {
         let state = &self.change.triggers;
         let elapsed = state.started.map_or(Duration::ZERO, |started| started.elapsed());
-        let left = self.limits().1.checked_sub(elapsed);
-        let left = match state.limit {
-            Some(limit) => left.min(limit.checked_sub(state.used + elapsed)),
-            None => left,
-        };
-        left.filter(|left| !left.is_zero()).ok_or_else(|| {
-            InputError::new("the triggers and actions need too much time")
+        let one = (self.limits().1, elapsed);
+        let all = state.limit.map_or(one, |limit| (limit, state.used + elapsed));
+        let left = |(limit, used): (Duration, Duration)| limit.saturating_sub(used);
+        let (limit, used) = if left(all) < left(one) { all } else { one };
+        if used >= limit {
+            return Err(InputError::new("the triggers and actions need too much time")
                 .hint("add an index for their conditions, or send fewer changes at once")
-                .into()
-        })
+                .into());
+        }
+        let now = Instant::now();
+        Ok(now.checked_sub(used).map_or((now, limit - used), |start| (start, limit)))
     }
 }

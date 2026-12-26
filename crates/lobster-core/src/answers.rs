@@ -92,6 +92,11 @@ pub struct SavedAnswer {
     pub change: Option<u64>,
     /// The first answer had values that the writer added. The file does not keep them.
     pub had_defaults: bool,
+    /// The numbers of the collections whose records the client changed, in their order. It is there
+    /// only in a file with [`Feature::ChangedSchema`]: before the first rename, the names in the
+    /// request say the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    collections: Option<Vec<u32>>,
 }
 
 /// What the file knows about a [`RequestKey`].
@@ -147,11 +152,13 @@ impl SavedAnswer {
 
     fn is_valid(&self) -> bool {
         let mut left = MAX_IDS;
-        self.ids.iter().all(|ids| {
-            let fits = left.checked_sub(ids.count);
-            left = fits.unwrap_or(0);
-            fits.is_some() && ids.count > 0 && ids.first.checked_add(ids.count).is_some()
-        })
+        let numbers = self.collections.as_deref().unwrap_or_default();
+        numbers.is_sorted_by(|a, b| a < b)
+            && self.ids.iter().all(|ids| {
+                let fits = left.checked_sub(ids.count);
+                left = fits.unwrap_or(0);
+                fits.is_some() && ids.count > 0 && ids.first.checked_add(ids.count).is_some()
+            })
     }
 }
 
@@ -247,7 +254,7 @@ impl Snapshot {
 }
 
 impl Writer<'_> {
-    /// Finds the answer to a write. Look at the rights of the client before it gets the answer.
+    /// Finds the answer to a write. Look at [`Self::can_have_answer`] before the client gets it.
     pub fn known(&self, key: &RequestKey, now: Timestamp) -> Result<Known> {
         key.find(&self.txn.tree(ANSWERS_TREE)?, oldest(now, &self.ages))
     }
@@ -273,8 +280,11 @@ impl Writer<'_> {
         &mut self,
         key: &RequestKey,
         now: Timestamp,
-        answer: SavedAnswer,
+        mut answer: SavedAnswer,
     ) -> Result<()> {
+        // The word of the feature is in this commit at the latest, so an older program never sees them.
+        let has_numbers = self.catalog.check_retired(true).is_ok();
+        answer.collections = has_numbers.then(|| self.change.touched.iter().copied().collect());
         if !answer.is_valid() {
             return Err(InputError::new("a write with a key has too many new records").into());
         }
@@ -306,6 +316,36 @@ impl Writer<'_> {
             self.txn.delete(ANSWERS_TREE, &place)?;
         }
         Ok(())
+    }
+
+    /// Notes a collection whose records the client changes itself, not through a trigger.
+    pub(crate) fn note_touched(&mut self, c: usize) {
+        if !self.change.triggers.is_running() {
+            self.change.touched.insert(self.catalog.collections[c].number);
+        }
+    }
+
+    /// Returns `true` when the client can still write to all collections of a saved answer. An answer
+    /// from before the first rename has only the numbers of new records. Then this gives `None`, and
+    /// [`Self::can_repeat`] looks at the names in the request.
+    pub fn can_have_answer(&self, answer: &SavedAnswer) -> Option<bool> {
+        let Some(limits) = &self.change.limits else { return Some(true) };
+        let can_write = |number: u32| limits.can_write_number(number);
+        if !answer.ids.iter().all(|ids| can_write(ids.of)) {
+            return Some(false);
+        }
+        let numbers = answer.collections.as_ref()?;
+        Some(numbers.iter().all(|number| can_write(*number)))
+    }
+
+    /// Returns `true` when the client can still write to the collection that had this name before the
+    /// first rename in the file. When a second collection had the name too, nobody can tell which one
+    /// it was, so the result is `false`.
+    pub fn can_repeat(&self, name: &str) -> bool {
+        let Some(limits) = &self.change.limits else { return true };
+        let old = self.catalog.old_names().iter().find(|old| old.name == name);
+        let Some(now) = old.map_or(Some(name), |old| old.to.as_deref()) else { return false };
+        self.catalog.collection(now).is_ok_and(|c| limits.can_write_number(c.number))
     }
 
     /// The answer for a client that perhaps has other rights now. It has a 0 in the place of each
@@ -412,6 +452,9 @@ pub(crate) fn check_answers(snapshot: &Snapshot) -> Result<()> {
     let mut range = answers.range(&[], None, Direction::Forward)?;
     while let Some(found) = range.next_entry()? {
         let entry = Entry::read(&found.value()?)?;
+        if entry.answer.collections.is_some() && snapshot.catalog().check_retired(true).is_err() {
+            return Err(damaged());
+        }
         let (client, key) = found.key().split_at_checked(16).ok_or_else(damaged)?;
         let time = [client, &entry.at.to_be_bytes(), key].concat();
         if key.len() != 16 || times.get(&time)?.is_none() {

@@ -22,7 +22,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::timeout;
 
-use super::api::{App, From, broken, defect, no_server, not_valid, object};
+use super::api::{App, From, broken, defect, no_answer, no_server, not_valid, object};
 use super::chunks::Chunks;
 use super::content::Download;
 use super::errors;
@@ -191,6 +191,7 @@ impl App {
         // Each change of the schema has fewer values than bytes.
         let (bytes, values) = (lines.len() + schema_text.len(), values + schema_text.len() / 4);
         let changes = lines.iter().filter(|byte| **byte == b'\n').count();
+        let has_index = schema.iter().any(|change| change["op"] == "create_index");
         if sizes.is_one_write(bytes, values, changes) {
             // All of it is one transaction.
             let records = String::from_utf8(lines).map_err(|_| broken(NOT_READABLE))?;
@@ -198,14 +199,15 @@ impl App {
             let comma = if schema_text.is_empty() || records.is_empty() { "" } else { "," };
             let body = write_body(is_dry, &format!("{schema_text}{comma}{records}"));
             let result = self.ask::<Json>(Call::Write { is_dry }, from, body.as_bytes()).await;
-            let result = result.map_err(divide)?;
+            let result = result.map_err(|reply| too_much_work(reply, has_index && changes == 0))?;
             answer["change"] = result["change"].clone();
             return Ok(Reply::json(&answer));
         }
         if !schema.is_empty() {
             let body = write_body(is_dry, &schema_text);
+            // This request has no records. A new collection is little work, so the index is the reason.
             let result = self.ask::<Json>(Call::Write { is_dry }, from, body.as_bytes()).await;
-            result.map_err(divide)?;
+            result.map_err(|reply| too_much_work(reply, has_index))?;
             if is_dry {
                 // The server cannot check records for a collection that it does not have yet.
                 answer["is_complete"] = false.into();
@@ -216,9 +218,11 @@ impl App {
         body.push(b'\n');
         body.extend_from_slice(&lines);
         drop(lines);
-        let result = self.ask::<Json>(Call::Load { is_dry }, from, &body).await.map_err(divide);
-        let result =
-            result.map_err(|reply| if schema.is_empty() { reply } else { half(&reply) })?;
+        let result = self.ask::<Json>(Call::Load { is_dry }, from, &body).await;
+        let result = result.map_err(|reply| {
+            let reply = too_much_work(reply, false);
+            if schema.is_empty() { reply } else { half(&reply) }
+        })?;
         answer["change"] = result["change"].clone();
         Ok(Reply::json(&answer))
     }
@@ -237,8 +241,10 @@ impl App {
     pub async fn ask<T: DeserializeOwned>(&self, call: Call, from: &From, body: &[u8]) -> Step<T> {
         let From { headers, signed } = from;
         let may_go = || self.is_still_signed(headers, signed);
-        let answer = self.upstream.send(call, &signed.token, body, &self.memory, &may_go).await;
-        let answer = answer.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;
+        let answer =
+            self.upstream.send(call, &signed.token, body, self.memory.room(0), &may_go).await;
+        let answer =
+            answer.map_err(|error| no_answer(call, &error))?.ok_or_else(Reply::signed_out)?;
         let answer = self.good(from, answer)?;
         serde_json::from_slice(&answer.body)
             .map_err(|_| broken("the database server answered in another form"))
@@ -331,7 +337,8 @@ impl App {
         let body = query.to_string();
         let opened =
             self.upstream.open(&signed.token, body.as_bytes(), &self.memory, &may_go).await;
-        match opened.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)? {
+        let opened = opened.map_err(|error| no_answer(Call::Export, &error))?;
+        match opened.ok_or_else(Reply::signed_out)? {
             Opened::Lines(lines) => Ok(lines),
             Opened::Refused(answer) => {
                 self.good(from, answer)?;
@@ -449,11 +456,18 @@ fn write_body(is_dry: bool, changes: &str) -> String {
     format!(r#"{{"dry_run":{is_dry},"reason":"{REASON}","changes":[{changes}]}}"#)
 }
 
-/// The hint of the server for too much work is about requests, and a person has a file.
-fn divide(reply: Reply) -> Reply {
+/// The hint of the server for too much work is about requests, and a person has a file. A smaller file
+/// does not help when only the index is too much work.
+fn too_much_work(reply: Reply, is_index: bool) -> Reply {
     match serde_json::from_slice::<Json>(&reply.body) {
         Ok(mut body) if body["error"]["code"] == "write_too_large" => {
-            body["error"]["hint"] = "Divide the file into smaller ones.".into();
+            let hint = if is_index {
+                "This index is too much work for the running server. Ask the person who runs the \
+                 server to stop it and create the index with the `lobster` command."
+            } else {
+                "Divide the file into smaller ones."
+            };
+            body["error"]["hint"] = hint.into();
             Reply { body: body.to_string().into(), ..reply }
         }
         _ => reply,
@@ -535,6 +549,7 @@ impl Ready {
         for change in &schema {
             let name = change["collection"].as_str().unwrap_or_default();
             let is_good = into.contains(name)
+                && change.get("reuse_names").is_none()
                 && match change["op"].as_str() {
                     Some("create_collection") => !known.contains(name),
                     Some("create_index") => known.contains(name),
@@ -630,6 +645,23 @@ mod tests {
         assert_eq!(read(&format!("{end}\n")).err(), Some(NOT_READABLE));
     }
 
+    /// WEB-21
+    #[test]
+    fn the_file_process_cannot_use_an_old_name_again() {
+        let read = |more: &str| {
+            let start = r#""op":"create_collection","collection":"bills","fields":[]"#;
+            let change = format!("{{{start}{more}}}");
+            let end = END.replace("[],\"inserted\":1", &format!("[{change}],\"inserted\":0"));
+            let into = HashSet::from(["bills".to_owned()]);
+            let text = format!("{end}\n").into_bytes();
+            Ready::read(text, &into, &HashSet::new(), &HashMap::new())
+        };
+        assert_eq!(read("").unwrap().summary["new"], json!(["bills"]));
+        for names in [r#"["bills"]"#, "[]", "null"] {
+            assert!(read(&format!(r#","reuse_names":{names}"#)).is_err(), "{names}");
+        }
+    }
+
     /// WEB-24
     #[test]
     fn an_import_finds_the_files_that_it_would_change() {
@@ -682,6 +714,30 @@ mod tests {
             assert!(text.contains(expected), "{status}: {text}");
             assert_eq!(body["error"]["code"], "half_saved");
             assert_ne!(reply.status, StatusCode::UNAUTHORIZED, "the page would send it again");
+        }
+    }
+
+    #[test]
+    fn too_much_work_for_an_index_has_a_hint_of_its_own() {
+        let reply = |code: &str| {
+            let body = json!({ "error": { "code": code, "message": "Too much.", "hint": "Old." } });
+            Reply::new(StatusCode::UNPROCESSABLE_ENTITY, "application/json", body.to_string())
+        };
+        for (code, is_index, expected) in [
+            ("write_too_large", false, "Divide the file into smaller ones."),
+            (
+                "write_too_large",
+                true,
+                "This index is too much work for the running server. Ask the person who runs the \
+                 server to stop it and create the index with the `lobster` command.",
+            ),
+            ("invalid_value", true, "Old."),
+        ] {
+            let answer = too_much_work(reply(code), is_index);
+            assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY);
+            let body: Json = serde_json::from_slice(&answer.body).unwrap();
+            assert_eq!(body["error"]["hint"], expected, "{code} {is_index}");
+            assert_eq!(body["error"]["message"], "Too much.");
         }
     }
 

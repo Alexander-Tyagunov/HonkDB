@@ -6,6 +6,29 @@ The version numbers follow [semantic versioning](https://semver.org). Before 1.0
 The format of a file has its own number and its own list of features, see [docs/format.md](docs/format.md). A
 program never writes a file that it does not know, and `lobster upgrade` keeps the earlier file.
 
+## Not released: after 0.2.0
+
+New in LobsterQuery:
+
+- `matches` tests a complete text with a regular expression: `code matches "[A-Z]{2}-\d+"`. It works in queries, checks, calculated fields,
+  defaults, triggers, scheduled actions and roles, see [Patterns](docs/lobsterquery.md#patterns).
+
+New in the command and the server:
+
+- `lobster pattern` and `POST /v1/pattern` explain a pattern in words, and try it on texts and on all values of a field. They change nothing.
+  The address of the server is a draft.
+
+Changed:
+
+- A new field or collection cannot have a name that a query reads as a word, such as `And` for a field or `select` for a collection. A file
+  that has such a name already still opens.
+- The checks, calculated fields, defaults and roles of one change have 30 seconds together when the change comes through the server or
+  `lobster mcp`. After that, the change fails with `query_timeout` and saves nothing. A new check reads all records of its collection in this
+  time.
+
+**What to do:** LobsterDB 0.2.0 and older cannot open a file that had a pattern in a saved rule, also when the rule is gone. Make a backup before
+you save the first one when you perhaps need an older version again.
+
 ## Not released: 0.2.0
 
 New in the server, see [the API](docs/api/README.md):
@@ -28,6 +51,31 @@ New in the server, see [the API](docs/api/README.md):
 - The first change whose `expected` has a different value stops the request. An error that only a later change would find is not in the answer.
 - `add_fields` adds fields to a collection that exists, in `/v1/write` and the tool `write`, with a value for the records that are there in `fill`. When a
   role can use the collection, the request needs `roles_can_use`. This is a draft. A program that keeps the fields of a collection must read them again.
+- `rename_field` and `rename_collection` give a field or a collection [another name](docs/fields.md#rename-a-field-or-a-collection), in `/v1/write` and the
+  tool `write`. Links and saved rules keep their meaning. The file keeps the old names: a second use gets `409 name_retired`, and only the owner can
+  permit it with `reuse_names`. The other new codes are `same_name`, `owner_only` and `too_many_renames`. The history shows the owner a rename in `renamed`.
+  This is a draft.
+- The file also keeps the name of a computed field that `set_computed` removes. A new field cannot have it without `reuse_names`.
+- The dry run of an `admin` has `roles_changed`: the roles that can show other records after a change of a computed field, a list of choices, a currency or
+  the time zone.
+- A database opens when the rule of a role does not work. The clients of this role get an error for each request, and all others work. `lobster check`, the
+  log of the server and `describe` for the owner name the role. Before, nobody could open the file. Until the owner corrects the role, only the owner can
+  add or rename fields and collections.
+- When a new field makes such a role work again, the owner must say yes first: with `roles_can_use` in `add_fields`, with `--roles-can-use` in
+  `lobster field add` and `lobster import`, and with a checkbox in the import of the app. The question names the role and what it can read and write.
+- A client whose role is gone gets the error `the role of this client does not work`. Before, the error had the name of the role. The server looks at the
+  role before the body of the request, so a wrong body gives the same error.
+- `/v1/describe` and the MCP tool `describe` show the roles and their rules only to the owner. Before, each client without a role of the database saw them.
+- The dry run of a load with `create` has `roles_changed` for an `admin`, as `/v1/write` does.
+- A repeated write whose client lost its right or its role gets `409 saved_answer_unavailable`: the write is saved, and its answer can't be shown. Before, the
+  client got the error of a new write.
+- An undo of a change that also changed the schema has `schema_kept` in its dry run and in its answer: the records have their earlier values, and a new
+  field stays. An undo that fails because of a new required field says that the schema changed.
+- The hint of `write_too_large` also names `lobster undo`, for an undo that needs more memory than the server has for it.
+- The answer to `purge` and `remove_history` has `note`. `lobster purge`, `lobster history --keep none` and "Delete for ever" in the app say the same: run
+  `lobster upgrade`, make a new backup and check it with `lobster check`, then delete all older copies, also `.before-upgrade`. But keep a
+  damaged file, also one that is now `.before-restore`, while newer data can be only in it. The new page
+  [After a purge or a deleted history](docs/after-purge.md) has the steps.
 - A new field, computed field or collection cannot have the name `True`, `NULL` or `Not` in any letter case, and a new link cannot have the name `old` or
   `new`. Before, only the lower-case names were refused. A database that has such a name still opens.
 - `set_rules` refuses to make a field required when a trigger or a scheduled action adds records to the collection without a value for it.
@@ -35,27 +83,58 @@ New in the server, see [the API](docs/api/README.md):
 New in the commands:
 
 - `lobster field add` adds a field. `lobster import` asks to add a field for a column that the collection does not have, and a recipe keeps the answer with
-  the line `new fields`.
+  the line `new fields`. The app shows these fields and the roles that can use them, and waits for a yes. It asks again,
+  and saves nothing, when all rows of a large file give another type than the first 5,000.
+- `lobster field rename` and `lobster collection rename` give another name. They show what changes, and ask first.
+- `lobster token add` tells when the database does not have the role, or when it cannot look.
+- `lobster repair --remove` keeps the names of the computed fields that it removes, and tells when the list of old names is full.
+- `lobster serve` shows a warning when it runs as `root`.
 
 New in the web app, see [the guide](docs/web.md#files-and-pictures):
 
+- `lobster web` lets people use a database of `lobster serve` in a browser on the same computer. `lobster web-account` adds, shows and removes these
+  people. Both commands are new.
 - A record shows its files. You can add, replace, download and remove a file, and see PNG, JPEG, GIF and WebP pictures.
 - When two people change the file of a record at the same moment, only one change is saved, and the other person gets a message.
   The deletion of a record also stops when one of its files is another one now.
 - Before an upload, the page warns when it finds a place in a photo.
 - A record of a collection with only `json` and `file` fields can be deleted.
+- **Ask a query**: Tab fills in the suggestion that has the hint **Press Tab to autofill**.
+
+New in the desktop app:
+
+- **Ask a query**: Tab fills in the first suggestion, and Escape closes the suggestions. A hint shows when Tab does that.
 
 New for agents, see [pictures](docs/mcp.md#pictures):
 
 - `read_file` returns a PNG, JPEG, GIF or WebP with one frame as an image, up to 3,500,000 bytes and 8000 x 8000 pixels. Before, a small one came in
   base64 and a larger one gave an error. A picture with more than one frame gives an error now. All other files come as before.
+  The answer with an image has no `sha256`.
 
 New in LobsterQuery:
 
 - A number can have an exponent: `where part < 1.5e-7`.
 
+New in the desktop app and the web app:
+
+- The Plot page makes a plot from the fields that you select, for a collection or for the result of a query: one number, bars, a line, an area, a
+  progression, a pie, points, a histogram or a table of colors. **Open as a plot** opens most of the automatic charts there.
+- **Export this chart** saves a plot or an automatic chart as a PNG or SVG picture, as a web page without a script, or as CSV. The window lists the
+  fields in the file.
+- A 3D view is saved as a PNG picture, as a web page that a reader can turn, or as CSV.
+- A web page of a chart needs nothing from the internet, and the window shows the code that puts it in another page.
+
+New in the `lobster` command:
+
+- `lobster frames` shows a plot or a 3D view in the page of a website, and reads new numbers again and again, see [live frames](docs/frames.md). It
+  works only on this computer, with macOS or Linux, and not on Windows. It is off until you start it. You prepare a frame in the window
+  **Export this chart**, and a command shows what other people will see and asks before it publishes. Everybody with a pass from the website can see
+  and copy the numbers.
+
 Corrected:
 
+- A program that closes a database can open it again at once, also while it starts another program. Before, it sometimes got the error "the database is
+  open in another process".
 - An import with `update by` in the command and the app refuses an empty cell that would remove the file of a record. Before, it removed the file without
   a warning. A cell with a file still replaces the earlier one.
 - A `float` that a client sends as a JSON number keeps its exact value. Before, the last digit of a number with 16 or 17 digits could change, `expected`
@@ -68,6 +147,7 @@ Corrected:
   change. An undo gives back a deeper value too, but a trigger cannot copy one.
 - A query compares a `float` with the nearest float of the number in its text. Before, a number above nine million with a fraction could become a
   neighbour of it, and find nothing.
+- `sum` and `avg` of a `float` give an error when the sum is too large. Before, the sum started again at the next record, or was 0.
 - The negative zero of a `float` is `-0.0` in an answer and an export. Before, it was `-0`, and a JSON parser such as the one of Python read that as the
   integer 0.
 - The `version` of `/v1/schema` for a token with a role of the database also changes when the rule of this role changes. It is another one after each
@@ -75,14 +155,22 @@ Corrected:
 - `lobster export` and the app put quotes around a CSV text that has a semicolon or a tab. Each CSV reader gives the same text as before.
 - An error that repeats a name or a value of the client has at most the first 200 bytes of it, and `…`.
 - A write of an agent over HTTP and a new file use the places for writes. Before, they used the places for queries while they waited for another write.
+- A write that is refused because of another write, such as `409 record_changed`, gets its answer after the other write is saved. Before, a client that
+  read the record at once could still find the old value and be refused again.
 - One token can use at most half of the memory for answers that the tokens without the role `admin` share, and an agent uses less of it. For this, a
   server with less than 384 MiB keeps 48 MiB for answers, and a query there has less memory: with 256 MiB, about 6 MiB in place of 10 MiB.
 - One token can use at most half of the memory for complete requests too. A server with less than 512 MiB of memory therefore takes requests of
   1 MiB with 120,000 values, in place of 4 MiB with 200,000. `request_bytes` in `/v1/info` has the number of the server. With 512 to 682 MiB, a query has less
   memory: with 512 MiB, about 24 MiB in place of 30 MiB.
+- When the disk fails at the end of a commit, the answer to a write is always `500 internal`, and the tool `write` says that the outcome is unknown.
+  `lobster mcp` then stops after this answer, as `lobster serve` does. Start LobsterDB again, and look at the data before you send the write again.
+  `507 disk_full` is only for a disk that is full before the commit, and then nothing is saved.
 
 **What to do:** after the first write with an `Idempotency-Key`, LobsterDB 0.1.0 cannot open the database any more. Make a backup before it when you
 perhaps need 0.1.0 again.
+
+After the first rename of a field or a collection, or the first removal of a computed field, LobsterDB 0.1.0 and earlier builds of 0.2.0 cannot open the
+database any more, also when you take the change back. Make a backup before it.
 
 A saved rule with an exponent, such as `1.5e-7` in a trigger, a role, a schedule, a check, a default or a calculated field, also needs 0.2.0. LobsterDB
 0.1.0 does not open a file that had such a rule, also when the rule is gone. Write the number without an exponent when you perhaps need 0.1.0 again.

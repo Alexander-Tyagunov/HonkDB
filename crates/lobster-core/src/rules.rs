@@ -218,7 +218,8 @@ impl Writer<'_> {
         }
         let mut target = self.catalog.collections[c].clone();
         target.fields[f] = new.clone();
-        self.catalog.default_formulas(&target)?;
+        target.check_patterns()?;
+        self.in_time(|_| Ok(self.catalog.default_formulas(&target)?))?;
         let (adds_required, adds_unique) = (required && !old.required, unique && !old.unique);
         if new.needs_value() && !old.needs_value() {
             self.change.now_required.insert((c, f));

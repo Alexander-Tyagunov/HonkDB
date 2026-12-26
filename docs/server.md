@@ -24,6 +24,8 @@ client, write the literal address, such as `127.0.0.1`.
 While the server runs, no other program can open the file. Stop it with `Ctrl+C` or a SIGTERM: it finishes the running
 requests first.
 
+Run the server as an ordinary user that owns only the database folder. As `root`, it starts with a warning.
+
 ### A socket and no port
 
 On Linux and macOS, the server can use a Unix socket:
@@ -99,6 +101,10 @@ Then use the name of the role when you make the token, for example `--role sales
 - `me()` is the name of the token, for example `anna`. The condition can use the fields and the computed
   fields of the record, and not its links. When a calculation in it fails, for example because a
   number is too large, the record is hidden.
+- To hide records by a word in a text, write `not note contains "secret"`. With `matches`, write `[\s\S]*` and not `.*`:
+  `.*` stops at the end of a line, so a line break in the text would show the record.
+- `contains` looks at upper and lower case. To ignore it, use `lower(note) contains "secret"`, or `(?i)` at the start
+  of a pattern. Without it, `not note contains "secret"` shows a note with `Secret`.
 - A collection without a part does not exist for the client. A record that the condition refuses does
   not exist either: not in a total, not through a link and not in an error.
 - The client cannot save a record that the condition for `write` refuses. It cannot choose the `id` of a
@@ -106,6 +112,10 @@ Then use the name of the role when you make the token, for example `--role sales
 - Triggers and scheduled actions have the rights of the database, and not those of the client.
 - `lobster query shop.lobster 'orders' --role sales --user anna` shows what anna sees.
 - A changed role is valid for the next request. The app has the roles under Rules.
+- When the rule of a role does not work with the fields of the database, its clients get an error for each request, and the others work.
+  `lobster check` and the log at the start of the server name the role.
+- `lobster token add` looks for the role when it can open the file. It makes no token for a role that does not work, and it tells you when the role is not
+  there. While a server has the file open, or when the file is encrypted, it cannot look, and says so. The server refuses the token until the role exists and works.
 
 [SECURITY.md](../SECURITY.md#roles) lists what such a client can still learn.
 
@@ -131,6 +141,7 @@ the server are encrypted with the same key. The token file is not encrypted.
 | `GET /v1/describe` | read | | collections, fields, links and indexes, as text |
 | `GET /v1/schema` | read | | the same as JSON, for a program |
 | `POST /v1/query` | read | `{"query": "...", "max_rows": 100, "zone": "Europe/Berlin"}`; only `query` is necessary. `params` has [values](#values-in-a-query) | columns, rows and statistics |
+| `POST /v1/pattern` | read | `{"pattern": "...", "values": ["..."]}`, see [patterns](#try-a-pattern) | what the pattern means, and what fits |
 | `POST /v1/write` | write | `{"changes": [...]}` | the new ids, after the data is on the disk |
 | `GET /v1/file?collection=bills&id=7&field=scan` | read | | the file, as a download |
 | `PUT /v1/file?collection=bills&id=7&field=scan` | write | the bytes of the file, at most 25 MiB, and the header `Lobster-File-Name` | the number of the change |
@@ -280,22 +291,52 @@ too. [LobsterQuery](lobsterquery.md#earlier-data) has the rules.
 
 `{"op": "undo", "change": 1841}` in a write gives all records of that change their earlier values.
 Send it with `dry_run` first to see them. An undo follows all rules, and you can undo it too. It fails
-when a later change touched one of the records, or when the change also changed the schema.
+when a later change touched one of the records. The schema always stays as it is, see
+[Change a collection](fields.md#change-a-collection).
+
+An undo can need more memory than the write that it takes back. When the server answers `write_too_large`, nothing was saved. Then
+stop the server and run `lobster undo shop.lobster 1841`, which does not have this limit. [Limits](limits.md#a-large-undo) has an example.
 
 Only a token with the role `admin`, or the owner of the file, can remove a part of the history:
 
 | Operation | Command | Effect |
 | --- | --- | --- |
-| `{"op": "purge", "collection": "users", "id": 7}` | `lobster purge shop.lobster users 7` | deletes the record and all its earlier values. The log still says that it changed |
+| `{"op": "purge", "collection": "users", "id": 7}` | `lobster purge shop.lobster users 7` | removes the record, and its earlier values from the history. The log still says that it changed. `lobster upgrade` must follow |
 | `{"op": "keep_history", "days": 30}` | `lobster history shop.lobster --keep 30` | removes older changes, a part with each write. Without `days`, or with `forever`, it keeps all |
-| `{"op": "remove_history"}` | `lobster history shop.lobster --keep none` | stops the history and removes all of it |
+| `{"op": "remove_history"}` | `lobster history shop.lobster --keep none` | stops the history and removes all changes from it. `lobster upgrade` must follow |
 
-When a database of an earlier version has a rule with too many levels, the program refuses it and names
-the rule. `lobster repair shop.lobster` lists such rules, and with `--remove` it removes them and keeps
-the earlier file as `.before-repair`, which only its owner can read. No record changes.
+When a database of another version has a rule that this one refuses, the program does not open it and
+names the rule and the reason: too many levels, too many patterns, or a pattern that is too large or
+wrong for this version. `lobster repair shop.lobster` lists such rules, and with `--remove` it removes
+them and keeps the earlier file as `.before-repair`, which only its owner can read. No record changes.
+Then write the removed rules again: until then, no write is tested by a removed check, and a token with
+a removed role does not work.
 
-A purge does not change your backups. Free pages of the file can also have the values until
-`lobster upgrade` writes a new file, which keeps the earlier one as `.before-upgrade`.
+A purge does not change your backups, and parts of removed values can remain in the file until `lobster upgrade` writes
+a new one. The upgrade keeps the earlier file as `.before-upgrade`. These old files still have the data. Do not delete
+them until somebody has checked the new file, and it has a new backup without damage. But keep a damaged file, also one
+that is now `.before-restore`, while newer data can be only in it. Other records can also have a copy of the value, for
+example from a trigger. [After a purge or a deleted history](after-purge.md) has all steps in their order. The answer to
+`purge` and `remove_history` names them in `note`.
+[Step 7](erase.md#7-remove-what-came-back-and-copies-of-the-value) of the steps for a damaged file says how to find such
+copies. Begin there at the words "The erased value can also be in other records".
+
+
+## Try a pattern
+
+`POST /v1/pattern` explains a [pattern](lobsterquery.md#patterns) in plain words and tries it. It changes nothing.
+
+```json
+{"pattern": "[A-Z]{2}-\\d+", "values": ["DE-1", "DE"], "column": {"collection": "orders", "field": "status"}}
+```
+
+- `parts` has one line for each part of the pattern, and `values` one result for each text. `stops_at` is the byte of
+  the first character that does not fit. Without it, the text ends too early.
+- With `column`, the pattern runs on all values of the field: `fits`, `breaks` and `empty` are numbers of records,
+  and `examples` has the first 20 that do not fit. `condition` is the text for a check, when nothing breaks it.
+- A token with a role of the database gets only the records that it can see. Others can still break the rule.
+- One request tries at most 20 texts with 64 KiB together, and has the time and the memory of a query.
+- `lobster pattern '[A-Z]{2}-\d+' DE-1 --db shop.lobster --field orders.status` does the same without a server.
 
 ## Connect an agent
 
@@ -455,6 +496,7 @@ there without an error. Use a local disk or a block volume of the cloud.
 | An agent | Fewer rows and calls, see [the MCP server](mcp.md#limits) |
 | Queries at the same time | the number of processors, at most 16, and one for each 128 MiB of memory. Others wait for 10 s |
 | Exports at the same time | two, or one with less than 512 MiB of memory or 4 processors. A token can have one. An export ends after 10 minutes, or after 30 s without progress |
+| A backup | one at the same time. The rules have 30 minutes to check the copy. The time to copy and to read the records does not count, so only slow patterns on many records need so much |
 | Loads at the same time | one. A token can also send only one. Others wait for 10 s |
 
 While the server writes a load, other writes wait: in a test on a laptop at most 0.4 s for 14 MiB and 3.4 s for 126 MiB.
@@ -488,7 +530,9 @@ These metrics need an alarm:
 
 - `lobster_disk_free_bytes`: below 128 MiB, or 5% of a small disk, the server refuses new data with the status 507. Reading
   and deleting still work. A deleted record stays in the history, so this gives no space back. To get
-  space, give the server a larger disk, delete records for ever, or keep the history for fewer days.
+  space, give the server a larger disk. You can also purge records, or keep the history for fewer days. For space
+  alone, keep your older backups. Then stop the server and follow [After a purge or a deleted history](after-purge.md).
+  For its step `lobster upgrade`, the disk needs space for both files, until you delete the earlier one, `.before-upgrade`.
 - `lobster_last_backup_timestamp_seconds`: the time of the newest checked backup.
 - `lobster_requests_total` with a status of 500 or more.
 - `lobster_oldest_snapshot_commits`: when it only grows, a long query keeps old pages in the file.

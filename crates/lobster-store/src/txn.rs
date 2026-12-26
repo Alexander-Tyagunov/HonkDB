@@ -296,6 +296,11 @@ impl<'s> WriteTxn<'s> {
         Ok(())
     }
 
+    /// Returns `true` when the file has this feature, or gets it with this transaction.
+    pub fn has_feature(&self, feature: Feature) -> bool {
+        self.features.has(feature)
+    }
+
     /// Stores a value. Returns `true` when the key was new.
     pub fn put(&mut self, tree: &str, key: &[u8], value: &[u8]) -> Result<bool> {
         if key.len() > MAX_KEY_LEN {
