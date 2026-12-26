@@ -22,7 +22,7 @@ How LobsterDB gets to a computer, and why. [docs/install.md](../docs/install.md)
 ## Tests of the Debian package
 
 Tests 1 to 17 passed at commit `1bdbf914`, in containers: those with systemd on Ubuntu 24.04 for ARM, and those without it
-on Ubuntu 22.04 for ARM and on Debian 12 for both platforms. **The package changed after that, and tests 18 to 20 are new.**
+on Ubuntu 22.04 for ARM and on Debian 12 for both platforms. **The package changed after that, and tests 18 to 21 are new.**
 Each test needs a new container or machine, with systemd if the test does not say otherwise, and example data only:
 
 1. A new installation on Ubuntu 22.04, Ubuntu 24.04 and Debian 12. The program starts, and the package has the licenses.
@@ -54,8 +54,11 @@ Each test needs a new container or machine, with systemd if the test does not sa
 18. The server stops with an error three seconds after its start: the installation says that it does not run.
 19. An update while the server fails again and again, and one after it failed and stopped: both say so.
 20. `/usr/sbin/policy-rc.d` answers 101: an installation starts nothing, and an update leaves the old server running. Both
-    say why. With the answers 0 and 104, the server starts. The image of Ubuntu has such a file, so the other tests with
-    systemd need a container without it.
+    say why. With the answers 0 and 104, the server starts.
+21. An update directly after five starts in ten seconds: the server runs, although systemd refuses a sixth start.
+
+[deb/test/service.sh](deb/test/service.sh) has the tests that need systemd, for a new container. It removes
+`/usr/sbin/policy-rc.d` there first, because the image of Ubuntu forbids that packages start services.
 
 ## Tests of the disk image
 
