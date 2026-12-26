@@ -5,4 +5,14 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+# This user has the number of the server in the container, so it can read and delete the copies. Root would also upload
+# a file of root, if somebody in the container puts a link with the name of a copy there.
+User=lobster
+Group=lobster
+UMask=0077
+# Only root can open /etc/lobster. systemd gives these two files to the service.
+LoadCredential=backup.conf:/etc/lobster/backup.conf
+LoadCredential=backup.header:/etc/lobster/backup.header
+Environment=LOBSTER_CONF=%d
+# NoNewPrivileges, and each option that includes it, can stop a program from a snap, such as the AWS CLI.
 ExecStart=/usr/local/bin/lobster-backup

@@ -7,6 +7,8 @@ A release has these files:
 | File | Content |
 |---|---|
 | `lobsterdb-VERSION-macos-arm64.tar.gz` | the command `lobster` and the app, for a Mac with an Apple processor |
+| `lobsterdb-VERSION-COMMIT-macos-arm64.dmg` | the same app and command, with the start of the commit in the name, to [install](install.md#mac-with-an-apple-processor) |
+| `lobsterdb_VERSION_arm64.deb`, `lobsterdb_VERSION_amd64.deb` | the command and a service, for [Ubuntu and Debian](install.md#ubuntu-and-debian) |
 | `lobsterdb-VERSION-linux-arm64.tar.gz`, `…-linux-amd64.tar.gz` | the command `lobster`, for Linux with glibc 2.34 or later. Tried on Debian 12, Ubuntu 22.04 and Amazon Linux 2023 |
 | `lobsterdb-VERSION-parts.cdx.json` | all libraries in the programs, with their versions, licenses and checksums (CycloneDX) |
 | `BUILD.txt` | the commit, the compilers and the checksum of each program |

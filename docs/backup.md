@@ -65,6 +65,9 @@ LobsterDB 0.1.0 cannot open a database any more after one of these in 0.2.0:
   calculated field. This stays so when you delete the rule. If you perhaps need 0.1.0 again, write such a number
   without an exponent: `0.00000015`. An exponent in a query that you only run changes nothing in the file.
 
+**After the first rename of a field or a collection, or the first removal of a computed field,** 0.1.0 and also earlier builds of
+0.2.0 cannot open the database any more. The number is the same there, so compare the commit in `lobster --version`.
+
 [The change log](../CHANGELOG.md) has the changes of each version.
 
 ## What is in a copy

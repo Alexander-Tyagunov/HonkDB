@@ -1,0 +1,155 @@
+# Install
+
+There is no public download yet. `scripts/release.sh build` makes the files for a Mac and for Linux on your own
+computer, see [Releases](releases.md#make-a-release).
+
+| You want | Use |
+| --- | --- |
+| The app and the command on a Mac | the disk image |
+| A server on a Linux machine, also in a cloud | the Debian package |
+| A server in a container | the [Docker image](deploy.md) |
+
+## Mac with an Apple processor
+
+1. In the folder with the files of the release, compare the checksum of the disk image with the one in `SHA256SUMS`. The
+   line of the disk image must end with `OK`:
+
+```bash
+shasum -a 256 --ignore-missing -c SHA256SUMS
+```
+
+2. Open `lobsterdb-VERSION-COMMIT-macos-arm64.dmg`.
+3. Drag **LobsterDB** to **Applications**.
+4. Start it from there.
+
+If the checksum is wrong, do not open the file. A right checksum shows only that the file did not change after somebody
+wrote `SHA256SUMS`. The [signature of the release](releases.md#check-a-download) shows who wrote it.
+
+The app opens a database file itself, so it needs no server and no password. It opens no network port.
+
+The command `lobster` is inside the app. To use it in a terminal:
+
+```bash
+sudo ln -s /Applications/LobsterDB.app/Contents/MacOS/lobster /usr/local/bin/lobster
+```
+
+Only this one command needs `sudo`. **Never start `lobster` itself with `sudo` on the Mac.** Each program that you run
+can replace the app in Applications, and `sudo` would then start the replacement with all rights.
+
+**One program at a time can open a database.** Close the file in the app before you start `lobster serve` with it, and
+stop the server before you open the file in the app. When the file is in use, the app says so and changes nothing.
+
+**Apple has not checked this app, and the app does not show who made it.** It has no certificate of an Apple
+developer. So macOS can block it on a Mac that did not build the disk image. Continue only when the checksum and the
+signature of the release are right. Then select **Open Anyway** in System Settings, under Privacy & Security. Do not
+turn off Gatekeeper.
+
+To remove it, delete the app and the link in `/usr/local/bin`. Your databases stay where you saved them.
+
+### The admin panel
+
+Open a database in the app, and select **Open admin panel**. The app closes the database and opens [the web app](web.md)
+in your browser, and you are signed in. Only this computer can reach it. To end it, select **Stop** in the app. The app
+then opens the database again. [Start it from the desktop app](web.md#start-it-from-the-desktop-app) has the details.
+
+### Install a newer version on the Mac
+
+**The new app deletes and changes no database when you install it.** It opens the files of an older version. The way back
+is not always open: after some changes, the older version cannot open a file any more. See
+[Before you use a newer version](backup.md#before-you-use-a-newer-version).
+
+1. Close the app with Command-Q. Stop `lobster panel`, `lobster serve` and `lobster web` with Control-C, if they run.
+2. Copy each database that you need, while no program uses it.
+3. Compare the checksum of the new disk image as above, and open it.
+4. Drag **LobsterDB** to **Applications**, and select **Replace**.
+5. Look at the commit. Two builds can have the same version, and the commit shows which one you have:
+
+```bash
+/Applications/LobsterDB.app/Contents/MacOS/lobster --version
+```
+
+A link in `/usr/local/bin` stays correct. To go back, install the older disk image in the same way, and use the copy of a
+database that the older version refuses.
+
+## Ubuntu and Debian
+
+Nobody has installed this package yet. It needs Ubuntu 22.04, Debian 12 or a later version, on ARM (`arm64`) or on Intel
+and AMD (`amd64`):
+
+```bash
+sudo apt install ./lobsterdb_VERSION_arm64.deb
+```
+
+As with PostgreSQL, the installation makes a user of the system, a first database and a service that starts with the
+machine:
+
+| What | Where |
+| --- | --- |
+| Command | `/usr/bin/lobster` |
+| Service | `lobsterdb`, as the user `lobsterdb`, which has no login |
+| Database | `/var/lib/lobsterdb/main.lobster`. Only the user `lobsterdb` can open the folder |
+| Address | `127.0.0.1:7600`, so no other computer can connect |
+
+If `/var/lib/lobsterdb` exists already and belongs to another user, the installation stops and says so. It also
+stops when a normal account with the name `lobsterdb` exists.
+
+A new installation has no token, so nobody can read or change data over the port yet. This makes one and shows it one
+time. [Tokens](server.md#tokens) shows how to write it to a file and not to the screen:
+
+```bash
+sudo -u lobsterdb lobster token add /var/lib/lobsterdb/main.lobster laptop --role read
+```
+
+From your own computer, use a tunnel through SSH:
+
+```bash
+ssh -N -L 7600:127.0.0.1:7600 HOST
+```
+
+For another address, first read [Open it to other computers](server.md#open-it-to-other-computers). Then change the
+options with `sudo systemctl edit lobsterdb`.
+
+| Task | Command |
+| --- | --- |
+| See the state | `systemctl status lobsterdb` |
+| Read the log | `journalctl -u lobsterdb` |
+| Stop it, to use a command that opens the file | `sudo systemctl stop lobsterdb` |
+
+The package does not start [the web app](web.md).
+
+A newer package starts the service again and keeps the data. `sudo apt remove lobsterdb` and `sudo apt purge lobsterdb`
+keep `/var/lib/lobsterdb` too. Delete this folder yourself when you do not need the data.
+
+### Before you install it again
+
+A removal and a purge keep the database, the tokens and your changes from `systemctl edit`. **So a new installation can
+start the old server again, with the old tokens and at the old address. If other computers could connect to it before,
+they can connect again.**
+
+| Before the new installation | After it |
+| --- | --- |
+| The service was enabled, also if you stopped it by hand | The server runs |
+| You disabled the service, then `apt remove` | The server stays off |
+| You disabled the service, then `apt purge` | **The server runs**, because a purge forgets your choice |
+| You masked the service | The server stays off, also after a purge |
+
+Did you switch the server off because somebody else got a token? Then remove that token before anything else. These
+commands show the names of the tokens, and stop the one with the name `laptop`:
+
+```bash
+sudo -u lobsterdb lobster token list /var/lib/lobsterdb/main.lobster
+```
+
+```bash
+sudo -u lobsterdb lobster token remove /var/lib/lobsterdb/main.lobster laptop
+```
+
+If you removed the package already, or are not sure which token it was, mask the service before you install it again.
+Then the server cannot start:
+
+```bash
+sudo systemctl mask lobsterdb
+```
+
+Remove the token, and then permit the service again with `sudo systemctl unmask lobsterdb` and
+`sudo systemctl enable --now lobsterdb`.

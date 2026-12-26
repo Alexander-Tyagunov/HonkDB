@@ -8,6 +8,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 ## Start
 
 - [Start](start.md): install, import two tables, ask the first questions and connect an agent.
+- [Install](install.md): the app on a Mac, and the server as a service on Ubuntu and Debian.
 
 ## Use
 

@@ -49,7 +49,12 @@ show it, or the data goes to the wrong disk:
 findmnt /srv/lobster
 ```
 
-The program in the container is user 65532:
+The program in the container is user 65532. Give this number a name on the machine too, for the services of steps 4 and
+8. Nobody can log in as this user:
+
+```bash
+sudo groupadd --gid 65532 lobster && sudo useradd --uid 65532 --gid 65532 --create-home --shell /usr/sbin/nologin lobster
+```
 
 ```bash
 sudo install -d -o 65532 -g 65532 -m 700 /srv/lobster/data /srv/lobster/backups
@@ -155,16 +160,21 @@ To change the token, remove it in the container. Then run the command above agai
 sudo docker exec lobster lobster token remove /data/main.lobster backup
 ```
 
-Write `/etc/lobster/backup.conf`. The guide of your cloud has the line for `upload`. Then try it:
+Write `/etc/lobster/backup.conf`. The guide of your cloud has the line for `upload`. The
+service runs as the user `lobster` and not as root, so try it through systemd:
 
 ```bash
-sudo lobster-backup
+sudo systemctl daemon-reload
+```
+
+```bash
+sudo systemctl start lobster-backup; sudo journalctl -u lobster-backup -n 5 --no-pager
 ```
 
 When it says `uploaded main-….lobster`, look for the file in the storage of the cloud. Then start the timer:
 
 ```bash
-sudo systemctl daemon-reload && sudo systemctl enable --now lobster-backup.timer
+sudo systemctl enable --now lobster-backup.timer
 ```
 
 `journalctl -u lobster-backup` shows the last runs. The metric
@@ -233,7 +243,8 @@ in the certificate, also when the firewall is closed:
 echo "127.0.0.1 db.example.com" | sudo tee -a /etc/hosts
 ```
 
-In `/etc/lobster/backup.conf`, add `LOBSTER_URL=https://db.example.com:7600`, and try `sudo lobster-backup` again.
+In `/etc/lobster/backup.conf`, add `LOBSTER_URL=https://db.example.com:7600`, and try the backup of
+step 4 again.
 
 Last, look from another computer whose address the firewall permits. This sends no token:
 
@@ -246,7 +257,7 @@ certificate. Look at the name and at the files in `/srv/lobster/tls` first.
 
 ## 7. Upgrade
 
-Make a backup with `sudo lobster-backup`. Keep the old image under another name, and copy the new one
+Make a backup with `sudo systemctl start lobster-backup`. Keep the old image under another name, and copy the new one
 as in step 1:
 
 ```bash
@@ -285,7 +296,7 @@ upload: one hour with the timer as it is.
 | The backup script | `tests/backup_script.rs` runs it with a real server, and a directory takes the place of the cloud |
 | Step 8 | Ran in Docker on an ARM computer: the script for the key, `key set`, the server after a stop by force, an encrypted backup, and a restore of a backup from before. **Did not run:** the command that makes the key, and the last two parts, which delete the old copies and the key |
 | The token over SSH in step 3, a new token for the backup, the last check of step 6 | **Did not run** in this form |
-| The systemd units | `systemd-analyze verify` found nothing. They did not start on a real machine |
+| The systemd units | **Did not run** as the user `lobster`, also not with the command line tool of a cloud |
 | TLS and a new certificate | Tests with a certificate made for the test. Certbot did not run |
 | The commands of a cloud, the tunnel | **Did not run.** They were compared with the official documents that each guide links |
 
@@ -321,7 +332,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now lobster-key
 Make a backup, stop the server and encrypt the database:
 
 ```bash
-sudo lobster-backup && sudo docker rm -f lobster
+sudo systemctl start lobster-backup && sudo docker rm -f lobster
 ```
 
 ```bash
@@ -341,10 +352,10 @@ encrypted: restore it **without** them, and then run the command `key set` again
 The machine still has the database from before, and up to three backups from before. They are **not** encrypted. Do
 these steps in this order, so that you always have a copy that opens.
 
-1. Make a new backup, which is encrypted. The command shows its name:
+1. Make a new backup, which is encrypted. The last line shows its name:
 
 ```bash
-sudo lobster-backup
+sudo systemctl start lobster-backup; sudo journalctl -u lobster-backup -n 5 --no-pager
 ```
 
 2. Check that this backup opens with the key. Write its name for `NEW`:

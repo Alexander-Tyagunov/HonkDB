@@ -9,6 +9,17 @@ Before=docker.service
 Type=oneshot
 RemainAfterExit=yes
 TimeoutStartSec=10min
+# This user has the number of the server in the container, which reads the key.
+User=lobster
+Group=lobster
+UMask=0077
+# The container has this folder open, so it must stay the same one after a restart of this service.
+RuntimeDirectory=lobster
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+# Only root can open /etc/lobster. systemd gives this file to the service.
+LoadCredential=key.conf:/etc/lobster/key.conf
+Environment=LOBSTER_CONF=%d
 ExecStart=/usr/local/bin/lobster-key
 
 [Install]

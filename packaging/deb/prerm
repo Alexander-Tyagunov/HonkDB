@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+if test "$1" = remove && test -d /run/systemd/system; then
+    state=$(systemctl is-enabled lobsterdb.service 2>/dev/null || true)
+    case $state in
+    enabled*)
+        # A new installation starts the service again only when it was enabled.
+        touch /var/lib/lobsterdb.enabled
+        systemctl disable --now lobsterdb.service
+        ;;
+    masked*) systemctl stop lobsterdb.service || true ;;
+    *) systemctl stop lobsterdb.service ;;
+    esac
+fi
