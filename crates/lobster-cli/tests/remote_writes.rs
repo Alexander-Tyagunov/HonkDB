@@ -111,7 +111,7 @@ fn the_other_commands_change_the_server() {
     let shop = Shop::new("others", &[]);
     let done: Json = serde_json::from_str(&good(&shop, "write", &["write", HOST, PAY])).unwrap();
     let change = done["change"].to_string();
-    assert!(good(&shop, "write", &["undo", HOST, &change]).contains("took back change"));
+    assert!(good(&shop, "write", &["undo", HOST, &change]).contains(": 1 records"));
     assert_eq!(rows(&shop, "orders | where id = 1 | select name"), json!([["Bo"]]));
 
     assert_eq!(good(&shop, "write", &["zone", HOST, "Europe/Berlin"]), "Europe/Berlin\n");

@@ -332,6 +332,8 @@ pub struct Saved {
     is_for_owner: bool,
     /// An undo took back only the records of a change that also changed the schema.
     keeps_schema: bool,
+    /// The number of records that the undos took back, when there was one.
+    undone_records: Option<usize>,
     /// What each change with a note did.
     notes: Vec<SavedNote>,
 }
@@ -473,6 +475,9 @@ impl Saved {
         if self.keeps_schema {
             json.push(',');
             json.push_str(SCHEMA_KEPT);
+        }
+        if let Some(count) = self.undone_records {
+            json.push_str(&format!(r#","undone_records":{count}"#));
         }
         json.push_str(&notes::member(&self.notes, form, false));
         json.push('}');
@@ -1106,6 +1111,7 @@ impl<'a> Run<'a> {
             }
             Change::Run { action } => writer.run_action(action).map(|run| saved.ran.push(run)),
             Change::Undo { change } => writer.undo(*change).map(|undone| {
+                *saved.undone_records.get_or_insert_default() += undone.records.len();
                 saved.records.extend(undone.records);
                 saved.keeps_schema |= undone.keeps_schema;
             }),
