@@ -224,6 +224,17 @@ impl Workspace {
                 }
             }
         }
+        if let Some(dialog) = &mut self.history.delete {
+            match dialog.show(ui, &self.db) {
+                Answer::Open => {}
+                Answer::Cancelled => self.history.delete = None,
+                Answer::Created(created) => {
+                    actions.extend(created);
+                    // The numbers of the open changes are gone too.
+                    self.history = HistoryView::default();
+                }
+            }
+        }
         if let Some(dialog) = &mut self.indexes {
             match dialog.show(ui, &self.db, snapshot.catalog()) {
                 Answer::Open => {}

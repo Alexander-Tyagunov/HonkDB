@@ -20,7 +20,7 @@
 {"kind": "operation", "name": "purge", "desktop": "yes", "web": "no: a stolen session must not erase", "mcp": "no: an agent must not erase", "sdk": "raw"}
 {"kind": "operation", "name": "set_time_zone", "desktop": "yes", "web": "no: only the owner sets the zone", "mcp": "yes", "sdk": "raw"}
 {"kind": "operation", "name": "keep_history", "desktop": "yes", "web": "no: a stolen session must not erase", "mcp": "no: an agent must not erase", "sdk": "raw"}
-{"kind": "operation", "name": "remove_history", "desktop": "later: the desktop app only starts the history", "web": "no: a stolen session must not erase", "mcp": "no: an agent must not erase", "sdk": "raw"}
+{"kind": "operation", "name": "remove_history", "desktop": "yes", "web": "no: a stolen session must not erase", "mcp": "no: an agent must not erase", "sdk": "raw"}
 {"kind": "operation", "name": "create_memory", "desktop": "no: the app only shows the memory", "web": "no: the app only shows the memory", "mcp": "no: the first note makes the memory", "sdk": "raw"}
 {"kind": "operation", "name": "remember", "desktop": "no: the app only shows the memory", "web": "no: the app only shows the memory", "mcp": "no: it has its own tool remember", "sdk": "later: no SDK has it on main yet"}
 {"kind": "operation", "name": "forget", "desktop": "no: the app only shows the memory", "web": "no: the app only shows the memory", "mcp": "no: it has its own tool forget", "sdk": "later: no SDK has it on main yet"}

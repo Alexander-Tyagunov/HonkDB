@@ -8,6 +8,7 @@ mod app;
 mod charts;
 mod command;
 mod confirm;
+mod delete_history;
 mod draw;
 mod export;
 mod files;

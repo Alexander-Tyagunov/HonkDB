@@ -19,6 +19,7 @@ use lobster_plot::cloud::Layout;
 use crate::add_field::AddField;
 use crate::analyze::{Analysis, Mode};
 use crate::app::{Action, App};
+use crate::delete_history::DeleteHistory;
 use crate::export::ExportView;
 use crate::indexes::Indexes;
 use crate::plot::PlotView;
@@ -33,6 +34,7 @@ use crate::theme;
 use crate::workspace::View;
 
 mod add_field;
+mod delete_history;
 mod edits;
 #[cfg(unix)]
 mod panel;
@@ -71,6 +73,8 @@ impl Shop {
             let dialog = dialog && workspace.add_field.as_ref().is_none_or(AddField::is_ready);
             let dialog = dialog && workspace.rename.as_ref().is_none_or(Rename::is_ready);
             let dialog = dialog && workspace.share.as_ref().is_none_or(ShareView::is_ready);
+            let dialog =
+                dialog && workspace.history.delete.as_ref().is_none_or(DeleteHistory::is_ready);
             let view = match workspace.view {
                 View::Records => workspace.records.as_ref().is_none_or(Records::is_ready),
                 View::Charts => workspace.analysis.as_ref().is_some_and(Analysis::is_ready),
