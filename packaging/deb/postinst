@@ -47,6 +47,12 @@ runs() {
         systemctl is-active --quiet lobsterdb.service || return 1
     done
 }
+# begin start|restart
+begin() {
+    # systemd refuses more than five starts in ten seconds, and also counts those of a server that failed until now.
+    systemctl reset-failed lobsterdb.service 2>/dev/null || true
+    systemctl "$1" lobsterdb.service && runs
+}
 # The owner of the system can forbid that packages start services: 0 and 104 are "yes", and 101 is "no".
 permitted() {
     test -x /usr/sbin/policy-rc.d || return 0
@@ -65,7 +71,7 @@ yes)
     systemctl enable lobsterdb.service
     if ! permitted start; then
         echo "lobsterdb does not run, because /usr/sbin/policy-rc.d does not permit a start." >&2
-    elif ! systemctl start lobsterdb.service || ! runs; then
+    elif ! begin start; then
         problem "lobsterdb does not run yet."
     fi
     ;;
@@ -76,7 +82,7 @@ no)
         if ! permitted restart; then
             echo "lobsterdb did not start again, because /usr/sbin/policy-rc.d does not permit it." >&2
             echo "The new version runs after: sudo systemctl restart lobsterdb" >&2
-        elif ! systemctl restart lobsterdb.service || ! runs; then
+        elif ! begin restart; then
             problem "lobsterdb does not run after the update."
         fi
         ;;
