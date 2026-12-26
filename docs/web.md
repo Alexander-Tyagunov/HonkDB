@@ -115,6 +115,8 @@ server permits less. The page shows the number. For a new record, select the fil
 in the form: the page saves the record first, and then uploads the files. When a file is not saved, the page says so, and the
 record stays.
 
+A computed field that shows a file has only its name. The buttons are at the field that stores the file.
+
 **A preview needs your click**, and works for PNG, JPEG, GIF and WebP. The server looks at the content, and not at the name. You can
 only download all other files, and also:
 

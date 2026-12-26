@@ -222,6 +222,10 @@ fn import(
     let imported = recipe.run(db, tables, |_| true)?;
     for tab in &imported {
         writeln!(out, "imported {} records into {}", tab.records, tab.into)?;
+        if tab.replaced_files > 0 {
+            let files = if tab.replaced_files == 1 { "file" } else { "files" };
+            writeln!(out, "replaced {} {files} in {}", tab.replaced_files, tab.into)?;
+        }
     }
     if imported.iter().any(|tab| before.catalog().collection(&tab.into).is_err()) {
         write!(out, "{}", crate::describe::text(&db.read()?, true)?)?;

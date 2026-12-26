@@ -6,6 +6,7 @@ import { after, afterEach, before, test } from "node:test";
 
 import { chrome, end, shop, sleep, web } from "./chrome.mjs";
 import { answer } from "./parts/covers.mjs";
+import { showCharts } from "./parts/charts.mjs";
 import { buttons, expect, openFirst, openPaper, PLACE, png, press, put, rows, select, write } from "./parts/papers.mjs";
 
 let app;
@@ -174,7 +175,7 @@ test("WEB-24: a deletion of a record does not take a newer file with it", async 
   assert.deepEqual(await rows(page, "papers"), []);
 });
 
-test("a record with a computed file can be deleted", async () => {
+test("a computed file has no buttons, and its record can be deleted", async () => {
   const page = await signIn("anna");
   await write(page, { op: "create_collection", collection: "copies",
     fields: [{ name: "title", type: "string" }, { name: "scan", type: "file" }] });
@@ -182,7 +183,14 @@ test("a record with a computed file can be deleted", async () => {
   const id = await write(page, { op: "insert", collection: "copies", record: { title: "one" } });
   await put(page, "copies", id, "a.txt", "one");
   await openFirst(page, "copies");
-  assert.deepEqual(await page.run(() => [...document.querySelectorAll(".file")].map((one) => one.getAttribute("aria-label"))), ["scan", "copy"]);
+  assert.deepEqual(await page.run(() => [...document.querySelectorAll(".file")].map((one) => one.getAttribute("aria-label"))), ["scan"]);
+  assert.equal(await buttons(page), "Preview,Download,Replace,Remove");
+  const copy = await page.run(() => {
+    const name = [...document.querySelectorAll(".panel dt")].find((one) => one.textContent.trim() === "copy");
+    const value = name.nextElementSibling;
+    return [value.textContent, value.querySelectorAll("button, input").length];
+  });
+  assert.deepEqual(copy, ["a.txt", 0]);
   await page.click("#edit");
   await page.wait("#delete");
   await page.click("#delete");
@@ -191,6 +199,29 @@ test("a record with a computed file can be deleted", async () => {
   await expect(page, () => document.querySelector("dialog .problem:not([hidden])")?.textContent
     ?? document.querySelector(".panel").hidden, true);
   assert.deepEqual(await rows(page, "copies"), []);
+});
+
+test("a collection with files has charts, and its files work after them", async () => {
+  const page = await signIn("anna");
+  await write(page, { op: "create_collection", collection: "bills",
+    fields: [{ name: "status", type: "choice [open, paid]" }, { name: "total", type: "int" }, { name: "scan", type: "file" }] });
+  for (const total of [1, 2, 3, 4, 5]) {
+    const record = { status: total % 2 ? "open" : "paid", total };
+    const id = await write(page, { op: "insert", collection: "bills", record });
+    await put(page, "bills", id, "secret name.png", png());
+  }
+  await page.reload();
+  await page.wait('[data-collection="bills"]');
+  await showCharts(page, "bills");
+  const charts = await page.text(".analysis");
+  assert.match(charts, /status/i);
+  assert.doesNotMatch(charts, /secret name|scan/i);
+  assert.deepEqual(page.console, []);
+
+  await openFirst(page, "bills");
+  assert.equal(await buttons(page), "Preview,Download,Replace,Remove");
+  await press(page, "Preview");
+  await expect(page, () => document.querySelector(".file img")?.naturalWidth, 2);
 });
 
 test("a person who can only read gets no buttons for a change", async () => {

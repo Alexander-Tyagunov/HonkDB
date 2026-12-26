@@ -801,7 +801,7 @@ fn an_empty_cell_in_an_import_removes_no_file() {
     shop.ui.get_all_by_label("Key").next().unwrap().click();
     shop.settle();
     shop.click("Import 3 records");
-    assert!(shop.has("Imported 3 records"));
+    assert!(shop.has("Imported 3 records, and replaced 1 file"));
     let new = |content: Option<&str>| ("new".to_owned(), content.map(|c| c.as_bytes().to_vec()));
     assert_eq!(papers(), [new(Some("two")), new(None), new(None)]);
 }
