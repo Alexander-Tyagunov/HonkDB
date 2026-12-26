@@ -3,6 +3,7 @@
 use super::action::Action;
 use super::bind::Result;
 use super::lexer::Token;
+use super::names::{Use, is_same_list};
 use super::parser::{Parser, whole};
 use crate::error::InputError;
 use crate::time::MICROS_PER_DAY;
@@ -26,6 +27,7 @@ pub(crate) struct Plan {
     pub(crate) actions: Vec<Action>,
 }
 
+#[derive(PartialEq, Eq)]
 enum Every {
     /// Microseconds between two runs. The runs are at multiples of it after 1970, so the clock on
     /// the wall has no effect.
@@ -34,6 +36,7 @@ enum Every {
     Day(Days, i64),
 }
 
+#[derive(PartialEq, Eq)]
 enum Days {
     /// From Monday to Sunday.
     Week([bool; 7]),
@@ -156,6 +159,25 @@ impl Plan {
     pub(crate) fn check(&mut self, catalog: &Catalog) -> Result<()> {
         let zone = self.zone(catalog)?;
         self.actions.iter_mut().try_for_each(|action| action.check(catalog, zone, None))
+    }
+
+    /// The names in the actions, with what they mean.
+    pub(super) fn uses(&self, catalog: &Catalog) -> Result<Vec<Use>> {
+        let zone = self.zone(catalog)?;
+        let mut uses = Vec::new();
+        for action in &self.actions {
+            uses.extend(action.uses(catalog, zone)?);
+        }
+        Ok(uses)
+    }
+
+    /// Compares all but the names, see `query/names.rs`.
+    pub(super) fn has_same_parts(&self, other: &Self) -> bool {
+        let Self { every, zone, skips_missed, actions } = self;
+        *every == other.every
+            && *zone == other.zone
+            && *skips_missed == other.skips_missed
+            && is_same_list(actions, &other.actions, Action::has_same_parts)
     }
 
     /// The newest planned time that is not after `now`.

@@ -23,10 +23,10 @@ use crate::changes::{self, Author, Change, MAX_WORK, Once, Run};
 use crate::values::Form;
 
 /// The time for the body, and one second more for each [`PER_SECOND`] bytes that arrived.
-const TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
-const PER_SECOND: usize = 512 << 10;
+pub const TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
+pub const PER_SECOND: usize = 512 << 10;
 /// The time without a new byte.
-const IDLE: Duration = Duration::from_secs(10);
+pub const IDLE: Duration = Duration::from_secs(10);
 
 /// The most bytes of the first line.
 pub const MAX_HEAD: usize = 1 << 20;
@@ -62,6 +62,8 @@ struct Create {
     computed: Vec<Computed>,
     #[serde(default)]
     unique_together: Vec<Vec<String>>,
+    #[serde(default)]
+    reuse_names: Vec<String>,
 }
 
 /// The lines of a body. Each one is correct JSON.
@@ -87,6 +89,8 @@ struct Found {
     labels: Labels,
     /// The member `refs` of the answer.
     refs: String,
+    /// The roles that show something else with the new collection, for a dry run of the owner.
+    roles_changed: Vec<String>,
     /// The engine has its own errors, so an answer about a line waits here.
     refused: RefCell<Option<Reply>>,
 }
@@ -264,7 +268,7 @@ fn save_all(app: &App, lines: &Lines, author: &Author, key: Option<Key>) -> Step
             Ok(saved)
         })
     };
-    let Found { labels, refs, refused } = found;
+    let Found { labels, refs, roles_changed, refused } = found;
     if let Some(reply) = refused.into_inner() {
         return Err(reply);
     }
@@ -279,6 +283,10 @@ fn save_all(app: &App, lines: &Lines, author: &Author, key: Option<Key>) -> Step
         );
         if head.dry_run {
             start.push_str(r#","dry_run":true"#);
+            if !roles_changed.is_empty() {
+                let roles = serde_json::json!(roles_changed);
+                start.push_str(&format!(r#","roles_changed":{roles}"#));
+            }
         } else if let Some(change) = saved.change.filter(|_| author.access.is_none()) {
             start.push_str(&format!(r#","change":{change}"#));
         }
@@ -297,8 +305,15 @@ fn save_all(app: &App, lines: &Lines, author: &Author, key: Option<Key>) -> Step
 /// Reads the new collection of the first line.
 fn new_collection(line: &[u8]) -> Step<Change> {
     let NewCollection { create } = parse(line)?;
-    let Create { collection, fields, checks, computed, unique_together } = create;
-    Ok(Change::CreateCollection { collection, fields, checks, computed, unique_together })
+    let Create { collection, fields, checks, computed, unique_together, reuse_names } = create;
+    Ok(Change::CreateCollection {
+        collection,
+        fields,
+        checks,
+        computed,
+        unique_together,
+        reuse_names,
+    })
 }
 
 fn run_all(
@@ -310,7 +325,7 @@ fn run_all(
     writer: &mut Writer<'_>,
     found: &mut Found,
 ) -> lobster_core::Result<Once<SavedAnswer>> {
-    let Found { labels, refs, refused } = found;
+    let Found { labels, refs, roles_changed, refused } = found;
     let refuse = |reply: Reply, i: usize| -> lobster_core::Error {
         refused.replace(Some(reply.at(i + 1)));
         // Nobody sees this one.
@@ -326,27 +341,38 @@ fn run_all(
         });
         change.map_err(|reply| refuse(reply, i))
     };
+    let now = clock.now();
+    if let Some(key) = key {
+        changes::check_saved(writer, author, key, now)?;
+    }
     let mut run = Run::start(writer, author, head.reason.as_deref(), Form::EXACT)?.count();
     run.is_dry = head.dry_run;
     // A load can be long, so its limit grows with its size, and it has no limit for the time.
     writer.limit_work(MAX_WORK + WORK_PER_BYTE * lines.bytes.len() as u64, None);
-    if head.create.is_some() {
-        // Before the name and the definition, so the answer tells nothing about other collections.
-        changes::check_schema(author).map_err(|error| changes::at(error, 0))?;
-    }
-    // As in `/v1/write`, the rights and the formats of all comparisons come first.
-    let compared = || lines.changes().filter(|(_, line)| has_expected(line));
-    let now = clock.now();
     if let Some(key) = key {
-        let found = changes::find(writer, key, now, || {
-            let mut in_order = compared().chain(lines.changes());
-            in_order.try_for_each(|(i, line)| run.check_right(writer, i, &open(i, line)?))
+        let found = changes::find(writer, key, now, |answer| {
+            if head.create.is_some() && changes::check_schema(author).is_err() {
+                return Ok(false);
+            }
+            if let Some(has_rights) = writer.can_have_answer(answer) {
+                return Ok(has_rights);
+            }
+            for (i, line) in lines.changes() {
+                if !open(i, line)?.can_repeat_name(writer) {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
         })?;
         if let Some(found) = found {
             return Ok(found);
         }
     }
+    // As in `/v1/write`, the rights and the formats of all comparisons come first.
+    let compared = || lines.changes().filter(|(_, line)| has_expected(line));
     if head.create.is_some() {
+        // Before the name and the definition, so the answer tells nothing about other collections.
+        changes::check_schema(author).map_err(|error| changes::at(error, 0))?;
         let create = new_collection(lines.first()).map_err(|reply| refuse(reply, 0))?;
         run.add_with_own(writer, 0, &create, &[], &JsonTexts::new())?;
     }
@@ -371,7 +397,9 @@ fn run_all(
             }
         }
     }
-    let answer = run.end(writer)?.answer;
+    let saved = run.end(writer)?;
+    *roles_changed = saved.changed_roles;
+    let answer = saved.answer;
     if let Some(key) = key {
         writer.keep_answer(key, now, answer.clone())?;
     }

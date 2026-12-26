@@ -108,6 +108,10 @@ Then use the name of the role when you make the token, for example `--role sales
 - Triggers and scheduled actions have the rights of the database, and not those of the client.
 - `lobster query shop.lobster 'orders' --role sales --user anna` shows what anna sees.
 - A changed role is valid for the next request. The app has the roles under Rules.
+- When the rule of a role does not work with the fields of the database, its clients get an error for each request, and the others work.
+  `lobster check` and the log at the start of the server name the role.
+- `lobster token add` looks for the role when it can open the file. It makes no token for a role that does not work, and it tells you when the role is not
+  there. While a server has the file open, or when the file is encrypted, it cannot look, and says so. The server refuses the token until the role exists and works.
 
 [SECURITY.md](../SECURITY.md#roles) lists what such a client can still learn.
 
@@ -292,9 +296,9 @@ Only a token with the role `admin`, or the owner of the file, can remove a part 
 
 | Operation | Command | Effect |
 | --- | --- | --- |
-| `{"op": "purge", "collection": "users", "id": 7}` | `lobster purge shop.lobster users 7` | deletes the record and all its earlier values. The log still says that it changed |
+| `{"op": "purge", "collection": "users", "id": 7}` | `lobster purge shop.lobster users 7` | removes the record, and its earlier values from the history. The log still says that it changed. `lobster upgrade` must follow |
 | `{"op": "keep_history", "days": 30}` | `lobster history shop.lobster --keep 30` | removes older changes, a part with each write. Without `days`, or with `forever`, it keeps all |
-| `{"op": "remove_history"}` | `lobster history shop.lobster --keep none` | stops the history and removes all of it |
+| `{"op": "remove_history"}` | `lobster history shop.lobster --keep none` | stops the history and removes all changes from it. `lobster upgrade` must follow |
 
 When a database of an earlier version has a rule with too many levels, the program refuses it and names
 the rule. `lobster repair shop.lobster` lists such rules, and with `--remove` it removes them and keeps
@@ -500,7 +504,9 @@ These metrics need an alarm:
 
 - `lobster_disk_free_bytes`: below 128 MiB, or 5% of a small disk, the server refuses new data with the status 507. Reading
   and deleting still work. A deleted record stays in the history, so this gives no space back. To get
-  space, give the server a larger disk, delete records for ever, or keep the history for fewer days.
+  space, give the server a larger disk. You can also purge records, or keep the history for fewer days. For space
+  alone, keep your older backups. Then stop the server and follow [After a purge or a deleted history](after-purge.md).
+  For its step `lobster upgrade`, the disk needs space for both files, until you delete the earlier one, `.before-upgrade`.
 - `lobster_last_backup_timestamp_seconds`: the time of the newest checked backup.
 - `lobster_requests_total` with a status of 500 or more.
 - `lobster_oldest_snapshot_commits`: when it only grows, a long query keeps old pages in the file.

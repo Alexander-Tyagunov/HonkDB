@@ -1,10 +1,12 @@
 # Commands
 
-Each command of `lobster`, with its options. `lobster help COMMAND` shows the same on your computer. In the examples,
-`shop.lobster` is the shop that `lobster demo shop.lobster` makes.
+Each command of `lobster`, with its options. `lobster help COMMAND` shows the same on your computer, and
+`lobster --version` shows the version and the commit of the source. In the examples, `shop.lobster` is the shop that
+`lobster demo shop.lobster` makes.
 
 One program at a time can have a database open. While the app, `lobster mcp` or `lobster serve` has it, other commands
-stop with an error. Only the commands for [tokens](#serve-it) also work while the server runs.
+stop with an error. Only the commands for [tokens and accounts](#serve-it) and `lobster web` also work while the server
+runs.
 
 ## Make a database
 
@@ -36,6 +38,9 @@ An import is one change: it saves all records or none. These options work with `
 
 When the file has a column that the collection does not have, the command shows it and asks if it can add a field. For a script, `--add-fields` says
 yes to each new field, and `--roles-can-use` says yes when a role can use the collection. Both also work with `--yes` and `--recipe`.
+
+A new field or collection can also have the name that a role needs whose rule does not work. The command names this role and what it can read and write
+afterwards, and asks first. `--roles-can-use` says yes to this too.
 
 An export goes to the standard output, or to a new file with `--output FILE`. The end of the file name selects the
 format, or `--format` with `xlsx`, `csv`, `json` or `jsonl`. `--step` changes the data in the file, and not in the
@@ -86,10 +91,29 @@ server](server.md#tokens) those of roles.
 | `--fill VALUE` | gives this value to the records that are there. The command tries it first, and shows their number |
 | `--default VALUE` | is the value of a new record without this field |
 | `--required`, `--unique`, `--indexed` | set the rules of the field |
-| `--roles-can-use` | does not ask when a role can use the collection. It is for scripts |
+| `--roles-can-use` | does not ask when a role can use the collection, or works again with the new field. It is for scripts |
 
 ```bash
 lobster field add shop.lobster customers country string --fill DE --default DE --required
+```
+
+## Rename a field or a collection
+
+| Command | Effect |
+| --- | --- |
+| `lobster field rename DB COLLECTION FIELD TO` | gives a field [another name](fields.md#rename-a-field-or-a-collection) |
+| `lobster collection rename DB COLLECTION TO` | gives a collection another name |
+
+The command tries the rename first. It shows the rules that change and what keeps the old name, and then asks. After the first rename in a file, older
+versions cannot open it, so make a backup before it.
+
+| Option | Effect |
+| --- | --- |
+| `--yes` | does not ask. It is for scripts |
+| `--reuse-name` | permits a new name that something else had before. A program that still uses this name then gets the wrong data |
+
+```text
+lobster field rename shop.lobster customers email mail
 ```
 
 ## Large changes of the schema
@@ -111,12 +135,12 @@ first, because no other program can use the database until the command ends.
 
 | Command | Effect |
 | --- | --- |
-| `lobster history DB` | shows the last 50 changes. `--limit N` shows more |
+| `lobster history DB` | shows the last 50 changes. `--limit N` shows another number, at most 1000 |
 | `lobster history DB COLLECTION ID` | shows the changes of one record |
 | `lobster history DB --change N` | shows the records of one change |
 | `lobster history DB --keep DAYS` | keeps the history for this number of days, or `forever` |
 | `lobster undo DB CHANGE` | takes one change back, as a new change. It never removes a field, and says so when the change also changed the schema |
-| `lobster purge DB COLLECTION ID` | deletes a record and all its earlier states |
+| `lobster purge DB COLLECTION ID` | removes a record, and its earlier states from the history. `lobster upgrade` must follow |
 
 `lobster undo` also takes back a change that is [too large for the server](limits.md#a-large-undo). Stop the server first.
 
@@ -145,8 +169,13 @@ The record must exist and have a field of the type `file`. The demo has none, so
 | `lobster check DB` | reads the complete file and reports damage |
 | `lobster backup DB TO` | copies the database to a new file, and checks the copy |
 | `lobster restore BACKUP DB` | checks a backup and makes a database from it. `--replace` keeps the old one as `DB.before-restore` |
-| `lobster upgrade DB` | writes the file again in the newest format. The old one stays as `DB.before-upgrade` |
+| `lobster upgrade DB` | writes the file again in the newest format, and as small as possible. The old one stays as `DB.before-upgrade`. `lobster compact DB` is the same command |
+| `lobster repair DB` | shows the rules of an earlier version that this one refuses, and changes nothing |
+| `lobster repair DB --remove` | removes these rules, and changes no record. The old file stays as `DB.before-repair` |
 | `lobster key new`, `lobster key set`, `lobster key remove` | see [Encryption](encryption.md), which is experimental |
+
+Use `repair` only when a database does not open because an expression has too many levels. The error then names the
+command. `repair` prints the complete text of each rule, so you can write it again in a simpler form.
 
 For an encrypted database, each command takes `--key-file FILE` or `--password-file FILE`. The variable
 `LOBSTER_KEY_FILE` can also name the key file. No option takes the password itself, because other programs could read
@@ -161,11 +190,20 @@ it.
 | `lobster token add DB NAME` | makes a token and prints it one time. It can only read, and ends after 90 days |
 | `lobster token list DB` | shows the names, roles and last days, and not the tokens |
 | `lobster token remove DB NAME` | stops a token at the next request |
+| `lobster web DB --socket DIR` | gives people a web page for a database that `lobster serve DB --socket DIR` has open. Only for browsers on this computer, on port 7700 |
+| `lobster web DB --server ADDRESS --server-cert FILE` | the same, for a server that uses TLS and not a socket |
+| `lobster web-account add DB NAME` | adds a person and asks for the password. The person can only read, and the account ends after 365 days |
+| `lobster web-account list DB` | shows the names |
+| `lobster web-account remove DB NAME` | removes the person and the token of this person |
 | `lobster frames start` | shows the published plots to the pages of a website on this computer |
 | `lobster frames publish NAME` | checks a prepared plot, shows it, asks, and publishes it. [Live frames](frames.md) has the other commands |
 
 With `--allow-writes`, the agent of `lobster mcp` can also add, change and delete records. `--role` and `--user` work as
 in `query`.
+
+`lobster web` works on macOS and Linux. `--listen 127.0.0.1:PORT` selects another port, and `--tls-cert` with `--tls-key`
+turns TLS on for the browser. Do not use it without `--tls-cert` on a computer that other people use. `web-account add`
+takes `--role`, `--days`, and `--from FILE` for a password in a file. [The web app](web.md) describes all of this.
 
 Do not print a token on the screen. [The server](server.md#tokens) shows how to write it to a private file, and
 describes `serve`. [Configuration](configuration.md) has its options and all other settings.

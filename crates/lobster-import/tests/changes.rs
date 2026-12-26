@@ -4,7 +4,7 @@
 use std::fs::{self, File};
 use std::path::PathBuf;
 
-use lobster_core::{Database, QueryOptions, Value, Zone};
+use lobster_core::{Database, QueryOptions, Role, Value, Zone};
 use lobster_import::{Existing, Part, Recipe, Step, Tab, read_tabs_of, suggest};
 use serde_json::{Value as Json, json};
 
@@ -252,6 +252,44 @@ fn numbers_in_quotes_are_an_offer_and_codes_stay_text() {
     assert!(steps.iter().any(number), "{steps:?}");
     let codes = ["zip", "phone", "count", "mix"];
     assert!(!steps.iter().any(|step| codes.iter().any(|c| step.to_string().contains(c))));
+}
+
+/// The names of all tabs count, because one import is one transaction.
+#[test]
+fn an_import_tells_which_roles_work_again() {
+    let dir = Dir::new("changes-roles");
+    let db = dir.database("a.lobster");
+    let people = dir.tabs("people.csv", "name\nAnn\n");
+    save(&db, &people, &Recipe::read("into people").unwrap()).unwrap();
+    // No version of the program saves such rules, so they are only in this copy of the schema.
+    let mut catalog = db.read().unwrap().catalog().clone();
+    let role = |name: &str, rule: &str| Role { name: name.into(), rule: rule.into() };
+    catalog.roles = vec![
+        role("phones", "read people where phone = \"1\""),
+        role("goods", "write goods"),
+        role("both", "read people where phone = \"1\"; read goods"),
+        role("works", "read people"),
+        role("other", "read others"),
+    ];
+    let mut tabs = dir.tabs("more.csv", "name,phone\nBo,a\n");
+    tabs.extend(dir.tabs("things.csv", "title\nPen\n"));
+    let changed = |recipe: &str| {
+        let recipe = Recipe::read(recipe).unwrap();
+        let tables = recipe.tables(&tabs, Zone::UTC).unwrap();
+        let changed = recipe.roles_changed(&catalog, &tables);
+        let texts: Vec<String> = changed.iter().map(ToString::to_string).collect();
+        texts.join("\n")
+    };
+    let phones = "the role 'phones' works again. It can read: people. It can write: nothing";
+    let goods = "the role 'goods' works again. It can read: goods. It can write: goods";
+    let both = "the role 'both' works again. It can read: people, goods. It can write: nothing";
+    let more = "tab \"more\"\nnew fields phone\ninto people\n";
+    let things = "tab \"things\"\ninto goods\n";
+    assert_eq!(changed(more), phones);
+    assert_eq!(changed(things), goods);
+    assert_eq!(changed(&format!("{more}\n{things}")), [phones, goods, both].join("\n"));
+    // Without its line, the import does not add the field.
+    assert_eq!(changed("tab \"more\"\ninto people\n"), "");
 }
 
 /// A code with a zero at the start stays text, also when other values look like amounts.

@@ -527,6 +527,7 @@ impl Ready {
         for change in &schema {
             let name = change["collection"].as_str().unwrap_or_default();
             let is_good = into.contains(name)
+                && change.get("reuse_names").is_none()
                 && match change["op"].as_str() {
                     Some("create_collection") => !known.contains(name),
                     Some("create_index") => known.contains(name),
@@ -604,6 +605,23 @@ mod tests {
         ] {
             let end = END.replace("[],\"inserted\"", &format!("[{schema}],\"inserted\""));
             assert!(read(&format!("{good}\n{end}\n")).is_err(), "{schema}");
+        }
+    }
+
+    /// WEB-21
+    #[test]
+    fn the_file_process_cannot_use_an_old_name_again() {
+        let read = |more: &str| {
+            let start = r#""op":"create_collection","collection":"bills","fields":[]"#;
+            let change = format!("{{{start}{more}}}");
+            let end = END.replace("[],\"inserted\":1", &format!("[{change}],\"inserted\":0"));
+            let into = HashSet::from(["bills".to_owned()]);
+            let text = format!("{end}\n").into_bytes();
+            Ready::read(text, &into, &HashSet::new(), &HashMap::new())
+        };
+        assert_eq!(read("").unwrap().summary["new"], json!(["bills"]));
+        for names in [r#"["bills"]"#, "[]", "null"] {
+            assert!(read(&format!(r#","reuse_names":{names}"#)).is_err(), "{names}");
         }
     }
 

@@ -378,7 +378,10 @@ fn the_owner_sets_a_role_and_looks_at_the_data_with_it() {
     let query = ["query", "a.lobster", "notes | select text", "--role", "own", "--user"];
     let ask = |user: &str| lobster(&dir, &[&query[..], &[user]].concat());
     assert!(ask("anna").contains(r#"[["a"]]"#) && ask("bob").contains(r#"[["b"]]"#));
-    assert!(refused(&dir, &["query", "a.lobster", "notes", "--role", "x"]).contains("no role 'x'"));
+    // The command asks as a client with this role, so it gets the answer of such a client.
+    let error = refused(&dir, &["query", "a.lobster", "notes", "--role", "x"]);
+    assert!(error.contains("the role of this client does not work"), "{error}");
+    assert!(error.contains("lobster role") && !error.contains("'x'"), "{error}");
 
     let note = |owner: &str| {
         let record = json!({ "text": "new", "owner": owner });

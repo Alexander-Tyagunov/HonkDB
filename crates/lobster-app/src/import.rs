@@ -8,14 +8,14 @@ use std::time::Duration;
 
 use eframe::egui::{Context, ProgressBar, ScrollArea, Ui, UiBuilder};
 use egui_phosphor::regular as icon;
-use lobster_core::{Catalog, Database, Snapshot};
+use lobster_core::{Catalog, Database, RoleChange, Snapshot};
 use lobster_import::{
     Imported, KINDS, NewField, Recipe, Source, Suggestion, Tab, read_tabs, suggest,
 };
 
 use crate::app::Action;
 use crate::grid::with_separators;
-use crate::import_fields::{ASKS_AGAIN, Consent};
+use crate::import_fields::{ASKS_AGAIN, Consent, RoleConsent};
 use crate::import_tab::{LinkTarget, TabView};
 use crate::mascot;
 use crate::task::{Task, finished};
@@ -45,6 +45,10 @@ struct Loaded {
     views: Vec<TabView>,
     selected: usize,
     run: Option<Run>,
+    role_consent: RoleConsent,
+    /// The roles that work again with all rows. They are known only after an import that asks again,
+    /// and until the next change of a tab.
+    known_roles: Option<Vec<RoleChange>>,
 }
 
 /// An import that runs on another thread.
@@ -60,8 +64,9 @@ struct Run {
 /// How an import ends without an error.
 enum Ended {
     Done(Vec<Imported>),
-    /// Nothing was written, because the person did not say yes to these fields of each tab.
-    Asks(Vec<Vec<NewField>>),
+    /// Nothing was written, because the person did not say yes to these fields of each tab, or to
+    /// these roles.
+    Asks(Vec<Vec<NewField>>, Vec<RoleChange>),
 }
 
 impl Import {
@@ -210,7 +215,14 @@ impl Loaded {
             TabView::new(tab, recipe, notes.map(|note| note.text.clone()).collect())
         };
         let views = tabs.iter().map(view).collect();
-        Self { tabs: Arc::new(tabs), views, selected: 0, run: None }
+        Self {
+            tabs: Arc::new(tabs),
+            views,
+            selected: 0,
+            run: None,
+            role_consent: RoleConsent::default(),
+            known_roles: None,
+        }
     }
 
     fn use_recipe(&mut self, recipe: &Recipe) -> lobster_import::Result<()> {
@@ -248,12 +260,16 @@ impl Loaded {
             }
             return result.map(|ended| match ended? {
                 Ended::Done(imported) => Ok(imported),
-                Ended::Asks(fields) => {
+                Ended::Asks(fields, roles) => {
+                    self.known_roles = Some(roles);
                     let views = self.views.iter_mut().filter(|view| view.is_on);
                     views.zip(fields).for_each(|(view, fields)| view.ask(fields));
                     Err(ASKS_AGAIN.to_owned())
                 }
             });
+        }
+        if self.views.iter().any(|view| view.is_on && view.is_old()) {
+            self.known_roles = None;
         }
         let mut threads = self.views.iter().filter(|view| view.is_loading()).count();
         for view in self.views.iter_mut().filter(|view| view.is_on) {
@@ -265,6 +281,8 @@ impl Loaded {
         if self.views.len() > 1 {
             self.show_tabs(ui);
         }
+        let roles = self.roles_changed(catalog);
+        self.role_consent.show(ui, &roles);
         let targets = self.targets(catalog);
         let mut area = ui.available_rect_before_wrap();
         area.max.y = (area.max.y - FOOTER).max(area.min.y + 160.0);
@@ -292,7 +310,26 @@ impl Loaded {
                 views.map(|(i, view)| (i, mark(view), view.name.as_str())).collect();
             tabs(ui, "file tabs", &options, &mut self.selected);
         });
-        ui.checkbox(&mut self.views[self.selected].is_on, "Import this tab");
+        if ui.checkbox(&mut self.views[self.selected].is_on, "Import this tab").changed() {
+            self.known_roles = None;
+        }
+    }
+
+    /// The roles that work again with the new names of all tabs. The previews know only the first rows,
+    /// so the import looks again.
+    fn roles_changed(&self, catalog: &Catalog) -> Vec<RoleChange> {
+        if let Some(roles) = &self.known_roles {
+            return roles.clone();
+        }
+        // This runs for each frame, and nearly always there is no such role.
+        if catalog.broken_roles().is_empty() {
+            return Vec::new();
+        }
+        let on = self.views.iter().filter(|view| view.is_on);
+        let after = on.fold(catalog.clone(), |after, view| view.after(&after));
+        let mut changed = catalog.roles_changed(&after);
+        changed.retain(|role| role.works);
+        changed
     }
 
     /// The collections that a column can link to, with those that this import creates.
@@ -320,9 +357,14 @@ impl Loaded {
             1 => format!("Import {about}{count} records"),
             tabs => format!("Import {about}{count} records from {tabs} tabs"),
         };
-        let is_ready = !on.is_empty() && on.iter().all(|view| view.is_ready(catalog));
+        let has_roles = self.role_consent.is_given(&self.roles_changed(catalog));
+        let is_ready = !on.is_empty() && has_roles && on.iter().all(|view| view.is_ready(catalog));
         let problem = on.iter().find(|view| !view.is_ready(catalog) && !view.is_old());
         let problem = problem.map(|view| format!("Look at the tab '{}' first", view.name));
+        let problem = match has_roles {
+            true => problem,
+            false => Some("Answer the question about the roles first".to_owned()),
+        };
         ui.horizontal(|ui| {
             let start = ui.add_enabled_ui(is_ready, |ui| {
                 button(ui, icon::DOWNLOAD_SIMPLE, &text, Look::Main).clicked()
@@ -332,7 +374,9 @@ impl Loaded {
                 self.run = Some(self.start(ui.ctx(), db, zone, records));
             }
             match problem {
-                Some(text) if self.views.len() > 1 => ui.label(note(text, palette(ui))),
+                Some(text) if self.views.len() > 1 || !has_roles => {
+                    ui.label(note(text, palette(ui)))
+                }
                 _ => ui.label(note("All or nothing: an error changes no record", palette(ui))),
             };
         });
@@ -351,6 +395,7 @@ impl Loaded {
             let (done, stop) = (Arc::clone(&done), Arc::clone(&stop));
             let on = self.views.iter().filter(|view| view.is_on);
             let consents: Vec<Consent> = on.map(TabView::consent).collect();
+            let role_consent = self.role_consent.clone();
             Task::start(ctx, move || {
                 let progress = |count| {
                     done.store(count, Ordering::Relaxed);
@@ -364,15 +409,17 @@ impl Loaded {
                     let fields: Vec<_> =
                         tabs.map(|(tab, table)| tab.fields_to_add(table, catalog)).collect();
                     let mut tabs = recipe.tabs.iter().zip(&consents).zip(&fields);
-                    let is_agreed = tabs.all(|((tab, consent), fields)| {
-                        consent.is_given(catalog, &tab.into, fields)
-                    });
-                    asks = (!is_agreed).then_some(fields);
+                    let roles = recipe.roles_changed(catalog, tables);
+                    let is_agreed = role_consent.is_given(&roles)
+                        && tabs.all(|((tab, consent), fields)| {
+                            consent.is_given(catalog, &tab.into, fields)
+                        });
+                    asks = (!is_agreed).then_some((fields, roles));
                     is_agreed
                 };
                 let result = recipe.run_if(&db, tables, agrees, progress);
                 match asks {
-                    Some(fields) => Ok(Ended::Asks(fields)),
+                    Some((fields, roles)) => Ok(Ended::Asks(fields, roles)),
                     None => result.map(Ended::Done).map_err(|e| e.to_string()),
                 }
             })

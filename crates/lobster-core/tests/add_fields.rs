@@ -3,19 +3,19 @@
 #![allow(clippy::unwrap_used, clippy::panic, reason = "a failure must stop the test")]
 
 mod common;
+#[path = "common/journal.rs"]
+mod journal;
 
 use std::fs;
-use std::io;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
 
 use common::TestDb;
 use lobster_core::{
     Access, AddedFields, Check, Computed, Database, Error, ErrorCode, Field, History, QueryOptions,
     Result, Role, Rules, Schedule, Trigger, Type, Writer,
 };
-use lobster_store::Storage;
 use serde_json::{Map, Value as Json, json};
 
 fn object(value: Json) -> Map<String, Json> {
@@ -534,86 +534,28 @@ fn an_old_file_gets_each_type() {
     }
 }
 
-/// The bytes of the file, and each write with its offset.
-type Writes = (Vec<u8>, Vec<(u64, Vec<u8>)>);
-
-/// Keeps all writes, so the test can stop after each of them.
-#[derive(Clone, Default)]
-struct Journal(Arc<Mutex<Writes>>);
-
-fn put(bytes: &mut Vec<u8>, buf: &[u8], offset: u64) {
-    let (start, end) = (offset as usize, offset as usize + buf.len());
-    if bytes.len() < end {
-        bytes.resize(end, 0);
-    }
-    bytes[start..end].copy_from_slice(buf);
-}
-
-impl Storage for Journal {
-    fn size(&self) -> io::Result<u64> {
-        Ok(self.0.lock().unwrap().0.len() as u64)
-    }
-
-    fn read_at(&self, buf: &mut [u8], offset: u64) -> io::Result<()> {
-        let (state, start) = (self.0.lock().unwrap(), offset as usize);
-        let part = state.0.get(start..start + buf.len()).ok_or(io::ErrorKind::UnexpectedEof)?;
-        buf.copy_from_slice(part);
-        Ok(())
-    }
-
-    fn write_at(&self, buf: &[u8], offset: u64) -> io::Result<()> {
-        let mut state = self.0.lock().unwrap();
-        put(&mut state.0, buf, offset);
-        state.1.push((offset, buf.to_vec()));
-        Ok(())
-    }
-
-    fn sync(&self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
 #[test]
 fn a_crash_leaves_all_of_the_change_or_nothing() {
-    let journal = Journal::default();
-    let db = Database::create_in(Box::new(journal.clone())).unwrap();
-    db.change_alone(|w| {
-        w.set_history(Some(History { days: None }))?;
-        w.create_collection("items", vec![field("text", "string")])?;
-        let item = object(json!({ "text": "x".repeat(500) }));
-        (0..100).try_for_each(|_| w.insert_json("items", &item).map(drop))
-    })
-    .unwrap();
-    let mut bytes = {
-        let mut state = journal.0.lock().unwrap();
-        state.1.clear();
-        state.0.clone()
+    let start = |db: &Database| {
+        db.change_alone(|w| {
+            w.set_history(Some(History { days: None }))?;
+            w.create_collection("items", vec![field("text", "string")])?;
+            let item = object(json!({ "text": "x".repeat(500) }));
+            (0..100).try_for_each(|_| w.insert_json("items", &item).map(drop))
+        })
+        .unwrap();
     };
-    let fill = object(json!({ "a": 7 }));
-    db.change_alone(|w| w.add_fields("items", vec![field("a", "int").indexed()], &fill)).unwrap();
-    let writes = std::mem::take(&mut journal.0.lock().unwrap().1);
-    assert!(writes.len() > 1);
-
-    let test = TestDb::new("add-crash");
-    let mut found = Vec::new();
-    for step in 0..=writes.len() {
-        if step > 0 {
-            let (offset, buf) = &writes[step - 1];
-            put(&mut bytes, buf, *offset);
-        }
-        let path = test.path(&format!("{step}.lobster"));
-        fs::write(&path, &bytes).unwrap();
-        let db = Database::open(&path).unwrap();
-        db.check().unwrap();
+    let change = |db: &Database| {
+        let fill = object(json!({ "a": 7 }));
+        let fields = vec![field("a", "int").indexed()];
+        db.change_alone(|w| w.add_fields("items", fields.clone(), &fill)).unwrap();
+    };
+    journal::crash("add-crash", start, change, |db| {
         let is_new = db.read().unwrap().catalog().collection("items").unwrap().fields.len() == 2;
         if is_new {
             let rows = db.query("items | where a = 7", &QueryOptions::default()).unwrap().rows;
             assert_eq!(rows.len(), 100);
         }
-        found.push(is_new);
-        drop(db);
-        fs::remove_file(&path).unwrap();
-    }
-    assert_eq!((found[0], found[found.len() - 1]), (false, true));
-    assert!(found.is_sorted(), "{found:?}");
+        is_new
+    });
 }

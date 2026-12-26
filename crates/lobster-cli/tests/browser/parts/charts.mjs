@@ -11,9 +11,9 @@ export async function show(page, collection) {
 }
 
 /** Waits until a function in the page returns the expected value. */
-export async function expect(page, work, expected) {
+export async function expect(page, work, expected, tries = 200) {
   let found;
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < tries; i++) {
     found = await page.run(work);
     if (found === expected) return;
     await sleep(25);
@@ -59,7 +59,8 @@ export async function saved(page, kind) {
   await page.click(`.share [data-name="${kind}"]`);
   await page.wait(".share footer .main:not([disabled])");
   await page.click(".share footer .main");
-  await expect(page, last, count + 1);
+  // Chrome makes a PNG file in its idle time. When it has too little of it, the file takes 7 seconds.
+  await expect(page, last, count + 1, 800);
   await expect(page, () => document.querySelectorAll("dialog").length, 0);
   return page.run(async () => {
     const { name, content } = window.files.at(-1);

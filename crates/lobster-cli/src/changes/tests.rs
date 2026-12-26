@@ -112,6 +112,9 @@ fn the_answer_to_a_purge_tells_the_next_steps() {
 fn only_changes_of_records_share_a_commit() {
     let changes = [
         json!({ "op": "create_collection", "collection": "a", "fields": [] }),
+        json!({ "op": "add_fields", "collection": "a", "fields": [] }),
+        json!({ "op": "rename_field", "collection": "a", "field": "b", "to": "c" }),
+        json!({ "op": "rename_collection", "collection": "a", "to": "b" }),
         json!({ "op": "create_index", "collection": "a", "field": "b" }),
         json!({ "op": "set_rules", "collection": "a", "field": "b" }),
         json!({ "op": "set_computed", "collection": "a", "computed": [] }),

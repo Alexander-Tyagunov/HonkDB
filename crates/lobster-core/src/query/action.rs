@@ -9,6 +9,7 @@ use super::budget::Work;
 use super::exec::matching_ids;
 use super::expr::{Expr, Links};
 use super::formula::{NewRecord, assignable, no_links, own_record};
+use super::names::{Place, Use, is_same_expr, is_same_list, is_same_option};
 use super::parser::{Parser, whole};
 use super::{QueryOptions, plan};
 use crate::database::View;
@@ -200,6 +201,30 @@ impl Rule {
         Binder::for_action(catalog, None, Some(event), zone).condition(condition)
     }
 
+    /// The names in the rule, with what they mean.
+    pub(super) fn uses(&self, catalog: &Catalog, source: &Collection) -> Result<Vec<Use>> {
+        let event = Event { is_check: true, ..self.event(source, 0, None, None) };
+        let zone = catalog.zone()?;
+        let mut uses = Vec::new();
+        if let Some(condition) = &self.condition {
+            let mut binder = Binder::for_action(catalog, None, Some(event), zone);
+            binder.condition(condition)?;
+            uses = binder.uses;
+        }
+        for action in &self.actions {
+            uses.extend(action.bind(catalog, zone, Some(event))?.uses);
+        }
+        Ok(uses)
+    }
+
+    /// Compares all but the names, see `query/names.rs`.
+    pub(super) fn has_same_parts(&self, other: &Self) -> bool {
+        let Self { events, condition, actions } = self;
+        *events == other.events
+            && is_same_option(condition.as_ref(), other.condition.as_ref(), is_same_expr)
+            && is_same_list(actions, &other.actions, Action::has_same_parts)
+    }
+
     /// Whether the rule has work for this record.
     pub(crate) fn applies(&self, catalog: &Catalog, event: Event<'_>) -> crate::Result<bool> {
         let zone = catalog.zone()?;
@@ -214,9 +239,19 @@ struct BoundAction<'c> {
     values: Vec<(usize, Expr)>,
     /// Finds the records of an update or a delete.
     records: Option<Bound<'c>>,
+    uses: Vec<Use>,
 }
 
 impl Action {
+    /// Compares all but the names, see `query/names.rs`.
+    pub(super) fn has_same_parts(&self, other: &Self) -> bool {
+        // The target and the names of the values are in the list of names. `reads` follows from the rest.
+        let Self { kind, target: _, condition, values, reads: _ } = self;
+        *kind == other.kind
+            && is_same_option(condition.as_ref(), other.condition.as_ref(), is_same_expr)
+            && is_same_list(values, &other.values, |(_, a), (_, b)| is_same_expr(a, b))
+    }
+
     /// Returns `true` when this adds a record to the collection and gives no value to the field.
     pub(crate) fn inserts_without(&self, collection: &str, field: &str) -> bool {
         self.kind == Kind::Insert
@@ -236,6 +271,7 @@ impl Action {
         // The values of an insert use the record of the event, and there is no other one.
         let scope = (self.kind != Kind::Insert).then_some(target);
         let mut binder = Binder::for_action(catalog, scope, event, zone);
+        binder.note(&self.target, Place::Collection(target.number));
         let mut values: Vec<(usize, Expr)> = Vec::with_capacity(self.values.len());
         for (name, value) in &self.values {
             let f = target.field(&name.text).map_err(|error| error.at(name.span.clone()))?;
@@ -243,20 +279,23 @@ impl Action {
                 let error = InputError::new(format!("'{}' has two values", name.text));
                 return Err(error.at(name.span.clone()));
             }
+            binder.note(name, Place::Field(target.number, f));
             let (expr, ty) = binder.expr(value)?;
             assignable(&expr, ty.as_ref(), &target.fields[f], zone)
                 .map_err(|error| error.at(value.span.clone()))?;
             values.push((f, expr));
         }
         own_record(&binder)?;
+        let mut uses = binder.uses;
         let Some(condition) = &self.condition else {
-            return Ok(BoundAction { target, values, records: None });
+            return Ok(BoundAction { target, values, records: None, uses });
         };
         if event.is_some() {
             own_id(condition)?;
         }
         let mut binder = Binder::for_action(catalog, scope, event, zone);
         let filter = Stage::Filter(binder.condition(condition)?);
+        uses.append(&mut binder.uses);
         let records = Bound {
             source: target,
             linked: binder.linked,
@@ -266,7 +305,12 @@ impl Action {
             stages: vec![filter, Stage::Project(Vec::new())],
             columns: Vec::new(),
         };
-        Ok(BoundAction { target, values, records: Some(records) })
+        Ok(BoundAction { target, values, records: Some(records), uses })
+    }
+
+    /// The names in an action without an event.
+    pub(super) fn uses(&self, catalog: &Catalog, zone: Zone) -> Result<Vec<Use>> {
+        Ok(self.bind(catalog, zone, None)?.uses)
     }
 
     /// Checks all names and types, and finds the collections that the action reads.
@@ -297,7 +341,7 @@ impl Action {
         limit: usize,
         options: &QueryOptions,
     ) -> crate::Result<Write> {
-        let BoundAction { target, values, records } = self.bind(catalog, zone, event)?;
+        let BoundAction { target, values, records, uses: _ } = self.bind(catalog, zone, event)?;
         let name = target.name.clone();
         let Some(mut records) = records else {
             let (row, links) = (NewRecord { id: 0, values: &[] }, no_links(zone));

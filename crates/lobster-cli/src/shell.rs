@@ -33,7 +33,7 @@ pub fn run(db: &Database) -> Result<()> {
         match line {
             ".quit" | ".exit" => return Ok(()),
             ".help" => writeln!(term::out(), "{HELP}")?,
-            ".schema" => write!(term::out(), "{}", describe::text(&db.read()?)?)?,
+            ".schema" => write!(term::out(), "{}", describe::text(&db.read()?, true)?)?,
             query => match db
                 .query(query, &QueryOptions { max_rows: MAX_ROWS, ..QueryOptions::default() })
             {
