@@ -8,12 +8,13 @@ use std::path::Path;
 use std::process::Command;
 
 /// What goes into the program. A change here starts this script again.
-const SOURCES: [&str; 6] = [
+const SOURCES: [&str; 7] = [
     "Cargo.toml",
     "Cargo.lock",
     "crates/lobster-store",
     "crates/lobster-core",
     "crates/lobster-import",
+    "crates/lobster-plot",
     "crates/lobster-cli",
 ];
 

@@ -54,7 +54,9 @@ would lose the last commit.
 | `schedules` | writes at planned times |
 | `roles` | which records a client can read and write |
 | `query_exponents` | saved rules and expressions with a number such as `1.5e-7` |
+| `memory` | one collection has the notes of people and agents, see [the memory](#the-memory) |
 | `saved_answers` | short answers to writes that a client can send again, see [saved answers](#saved-answers) |
+| `patterns` | `matches` in a rule: a check, a default, a computed field, a trigger, a scheduled action or a role |
 | `changed_schema` | the old names of fields and collections, see [old names](#old-names) |
 
 ## Versions
@@ -307,6 +309,15 @@ such as `renamed customers.phone to customers.mobile`. A member without a value 
 The state after a change is the state before the next change of the record, or the record of today.
 A commit removes the changes that are too old, at most 1000 states in one commit. Changes before the
 first one in `schema` can still have states, which no program shows.
+
+### The memory
+
+`"memory": true` in the schema marks the collection with the notes, see [Memory](memory.md). There is at most one, and it needs the feature `memory`, because an older
+program would let each client write who wrote a note. Its fields are always these, in this order: `topic`, `text`, `also`, `about`, `space`,
+`source`, `pinned`, `until`, `by`, `role`, `version`, `created`, `updated`, `links`, `model` and `vector`. A file with other fields, with checks, triggers or computed fields there, or with a link to it, does not open.
+
+`about` is the number of a collection, as in the names of the trees, and not its name. A note with a number that no collection has is not in
+an answer. `links` has the ids of other notes, with one space between two of them. An id without a note does not count. `vector` has one character for each number: the numbers are divided by the largest one, multiplied by 16 and rounded. The 33 characters of ASCII from the blank to `~` that are no letter and no digit stand for -16 to 16, in their order. So nobody can write a readable text there. `model` is the name of its model. `role` is `admin`, `write` or the name of a role. `topic` has small letters and one space between two words, and an index.
 
 ### Saved answers
 

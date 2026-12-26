@@ -79,6 +79,7 @@ impl Run<'_> {
             | Change::Delete { collection, expected, .. } => {
                 writer.check_right(collection, expected.as_ref())
             }
+            Change::Remember(_) | Change::Forget(_) => writer.check_note_right(),
             _ => change.check_client(self.author, self.is_dry),
         };
         right.map_err(|error| at(error, i))

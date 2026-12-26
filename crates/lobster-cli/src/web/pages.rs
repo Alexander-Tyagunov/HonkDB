@@ -27,7 +27,7 @@ macro_rules! page {
     };
 }
 
-pub static PAGES: [Page; 40] = [
+pub static PAGES: [Page; 45] = [
     page!("/", "text/html; charset=utf-8", "index.html"),
     page!("/app.css", "text/css; charset=utf-8", "app.css"),
     page!("/app.js", "text/javascript; charset=utf-8", "app.js"),
@@ -46,6 +46,7 @@ pub static PAGES: [Page; 40] = [
     page!("/place.js", "text/javascript; charset=utf-8", "place.js"),
     page!("/steps.js", "text/javascript; charset=utf-8", "steps.js"),
     page!("/collection.js", "text/javascript; charset=utf-8", "collection.js"),
+    page!("/new-fields.js", "text/javascript; charset=utf-8", "new-fields.js"),
     page!("/confirm.js", "text/javascript; charset=utf-8", "confirm.js"),
     page!("/fields.js", "text/javascript; charset=utf-8", "fields.js"),
     page!("/rules.js", "text/javascript; charset=utf-8", "rules.js"),
@@ -55,6 +56,10 @@ pub static PAGES: [Page; 40] = [
     page!("/suggest.js", "text/javascript; charset=utf-8", "suggest.js"),
     page!("/password.js", "text/javascript; charset=utf-8", "password.js"),
     page!("/charts.js", "text/javascript; charset=utf-8", "charts.js"),
+    page!("/plot.js", "text/javascript; charset=utf-8", "plot.js"),
+    page!("/paint.js", "text/javascript; charset=utf-8", "paint.js"),
+    page!("/share.js", "text/javascript; charset=utf-8", "share.js"),
+    page!("/frame.js", "text/javascript; charset=utf-8", "frame.js"),
     page!("/analysis.js", "text/javascript; charset=utf-8", "analysis.js"),
     page!("/table.js", "text/javascript; charset=utf-8", "table.js"),
     page!("/numbers.js", "text/javascript; charset=utf-8", "numbers.js"),

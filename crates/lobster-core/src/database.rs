@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 use std::{fs, io};
 
 use lobster_store::{
@@ -15,14 +16,15 @@ use crate::catalog::INDEX_PREFIX;
 use crate::check::{self, CheckReport};
 use crate::crypt::{self, Secret};
 use crate::error::{ErrorCode, InputError};
-use crate::query::{self, QueryOptions, QueryResult, RowSink};
+use crate::memory::Notes;
+use crate::query::{self, Deadline, QueryOptions, QueryResult, RowSink};
 use crate::record::Reader;
-use crate::repair::is_too_deep;
 use crate::roles::{Access, Limits};
+use crate::rule_time::RuleTime;
 use crate::seen::LastChanges;
 use crate::shared::Queue;
 use crate::writer::{COMPACT_INDEXES, Writer};
-use crate::{Catalog, Choices, Collection, Result, Value, keys};
+use crate::{Catalog, Choices, Collection, Error, Result, Value, keys};
 
 /// The tree for the schema and the id counters.
 pub(crate) const SCHEMA_TREE: &str = "schema";
@@ -31,6 +33,9 @@ pub(crate) const VERSION_KEY: &[u8] = b"version";
 
 /// The page cache of [`Database::open`] in bytes.
 pub const DEFAULT_CACHE: usize = 1024 * PAGE_SIZE;
+
+/// The least memory for the copy of the notes. It has a place for 10,000 short ones without vectors.
+const LEAST_FOR_NOTES: usize = 8 << 20;
 
 /// The encryption of a copy.
 #[derive(Clone, Copy)]
@@ -50,6 +55,7 @@ pub struct Database {
     pub(crate) queue: Arc<Queue>,
     last_changes: LastChanges,
     pub(crate) ages: Ages,
+    pub(crate) notes: Arc<Notes>,
 }
 
 impl Database {
@@ -73,12 +79,19 @@ impl Database {
         Self::open_as(path, None, bytes)
     }
 
+    /// The most bytes for a copy of the notes, beside a page cache of `cache` bytes. A recall uses the
+    /// copy. When the notes need more, it reads them from the file, which is slower.
+    pub fn memory_for_notes(cache: usize) -> usize {
+        (cache / 2).max(LEAST_FOR_NOTES)
+    }
+
     /// Opens an existing database with a page cache of `cache` bytes. An encrypted one needs its
     /// secret. With a secret, a database without encryption is an error, because somebody can have
     /// put it in the place of the encrypted one.
     pub fn open_as(path: impl AsRef<Path>, secret: Option<&Secret>, cache: usize) -> Result<Self> {
         let wrap = |file| crypt::open(file, secret);
-        Ok(Self::new(Store::open_with(path, cache / PAGE_SIZE, wrap)?))
+        let notes = Arc::new(Notes::new(Self::memory_for_notes(cache)));
+        Ok(Self { notes, ..Self::new(Store::open_with(path, cache / PAGE_SIZE, wrap)?) })
     }
 
     /// Replaces the password or the key file of an encrypted database. The data does not change, so
@@ -110,6 +123,7 @@ impl Database {
             queue: Arc::default(),
             last_changes: LastChanges::default(),
             ages: Ages::default(),
+            notes: Arc::new(Notes::new(LEAST_FOR_NOTES)),
         }
     }
 
@@ -122,7 +136,8 @@ impl Database {
             catalog.check_retired(true)?;
         }
         let (last_changes, ages) = (self.last_changes.clone(), self.ages.clone());
-        Ok(Snapshot { txn, catalog, limits: None, last_changes, ages })
+        let kept = Arc::clone(&self.notes);
+        Ok(Snapshot { txn, catalog, limits: None, last_changes, ages, kept })
     }
 
     /// Takes a snapshot that shows only what the role of the client permits.
@@ -142,7 +157,7 @@ impl Database {
         let catalog = self.load_catalog(&txn.tree(SCHEMA_TREE)?)?;
         catalog.check_retired(txn.has_feature(Feature::ChangedSchema))?;
         let (last_changes, ages) = (self.last_changes.clone(), self.ages.clone());
-        Ok(Writer::new(txn, catalog, last_changes, ages))
+        Ok(Writer::new(txn, catalog, last_changes, ages, Arc::clone(&self.notes)))
     }
 
     /// Runs one query on a new snapshot.
@@ -167,7 +182,7 @@ impl Database {
         if had_feature == has_feature() {
             snapshot.catalog.check_retired(had_feature)?;
         }
-        check::run(&report, &snapshot)
+        check::run(&report, &snapshot, &RuleTime::default())
     }
 
     /// Copies the last commit to a new file, and checks all of the copy. Writers can work while it
@@ -176,14 +191,24 @@ impl Database {
     /// The copy has the name `path` with `.partial` until the check is complete. Thus a file with
     /// the name `path` is always a good backup.
     pub fn backup(&self, path: impl AsRef<Path>) -> Result<CheckReport> {
-        self.copy_to(path.as_ref(), |to| self.store.backup(to))
+        self.backup_within(path, None)
+    }
+
+    /// The same, but fails when the rules need more than this time to check the copy. The time to
+    /// copy and to read the records does not count. A server needs such a limit for slow patterns.
+    pub fn backup_within(
+        &self,
+        path: impl AsRef<Path>,
+        rules: Option<Duration>,
+    ) -> Result<CheckReport> {
+        self.copy_to(path.as_ref(), rules, |to| self.store.backup(to))
     }
 
     /// Writes the last commit to a new file as [`Self::backup`] does, but in the newest format and
     /// without free pages.
     pub(crate) fn rebuild(&self, path: &Path, protect: Protect<'_>) -> Result<CheckReport> {
         let has_ids = |tree: &str| COMPACT_INDEXES && tree.starts_with(INDEX_PREFIX);
-        self.copy_to(path, |to| match protect {
+        self.copy_to(path, None, |to| match protect {
             Protect::Same => self.store.rebuild(to, has_ids),
             Protect::New(secret) => {
                 self.store.rebuild_with(to, has_ids, |file| crypt::create(file, secret))
@@ -194,6 +219,7 @@ impl Database {
     fn copy_to(
         &self,
         path: &Path,
+        rules: Option<Duration>,
         copy: impl FnOnce(&Path) -> lobster_store::Result<Store>,
     ) -> Result<CheckReport> {
         if path.try_exists().map_err(StoreError::from)? {
@@ -202,7 +228,11 @@ impl Database {
         let mut partial = path.as_os_str().to_owned();
         partial.push(".partial");
         let copy = Self::new(copy(partial.as_ref())?);
-        let report = copy.check();
+        let report = copy
+            .store
+            .check()
+            .map_err(Error::from)
+            .and_then(|pages| check::run(&pages, &copy.read()?, &RuleTime::new(rules)));
         drop(copy);
         let report = report.and_then(|report| {
             fs::rename(&partial, path)
@@ -240,11 +270,11 @@ impl Database {
         let catalog: Catalog = serde_json::from_slice(&bytes).map_err(|_| damaged_schema())?;
         let valid = catalog.validate();
         if let Err(error) = &valid
-            && is_too_deep(error)
+            && error.by_version
         {
-            // An earlier version had a higher limit. The file is good.
-            let hint =
-                "this version permits fewer levels. To see and remove it: lobster repair FILE";
+            // Another version had other limits or other patterns. The file is good.
+            let hint = "another version saved it, and this one refuses it. To see and remove what \
+                        this version refuses: lobster repair FILE";
             return Err(InputError::new(&error.message).hint(hint).into());
         }
         if valid.is_err() || catalog.version != version {
@@ -261,7 +291,7 @@ pub(crate) fn decode_u64(bytes: &[u8]) -> Result<u64> {
     Ok(u64::from_le_bytes(bytes))
 }
 
-pub(crate) fn damaged_schema() -> crate::Error {
+pub(crate) fn damaged_schema() -> Error {
     lobster_store::Error::Corrupt("the schema is not valid".into()).into()
 }
 
@@ -273,6 +303,7 @@ pub struct Snapshot {
     pub(crate) limits: Option<Limits>,
     last_changes: LastChanges,
     pub(crate) ages: Ages,
+    pub(crate) kept: Arc<Notes>,
 }
 
 /// The trees that a query reads: a snapshot, or a transaction with its changes until now.
@@ -301,6 +332,11 @@ impl Snapshot {
         &self.catalog
     }
 
+    /// The number of this commit.
+    pub(crate) fn commit(&self) -> u64 {
+        self.txn.txid()
+    }
+
     /// For the schema and for each collection: a number that changes when it changes.
     pub(crate) fn versions_of(&self, collections: &BTreeSet<u32>) -> Vec<u64> {
         let now = self.txn.txid();
@@ -324,9 +360,19 @@ impl Snapshot {
 
     /// The bytes of a record, or `None` when it does not exist for this client.
     pub(crate) fn stored(&self, collection: &Collection, id: u64) -> Result<Option<Bytes>> {
+        self.stored_until(collection, id, Deadline::for_one_record())
+    }
+
+    /// The same, when the condition of a role must stop at a time.
+    pub(crate) fn stored_until(
+        &self,
+        collection: &Collection,
+        id: u64,
+        end: Deadline,
+    ) -> Result<Option<Bytes>> {
         let bytes = self.records(collection)?.get(&keys::record(id))?;
         if let (Some(limits), Some(bytes)) = (&self.limits, &bytes)
-            && !limits.shows(collection, id, bytes)?
+            && !limits.shows(collection, id, bytes, end)?
         {
             return Ok(None);
         }

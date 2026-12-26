@@ -4,8 +4,8 @@
 use lobster_core::{Collection, Date, Snapshot, Value};
 
 use crate::charts::{
-    Chart, Kind, LEAST_SPREAD, MAX_GROUPS, Measure, TOP, Time, or_empty, percent, plain, run,
-    sentence,
+    Chart, Kind, LEAST_SPREAD, MAX_GROUPS, Measure, TOP, Time, agg, fits, or_empty, percent, plain,
+    run, sentence,
 };
 use crate::grid::{self, zone};
 use crate::scale::{month_name, parse_month, short};
@@ -61,7 +61,7 @@ pub fn causes(
             schema.name,
             text[0],
             text[1],
-            measure.agg()
+            agg(measure)
         );
         let split = split(snapshot, &query, months[1])?;
         Some((path, query, split))
@@ -79,14 +79,15 @@ pub fn causes(
         bars.truncate(TOP);
         bars.sort_by(|a, b| (b.1 * net.signum()).total_cmp(&(a.1 * net.signum())));
     }
-    let what = format!(
-        "Change of {} from {} to {}, by {}",
+    let change = format!(
+        "Change of {} from {} to {}",
         measure.name().to_lowercase(),
         month_name(months[0]),
-        month_name(months[1]),
-        plain(path)
+        month_name(months[1])
     );
-    Some(Chart { title, what, query, kind: Kind::Changes { bars, net } })
+    let axes = (plain(path), change);
+    let what = format!("{}, by {}", axes.1, axes.0);
+    Some(Chart { title, what, query, axes, kind: Kind::Changes { bars, net }, plot: None })
 }
 
 fn split(snapshot: &Snapshot, query: &str, last: i64) -> Option<Split> {
@@ -105,13 +106,14 @@ fn split(snapshot: &Snapshot, query: &str, last: i64) -> Option<Split> {
         let group = &mut groups[at];
         if month == last { group.2 += value } else { group.1 += value }
     }
-    (groups.len() > 1).then_some(Split { groups })
+    let has_sum = fits(groups.iter().flat_map(|(_, before, after)| [*before, *after]));
+    (groups.len() > 1 && has_sum).then_some(Split { groups })
 }
 
 /// The first group in words. `bars` starts with the largest change in the direction of `net`.
 fn cause(bars: &[(String, f64)], net: f64, month: &str) -> String {
     let Some((name, change)) = bars.first() else { return String::new() };
-    let name = sentence(or_empty(name));
+    let name = sentence(&or_empty(name));
     let word = if net > 0.0 { "rise" } else { "fall" };
     let part = change / net;
     if part <= 1.0 {
@@ -132,7 +134,7 @@ pub fn share(
     let query = format!(
         "{} | where {link} != null | group {link} | {} | sort -n",
         schema.name,
-        measure.agg()
+        agg(measure)
     );
     let rows = run(snapshot, &query)?.rows;
     let values: Vec<f64> = rows.iter().filter_map(|row| row[1].as_f64()).collect();
@@ -146,14 +148,19 @@ pub fn share(
         title: format!("The top 20% of {target} make {} of the total", percent(fifth)),
         what: format!("Share of {}, from the largest of the {target}", lower(measure)),
         query,
+        axes: (
+            format!("part of the {target} in percent"),
+            format!("part of {} in percent", lower(measure)),
+        ),
         kind: Kind::Share { points, of: target },
+        plot: None,
     })
 }
 
 fn lower(measure: &Measure) -> String {
     match measure {
         Measure::Count => "the number of records".into(),
-        Measure::Sum(field) => format!("the sum of {field}"),
+        other => format!("the {}", other.name().to_lowercase()),
     }
 }
 
@@ -162,7 +169,8 @@ fn curve(values: &[f64]) -> Option<Vec<(f64, f64)>> {
     const LEAST: usize = 20;
     const MOST: usize = 240;
     let total: f64 = values.iter().sum();
-    if values.len() < LEAST || total <= 0.0 || values.iter().any(|v| *v < 0.0) {
+    if values.len() < LEAST || !total.is_finite() || total <= 0.0 || values.iter().any(|v| *v < 0.0)
+    {
         return None;
     }
     let count = values.len();
@@ -196,7 +204,7 @@ pub fn weekdays(
     let query = format!(
         "{} | where {date} != null | group d = weekday({date}) | {} | sort d",
         schema.name,
-        measure.agg()
+        agg(measure)
     );
     let counts = days_between(first, last)?;
     let mut bars = DAYS.map(|name| (name.to_owned(), 0.0));
@@ -206,17 +214,21 @@ pub fn weekdays(
         bars[day].1 = row[1].as_f64()? / f64::from(counts[day]);
     }
     let (low, high) = bars.iter().fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v.1), b.max(v.1)));
-    if low < 0.0 || high <= low * LEAST_SPREAD {
+    let sums = bars.iter().zip(counts).map(|(bar, count)| bar.1 * f64::from(count));
+    if low < 0.0 || high <= low * LEAST_SPREAD || !fits(sums) {
         return None;
     }
     let days = f64::from(counts.iter().sum::<u32>());
     let total: f64 = bars.iter().zip(counts).map(|(b, count)| b.1 * f64::from(count)).sum();
     let (answer, title) = unusual_day(&bars, total / days);
+    let axes = (format!("weekday of {}", plain(date)), format!("{} on a mean day", measure.name()));
     Some(Chart {
         title,
-        what: format!("{} on a mean day, by weekday of {}", measure.name(), plain(date)),
+        what: format!("{}, by {}", axes.1, axes.0),
         query,
+        axes,
         kind: Kind::Columns { bars: bars.to_vec(), answer },
+        plot: None,
     })
 }
 

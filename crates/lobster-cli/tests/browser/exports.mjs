@@ -160,7 +160,7 @@ test("WEB-09: after a change of the account, the browser gets no file", async ()
 
 test("a covered page keeps the file until somebody comes back and the server says yes", async () => {
   const page = await signIn();
-  const { next, file } = await startExport(page, "/api/challenge");
+  const { held, next, file } = await startExport(page, "/api/challenge");
   await hide(page);
   await file();
   await isReady(page);
@@ -171,7 +171,11 @@ test("a covered page keeps the file until somebody comes back and the server say
   const answer = await next("/api/challenge");
   await hasNoFile(page);
   await answer();
-  await until(() => page.run(() => window.saved.length), "a file");
+  // That question can be from before the return. Then the page asks again.
+  await until(async () => {
+    if (held.length) await (await next("/api/challenge"))();
+    return page.run(() => window.saved.length);
+  }, "a file");
   assert.deepEqual(await page.run(() => [window.saved, window.addresses]), [["x.xlsx"], 1]);
 });
 
@@ -256,6 +260,16 @@ async function saysTooOld(page) {
   assert.ok(await page.run(() => Boolean(document.querySelector(".workspace"))), "the session goes on");
 }
 
+/** What a test says about a page that does not do what it must. */
+const state = (page) => page.run(() => JSON.stringify({
+  visibility: document.visibilityState,
+  isCovered: Boolean(document.querySelector("#cover[open]")),
+  cover: document.querySelector("#cover")?.textContent,
+  isStoppedServer: Boolean(document.querySelector("#lost")),
+  isSignedOut: Boolean(document.querySelector("#name")),
+  moved: window.moved,
+}));
+
 test("WEB-07: a covered page drops the file after 5 minutes, also with a yes each minute", async () => {
   const page = await signIn();
   const { file } = await startExport(page);
@@ -266,7 +280,10 @@ test("WEB-07: a covered page drops the file after 5 minutes, also with a yes eac
   for (let minute = 1; minute <= 6; minute++) {
     const before = asked();
     await move(page, { day: minute * 61_000, steady: minute * 61_000 });
-    await until(() => asked() > before, `the question of minute ${minute}`);
+    // A busy computer can be slow with a timer of a page that nobody sees.
+    const from = Date.now();
+    while (asked() === before && Date.now() - from < 30_000) await sleep(25);
+    if (asked() === before) assert.fail(`no question in minute ${minute}: ${await state(page)}`);
     await sleep(200);
     if (minute === 4) assert.equal(await filesIn(page), 1, "the file still waits");
   }

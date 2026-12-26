@@ -1,4 +1,4 @@
-//! The user that runs the web app.
+//! The user that runs the web app or the program for frames.
 
 use anyhow::{Context, Result, bail};
 
@@ -16,19 +16,21 @@ pub struct Process {
     pub has_rights: bool,
 }
 
-/// Refuses root. `lobster web` and `lobster web-account` ask this before they open anything.
+/// Refuses root. `lobster web`, `lobster web-account` and `lobster frames` ask this before they open
+/// anything.
 ///
-/// The files of an account belong to the user who makes them, and `lobster web` reads only its own.
+/// The files of an account and of a frame belong to the user who makes them, and the programs read only
+/// their own.
 pub fn check_start() -> Result<()> {
     let process =
-        this_process().context("The system does not tell which user runs the web app.")?;
+        this_process().context("The system does not tell which user runs this command.")?;
     check_users(&process.users)
 }
 
 /// Refuses a process that is root, or that can become root.
 pub fn check_users(users: &[u32]) -> Result<()> {
     if users.contains(&ROOT) {
-        bail!("Don't run the web app as root. Start it as a normal user.");
+        bail!("Don't run this command as root. Start it as a normal user.");
     }
     Ok(())
 }

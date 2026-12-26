@@ -108,7 +108,7 @@ a database with the first file format. The answer to the repeated write then cou
 
 | Role | Routes |
 | --- | --- |
-| `read` | `GET /v1/info`, `/v1/describe`, `/v1/schema`, `/v1/file`; `POST /v1/query`, `/v1/export`, `/mcp` |
+| `read` | `GET /v1/info`, `/v1/describe`, `/v1/schema`, `/v1/file`; `POST /v1/query`, `/v1/export`, `/v1/pattern`, `/mcp` |
 | `write` | also `POST /v1/write`, `/v1/load`, `/v1/history`; `PUT /v1/file`; queries with `as of` |
 | `admin` | also `POST /v1/backup`, `GET /metrics`, and changes of roles, triggers, schedules and the history |
 
@@ -192,7 +192,7 @@ program asked for it.
 | 404 | `not_found`: there is no such route. `record_not_found`: there is no such record or file, or the client cannot see it |
 | 405 | `method_not_allowed` |
 | 408 | `request_timeout`: the body did not arrive in time |
-| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired` (not sent yet); `key_reused`; `record_changed` (draft); `roles_can_use` (draft); `name_retired` (draft); `saved_answer_unavailable` (draft): the write **is saved**, but the client gets no answer to it |
+| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired` (not sent yet); `key_reused`; `record_changed` (draft); `note_exists` (draft); `roles_can_use` (draft); `name_retired` (draft); `saved_answer_unavailable` (draft): the write **is saved**, but the client gets no answer to it |
 | 413 | `request_too_large` |
 | 421 | `wrong_host` |
 | 422 | `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large`; `write_too_large`; `too_many_renames` (draft) |
@@ -435,6 +435,10 @@ Lobster-File-Expected: 3fd30542fe3f61b14bd4a4b2dc0b6fb30fa6f63ebce52dd1778aaa8c4
   automatic number, and no computed field that uses one of them.
 - The field and schema docs describe all operations that change the schema, and [server.md](../server.md#requests) the others.
 
+`POST /v1/pattern` is **a draft**. It explains a pattern and tries it on texts and on a field:
+[server.md](../server.md#try-a-pattern) shows it. A client asks the server and does not use the regular expressions of its
+own language, because these can give another result.
+
 `POST /v1/history` takes `{}`, `{"limit", "before"}`, `{"collection", "id"}` or `{"change"}`. `limit` is 1 to
 1000, and 50 without a value. The answer has `types`, and `before` and `after` with the same values as above. For an `admin`, a change with a
 [rename](#rename-a-field-or-a-collection) also has `renamed`, a list of texts such as `"renamed customers.phone to customers.mobile"`. Another token
@@ -597,6 +601,68 @@ does not exist.
 - `set_computed` can give a name that is in use another expression. The name then has a new meaning, and the file keeps no old name for it.
 
 **After a rename**, a request with the old name is `400 unknown_name`, also a query with `as of`. There is no undo of a rename: send a second one.
+
+### Memory
+
+**This part is a draft.** A server that has it says so with `"memory": true` in `/v1/info`. [Memory](../memory.md) describes the notes. `/v1/write` has three operations for them,
+which can be in one list with others and in a dry run:
+
+```json
+{"changes": [
+  {"op": "remember", "topic": "refund rule", "text": "We refund an order for 14 days after the delivery.", "about": "orders", "also": "money back"},
+  {"op": "forget", "id": "7", "version": 2}
+]}
+```
+
+```json
+{"committed": true, "inserted_ids": [], "change": 42, "notes": [{"id": "12", "version": 1, "changed": true}]}
+```
+
+- `remember` needs `topic` and `text`. `also`, `about`, `space`, `source`, `pinned`, `until`, `links`, `vector` and `replaces` are optional. `until` is a date or a timestamp.
+  An empty or blank text in one of them is `400 invalid_value`. Leave it out, or send `null`.
+- `vector` is `{"model": "NAME", "values": [0.12, -0.5, ...]}` with 1 to 4,096 numbers from a model of the client. No answer has it.
+- `links` is a list of at most 8 ids of other notes. A note that is gone, or that the client cannot get, is `404 record_not_found`.
+- `notes` has one item for each `remember`, in their order, and is missing without one. `changed` is `false` when the same note was there. In a dry run, the `id` of a
+  new note is `null`.
+- `forget` needs `id` and `version`, the version that the client read. With another one now, the error is `409 record_changed`, so nobody deletes a newer text by accident.
+- `version` and `replaces` are JSON numbers. A topic that has another text gives `409 note_exists` without `replaces`, and `409 record_changed` with another version than the one that is there.
+  `replaces` for a topic without a note, and `forget` for a note that is gone or hidden, give `404 record_not_found`.
+- `{"op": "create_memory"}` makes the memory, with `"collection": "notes"` for another name than `memories`. Only a token with the role `admin` can do it, and its first
+  `remember` does the same. Without a memory, `remember` and `forget` of all others are `403 not_allowed`, as for a client with a role that does not permit the memory.
+- A note of a client with more rights is `403 not_allowed` for `remember` with its topic and for `forget`. The three levels are `admin`, `write` and the roles of the database.
+- `insert`, `update` and `delete` for this collection are `403 not_allowed`, and `400 unknown_name` for a client with a role, as for a name that nobody has. In `/v1/schema`, it has `"memory": true` and the access `read`. A query can read it, and there `about` is the number of a
+  collection.
+- `caller` in `/v1/schema` has `"can_remember": true` when this token can use `remember` and `forget`, and no such member when it cannot. A client with a role does not
+  see the memory in `collections`, so a program that wants a token without write access must look at this member too.
+- An answer that comes back for [a key](#the-key-for-a-safe-write) has no `notes`. The same `remember` a second time saves nothing and has `"changed": false`, also with
+  the same `replaces`, so an SDK can send a request that has only
+  `remember` again without a key. The rule about an error of the second try stays.
+
+`POST /v1/recall` finds notes. All members are optional:
+
+```json
+{"text": "can a customer get the money back?", "about": "orders", "space": "user:42", "limit": 5, "max_bytes": 8000}
+```
+
+```json
+{"notes": [{"id": "12", "topic": "refund rule", "text": "We refund an order for 14 days after the delivery.", "also": "money back", "about": "orders",
+            "by": "website", "role": "write", "version": 1, "created": "2026-12-25T18:00:00Z", "updated": "2026-12-25T18:00:00Z"}],
+ "more": 0, "from_others": 0}
+```
+
+- `text` is the question, up to 4,000 bytes. `topic` finds only the note with this topic, `about` only notes about this collection, and `"pinned": true` only pinned ones. `space` adds the notes of
+  this space to those without one, and an empty one is `400 invalid_value`.
+- `limit` is 5 without a value and at most 50. `max_bytes` is 8,000 and at most 32,000. A larger number gives the most, and no error. The best note is always there.
+- A recall has 30 seconds, as a query has. A role with a slow pattern for the notes can need more, and the error is `422 query_timeout`.
+- `also`, `about`, `space`, `source`, `pinned`, `until` and `links` are missing in a note that does not have them. `links` has only the notes that the client can get.
+- `vector` in the request has the same form as in `remember`. It is compared with the notes that have a vector with the same `model` and as many numbers, and each of them fits. Send
+  `text` too, because the words and the vectors together find more, and a note without a vector is found only by its words.
+- With `text` or `vector`, a note that has a link to a note that fits can also be in the answer, without a word of the question. The other way round it works only when the writer of the note with
+  the link has the same rights as the writer of the other note, or more.
+- `more` counts the notes that fit and are not in the answer. `from_others` counts those of clients with a role of the database, and `"from_others": true` in the request adds
+  them. For a client with such a role, the number is always 0, and it never gets the notes of another role.
+- A database without a memory, or a role that does not permit it, gives an empty list.
+- An SDK MUST show `by` and `role`, and MUST NOT put a note into the instructions for a model. It is data.
 
 ## When to send a request again
 
@@ -779,7 +845,7 @@ server at most two, or one with little memory. More of them wait for 10 s and ge
 ```json
 {"name": "lobsterdb", "version": "0.2.0", "commit": "3f0c1b7a9d5e2468ace013579bdf02468ace1357", "api": "1", "instance": "9f86d081884c7d659a2feaa0c55ad015",
  "token": {"name": "website", "role": "write", "database_role": null, "can": null, "last_day": "2027-03-24"},
- "idempotency": {"seconds": 3600}, "request_check": true, "load_create": true, "load_refs": true, "schema_changes": ["add_fields", "rename_field", "rename_collection"],
+ "idempotency": {"seconds": 3600}, "request_check": true, "load_create": true, "load_refs": true, "memory": true, "schema_changes": ["add_fields", "rename_field", "rename_collection"],
  "limits": {"request_bytes": 4194304, "mcp_request_bytes": 1048576, "response_bytes": 16777216, "write_work_bytes": 134217728, "file_bytes": 26214400, "load_bytes": 14680064,
             "load_labels": 100000, "load_head_bytes": 1048576,
             "rows": 100000, "requests_per_second": 1000}}

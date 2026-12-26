@@ -39,11 +39,16 @@ mod file;
 mod fill;
 mod history;
 mod history_read;
+mod invisible;
 mod json_limits;
 mod keys;
 mod links;
+mod memory;
 mod money;
 mod numbers;
+mod pattern;
+mod pattern_rules;
+mod pattern_trial;
 mod query;
 mod record;
 mod rename;
@@ -51,6 +56,7 @@ mod repair;
 mod retired;
 mod role_guard;
 mod roles;
+mod rule_time;
 mod rules;
 mod schedules;
 mod seen;
@@ -85,12 +91,16 @@ pub use dry_run::FullRecord;
 pub use error::{Error, ErrorCode, InputError, Result, cut};
 pub use file::{File, MAX_FILE, write_copy};
 pub use history::{AFTER_PURGE, ChangeInfo, History, RecordChange, State};
+pub use invisible::is_invisible;
 pub use links::BrokenLink;
 pub use lobster_store::{Error as StoreError, Feature, Storage, Usage, sync_parent};
+pub use memory::{NewNote, Note, Recall, Recalled, SavedNote, Vector};
 pub use money::Currency;
+pub use pattern::{Fit, Part, Pattern};
+pub use pattern_trial::{PatternBreak, PatternTrial};
 pub use query::{
     Column, Params, QueryOptions, QueryResult, RowFormula, RowRunner, RowSink, Stats, stages,
-    write_columns,
+    words, write_columns,
 };
 pub use rename::Renamed;
 pub use repair::Refused;

@@ -10,9 +10,17 @@ export function exact(value) {
   return separated(Number.isInteger(value) ? value.toFixed(0) : value.toFixed(2));
 }
 
-/** A number for an axis: `1.8M`. It has three digits, so 1.06M and 1.02M do not look the same. */
+/** From here on, a number with all its digits is too long for an axis. */
+const WITH_EXPONENT = 1e30;
+
+/** A number for an axis: `1.8M`, or `1.8e40`. It has three digits, so 1.06M and 1.02M do not look the same. */
 export function short(value) {
   const size = Math.abs(value);
+  if (size >= WITH_EXPONENT) {
+    const rounded = Number(value.toPrecision(3));
+    // The largest numbers would become infinite.
+    return (Number.isFinite(rounded) ? rounded : value).toExponential().replace("+", "");
+  }
   const [, unit, name] = [[1e9, 1e9, "B"], [1e6, 1e6, "M"], [1e4, 1e3, "k"]].find(([from]) => size >= from) ?? [];
   if (!unit) return exact(value);
   const part = value / unit;

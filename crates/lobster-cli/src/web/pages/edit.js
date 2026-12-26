@@ -6,7 +6,7 @@
 import { call } from "./session.js";
 import { button, icon, isRefused, make, makeProblem, Save, showError, unsaved } from "./ui.js";
 import { changeFile, FilePicker } from "./file.js";
-import { idOf, isNumber, linkTarget, typeIcon } from "./schema.js";
+import { idOf, isNumber, linkTarget, readSchema, typeIcon } from "./schema.js";
 
 /** The server cannot compare JSON, so a change here could hide the change of another person. A file has its
  * own buttons, and the server compares it when it saves the change. */
@@ -155,6 +155,10 @@ async function read(collection, id, names, requests) {
   return row ? Object.fromEntries(names.map((name, i) => [name, row[i + 1]])) : null;
 }
 
+/** The fields that a form can change. */
+const formFields = (schema, collection, id) => (
+  schema.fields(collection).filter(({ type }) => id === null ? type !== "file" : !FIXED.includes(type)));
+
 export class Editor {
   #isSaving = false;
   /** The answer to a save did not come, so the same save must not go out again. */
@@ -168,7 +172,7 @@ export class Editor {
   /** Makes a form. Without an `id`, it is for a new record. `done(id)` follows a save, a deletion and Cancel.
    * `requests` belong to the screen, and stop with it. `seen` has the value of each stored file that the person saw. */
   static async open(schema, collection, id, done, requests, seen = {}) {
-    const known = schema.fields(collection).filter(({ type }) => id === null ? type !== "file" : !FIXED.includes(type));
+    const known = formFields(schema, collection, id);
     const record = id === null ? {} : await read(collection, id, known.map(({ name }) => name), requests);
     return record && new Editor(schema, collection, id, known, record, done, requests, seen);
   }
@@ -183,8 +187,7 @@ export class Editor {
     const tools = make("footer", {}, button({ text: "Cancel", look: "quiet" }, () => this.#end(id)), this.save);
     const files = schema.fields(collection).filter(({ type }) => type === "file");
     // A file needs a record that exists, so a new one gets its files after the save.
-    this.files = (id === null ? files : []).map(({ name, type }) => new FilePicker(name,
-      make("label", { htmlFor: `field-${name}`, title: type }, icon(typeIcon(type)), name), () => this.#update()));
+    this.files = (id === null ? files : []).map((field) => this.#picker(field));
     const parts = [...this.fields, ...this.files].map(({ element }) => element);
     const rest = schema.fields(collection).filter(({ name, type }) => type !== "file" && !known.some((field) => field.name === name));
     this.hasJson = rest.length > 0;
@@ -200,6 +203,29 @@ export class Editor {
       this.#save();
     });
     this.#update();
+  }
+
+  /** Adds the fields that came to the collection while the form for a new record was open, and keeps all
+   * texts in it. Returns their names. A form for a saved record goes on without them. */
+  grow(schema) {
+    // The files of a saved record go out now, and a new field has none.
+    if (this.id !== null || this.#isStopped || this.#isAdded) return [];
+    const fresh = schema.fields(this.collection)
+      .filter(({ name }) => ![...this.fields, ...this.files].some((one) => one.name === name));
+    for (const field of fresh) {
+      const [all, added] = field.type === "file" ? [this.files, this.#picker(field)]
+        : [this.fields, new Field(schema, field, true, null, () => this.#update(), this.requests)];
+      const last = all.at(-1) ?? this.fields.at(-1);
+      if (last) last.element.after(added.element);
+      else this.element.prepend(added.element);
+      all.push(added);
+    }
+    return fresh.map(({ name }) => name);
+  }
+
+  #picker({ name, type }) {
+    const label = make("label", { htmlFor: `field-${name}`, title: type }, icon(typeIcon(type)), name);
+    return new FilePicker(name, label, () => this.#update());
   }
 
   get #changed() {
@@ -296,6 +322,13 @@ export class Editor {
       if (error.code === "record_changed") await this.#meet(place);
       else {
         showError(place, error);
+        // Another person can have added a field that this form does not have yet.
+        const now = error.code === "required" && this.id === null ? await readSchema().catch(() => null) : null;
+        const added = now ? this.grow(now) : [];
+        if (added.length) {
+          const text = `The collection has new fields. This form has them now: ${added.join(", ")}.`;
+          place.append(make("span", { className: "hint", textContent: text }));
+        }
         if (!isRefused(error)) {
           this.#isUnknown = true;
           place.append(make("span", { textContent: "Look at the record before you try again: the change can be saved." }));

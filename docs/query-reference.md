@@ -59,6 +59,7 @@ From the weakest to the strongest. Operators in one row have the same strength, 
 | `=` or `==`, `!=` or `<>`, `<`, `<=`, `>`, `>=` | two values that can be compared, see below | `bool` |
 | `in [a, b]`, `not in [a, b]` | a value and a list of constant values | `bool` |
 | `contains`, `starts_with` | text or a choice, and text | `bool` |
+| `matches` | text or a choice, and a pattern: a text or a parameter | `bool` |
 | `+`, `-` | numbers, or a time and a number of days | see below |
 | `*`, `/` | numbers | see below |
 | `-x` | a number | the type of `x` |
@@ -71,6 +72,13 @@ From the weakest to the strongest. Operators in one row have the same strength, 
 - Text compares with text only. Capital letters count, so use `lower(name)` to ignore them.
 - `json` and `file` compare only with null.
 - `x = null` and `x != null` test for a missing value.
+- `matches` is true when the complete text fits the pattern, a regular expression. Null fits no pattern, so the result is
+  false. [Patterns](lobsterquery.md#patterns) has the details.
+- `.*` stops at the end of a line. To find a part of a text, use `contains`, or `[\s\S]*` in place of `.*`.
+
+```
+customers | where email matches "[^@ ]+@[^@ ]+" and not name matches "A.*"
+```
 
 ### Calculations
 
@@ -122,6 +130,7 @@ customers | where has(orders) and year(since) >= 2020 | agg count()
 | Value | How to write it |
 | --- | --- |
 | text | `"Ada"` or `'Ada'`. `\"`, `\\`, `\n` and `\t` have their usual meaning |
+| pattern after `matches` | `"[A-Z]{2}-\d+"`. A backslash is a part of the pattern, but in front of the quote that ends the text it goes away |
 | number | `12`, `12.5`, `1_000_000` or `1.5e-7`. A number with an exponent is a float |
 | `bool` and null | `true`, `false`, `null` |
 | `date` | `"2025-01-31"` |
@@ -176,6 +185,8 @@ Words from SQL get a hint: `limit` says to use `take`, and `join` shows how to f
 | Parameters | 1,000 |
 | Uses of one parameter | 100 |
 | Values in all lists together | 10,000 |
+| Patterns | 20, each with at most 1,000 bytes |
+| Text that a pattern tests | 64 KiB. A longer one gives an error |
 | Bytes of all parameter values | 4 MiB |
 
 [The server](server.md#limits) has more limits for the time, the memory and the rows.

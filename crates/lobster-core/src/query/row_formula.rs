@@ -1,5 +1,8 @@
 //! Expressions over the rows of a file that is not in the database yet.
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
 use super::bind::{Binder, Column, Result};
 use super::expr::{Expr, Links, Row};
 use super::formula::no_links;
@@ -46,9 +49,12 @@ impl RowFormula {
         self.ty.as_ref()
     }
 
-    /// Prepares the calculation for many rows.
-    pub fn runner(&self) -> RowRunner<'_> {
-        RowRunner { formula: self, links: no_links(self.zone) }
+    /// Prepares the calculation for many rows. Its patterns stop with an error when somebody sets
+    /// `stop`.
+    pub fn runner(&self, stop: Option<Arc<AtomicBool>>) -> RowRunner<'_> {
+        let mut links = no_links(self.zone);
+        links.budget.get_mut().cancel = stop;
+        RowRunner { formula: self, links }
     }
 }
 

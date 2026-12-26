@@ -96,7 +96,9 @@ pub fn repair(db: &Path, remove: bool) -> Result<()> {
             term::line(format_args!("to remove them: lobster repair --remove {}", db.display()))
         }
         Some(copy) => term::line(format_args!(
-            "removed. No record changed. The earlier database is {}",
+            "removed. No record changed. The earlier database is {}\n\
+             Write the removed rules again in a form that this version accepts. Until then, no write \
+             is tested by a removed check, and a token with a removed role does not work",
             copy.display()
         )),
     }?;

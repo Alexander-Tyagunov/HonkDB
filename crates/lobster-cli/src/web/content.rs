@@ -29,8 +29,20 @@ pub struct Download {
 pub type Hold = Box<(OwnedSemaphorePermit, Option<Turn>)>;
 
 pub enum Content {
-    Held(Held<Hold>),
-    File { parts: Receiver<io::Result<Bytes>>, left: u64 },
+    Held {
+        held: Held<Hold>,
+        /// The session of a file of a record. Its rest does not go out after the end either.
+        end: Option<End>,
+    },
+    File {
+        parts: Receiver<io::Result<Bytes>>,
+        left: u64,
+    },
+}
+
+/// This error ends the connection, so nobody takes a part for the whole file.
+fn over() -> io::Error {
+    io::Error::other("the session is over")
 }
 
 impl Content {
@@ -45,8 +57,7 @@ impl Content {
                 let mut part = vec![0; PART];
                 let read = file.read(&mut part);
                 let part = match read {
-                    // The error ends the connection, so nobody takes a part for the whole file.
-                    Ok(1..) if end.is_over() => Err(io::Error::other("the session is over")),
+                    Ok(1..) if end.is_over() => Err(over()),
                     Ok(0) => return,
                     Ok(size) => {
                         part.truncate(size);
@@ -73,7 +84,10 @@ impl Body for Content {
         context: &mut Context<'_>,
     ) -> Poll<Option<io::Result<Frame<Bytes>>>> {
         match self.get_mut() {
-            Self::Held(held) => Pin::new(held).poll_frame(context),
+            Self::Held { held, end: Some(end) } if end.is_over() && !held.is_end_stream() => {
+                Poll::Ready(Some(Err(over())))
+            }
+            Self::Held { held, .. } => Pin::new(held).poll_frame(context),
             Self::File { parts, left } => parts.poll_recv(context).map(|part| {
                 part.map(|part| {
                     part.map(|part| {
@@ -87,14 +101,14 @@ impl Body for Content {
 
     fn is_end_stream(&self) -> bool {
         match self {
-            Self::Held(held) => held.is_end_stream(),
+            Self::Held { held, .. } => held.is_end_stream(),
             Self::File { left, .. } => *left == 0,
         }
     }
 
     fn size_hint(&self) -> SizeHint {
         match self {
-            Self::Held(held) => held.size_hint(),
+            Self::Held { held, .. } => held.size_hint(),
             Self::File { left, .. } => SizeHint::with_exact(*left),
         }
     }

@@ -65,8 +65,8 @@ newest of the two meta pages is damaged, the program opens the commit before it 
 
 It does **not** protect against this:
 
-- **A person who controls the computer while the database is open.** The data key and the pages in the
-  cache are in memory. The program clears the keys and passwords that it holds, but not the pages. Copies
+- **A person who controls the computer while the database is open.** The data key, the pages in the
+  cache and [a copy of the notes](memory.md#limits) are in memory. The program clears the keys and passwords that it holds, but not the pages. Copies
   of a password can stay in the text field of the app and in the buffer of the standard input.
 - **Old data.** A person who can write the file can put an earlier page back at its own place, or the
   complete earlier file. Each is a correct page of this file, so the program cannot see that it is old.

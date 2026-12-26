@@ -19,7 +19,7 @@ use zeroize::Zeroizing;
 
 use super::chunks::Chunks;
 use super::identity::{Server, Stream};
-use super::memory::{Full, Memory};
+use super::memory::{Full, Memory, Room};
 use super::secret::ServerToken;
 use crate::files::{FILE_EXPECTED, FILE_NAME, Place, encode};
 use crate::serve::limits::MAX_RESPONSE;
@@ -36,6 +36,16 @@ const LOAD_TIME: Duration = Duration::from_secs(if cfg!(test) { 10 } else { 300 
 /// The server closes a connection after 10 seconds without a request.
 const IDLE: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 5000 });
 const MOST_IDLE: usize = 16;
+
+/// The error for an answer that did not come in its time.
+#[derive(Debug)]
+pub struct Slow;
+
+impl fmt::Display for Slow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the database server is too slow")
+    }
+}
 
 /// A request that the web server can send. There are no others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,11 +191,11 @@ impl Upstream {
         call: Call,
         token: &ServerToken,
         body: &[u8],
-        memory: &Memory,
+        room: Room<'_>,
         may_go: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Answer>> {
         let head = Head { call, place: None, new: None, token };
-        self.send_with(&head, body, memory, may_go).await
+        self.send_with(&head, body, room, may_go).await
     }
 
     /// Reads the file of a record. The server has no way to read only its first bytes.
@@ -197,7 +207,7 @@ impl Upstream {
         may_go: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Answer>> {
         let head = Head { call: Call::GetFile, place: Some(place), new: None, token };
-        self.send_with(&head, b"", memory, may_go).await
+        self.send_with(&head, b"", memory.room(0), may_go).await
     }
 
     /// Saves a file in a record that exists.
@@ -210,27 +220,29 @@ impl Upstream {
         may_go: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Answer>> {
         let head = Head { call: Call::PutFile, place: Some(place), new: Some(new), token };
-        self.send_with(&head, content, memory, may_go).await
+        self.send_with(&head, content, memory.room(0), may_go).await
     }
 
     async fn send_with(
         &self,
         head: &Head<'_>,
         body: &[u8],
-        memory: &Memory,
+        room: Room<'_>,
         may_go: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Answer>> {
         // The server can close an old connection at each moment. Then nobody knows if it did a
         // write, so a write gets a new connection and is never sent two times.
         let old = if head.call.is_write() { None } else { self.idle() };
-        if let Some(stream) = old
-            && let Ok(answer) = self.exchange(stream, head, body, memory, may_go).await
-        {
-            return Ok(answer);
+        if let Some(stream) = old {
+            let result = self.exchange(stream, head, body, room, may_go).await;
+            // The server did its work, so the same request again would only wait a second time.
+            if result.as_ref().err().is_none_or(anyhow::Error::is::<Full>) {
+                return result;
+            }
         }
         // Without a connection, nothing went out, so this error is not a missing answer.
         let stream = self.connect().await?;
-        let answer = self.exchange(stream, head, body, memory, may_go).await;
+        let answer = self.exchange(stream, head, body, room, may_go).await;
         if head.call.can_save() { answer.context(NoAnswer) } else { answer }
     }
 
@@ -255,11 +267,11 @@ impl Upstream {
                 Length::Parts if head.status == StatusCode::OK => {
                     Ok(Opened::Lines(Chunks::new(stream, rest)))
                 }
-                _ => read_body(&mut stream, head, rest, memory).await.map(Opened::Refused),
+                _ => read_body(&mut stream, head, rest, memory.room(0)).await.map(Opened::Refused),
             }
         };
         let work = tokio::time::timeout(ANSWER_TIME, work).await;
-        work.context("the database server is too slow")?.map(Some)
+        work.context(Slow)?.map(Some)
     }
 
     async fn connect(&self) -> Result<Stream> {
@@ -306,7 +318,7 @@ impl Upstream {
         mut stream: Stream,
         request: &Head<'_>,
         body: &[u8],
-        memory: &Memory,
+        room: Room<'_>,
         may_go: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Answer>> {
         if !may_go() {
@@ -323,10 +335,10 @@ impl Upstream {
                 Err(error) => return Err(written.err().unwrap_or(error)),
             };
             let stays_open = head.stays_open && written.is_ok();
-            anyhow::Ok((read_body(&mut stream, head, rest, memory).await?, stays_open))
+            anyhow::Ok((read_body(&mut stream, head, rest, room).await?, stays_open))
         };
         let work = tokio::time::timeout(request.call.time(), work).await;
-        let (answer, stays_open) = work.context("the database server is too slow")??;
+        let (answer, stays_open) = work.context(Slow)??;
         let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
         if stays_open && idle.len() < MOST_IDLE {
             idle.push((stream, Instant::now()));
@@ -364,14 +376,14 @@ async fn read_body(
     stream: &mut Stream,
     head: AnswerHead,
     mut body: Vec<u8>,
-    memory: &Memory,
+    room: Room<'_>,
 ) -> Result<Answer> {
     let AnswerHead { status, length, wait, .. } = head;
     let Length::Bytes(size) = length else { bail!("the answer has no length") };
     if body.len() > size {
         bail!("the answer is longer than its length");
     }
-    let held = memory.answer(size).await.context(Full)?;
+    let held = room.answer(size).await.context(Full)?;
     body.reserve_exact(size - body.len());
     let mut rest = stream.take((size - body.len()) as u64);
     while body.len() < size {

@@ -4,18 +4,20 @@ use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use lobster_store::{Bytes, Direction, Tree};
 
 use super::QueryOptions;
 use super::ast::BinaryOp;
-use super::budget::Budget;
+use super::budget::{Budget, Deadline};
 use super::formula::no_links;
 use super::functions::{Func, Step, call, move_date};
 use super::linked::is_calculation;
 use super::past::Past;
 use crate::database::damaged_schema;
-use crate::error::InputError;
+use crate::error::{ErrorCode, InputError};
+use crate::pattern::Pattern;
 use crate::record::{Reader, stored_text_is};
 use crate::roles::Limits;
 use crate::{Choices, Collection, Decimal, Result, Value, Zone, keys};
@@ -35,6 +37,8 @@ pub(crate) enum Expr {
     Negate(Box<Expr>),
     Binary(BinaryOp, Box<Expr>, Box<Expr>),
     In(Box<Expr>, Vec<Value<'static>>),
+    /// The complete text fits a pattern.
+    Matches(Box<Expr>, Arc<Pattern>),
     Call(Func, Box<Expr>),
     /// A date, and the number of steps to move it.
     Move(Step, Box<Expr>, Box<Expr>),
@@ -134,10 +138,10 @@ impl<'s> Links<'s> {
                 let mut range = index.range(&start, end.as_deref(), Direction::Forward)?;
                 let mut found = false;
                 while !found && let Some(entry) = range.next_entry()? {
-                    self.budget.borrow_mut().step()?;
+                    self.budget.borrow().look()?;
                     let from = keys::id_of(entry.key()).ok_or_else(damaged_schema)?;
                     let bytes = records.get(&keys::record(from))?.ok_or_else(damaged_schema)?;
-                    found = limits.shows(collection, from, &bytes)?;
+                    found = limits.shows(collection, from, &bytes, self.end())?;
                 }
                 let mut cache = self.has_cache.borrow_mut();
                 if cache.len() >= MAX_LINKS {
@@ -148,6 +152,10 @@ impl<'s> Links<'s> {
             }
         }
         Ok(self.reverse[reverse].has_key_in(&start, end.as_deref())?)
+    }
+
+    fn end(&self) -> Deadline {
+        self.budget.borrow().deadline
     }
 
     /// Returns `true` when the client can read only some records of a collection.
@@ -166,10 +174,11 @@ impl<'s> Links<'s> {
             None => records.get(&keys::record(id as u64))?,
         };
         let mut found = found;
-        if let (Some((limits, _)), Some(bytes)) = (&self.limits, &found)
-            && !limits.shows(collection, id as u64, bytes)?
-        {
-            found = None;
+        if let (Some((limits, _)), Some(bytes)) = (&self.limits, &found) {
+            self.budget.borrow().look()?;
+            if !limits.shows(collection, id as u64, bytes, self.end())? {
+                found = None;
+            }
         }
         let found = found.map(Rc::new);
         let mut cache = self.cache.borrow_mut();
@@ -212,13 +221,31 @@ impl Expr {
                 let value = inner.eval(row, links)?;
                 Value::Bool(list.iter().any(|item| equal(&value, item)))
             }
+            Self::Matches(inner, pattern) => {
+                let value = inner.eval(row, links)?;
+                if let Value::Str(text) | Value::Choice(_, text) = &value {
+                    links.budget.borrow_mut().read(text.len())?;
+                }
+                Value::Bool(matches(&value, pattern)?)
+            }
             Self::Call(func, inner) => call(*func, inner.eval(row, links)?, links.zone),
             Self::Move(step, date, n) => {
                 move_date(*step, &date.eval(row, links)?, &n.eval(row, links)?, links.zone)?
             }
-            Self::InZone(inner, zone) => Value::Bool(inner.is_true(row, &no_links(*zone))?),
+            Self::InZone(inner, zone) => {
+                let own = no_links(*zone);
+                own.budget.swap(&links.budget);
+                let result = inner.is_true(row, &own);
+                own.budget.swap(&links.budget);
+                Value::Bool(result?)
+            }
             Self::OrHidden(inner) => Value::Bool(match inner.is_true(row, links) {
-                Err(crate::Error::Input(_)) => false,
+                // Without time, nobody knows the answer, and the query must not go on.
+                Err(crate::Error::Input(error))
+                    if !matches!(error.code, ErrorCode::QueryTimeout | ErrorCode::Canceled) =>
+                {
+                    false
+                }
                 result => result?,
             }),
             Self::Has(reverse) => Value::Bool(links.has(*reverse, &row.column(0)?)?),
@@ -251,7 +278,7 @@ impl Expr {
     pub(super) fn can_fail(&self) -> bool {
         match self {
             Self::Const(_) | Self::Column(..) | Self::Has(_) | Self::OrHidden(_) => false,
-            Self::Negate(_) | Self::Call(..) | Self::Move(..) => true,
+            Self::Negate(_) | Self::Call(..) | Self::Move(..) | Self::Matches(..) => true,
             Self::Not(e) | Self::In(e, _) | Self::InZone(e, _) => e.can_fail(),
             Self::Binary(op, l, r) => is_calculation(*op) || l.can_fail() || r.can_fail(),
         }
@@ -266,6 +293,7 @@ impl Expr {
             Self::Not(e)
             | Self::Negate(e)
             | Self::In(e, _)
+            | Self::Matches(e, _)
             | Self::Call(_, e)
             | Self::InZone(e, _)
             | Self::OrHidden(e) => e.columns(visit),
@@ -274,6 +302,34 @@ impl Expr {
                 r.columns(visit);
             }
         }
+    }
+
+    /// The most bytes that the patterns in the expression use.
+    pub(super) fn pattern_memory(&self) -> usize {
+        match self {
+            Self::Const(_) | Self::Column(..) | Self::Has(_) => 0,
+            Self::Matches(e, pattern) => e.pattern_memory().saturating_add(pattern.memory()),
+            Self::Not(e)
+            | Self::Negate(e)
+            | Self::In(e, _)
+            | Self::Call(_, e)
+            | Self::InZone(e, _)
+            | Self::OrHidden(e) => e.pattern_memory(),
+            Self::Binary(_, l, r) | Self::Move(_, l, r) => {
+                l.pattern_memory().saturating_add(r.pattern_memory())
+            }
+        }
+    }
+}
+
+/// Null fits no pattern, not even an empty one.
+pub(super) fn matches(
+    value: &Value<'_>,
+    pattern: &Pattern,
+) -> std::result::Result<bool, InputError> {
+    match value {
+        Value::Str(text) | Value::Choice(_, text) => pattern.fits(text),
+        _ => Ok(false),
     }
 }
 
@@ -301,6 +357,8 @@ pub(crate) fn binary(op: BinaryOp, a: &Value<'_>, b: &Value<'_>) -> Result<Value
         BinaryOp::Ge => ordered(Ordering::is_ge),
         BinaryOp::Contains => text(|a, b| a.contains(b)),
         BinaryOp::StartsWith => text(|a, b| a.starts_with(b)),
+        // The type check makes `Expr::Matches` from it.
+        BinaryOp::Matches => Value::Null,
         BinaryOp::And => Value::Bool(*a == Value::Bool(true) && *b == Value::Bool(true)),
         BinaryOp::Or => Value::Bool(*a == Value::Bool(true) || *b == Value::Bool(true)),
         BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div => arithmetic(op, a, b)?,

@@ -52,6 +52,8 @@ let checking = null;
 /** What leaves the page only after a yes of the server, such as the file of an export. */
 const waiting = new Set();
 let isCovered = false;
+/** When somebody last came back to this page. A question from before that does not uncover it. */
+let returned = null;
 /** When a person last pressed a key or a button in this page. */
 let touched = null;
 /** All tabs of this address. They share one session, so its end must reach each of them. */
@@ -360,6 +362,7 @@ function check() {
   checking = mine;
   look(mine).finally(() => {
     if (checking === mine) checking = null;
+    if (isCovered && isSeen() && !isAfterReturn(mine.asked) && !isLost) return check();
     // This question went out before something started to wait. A failed one covers the page, so this ends.
     if (waiting.size && !isCovered && !isLost) check();
   });
@@ -431,7 +434,7 @@ async function look({ asked, stop }) {
   confirm(asked);
   storeAgain(session);
   tabs.postMessage({ alive: asked[1], session: own });
-  if (isCovered && isSeen()) uncover();
+  if (isCovered && isSeen() && isAfterReturn(asked)) uncover();
   if (isCovered) return;
   dropOld();
   for (const one of [...waiting]) if (asked[0] >= one.from[0]) one.run();
@@ -446,7 +449,15 @@ export function isSeen() {
   return document.visibilityState === "visible" || age(touched) < ANSWER_TIME;
 }
 
-/** Somebody comes back to the page. */
+const isAfterReturn = (asked) => !returned || asked[0] >= returned[0];
+
+/** The page is in sight again, so it needs a yes to a question from now on. */
+function appear() {
+  returned = clocks();
+  comeBack();
+}
+
+/** Somebody uses the page, or can see it again. */
 function comeBack() {
   if (!known) return;
   cover();
@@ -472,16 +483,20 @@ const goAway = () => {
   touched = null;
   cover();
 };
-document.addEventListener("visibilitychange", () => (document.visibilityState === "visible" ? comeBack() : goAway()));
+document.addEventListener("visibilitychange", () => (document.visibilityState === "visible" ? appear() : goAway()));
 document.addEventListener("freeze", goAway);
 addEventListener("pagehide", goAway);
-document.addEventListener("resume", comeBack);
-addEventListener("pageshow", ({ persisted }) => persisted && comeBack());
+document.addEventListener("resume", appear);
+addEventListener("pageshow", ({ persisted }) => persisted && appear());
 // The browser can miss the event of a return, or send it late. Before `MOST`, the timer asks without a
 // cover, so that nobody loses a key.
 const notice = () => known && (isCovered || age(known) > MOST) && comeBack();
 const touch = ({ isTrusted }) => {
-  if (isTrusted) touched = clocks();
+  if (isTrusted) {
+    // The first key or button on a page that nobody saw is a return too.
+    if (isCovered && !isSeen()) returned = clocks();
+    touched = clocks();
+  }
   notice();
 };
 addEventListener("focus", notice);
@@ -589,19 +604,16 @@ async function enter(name, password) {
   return answer.name;
 }
 
-/** Throws when the browser does not have the new session `named` any more. This comes before the page stores
- * its key again, because the place can have the key of another person now. */
+/** Throws unless the server says that the browser still has the new session `named`. This comes before the page
+ * stores its key again, because the place can have the key of another person now. */
 async function checkNew(named, session) {
   inDoubt = false;
   let answer;
   try {
     answer = await readNamed("/api/challenge", {}, "challenge", undefined, session);
   } catch (error) {
-    if (session.aborted) throw error;
-    if (error.status === 401) throw new Failure(401, { error: { message: "Your session ended. Sign in again." } });
-    // Without an answer, the next request of the page decides. It also names the session.
-    if (isLost || error.status === undefined) throw error;
-    return;
+    if (session.aborted || error.status !== 401) throw error;
+    throw new Failure(401, { error: { message: "Your session ended. Sign in again." } });
   }
   if (answer.session === named) return;
   stopSession(true);

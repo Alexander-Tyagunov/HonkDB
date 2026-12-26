@@ -39,6 +39,7 @@ agg AGG, ...                    one row for all rows
 FIRST       orders as of "2025-01-31"   as of today() - 7   as of change 12   earlier data
 AGG         count()  sum(x)  avg(x)  min(x)  max(x)      name = sum(x) gives a name
 CONDITION   = != < <= > >=   and or not   in [1, 2]   contains   starts_with   = null
+            code matches "[A-Z]{2}-\d+"        the complete text has this form
             has(orders)   not has(orders)      a record of orders links to this one
 EXPR        + - * /   lower upper round(x, 2)   today() now()   d + 14
             date year quarter month week weekday   add_months(d, 1)   workdays(d, 3)
@@ -59,6 +60,7 @@ items  | where order.customer.country = "DE" | agg sum(quantity)
 customers | where not has(orders) | select name, email
 orders as of "2025-01-31" | group status | agg count(), sum(total)
 customers | where email starts_with "ada" or name contains "Ada"
+customers | where email matches "[^@ ]+@[^@ ]+" and not name matches "A.*"
 ```
 
 ## Rules
@@ -98,6 +100,30 @@ customers | where email starts_with "ada" or name contains "Ada"
 - `workdays(d, n)` moves by days from Monday to Friday. It does not know holidays. A negative `n` moves
   back in both functions. A timestamp keeps its time.
 - Keywords ignore upper and lower case. Names do not. A comment starts with `#`.
+
+### Patterns
+
+`code matches "[A-Z]{2}-\d+"` is true when the complete text has this form. The pattern is a regular
+expression.
+
+- To find a part of a text, use `contains`: `note contains "urgent"`. For a part that needs a pattern, write
+  `[\s\S]*` on both sides: `note matches "[\s\S]*INV-\d+[\s\S]*"`.
+- **`.*` stops at the end of a line.** `not note matches ".*secret.*"` is true for a note with a line break before
+  `secret`. In a role or a check, such a condition lets the record through, so use `contains` or `[\s\S]*` there.
+- **`contains` looks at upper and lower case.** To ignore it in a role or a check, use
+  `lower(note) contains "secret"`, or `(?i)` at the start of a pattern.
+- `\d` is 0 to 9, `\w` is A to Z, a to z, 0 to 9 and `_`, and `\s` is a space, a tab or the end of a line.
+  `.` is any character except the end of a line. `(?i)` at the start ignores upper and lower case.
+- A backslash is a part of the pattern: write `\d`, and not `\\d`. In front of the quote that ends the
+  text, it goes away: `"\""` is one quote.
+- Null has no form, so `phone matches ".*"` is false for it. A choice uses the text of its name.
+- Look-ahead, look-behind, back-references and `\p{...}` do not exist. Without them, the time for a value
+  grows only with its length and with the size of the pattern.
+- A pattern has at most 1000 bytes. It is a text in quotes or a parameter, directly after `matches` and
+  without brackets. A query can use 20 patterns, and each one counts as 1 to 2 MiB of its memory.
+  A text of more than 64 KiB gives an error, because `not` would make a "no" true.
+- `lobster pattern '[A-Z]{2}-\d+' DE-1` explains a pattern and tries it, also on all values of a field.
+- A pattern uses no index. Put a filter with an index before it.
 
 ### Parameters
 
@@ -231,7 +257,7 @@ items      = item { "," item }          item = [ name "=" ] expr
 keys       = key { "," key }            key  = [ "-" ] expr [ "asc" | "desc" ]
 expr       = or-level, then: and < not < comparison < + - < * / < negative < value
 comparison = sum ( "=" | "==" | "!=" | "<>" | "<" | "<=" | ">" | ">="
-           | "contains" | "starts_with" ) sum | sum [ "not" ] "in" ( "[" expr { "," expr } "]" | param )
+           | "contains" | "starts_with" ) sum | sum "matches" ( text | param ) | sum [ "not" ] "in" ( "[" expr { "," expr } "]" | param )
 value      = text | number | "true" | "false" | "null" | path | call | param | "(" expr ")"
 count      = int | param                 param = "$" name
 path       = name { "." name }          call = name "(" [ expr { "," expr } ] ")"
@@ -294,8 +320,8 @@ every 15 minutes skip missed do delete sessions where ends < now()
   planned time. After a stop of the server, a missed action runs one time, and not one time for each
   day. With `skip missed`, a run that is more than 10 minutes late does not happen.
 - A new or changed action runs the first time at its next planned time.
-- A run changes at most 100,000 records in at most 5 seconds, with its triggers. Other writers wait for
-  this time.
+- A run changes at most 100,000 records in at most 5 seconds, with its triggers. The checks and
+  computed fields of these records have 5 seconds too. Other writers wait for this time.
 - When a run fails, it saves nothing. `lobster describe` shows the error, and the next try is at the
   next planned time.
 - The history shows each run with the name `schedule` and the name of the action.

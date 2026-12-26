@@ -248,6 +248,23 @@ fn an_import_adds_no_field_without_a_yes() {
     assert!(rows.contains(r#"[["Ann",null],["Bo",null],["Cy","+46 70"]]"#), "{rows}");
 }
 
+/// The names of columns are clean, but the person writes the name of the collection.
+#[test]
+fn an_import_makes_no_collection_with_a_reserved_name() {
+    let dir = shop("field-reserved");
+    let before = good(&dir, &["describe", "a.lobster"]);
+    for name in ["select", "And", "NOT", "Contains"] {
+        let text = refused(&dir, &["import", "a.lobster", "people.csv", "--into", name]);
+        assert!(text.contains("reserved"), "{name}: {text}");
+    }
+    assert_eq!(good(&dir, &["describe", "a.lobster"]), before);
+    // A column with such a name gets another one.
+    fs::write(dir.join("words.csv"), "And,Not,Old\n1,2,3\n").unwrap();
+    good(&dir, &["import", "a.lobster", "words.csv", "--into", "words"]);
+    let rows = good(&dir, &["query", "a.lobster", "words | select f_and, f_not, old"]);
+    assert!(rows.contains("[[1,2,3]]"), "{rows}");
+}
+
 #[test]
 fn a_kept_yes_is_only_for_its_fields_and_never_for_a_role() {
     let dir = shop("field-recipe");
@@ -328,15 +345,33 @@ fn an_empty_cell_in_an_import_removes_no_file() {
     // Without the column, the file stays.
     let (is_good, text) = import("bills.csv", "code,note,scan\nb,new,\n", &["--step", "drop scan"]);
     assert!(is_good, "{text}");
+    assert!(!text.contains("replaced"), "{text}");
     // A record without a file, a new record, and a cell that replaces a file.
     let (is_good, text) =
         import("bills.json", &json.replace(r#""code":"b""#, r#""code":"c""#), &[]);
     assert!(is_good, "{text}");
+    assert!(text.contains("imported 3 records into bills\nreplaced 1 file in bills\n"), "{text}");
     let bill = |code: &str, content: Option<&str>| {
         (code.to_owned(), "new".to_owned(), content.map(|text| text.as_bytes().to_vec()))
     };
     let after =
         [bill("a", Some("three")), bill("b", Some("two")), bill("c", None), bill("d", None)];
     assert_eq!(bills(&dir), after);
+    // The same file again, a first file, and a record that two rows change.
+    let row = |code: &str, text: &str| {
+        format!(r#"{{"code":"{code}","note":"new","scan":{{"name":"n.txt","text":"{text}"}}}}"#)
+    };
+    let rows = [row("a", "three"), row("c", "four"), row("b", "five"), row("b", "six")];
+    let (is_good, text) = import("bills.json", &format!("[{}]", rows.join(",")), &[]);
+    assert!(is_good, "{text}");
+    assert!(text.contains("imported 4 records into bills\nreplaced 1 file in bills\n"), "{text}");
+    let (is_good, text) =
+        import("bills.json", &format!("[{},{}]", row("a", "seven"), row("b", "eight")), &[]);
+    assert!(is_good, "{text}");
+    assert!(text.contains("replaced 2 files in bills\n"), "{text}");
+    // A new name of the field protects its files too.
+    good(&dir, &["field", "rename", "a.lobster", "bills", "scan", "paper", "--yes"]);
+    let (is_good, text) = import("bills.csv", "code,paper\nb,\n", &[]);
+    assert!(!is_good && text.contains("column 'paper': the empty cell would remove"), "{text}");
     good(&dir, &["check", "a.lobster"]);
 }

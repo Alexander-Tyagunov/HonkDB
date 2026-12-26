@@ -50,9 +50,11 @@ use `dry_run`, but its effect on existing records is not in the answer.
 write the new field. The owner of the database decides if they can, and the real request then needs `"roles_can_use": true`. Put values that a role must
 not see in their own collection.
 
+In the desktop app, open the collection and select **New field**. The app shows the same facts first, and saves nothing before you select **Add field**.
+
 A new field can also have the name that a role needs whose rule [does not work](#rename-a-field-or-a-collection). The role then works again, and its clients
 have their rights back. The owner gets the names of these roles and what they can read and write, and the request also needs `"roles_can_use": true`. `lobster field add`,
-`lobster import` and the import of the app ask the same question.
+`lobster import`, and **New field** and the import in the app ask the same question.
 
 An `as of` time before the change shows null in the new field. An undo never removes a field:
 
@@ -190,6 +192,11 @@ decimal field to this type:
 
 A check uses only the fields of its record, and not `today()`. It must be true, so `total >= 0` also refuses a null:
 write `total = null or total >= 0` to accept it. If records break a new check, nothing changes.
+
+To refuse a word anywhere in a text, use `contains`. In a [pattern](lobsterquery.md#patterns), write `[\s\S]*` and not
+`.*`, which stops at the end of a line: a line break in the text would get past the check.
+`contains` looks at upper and lower case. To ignore it, use `lower(note) contains "secret"`, or `(?i)` at the start
+of a pattern.
 
 ## Computed fields
 

@@ -15,6 +15,8 @@ An agent reads the same pages through [llms.txt](llms.txt).
 - [LobsterQuery](lobsterquery.md): the query language with its rules, triggers and scheduled actions.
 - [LobsterQuery reference](query-reference.md): each stage, operator, function, type, error and limit of the language.
 - [Fields and rules](fields.md): required, unique and default values, choices, numbers, checks and computed fields.
+- [Memory](memory.md): notes that people and agents keep for the next one, who can read them, and how a recall finds them.
+- [Give an app and its agents a memory](memory-guide.md): the steps from an empty memory to an app that remembers what each user wants.
 - [Commands](commands.md): each command of `lobster` with its options and exit codes.
 - [Import and export](import.md): Excel, CSV and JSON files, and the steps that clean them.
 - [Configuration](configuration.md): the settings in the database, the options of the server and the files beside it.
@@ -25,6 +27,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 
 - [The server](server.md): requests, tokens, roles, files, history and limits of `lobster serve`.
 - [The web app](web.md): start `lobster web`, add people, and look at and change records in a browser on the same computer.
+- [Live frames](frames.md): show a plot with its newest numbers in a website on the same computer.
 - [The MCP server](mcp.md): connect an agent, the tools, the rights and the limits for agents.
 - [Install in a cloud](deploy.md): the steps that are the same for AWS, Google Cloud and Azure.
 - [AWS](deploy-aws.md): the machine, disk, firewall and bucket on AWS.

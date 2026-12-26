@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::validate_name;
 use crate::error::{ErrorCode, InputError};
-use crate::query::{Formula, grants};
+use crate::pattern_rules::Held;
+use crate::query::{Deadline, Formula, count_patterns, grants};
 use crate::record::Reader;
 use crate::triggers::MAX_RULE;
 use crate::writer::{Writer, no_record};
@@ -68,10 +69,13 @@ pub struct Access {
 /// What a client can do, with the types checked.
 #[derive(Debug)]
 pub(crate) struct Limits {
-    role: String,
+    pub(crate) role: String,
     rule: String,
     /// The schema that the client can see.
     pub(crate) catalog: Arc<Catalog>,
+    /// The memory, when the role can read it. It is not in the schema of the client, because its notes
+    /// can name what the role hides. Only the operations of the memory leave these out.
+    pub(crate) memory: Option<Collection>,
     /// By the number of the collection. Another collection can have its name later.
     grants: BTreeMap<u32, Granted>,
 }
@@ -90,13 +94,24 @@ impl Limits {
         self.grants.get(&collection.number).and_then(|granted| granted.read.as_ref())
     }
 
+    /// Returns `true` when the client can read all records of a collection.
+    pub(crate) fn shows_all(&self, of: &Collection) -> bool {
+        self.grants.get(&of.number).is_some_and(|granted| granted.read.is_none())
+    }
+
     /// Returns `true` when the client can read this record of a collection.
-    pub(crate) fn shows(&self, of: &Collection, id: u64, bytes: &[u8]) -> Result<bool> {
+    pub(crate) fn shows(
+        &self,
+        of: &Collection,
+        id: u64,
+        bytes: &[u8],
+        end: Deadline,
+    ) -> Result<bool> {
         let Some(granted) = self.grants.get(&of.number) else { return Ok(false) };
         let Some(condition) = &granted.read else { return Ok(true) };
         let mut reader = Reader::new(bytes, 0);
         let values = of.fields.iter().map(|field| Choices::decode(reader.value()?, &field.ty));
-        condition.is_true(id, &values.collect::<Result<Vec<_>>>()?)
+        condition.is_true(id, &values.collect::<Result<Vec<_>>>()?, end)
     }
 
     fn can_write(&self, name: &str) -> std::result::Result<(), InputError> {
@@ -107,17 +122,32 @@ impl Limits {
             .code(ErrorCode::NotAllowed))
     }
 
+    /// The same for the memory, which has no name for this client.
+    pub(crate) fn can_write_notes(&self) -> std::result::Result<(), InputError> {
+        if self.memory.as_ref().is_some_and(|memory| self.can_write_number(memory.number)) {
+            return Ok(());
+        }
+        Err(InputError::new(format!("the role '{}' cannot write notes", self.role))
+            .code(ErrorCode::NotAllowed))
+    }
+
     /// Returns `true` when the client can write to at least some records of the collection.
     pub(crate) fn can_write_number(&self, number: u32) -> bool {
         self.grants.get(&number).is_some_and(|granted| granted.write.is_some())
     }
 
     /// Returns `true` when the client can write a record with these values.
-    fn permits(&self, of: &Collection, id: u64, values: &[Value<'_>]) -> Result<bool> {
+    fn permits(
+        &self,
+        of: &Collection,
+        id: u64,
+        values: &[Value<'_>],
+        end: Deadline,
+    ) -> Result<bool> {
         match self.grants.get(&of.number).and_then(|granted| granted.write.as_ref()) {
             None => Ok(false),
             Some(None) => Ok(true),
-            Some(Some(condition)) => condition.is_true(id, values),
+            Some(Some(condition)) => condition.is_true(id, values, end),
         }
     }
 }
@@ -244,10 +274,12 @@ impl Catalog {
     pub(crate) fn limits(&self, access: &Access) -> std::result::Result<Limits, InputError> {
         let (role, grants) = self.rights(access)?;
         // Triggers, scheduled actions and roles name other collections and what is in them.
-        let seen = self.collections.iter().filter(|c| grants.contains_key(&c.number));
+        let is_seen = |c: &&Collection| grants.contains_key(&c.number);
         // The old names can be of collections that the client cannot see.
         let without =
             |c: &Collection| Collection { triggers: Vec::new(), retired: None, ..c.clone() };
+        let memory = self.memory().filter(is_seen).map(without);
+        let seen = self.collections.iter().filter(|c| is_seen(c) && !c.memory);
         let collections = seen.map(without).collect();
         let catalog = Catalog {
             collections,
@@ -258,7 +290,7 @@ impl Catalog {
             ..self.clone()
         };
         let Role { name, rule } = role.clone();
-        Ok(Limits { role: name, rule, catalog: Arc::new(catalog), grants })
+        Ok(Limits { role: name, rule, catalog: Arc::new(catalog), memory, grants })
     }
 
     /// The role of a client and its rights. This is the only way to them, so a role that does not work
@@ -304,9 +336,11 @@ impl Snapshot {
 
     /// Returns `true` when the client can write to at least one collection.
     pub fn can_write(&self) -> bool {
-        self.limits
-            .as_ref()
-            .is_none_or(|limits| limits.grants.values().any(|granted| granted.write.is_some()))
+        self.limits.as_ref().is_none_or(|limits| {
+            let memory = limits.memory.as_ref().map(|memory| memory.number);
+            let mut grants = limits.grants.iter();
+            grants.any(|(number, granted)| granted.write.is_some() && Some(*number) != memory)
+        })
     }
 
     /// The rule of the role of the client, or `None` for a client without a role. It is not for the
@@ -326,8 +360,9 @@ impl Writer<'_> {
     pub fn set_roles(&mut self, roles: Vec<Role>) -> Result<()> {
         let new = Catalog { roles, ..self.catalog.clone() };
         new.check_role_names()?;
+        new.check_patterns()?;
         for role in new.roles.iter().filter(|role| !self.catalog.roles.contains(role)) {
-            new.check_role(role)?;
+            self.in_time(|_| Ok(new.check_role(role)?))?;
         }
         if new.roles == self.catalog.roles {
             return Ok(());
@@ -344,6 +379,10 @@ impl Writer<'_> {
     /// Permits only what the role permits, until the end of this change. Triggers have the rights of
     /// the database.
     pub fn limit_to(&mut self, access: &Access) -> Result<()> {
+        self.change.held = Held::default();
+        let role = self.catalog.roles.iter().find(|role| role.name == access.role);
+        let patterns = role.map_or(0, |role| count_patterns(&role.rule));
+        self.change.held = self.hold_patterns(patterns)?;
         self.change.limits = Some(Arc::new(self.catalog.limits(access)?));
         Ok(())
     }
@@ -366,7 +405,8 @@ impl Writer<'_> {
 
     /// Finds a collection that the client can write.
     pub(crate) fn writable(&self, name: &str) -> Result<usize> {
-        if let Some(limits) = self.limits_now() {
+        // An operation of the memory looked at the right already.
+        if let Some(limits) = self.limits_now().filter(|_| !self.change.writes_note) {
             limits.can_write(name)?;
         }
         Ok(self.catalog.position(name)?)
@@ -380,7 +420,7 @@ impl Writer<'_> {
             return Err(no_record(&collection.name, id).into());
         }
         if let Some(condition) = limits.condition(collection)
-            && !condition.is_true(id, old)?
+            && !self.in_time(|end| condition.is_true(id, old, end))?
         {
             return Err(no_record(&collection.name, id).into());
         }
@@ -418,7 +458,7 @@ impl Writer<'_> {
 
     fn check_write(&self, limits: &Limits, c: usize, id: u64, values: &[Value<'_>]) -> Result<()> {
         let collection = &self.catalog.collections[c];
-        if limits.permits(collection, id, values)? {
+        if self.in_time(|end| limits.permits(collection, id, values, end))? {
             return Ok(());
         }
         let (role, name) = (&limits.role, &collection.name);
@@ -471,7 +511,8 @@ impl Writer<'_> {
     pub(crate) fn is_hidden(&self, c: usize, id: u64) -> Result<bool> {
         let Some(limits) = &self.change.limits else { return Ok(false) };
         let bytes = self.stored(c, id)?;
-        let shows = |bytes| limits.shows(&self.catalog.collections[c], id, bytes);
+        let of = &self.catalog.collections[c];
+        let shows = |bytes| self.in_time(|end| limits.shows(of, id, bytes, end));
         Ok(!bytes.as_deref().map(shows).transpose()?.unwrap_or(false))
     }
 

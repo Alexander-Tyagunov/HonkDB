@@ -4,6 +4,8 @@
 mod added;
 #[path = "changes/exact.rs"]
 pub mod exact;
+#[path = "changes/notes.rs"]
+pub mod notes;
 #[path = "changes/renamed.rs"]
 mod renamed;
 #[path = "changes/repeat.rs"]
@@ -20,8 +22,8 @@ use std::time::{Duration, Instant};
 
 use lobster_core::{
     AFTER_PURGE, Access, Catalog, Check, Computed, Database, Error, ErrorCode, Field, FullRecord,
-    History, InputError, JsonTexts, Replace, Result, Role, Rules, SavedAnswer, Schedule, State,
-    Trigger, TriggerRun, Type, Writer, Zone,
+    History, InputError, JsonTexts, Replace, Result, Role, Rules, SavedAnswer, SavedNote, Schedule,
+    State, Trigger, TriggerRun, Type, Writer, Zone,
 };
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
@@ -40,6 +42,8 @@ const MAX_SHOWN: usize = 100;
 const MAX_DEFAULTS: usize = 1 << 20;
 /// The triggers of one request can use this time. All other writers wait for it.
 pub const TRIGGER_TIME: Duration = Duration::from_secs(5);
+/// The time for the checks and the other rules of one change. A new check reads all records.
+pub const RULE_TIME: Duration = Duration::from_secs(30);
 /// The bytes of records that the changes of one request can read and write, because all other
 /// writers wait. A record counts each time. It is far more than the bytes of a request, so only many
 /// changes of large records come near it.
@@ -240,6 +244,14 @@ pub enum Change {
     },
     /// Stops the history and removes all of it.
     RemoveHistory,
+    /// Makes the collection for the notes. Without a name, it is `memories`.
+    CreateMemory {
+        collection: Option<String>,
+    },
+    /// Saves a note in the memory.
+    Remember(notes::Sent),
+    /// Deletes a note of the memory.
+    Forget(notes::Forgotten),
 }
 
 /// Reads `expected` when it is there. A client that sends `null` by mistake wants a comparison, so the
@@ -281,6 +293,8 @@ pub struct Saved {
     is_for_owner: bool,
     /// An undo took back only the records of a change that also changed the schema.
     keeps_schema: bool,
+    /// What each change with a note did.
+    notes: Vec<SavedNote>,
 }
 
 /// The member of the answer to an undo when new fields and other changes of the schema stay.
@@ -322,7 +336,7 @@ pub fn check_schema(author: &Author) -> Result<()> {
     if author.access.is_none() {
         return Ok(());
     }
-    let error = "a client with a role can only insert, update and delete records";
+    let error = "a client with a role can only insert, update and delete records, and write notes";
     Err(InputError::new(error).code(ErrorCode::NotAllowed).into())
 }
 
@@ -408,6 +422,7 @@ impl Saved {
             json.push(',');
             json.push_str(SCHEMA_KEPT);
         }
+        json.push_str(&notes::member(&self.notes, form, false));
         json.push('}');
         json
     }
@@ -415,6 +430,13 @@ impl Saved {
     fn touch(&mut self, collection: &str, id: u64) {
         if !self.only_counts {
             self.records.push((collection.to_owned(), id));
+        }
+    }
+
+    /// A role has no names of the collection with the notes, so its answer has only `notes`.
+    fn touch_note(&mut self, writer: &Writer<'_>, id: u64) {
+        if let Some(memory) = writer.catalog().memory() {
+            self.touch(&memory.name, id);
         }
     }
 
@@ -464,6 +486,11 @@ impl Change {
         }
     }
 
+    /// Returns `true` for a note, which has rights of its own.
+    fn is_note(&self) -> bool {
+        matches!(self, Self::Remember(_) | Self::Forget(_))
+    }
+
     pub fn has_expected(&self) -> bool {
         matches!(
             self,
@@ -509,10 +536,14 @@ impl Change {
         let refuse = |what: &str| InputError::new(what).code(ErrorCode::NotAllowed);
         Err(match self {
             // The writer refuses these too, but only at the end, after errors with data.
+            // The writer looks at the rights for the notes.
+            _ if self.is_note() => return Ok(()),
             _ if author.access.is_some() && !self.is_for_records() => return check_schema(author),
             _ if author.is_owner => return Ok(()),
             Self::SetRoles { .. } => refuse("only the owner can set roles")
                 .hint("use lobster role, or a token with the role admin"),
+            Self::CreateMemory { .. } => refuse("only the owner can make the memory")
+                .hint("use lobster memory create, or a token with the role admin"),
             // They run later without this client, so a client can only try them.
             Self::SetTriggers { .. } | Self::SetSchedules { .. } if !is_dry => {
                 refuse("only the owner can save triggers and scheduled actions").hint(
@@ -569,7 +600,7 @@ impl Changes {
     /// Returns `true` when one of the changes can read or write all records of a collection. A client
     /// can run only one such request at a time, and it has a commit of its own.
     pub fn needs_turn(&self) -> bool {
-        self.changes.iter().any(|change| !change.is_for_records())
+        self.changes.iter().any(|change| !change.is_for_records() && !change.is_note())
     }
 
     /// Returns `true` when the changes need no place for new data.
@@ -579,6 +610,7 @@ impl Changes {
             matches!(
                 change,
                 Change::Delete { .. }
+                    | Change::Forget(_)
                     | Change::Purge { .. }
                     | Change::KeepHistory { .. }
                     | Change::RemoveHistory
@@ -647,6 +679,7 @@ impl Changes {
         run.is_dry = self.dry_run;
         if self.has_no_limits {
             writer.limit_work(u64::MAX, None);
+            writer.limit_rules(Duration::MAX);
             return Ok(run);
         }
         writer.limit_time(self.spent.get(), MAX_TIME);
@@ -675,8 +708,8 @@ impl Changes {
                 writer.check_stop()?;
                 // A new collection has no earlier state, and a renamed one had another name.
                 let old = match before.catalog().same_collection(writer.catalog(), collection) {
-                    Some(same) => before
-                        .full_record(&same.name, *id)?
+                    Some(same) => writer
+                        .full_record_before(before, &same.name, *id)?
                         .map(|record| saved.renames.with_new_names(&same.name, record)),
                     None => None,
                 };
@@ -711,7 +744,10 @@ impl Changes {
                 schema.push_str(SCHEMA_KEPT);
                 schema.push(',');
             }
-            Ok(format!(r#"{{"committed":false,"dry_run":true,{types}{triggers}{schema}{records}"#))
+            let notes = notes::member(&saved.notes, form, true);
+            Ok(format!(
+                r#"{{"committed":false,"dry_run":true{notes},{types}{triggers}{schema}{records}"#
+            ))
         })
     }
 
@@ -783,6 +819,7 @@ impl<'a> Run<'a> {
             writer.keep_roles();
         }
         writer.limit_triggers(TRIGGER_TIME);
+        writer.limit_rules(RULE_TIME);
         writer.limit_work(MAX_WORK, Some(MAX_TIME));
         writer.stop_when(&author.stops);
         Ok(Self { author, form, is_dry: false, saved: Saved::default(), has_begun: false })
@@ -942,6 +979,15 @@ impl<'a> Run<'a> {
             Change::SetTimeZone { zone } => {
                 Zone::find(zone).map_err(Error::from).and_then(|zone| writer.set_zone(zone))
             }
+            Change::CreateMemory { collection } => writer.create_memory(collection.as_deref()),
+            Change::Remember(note) => note.save(writer, author.is_owner).map(|note| {
+                saved.touch_note(writer, note.id);
+                saved.notes.push(note);
+            }),
+            Change::Forget(note) => {
+                saved.touch_note(writer, note.id);
+                writer.forget(note.id, Some(note.version), author.is_owner)
+            }
         };
         let result = if is_current { result } else { refuse_old(result) };
         // Before the next change, whose answer or error could tell a name in a rule.
@@ -955,7 +1001,7 @@ impl<'a> Run<'a> {
 
     pub fn end(self, writer: &mut Writer<'_>) -> Result<Saved> {
         let Self { author, mut saved, is_dry, .. } = self;
-        let changed = if saved.added.is_empty() { Vec::new() } else { writer.roles_changed() };
+        let changed = if saved.added.is_empty() { Vec::new() } else { writer.roles_changed()? };
         for added in &mut saved.added {
             let i = added.change;
             added.find_roles(writer).map_err(|error| at(error, i))?;

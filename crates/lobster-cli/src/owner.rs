@@ -69,7 +69,7 @@ impl HistoryArgs {
 }
 
 /// The name of a person at the command line in the history.
-const BY: &str = "command line";
+pub const BY: &str = "command line";
 
 /// The person at the command line, who can do everything.
 pub fn author() -> Author {

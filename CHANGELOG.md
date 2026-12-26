@@ -6,6 +6,29 @@ The version numbers follow [semantic versioning](https://semver.org). Before 1.0
 The format of a file has its own number and its own list of features, see [docs/format.md](docs/format.md). A
 program never writes a file that it does not know, and `lobster upgrade` keeps the earlier file.
 
+## Not released: after 0.2.0
+
+New in LobsterQuery:
+
+- `matches` tests a complete text with a regular expression: `code matches "[A-Z]{2}-\d+"`. It works in queries, checks, calculated fields,
+  defaults, triggers, scheduled actions and roles, see [Patterns](docs/lobsterquery.md#patterns).
+
+New in the command and the server:
+
+- `lobster pattern` and `POST /v1/pattern` explain a pattern in words, and try it on texts and on all values of a field. They change nothing.
+  The address of the server is a draft.
+
+Changed:
+
+- A new field or collection cannot have a name that a query reads as a word, such as `And` for a field or `select` for a collection. A file
+  that has such a name already still opens.
+- The checks, calculated fields, defaults and roles of one change have 30 seconds together when the change comes through the server or
+  `lobster mcp`. After that, the change fails with `query_timeout` and saves nothing. A new check reads all records of its collection in this
+  time.
+
+**What to do:** LobsterDB 0.2.0 and older cannot open a file that had a pattern in a saved rule, also when the rule is gone. Make a backup before
+you save the first one when you perhaps need an older version again.
+
 ## Not released: 0.2.0
 
 New in the server, see [the API](docs/api/README.md):
@@ -57,8 +80,16 @@ New in the server, see [the API](docs/api/README.md):
   `new`. Before, only the lower-case names were refused. A database that has such a name still opens.
 - `set_rules` refuses to make a field required when a trigger or a scheduled action adds records to the collection without a value for it.
 
+- The memory: notes that people and agents keep in the database, see [Memory](docs/memory.md). `/v1/write` has the operations `remember`, `forget` and
+  `create_memory`, `POST /v1/recall` finds notes, and an agent has the tools `recall`, `remember` and `forget`. `describe` shows the pinned notes of the owner.
+  Only the owner makes the memory. **After that, an earlier version of LobsterDB cannot open the file.** This is a draft.
+
 New in the commands:
 
+- `lobster memory` saves, finds and deletes notes.
+- A note can have `links` to other notes, and a recall that finds one of them also finds the others.
+- A program can send a `vector` with a note and with a question, from its own model. A recall then compares meanings too.
+- A server keeps a copy of the notes in memory, so a recall in 10,000 notes takes about 1 ms and not 16 ms.
 - `lobster field add` adds a field. `lobster import` asks to add a field for a column that the collection does not have, and a recipe keeps the answer with
   the line `new fields`. The app shows these fields and the roles that can use them, and waits for a yes. It asks again,
   and saves nothing, when all rows of a large file give another type than the first 5,000.
@@ -66,6 +97,7 @@ New in the commands:
 - `lobster token add` tells when the database does not have the role, or when it cannot look.
 - `lobster repair --remove` keeps the names of the computed fields that it removes, and tells when the list of old names is full.
 - `lobster serve` shows a warning when it runs as `root`.
+- An import with `update by` in the command and the app says how many files of records it replaced.
 
 New in the web app, see [the guide](docs/web.md#files-and-pictures):
 
@@ -76,11 +108,22 @@ New in the web app, see [the guide](docs/web.md#files-and-pictures):
   The deletion of a record also stops when one of its files is another one now.
 - Before an upload, the page warns when it finds a place in a photo.
 - A record of a collection with only `json` and `file` fields can be deleted.
+- A computed field that shows a file has no buttons, because only the stored field can give and change it.
 - **Ask a query**: Tab fills in the suggestion that has the hint **Press Tab to autofill**.
+- **Add field** above the records adds fields to a collection. Before it saves, it shows the records that get a value, and that roles can read or
+  write the field. An open form keeps its texts and gets the new fields.
+- An account that can only read does not get **Import a file**.
 
 New in the desktop app:
 
 - **Ask a query**: Tab fills in the first suggestion, and Escape closes the suggestions. A hint shows when Tab does that.
+- When a record changed while a person edited it, the form saves nothing and marks each field that changed. An edited field shows the value that is
+  saved now, and each other field gets its new value. The person can save again or discard the edits. A save writes only the fields that the person changed.
+- A field that is added to a collection while a form is open appears in this form. A save of the form does not change its value.
+- An open form stays at its record when the collection or a field gets another name.
+- A record that changed after a click on **Delete** is not deleted. The app shows the new values first.
+- **New field** adds a field to a collection that exists. Before it saves, it shows the records that get a value, and the roles that can read and write
+  the field.
 
 New for agents, see [pictures](docs/mcp.md#pictures):
 
@@ -91,6 +134,22 @@ New for agents, see [pictures](docs/mcp.md#pictures):
 New in LobsterQuery:
 
 - A number can have an exponent: `where part < 1.5e-7`.
+
+New in the desktop app and the web app:
+
+- The Plot page makes a plot from the fields that you select, for a collection or for the result of a query: one number, bars, a line, an area, a
+  progression, a pie, points, a histogram or a table of colors. **Open as a plot** opens most of the automatic charts there.
+- **Export this chart** saves a plot or an automatic chart as a PNG or SVG picture, as a web page without a script, or as CSV. The window lists the
+  fields in the file.
+- A 3D view is saved as a PNG picture, as a web page that a reader can turn, or as CSV.
+- A web page of a chart needs nothing from the internet, and the window shows the code that puts it in another page.
+
+New in the `lobster` command:
+
+- `lobster frames` shows a plot or a 3D view in the page of a website, and reads new numbers again and again, see [live frames](docs/frames.md). It
+  works only on this computer, with macOS or Linux, and not on Windows. It is off until you start it. You prepare a frame in the window
+  **Export this chart**, and a command shows what other people will see and asks before it publishes. Everybody with a pass from the website can see
+  and copy the numbers.
 
 Corrected:
 

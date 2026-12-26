@@ -1,5 +1,6 @@
-//! Removes definitions that an earlier version accepted and that this one refuses, because their
-//! expressions have too many levels. Without this, the database would not open any more.
+//! Removes definitions that another version accepted and that this one refuses, because their
+//! expressions have too many levels, there are too many patterns, or the library for patterns has
+//! other limits. Without this, the database would not open any more.
 
 use std::path::PathBuf;
 use std::{fmt, fs, io, path::Path};
@@ -7,8 +8,6 @@ use std::{fmt, fs, io, path::Path};
 use lobster_store::{Error as StoreError, Feature};
 
 use crate::database::{CATALOG_KEY, DEFAULT_CACHE, SCHEMA_TREE, VERSION_KEY, damaged_schema};
-use crate::error::InputError;
-use crate::query::TOO_DEEP;
 use crate::upgrade::with_suffix;
 use crate::{Catalog, Computed, Database, Result, Secret, schedules};
 
@@ -33,10 +32,11 @@ impl fmt::Display for Refused {
 }
 
 impl Database {
-    /// Finds the definitions with too many levels, those that use them, and the roles whose rule does
-    /// not work. With `remove`, it copies the database to a new file, `path` with `.before-repair`, and
-    /// removes them. No record changes. The names of computed fields that go away stay in the list of
-    /// old names, as after [`crate::Writer::set_computed`], so older programs cannot open the file.
+    /// Finds the definitions that only this version refuses, those that use them, and the roles whose
+    /// rule does not work. With `remove`, it copies the database to a new file, `path` with
+    /// `.before-repair`, and removes them. No record changes. The names of computed fields that go away
+    /// stay in the list of old names, as after [`crate::Writer::set_computed`], so older programs
+    /// cannot open the file.
     ///
     /// Returns them, and the path of the copy.
     pub fn repair(
@@ -54,7 +54,7 @@ impl Database {
         match old.validate() {
             Ok(()) if old.check_roles().is_ok() => return Ok((Vec::new(), None)),
             Ok(()) => {}
-            Err(error) if is_too_deep(&error) => {}
+            Err(error) if error.by_version => {}
             Err(_) => return Err(damaged_schema()),
         }
         old.check_retired(db.store.opened_with(Feature::ChangedSchema))?;
@@ -97,11 +97,39 @@ fn copy_beside(db: &Database, path: &Path) -> Result<PathBuf> {
     }
 }
 
-pub(crate) fn is_too_deep(error: &InputError) -> bool {
-    error.message.ends_with(TOO_DEEP)
+/// A definition that a catalog can get back.
+struct Part<'a> {
+    place: String,
+    text: &'a str,
+    add: Box<dyn Fn(&mut Catalog) + 'a>,
 }
 
-/// Starts without a definition and adds one after the other. Thus it also finds a check that uses a
+/// Adds the parts to a good catalog, in their order, and leaves out those that this version refuses.
+/// It tries many at once, because each try builds all patterns again.
+fn add(new: &mut Catalog, parts: &[Part<'_>], refused: &mut Vec<Refused>) {
+    if parts.is_empty() {
+        return;
+    }
+    let mut next = new.clone();
+    parts.iter().for_each(|part| (part.add)(&mut next));
+    let result = next.validate().and_then(|()| next.check_roles());
+    match (result, parts) {
+        (Ok(()), _) => *new = next,
+        (Err(error), [part]) => refused.push(Refused {
+            place: part.place.clone(),
+            text: part.text.to_owned(),
+            reason: error.message,
+            lost_name: None,
+        }),
+        (Err(_), _) => {
+            let (first, second) = parts.split_at(parts.len() / 2);
+            add(new, first, refused);
+            add(new, second, refused);
+        }
+    }
+}
+
+/// Starts without a definition and adds them again. Thus it also finds a check that uses a
 /// computed field that is gone.
 fn without_refused(old: &Catalog) -> Result<(Catalog, Vec<Refused>)> {
     let mut new = Catalog { schedules: Vec::new(), roles: Vec::new(), ..old.clone() };
@@ -115,55 +143,45 @@ fn without_refused(old: &Catalog) -> Result<(Catalog, Vec<Refused>)> {
     }
     // The problem must be in the definitions.
     new.validate().map_err(|_| damaged_schema())?;
-    let mut refused = Vec::new();
-    let mut attempt = |place: String, text: &str, add: &dyn Fn(&mut Catalog)| {
-        let mut next = new.clone();
-        add(&mut next);
-        match next.validate().and_then(|()| next.check_roles()) {
-            Ok(()) => new = next,
-            Err(error) => {
-                let (text, reason) = (text.to_owned(), error.message);
-                refused.push(Refused { place, text, reason, lost_name: None });
-            }
-        }
-    };
+    let mut parts = Vec::new();
+    let mut part = |place: String, text, add| parts.push(Part { place, text, add });
     for (c, from) in old.collections.iter().enumerate() {
         let of = &from.name;
         for one in &from.computed {
-            attempt(place_of(one, of), &one.expression, &|new| {
-                new.collections[c].computed.push(one.clone());
-            });
+            let add = move |new: &mut Catalog| new.collections[c].computed.push(one.clone());
+            let place = place_of(one, of);
+            part(place, one.expression.as_str(), Box::new(add) as Box<dyn Fn(&mut Catalog)>);
         }
         for (f, field) in from.fields.iter().enumerate() {
             let Some(text) = &field.default_expression else { continue };
-            attempt(format!("the default of '{}' of {of}", field.name), text, &|new| {
+            let add = move |new: &mut Catalog| {
                 new.collections[c].fields[f].default_expression = Some(text.clone());
-            });
+            };
+            part(format!("the default of '{}' of {of}", field.name), text, Box::new(add));
         }
         for one in &from.checks {
-            attempt(format!("a check of {of}"), &one.condition, &|new| {
-                new.collections[c].checks.push(one.clone());
-            });
+            let add = move |new: &mut Catalog| new.collections[c].checks.push(one.clone());
+            part(format!("a check of {of}"), &one.condition, Box::new(add));
         }
     }
     // An action of a trigger can write to a later collection.
     for (c, from) in old.collections.iter().enumerate() {
         for one in &from.triggers {
-            attempt(format!("the trigger '{}' of {}", one.name, from.name), &one.rule, &|new| {
-                new.collections[c].triggers.push(one.clone());
-            });
+            let add = move |new: &mut Catalog| new.collections[c].triggers.push(one.clone());
+            let place = format!("the trigger '{}' of {}", one.name, from.name);
+            part(place, &one.rule, Box::new(add));
         }
     }
     for one in &old.schedules {
-        attempt(format!("the scheduled action '{}'", one.name), &one.rule, &|new| {
-            new.schedules.push(one.clone());
-        });
+        let add = move |new: &mut Catalog| new.schedules.push(one.clone());
+        part(format!("the scheduled action '{}'", one.name), &one.rule, Box::new(add));
     }
     for one in &old.roles {
-        attempt(format!("the role '{}'", one.name), &one.rule, &|new| {
-            new.roles.push(one.clone());
-        });
+        let add = move |new: &mut Catalog| new.roles.push(one.clone());
+        part(format!("the role '{}'", one.name), &one.rule, Box::new(add));
     }
+    let mut refused = Vec::new();
+    add(&mut new, &parts, &mut refused);
     // Programs can still use the name of a computed field that is gone.
     for (c, from) in old.collections.iter().enumerate() {
         for one in &from.computed {
@@ -191,7 +209,7 @@ fn place_of(computed: &Computed, collection: &str) -> String {
 pub(crate) mod tests {
     use super::*;
     use crate::test_dir::TestDir;
-    use crate::{Check, Field, QueryOptions, Role, Schedule, Trigger, Type, Value};
+    use crate::{Access, Check, Field, QueryOptions, Role, Schedule, Trigger, Type, Value};
 
     /// The names of the refused definitions, by the start of their places.
     fn places(refused: &[Refused]) -> Vec<&str> {
@@ -215,13 +233,21 @@ pub(crate) mod tests {
         let db = Database::create(&path).unwrap();
         db.change(|w| w.create_collection("a", vec![Field::new("n", Type::Int)])).unwrap();
         let mut catalog = db.read().unwrap().catalog().clone();
-        for (name, rule) in [("broken", "read a where gone = 1"), ("good", "read a")] {
+        // The library of another version can accept another syntax.
+        let wrong = r#"read a where "a" matches "(?x)a""#;
+        let rules = [("broken", "read a where gone = 1"), ("wrong", wrong), ("good", "read a")];
+        for (name, rule) in rules {
             catalog.roles.push(Role { name: name.into(), rule: rule.into() });
         }
         save_catalog(&db, &mut catalog);
+        // The file opens, and only the clients of these roles get nothing.
+        for (name, works) in [("broken", false), ("wrong", false), ("good", true)] {
+            let access = Access { role: name.into(), user: "anna".into() };
+            assert_eq!(db.read_as(Some(&access)).is_ok(), works, "{name}");
+        }
         drop(db);
         let (refused, copy) = Database::repair(&path, None, false).unwrap();
-        assert_eq!((places(&refused), copy), (vec!["the role 'broken'"], None));
+        assert_eq!((places(&refused), copy), (vec!["the role 'broken'", "the role 'wrong'"], None));
         Database::repair(&path, None, true).unwrap();
         let roles = Database::open(&path).unwrap().read().unwrap().catalog().roles.clone();
         assert_eq!(roles.iter().map(|role| role.name.as_str()).collect::<Vec<_>>(), ["good"]);
@@ -268,6 +294,81 @@ pub(crate) mod tests {
             });
             assert_eq!(add.is_ok(), is_full);
         }
+    }
+
+    #[test]
+    fn a_file_with_too_many_patterns_is_not_damaged() {
+        let dir = std::env::temp_dir().join(format!("lobster-patterns-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.lobster");
+        let db = Database::create(&path).unwrap();
+        db.change(|w| w.create_collection("a", vec![Field::new("s", Type::String)])).unwrap();
+        fn condition(n: usize) -> String {
+            vec![r#"s matches "a""#; n].join(" or ")
+        }
+        fn roles(n: usize) -> Vec<Role> {
+            let rule = format!("read a where {}", condition(20));
+            (0..n).map(|i| Role { name: format!("r{i}"), rule: rule.clone() }).collect()
+        }
+        let schedule = |name: &str, n: usize| Schedule {
+            name: name.into(),
+            rule: format!("every day at 09:00 do delete a where {}", condition(n)),
+        };
+        // The rules of a file have a limit together, and a change cannot go over it.
+        let error = db.change(|w| w.set_roles(roles(26))).unwrap_err();
+        assert!(error.to_string().contains("the database can have at most 500 patterns"));
+        db.change(|w| w.set_roles(roles(25))).unwrap();
+        let error = db
+            .change(|w| {
+                let check = Check { condition: condition(1), message: None };
+                w.set_checks("a", vec![check])
+            })
+            .unwrap_err();
+        assert!(error.to_string().contains("the database can have at most 500 patterns"));
+
+        // What a version with other limits could save.
+        let mut catalog = db.read().unwrap().catalog().clone();
+        catalog.roles.truncate(1);
+        catalog.schedules = vec![schedule("one", 15), schedule("two", 15)];
+        catalog.version += 1;
+        let mut txn = db.store.write().unwrap();
+        txn.put(SCHEMA_TREE, CATALOG_KEY, &serde_json::to_vec(&catalog).unwrap()).unwrap();
+        txn.put(SCHEMA_TREE, VERSION_KEY, &catalog.version.to_le_bytes()).unwrap();
+        txn.commit().unwrap();
+        drop(db);
+        let error = Database::open(&path).unwrap().read().err().unwrap().to_string();
+        assert!(error.contains("the scheduled actions can have at most 20 patterns"), "{error}");
+        assert!(error.contains("lobster repair"), "{error}");
+        let (refused, _) = Database::repair(&path, None, true).unwrap();
+        assert_eq!(places(&refused), ["the scheduled action 'two'"]);
+        let db = Database::open(&path).unwrap();
+        let mut catalog = db.read().unwrap().catalog().clone();
+        assert_eq!(catalog.schedules.len(), 1);
+
+        // The library of another version can need less space, or accept another syntax.
+        let large = r#"s matches "(a{1000}){1000}""#;
+        let wrong = r#"s matches "(?x)a""#;
+        catalog.schedules = (0..9).map(|i| schedule(&format!("s{i}"), 1)).collect();
+        catalog.schedules[4].rule = format!("every day at 09:00 do delete a where {large}");
+        catalog.roles.push(Role { name: "other".into(), rule: format!("read a where {wrong}") });
+        catalog.version += 1;
+        let mut txn = db.store.write().unwrap();
+        txn.put(SCHEMA_TREE, CATALOG_KEY, &serde_json::to_vec(&catalog).unwrap()).unwrap();
+        txn.put(SCHEMA_TREE, VERSION_KEY, &catalog.version.to_le_bytes()).unwrap();
+        txn.commit().unwrap();
+        drop(db);
+        let error = Database::open(&path).unwrap().read().err().unwrap().to_string();
+        assert!(error.contains("the scheduled action 's4': the pattern is too large"), "{error}");
+        assert!(error.contains("lobster repair"), "{error}");
+        let (refused, _) = Database::repair(&path, None, true).unwrap();
+        assert_eq!(places(&refused), ["the scheduled action 's4'", "the role 'other'"]);
+        assert!(refused[1].reason.contains("the pattern is wrong"), "{}", refused[1].reason);
+        let db = Database::open(&path).unwrap();
+        let catalog = db.read().unwrap().catalog().clone();
+        assert_eq!((catalog.schedules.len(), catalog.roles.len()), (8, 1));
+        drop(db);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -14,9 +14,8 @@ use serde::Deserialize;
 use serde_json::{Value as Json, json};
 use tokio::time::timeout;
 
-use super::api::{App, From, broken, no_server, not_valid, object};
+use super::api::{App, From, broken, no_answer, no_server, not_valid, object};
 use super::files::Schema;
-use super::memory::Full;
 use super::route::{Reply, Step};
 use super::sessions::Signed;
 use super::sizes;
@@ -89,9 +88,8 @@ impl App {
         let answer = timeout(READ_TIME, answer).await.map_err(|_| Reply::busy())?;
         // A slow browser keeps its part of the memory, but nobody waits for its place.
         turn.free_place();
-        let answer = answer
-            .map_err(|error| if error.is::<Full>() { Reply::busy() } else { no_server(&error) });
-        let answer = answer?.ok_or_else(Reply::signed_out)?;
+        let answer = answer.map_err(|error| no_answer(Call::GetFile, &error))?;
+        let answer = answer.ok_or_else(Reply::signed_out)?;
         // The session can end while the file comes.
         if !may_go() {
             return Err(Reply::signed_out());
@@ -102,8 +100,12 @@ impl App {
             Form::Picture => picture(&answer.body)?,
         };
         let Answer { body, held, .. } = answer;
-        let reply = Reply::new(StatusCode::OK, kind, body);
-        Ok(Reply { held: Some(Box::new((held, Some(turn)))), is_attachment: true, ..reply })
+        Ok(Reply {
+            held: Some(Box::new((held, Some(turn)))),
+            end: Some(Box::new(signed.end.clone())),
+            is_attachment: true,
+            ..Reply::new(StatusCode::OK, kind, body)
+        })
     }
 
     /// The most bytes of a new file: what the database server takes now, and never more than this one.

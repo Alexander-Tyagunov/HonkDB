@@ -13,6 +13,9 @@ use crate::log;
 const TICK: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 1000 });
 /// After a problem with the disk, wait before the next try.
 const PAUSE: Duration = Duration::from_secs(60);
+/// The time for the checks and the computed fields of all records that a run changes. The other
+/// writers wait for a run, and a slow pattern can need a second for one long text.
+const RULE_TIME: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5000 });
 
 /// Runs until the task stops. A run that is on its way then is saved completely or not at all.
 pub async fn run_all(app: Arc<App>) {
@@ -84,6 +87,7 @@ impl App {
                 return Ok(None);
             }
             sign(writer, &name);
+            writer.limit_rules(RULE_TIME);
             writer.run_schedule(&name, now())
         })
     }

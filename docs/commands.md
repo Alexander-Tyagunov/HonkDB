@@ -53,6 +53,7 @@ database.
 | `lobster describe DB` | shows the collections, fields, links and indexes |
 | `lobster query DB QUERY` | runs one [query](lobsterquery.md) and prints JSON |
 | `lobster shell DB` | reads queries that you type. `.schema` shows the collections, and `.quit` leaves |
+| `lobster pattern PATTERN [TEXT...]` | explains a [pattern](lobsterquery.md#patterns) in words, and tries it on the texts. It changes nothing |
 
 | Option of `query` | Effect |
 | --- | --- |
@@ -65,6 +66,18 @@ database.
 ```bash
 lobster query shop.lobster 'orders | where status = $status | agg count()' --params '{"status": "paid"}'
 ```
+
+| Option of `pattern` | Effect |
+| --- | --- |
+| `--db FILE --field COLLECTION.FIELD` | tries the pattern on all values of this field, and shows the first 20 that do not fit |
+| `--role ROLE`, `--user NAME` | tries it only on the records that the role can read, as in `query` |
+| `--json` | prints JSON |
+
+```bash
+lobster pattern '[^@ ]+@[^@ ]+' ada@example.com --db shop.lobster --field customers.email
+```
+
+Write `--` before a text that starts with `-`. The exit code is 1 when a text or a value does not fit.
 
 ## Rules of the database
 
@@ -79,6 +92,25 @@ Without a name, each command shows what exists. With a name and a rule, it sets 
 
 [LobsterQuery](lobsterquery.md) describes the rules of triggers and scheduled actions, and [the
 server](server.md#tokens) those of roles.
+
+## Memory
+
+[Memory](memory.md) describes the notes. `recall` and `remember` print JSON.
+
+| Command | Effect |
+| --- | --- |
+| `lobster memory remember DB TOPIC TEXT` | saves a note. The first one of the owner makes the collection `memories` |
+| `lobster memory recall DB WORDS` | finds notes. Without words, it shows the pinned and then the newest ones |
+| `lobster memory forget DB ID` | deletes a note. The history keeps it |
+| `lobster memory create DB --name NAME` | makes the memory with another name |
+
+| Option | Effect |
+| --- | --- |
+| `--about COLLECTION`, `--space SPACE` | the collection or the space of the note. Both `remember` and `recall` have them |
+| `--also WORDS`, `--source TEXT`, `--pinned`, `--until TIME` | other parts of a new note |
+| `--link ID` | a note that belongs to the new one. Up to 8 times |
+| `--replaces VERSION` | replaces the note with this version |
+| `--topic TOPIC`, `--from-others`, `--limit N` | for `recall`: one topic, also notes of clients with a role, and at most N notes |
 
 ## Add a field
 
@@ -195,6 +227,8 @@ it.
 | `lobster web-account add DB NAME` | adds a person and asks for the password. The person can only read, and the account ends after 365 days |
 | `lobster web-account list DB` | shows the names |
 | `lobster web-account remove DB NAME` | removes the person and the token of this person |
+| `lobster frames start` | shows the published plots to the pages of a website on this computer |
+| `lobster frames publish NAME` | checks a prepared plot, shows it, asks, and publishes it. [Live frames](frames.md) has the other commands |
 
 With `--allow-writes`, the agent of `lobster mcp` can also add, change and delete records. `--role` and `--user` work as
 in `query`.
@@ -208,6 +242,7 @@ describes `serve`. [Configuration](configuration.md) has its options and all oth
 
 ## Result
 
-The exit code is 0 when the command did its work, 1 after an error, and 2 when the command itself is wrong. An answer
+The exit code is 0 when the command did its work, 1 after an error, and 2 when the command itself is wrong.
+`lobster pattern` also gives 1 when something does not fit. An answer
 goes to the standard output, and a message about an error to the standard error. `lobster query` is different: its
 error is JSON on the standard output, see [Errors](query-reference.md#errors).

@@ -14,7 +14,9 @@ use crate::error::{ErrorCode, InputError, cut};
 use crate::file::FileUses;
 use crate::fill::key_cost;
 use crate::history::OpenChange;
+use crate::memory::Notes;
 use crate::numbers::{self, Numbers};
+use crate::pattern_rules::PatternsInUse;
 use crate::query::On;
 use crate::record::{self, Reader};
 use crate::rules::check_required;
@@ -78,11 +80,17 @@ pub struct Writer<'s> {
     pub(crate) change_files: FileUses,
     /// The checks and the computed fields of the collections that this transaction used.
     pub(crate) formulas: BTreeMap<usize, Formulas>,
+    pub(crate) patterns: PatternsInUse,
     pub(crate) change: OpenChange,
     /// JSON numbers for decimals are errors.
     needs_exact: bool,
     last_changes: LastChanges,
     pub(crate) ages: Ages,
+    kept: Arc<Notes>,
+    /// The notes of the memory that this transaction wrote or deleted.
+    pub(crate) changed_notes: BTreeSet<u64>,
+    /// It removes records for ever, so no copy of them can stay in memory.
+    pub(crate) is_purge: bool,
 }
 
 impl<'s> Writer<'s> {
@@ -91,6 +99,7 @@ impl<'s> Writer<'s> {
         catalog: Arc<Catalog>,
         last_changes: LastChanges,
         ages: Ages,
+        kept: Arc<Notes>,
     ) -> Self {
         Self {
             txn,
@@ -108,10 +117,14 @@ impl<'s> Writer<'s> {
             file_uses: FileUses::new(),
             change_files: FileUses::new(),
             formulas: BTreeMap::new(),
+            patterns: PatternsInUse::default(),
             change: OpenChange::default(),
             needs_exact: false,
             last_changes,
             ages,
+            kept,
+            changed_notes: BTreeSet::new(),
+            is_purge: false,
         }
     }
 
@@ -133,7 +146,11 @@ impl<'s> Writer<'s> {
         if self.catalog.position(name).is_err() {
             self.check_not_retired(None, name, None)?;
         }
-        self.catalog.add(name, fields)?;
+        // The patterns in the default values need time to build.
+        let mut catalog = std::mem::take(&mut self.catalog);
+        let added = self.in_time(|_| Ok(catalog.add(name, fields)?));
+        self.catalog = catalog;
+        added?;
         self.change_schema();
         self.use_rules(self.catalog.collections.len() - 1)
     }
@@ -186,6 +203,7 @@ impl<'s> Writer<'s> {
     ) -> Result<u64> {
         let c = self.writable(collection)?;
         self.note_touched(c);
+        self.check_note(c, None, Some(values))?;
         if id.is_some() {
             self.refuse_id()?;
         }
@@ -273,6 +291,7 @@ impl<'s> Writer<'s> {
         for (f, value) in changes {
             new[*f] = value.clone().into_owned();
         }
+        self.check_note(c, Some(&old), Some(&new))?;
         let target = &self.catalog.collections[c];
         numbers::check_update(&target.fields, &old, &new)?;
         check_values(target, &new)?;
@@ -309,6 +328,7 @@ impl<'s> Writer<'s> {
         self.note_touched(c);
         let old = self.load(c, id)?;
         self.check_old(c, id, &old)?;
+        self.check_note(c, Some(&old), None)?;
         numbers::check_delete(&self.catalog.collections[c], id, &old)?;
         self.keep(c, id, Some(&old), false)?;
         self.txn.delete(&self.catalog.collections[c].records_tree(), &keys::record(id))?;
@@ -425,6 +445,7 @@ impl<'s> Writer<'s> {
             if self.catalog.has_exponent() {
                 self.txn.use_feature(Feature::QueryExponents)?;
             }
+            self.use_patterns()?;
             self.catalog.version =
                 self.catalog.version.checked_add(1).ok_or_else(damaged_schema)?;
             let bytes = serde_json::to_vec(&self.catalog).map_err(|_| damaged_schema())?;
@@ -434,13 +455,25 @@ impl<'s> Writer<'s> {
         let changed = self.catalog.collections.iter();
         let changed = changed.filter(|c| self.txn.has_changed(&c.records_tree()));
         self.last_changes.add(changed.map(|c| c.number), self.txn.next_txid());
-        Ok(self.txn.commit()?)
+        let has_notes = |c: &Collection| self.is_purge || self.txn.has_changed(&c.records_tree());
+        if self.catalog.memory().is_some_and(has_notes) {
+            let notes = if self.is_purge { BTreeSet::new() } else { self.changed_notes };
+            self.kept.add(self.txn.next_txid(), notes);
+        }
+        self.txn.commit()?;
+        if self.is_purge {
+            self.kept.clear();
+        }
+        Ok(())
     }
 
     /// Checks all rules that wait for the end of a change, and writes its line in the history.
     pub(crate) fn end_change(&mut self) -> Result<()> {
         self.check_limits()?;
         self.check_roles_are_kept()?;
+        if self.change.schema {
+            self.catalog.check_memory()?;
+        }
         self.check_links()?;
         self.check_unique()?;
         self.check_all_conditions()?;

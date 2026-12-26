@@ -109,6 +109,10 @@ impl Writer<'_> {
         self.refuse_role("rename a collection")?;
         self.check_count()?;
         let c = self.catalog.position(collection)?;
+        if self.catalog.collections[c].memory && !self.is_owner() {
+            let error = InputError::new("only the owner can rename the memory");
+            return Err(error.code(ErrorCode::OwnerOnly).into());
+        }
         check_other(collection, to)?;
         validate_new_name(to)?;
         if self.catalog.position(to).is_ok() {
@@ -154,12 +158,13 @@ impl Writer<'_> {
     fn save_names(&mut self, after: Catalog, mut renamed: Renamed) -> Result<Renamed> {
         // An earlier change of this request must not hide behind the new names.
         self.check_places_of_roles()?;
+        after.check_memory()?;
         let after = self.with_new_rules(after, &mut renamed)?;
         self.use_changed_schema()?;
         self.catalog = after;
         // Each role that worked has the same places as before, see `rewritten`. A new name can be the
         // one that another role needs.
-        self.note_checked_schema();
+        self.note_checked_schema()?;
         let Renamed { collection, field, to, .. } = &renamed;
         let line = match field {
             Some(field) => format!("renamed {collection}.{field} to {collection}.{to}"),
@@ -248,12 +253,12 @@ impl Writer<'_> {
             }
         }
         for (i, one) in before.roles.iter().enumerate() {
-            if !before.role_works(one) {
+            if !self.role_works(before, one)? {
                 // Its names mean nothing, so its text stays. The owner must write this rule again, and
                 // learns it here. With a name that the rule needs, it works again: then it is in
                 // `roles_changed`.
                 self.check_broken(&after)?;
-                if self.is_owner() && !after.role_works(one) {
+                if self.is_owner() && !self.role_works(&after, one)? {
                     self.hold(one.name.len() + size_of::<String>())?;
                     changed.roles_not_changed.push(one.name.clone());
                 }

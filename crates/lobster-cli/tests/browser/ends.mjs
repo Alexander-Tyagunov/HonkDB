@@ -79,6 +79,38 @@ test("a hidden page covers its data, and a return waits for the server", async (
   assert.deepEqual(page.console, []);
 });
 
+test("a question from before the return does not uncover the page", async () => {
+  const page = await signIn();
+  await edit(page);
+  await hide(page);
+  const held = await hold(page);
+  await page.run(() => void dispatchEvent(new Event("focus")));
+  await until(() => held.length === 1, "a question while nobody sees the page");
+  await page.send("Page.bringToFront");
+  await until(() => page.run(() => document.visibilityState === "visible"), "the return");
+  await release(page, held[0]);
+  await until(() => held.length === 2, "a question from after the return");
+  await hidesAll(page);
+  await release(page, held[1]);
+  await shown(page);
+  await hasEdit(page);
+});
+
+test("a question from before a key does not uncover a page that the browser calls hidden", async () => {
+  const page = await signIn();
+  await edit(page);
+  await hide(page);
+  const held = await hold(page);
+  await page.run(() => void dispatchEvent(new Event("focus")));
+  await until(() => held.length === 1, "a question while nobody sees the page");
+  await page.run(() => addEventListener("keydown", (e) => (window.sawKey = e.isTrusted), true));
+  await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Shift", code: "ShiftLeft" });
+  await until(() => page.run(() => window.sawKey), "the key");
+  await release(page, held[0]);
+  await sleep(600);
+  assert.ok(await isCovered(page), "only a question from after the key counts");
+});
+
 test("a frozen page covers its data and asks when it goes on", async () => {
   const page = await signIn();
   await edit(page);

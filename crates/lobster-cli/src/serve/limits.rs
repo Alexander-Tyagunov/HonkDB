@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::available_parallelism;
 use std::time::{Duration, Instant};
 
-use lobster_core::MAX_FILE;
+use lobster_core::{Database, MAX_FILE};
 use tokio::runtime::Handle;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -270,6 +270,9 @@ impl Limits {
         let open = usual.max(2 * (largest as u64).next_multiple_of(MIB));
         // Each byte there stands for 16 bytes of memory.
         let missing = missing + 16 * (open - usual);
+        // The copy of the notes is beside the page cache.
+        let cache = (memory / 16).min(1024 * MIB) as usize;
+        let missing = missing + Database::memory_for_notes(cache) as u64;
         let for_queries = for_queries.saturating_sub(missing).max(16 * MIB);
         // An export has half of the memory of a query, because it keeps no rows.
         let exports = (query_places / 2).clamp(1, 2);
@@ -324,7 +327,7 @@ impl Limits {
             schema_memory,
             query_time: mcp::TIMEOUT,
             disk_reserve: None,
-            cache: (memory / 16).min(1024 * MIB) as usize,
+            cache,
             pool: Pool::new(query_places + exports),
         }
     }

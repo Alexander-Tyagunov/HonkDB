@@ -5,28 +5,14 @@
 
 use std::fmt::Write;
 
+use lobster_core::is_invisible;
+
 use crate::term;
 
 /// Returns `true` for a character that shows nothing, or that changes how the others look. These are
 /// more than a terminal needs, because an agent also reads what a terminal leaves out.
 fn is_hidden(c: char) -> bool {
-    term::is_hidden(c)
-        || matches!(
-            c,
-            '\u{ad}' | '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
-                | '\u{180b}'..='\u{180f}'
-                | '\u{200b}'..='\u{200d}'
-                | '\u{2060}'..='\u{206f}'
-                | '\u{3164}'
-                // U+FE0F stays, because many emoji have it.
-                | '\u{fe00}'..='\u{fe0e}'
-                | '\u{feff}'
-                | '\u{ffa0}'
-                | '\u{fff0}'..='\u{fffb}'
-                | '\u{1bca0}'..='\u{1bca3}'
-                | '\u{1d173}'..='\u{1d17a}'
-                | '\u{e0000}'..='\u{e0fff}'
-        )
+    term::is_hidden(c) || is_invisible(c)
 }
 
 /// Writes them as `\u202e` in a JSON text. The value stays equal for a program that reads the JSON.

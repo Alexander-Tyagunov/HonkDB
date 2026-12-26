@@ -25,6 +25,10 @@ pub(super) fn text(
             "database_role": client.author.access.as_ref().map(|access| &access.role),
         },
     });
+    // A client with a role does not see the memory in the collections.
+    if client.role >= Role::Write && view.can_remember() {
+        answer["caller"]["can_remember"] = true.into();
+    }
     if client.author.access.is_none() {
         answer["history"] = catalog.history.map_or(Json::Null, |kept| json!({ "days": kept.days }));
     }
@@ -59,7 +63,8 @@ fn collection(
     of: &Collection,
     zone: Zone,
 ) -> lobster_core::Result<Json> {
-    let can_write = client.role >= Role::Write && view.can_write_to(of);
+    // Only remember and forget write notes.
+    let can_write = client.role >= Role::Write && view.can_write_to(of) && !of.memory;
     let fields = of.fields.iter().map(|of| field(of, zone));
     let columns = view.catalog().computed_columns(of)?;
     let computed = of.computed.iter().zip(columns).map(|(computed, column)| {
@@ -67,7 +72,7 @@ fn collection(
             "name": computed.name, "type": column.ty.short_name(), "expression": computed.expression,
         })
     });
-    Ok(json!({
+    let mut answer = json!({
         "name": of.name,
         "access": if can_write { "write" } else { "read" },
         "is_filtered": !view.sees_all(of),
@@ -76,7 +81,11 @@ fn collection(
         "computed": computed.collect::<Json>(),
         "checks": of.checks,
         "unique_together": of.together.iter().map(|group| &group.fields).collect::<Vec<_>>(),
-    }))
+    });
+    if of.memory {
+        answer["memory"] = true.into();
+    }
+    Ok(answer)
 }
 
 fn field(of: &Field, zone: Zone) -> lobster_core::Result<Json> {

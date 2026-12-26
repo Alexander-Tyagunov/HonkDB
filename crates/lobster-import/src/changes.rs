@@ -148,7 +148,11 @@ impl Recipe {
                 fill.run(recipe, &mut plan, table).map_err(|error| recipe.wrong(error))?;
             changes.inserted += inserted;
             changes.updated += updated;
-            changes.tabs[i] = Imported { into: recipe.into.clone(), records: inserted + updated };
+            changes.tabs[i] = Imported {
+                into: recipe.into.clone(),
+                records: inserted + updated,
+                ..Imported::default()
+            };
         }
         Ok(changes)
     }

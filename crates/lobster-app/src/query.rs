@@ -16,6 +16,7 @@ use lobster_core::{
 use crate::app::Action;
 use crate::grid::{self, with_separators};
 use crate::plates::{self, Plate};
+use crate::plot::PlotView;
 use crate::suggest::{suggest, word_start};
 use crate::task::{Task, finished};
 use crate::theme::{Palette, note, palette};
@@ -40,6 +41,8 @@ pub struct QueryView {
     /// The number of rows after each stage.
     counts: Vec<Option<u64>>,
     counting: Option<Task<Vec<Option<u64>>>>,
+    /// The plot of the rows, when it is in the place of the table.
+    pub plot: Option<PlotView>,
     /// The suggestions take these keys. The last frame showed them, so a key does what the user saw.
     keys: SuggestionKeys,
     /// The text for which the user closed the suggestions.
@@ -73,6 +76,7 @@ impl QueryView {
     /// Puts `text` in the editor and runs it.
     pub fn run(&mut self, ctx: &Context, db: &Database, text: String) {
         self.text = text;
+        self.plot = None;
         self.start(ctx, db);
     }
 
@@ -83,7 +87,15 @@ impl QueryView {
 
     #[cfg(test)]
     pub fn is_ready(&self) -> bool {
-        self.running.is_none() && self.counting.is_none()
+        let is_plot_ready = self.plot.as_ref().is_none_or(PlotView::is_ready);
+        self.running.is_none() && self.counting.is_none() && is_plot_ready
+    }
+
+    /// Reads the data of the plot again after a change.
+    pub fn reload_plot(&mut self) {
+        if let Some(plot) = &mut self.plot {
+            plot.reload();
+        }
     }
 
     fn start(&mut self, ctx: &Context, db: &Database) {
@@ -111,6 +123,9 @@ impl QueryView {
     pub fn show(&mut self, ui: &mut Ui, db: &Database, snapshot: &Snapshot) -> Option<Action> {
         if let Some(answer) = finished(&mut self.running) {
             self.answer = Some(answer);
+            if let Some(earlier) = self.plot.take() {
+                self.plot = self.new_plot().map(|plot| plot.with_settings_of(&earlier));
+            }
         }
         if let Some(counts) = finished(&mut self.counting) {
             self.counts = counts;
@@ -137,6 +152,14 @@ impl QueryView {
             if is_done && button(ui, icon::EXPORT, "Export", Look::Ghost).clicked() {
                 action = Some(Action::Export(self.ran.clone()));
             }
+            let (sign, name) = if self.plot.is_some() {
+                (icon::TABLE, "Rows")
+            } else {
+                (icon::CHART_PIE_SLICE, "Plot")
+            };
+            if is_done && button(ui, sign, name, Look::Ghost).clicked() {
+                self.plot = if self.plot.is_some() { None } else { self.new_plot() };
+            }
         });
         if self.answer.is_none() && self.running.is_none() {
             self.show_examples(ui, db, snapshot);
@@ -150,8 +173,18 @@ impl QueryView {
             return None;
         }
         self.show_plates(ui, db);
+        if let Some(plot) = &mut self.plot {
+            return action.or(plot.show(ui, db, snapshot));
+        }
         let Some(Ok(result)) = &self.answer else { return None };
         action.or(grid::result(ui, snapshot, result))
+    }
+
+    /// A plot of the rows on the screen: the query up to the selected stage.
+    fn new_plot(&self) -> Option<PlotView> {
+        let Some(Ok(result)) = &self.answer else { return None };
+        let end = self.stages.get(self.shown).map_or(self.ran.len(), |stage| stage.end);
+        Some(PlotView::of_query(self.ran[..end].to_owned(), result.columns.clone()))
     }
 
     fn show_plates(&mut self, ui: &mut Ui, db: &Database) {

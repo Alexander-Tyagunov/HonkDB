@@ -19,11 +19,15 @@ memory.
 | Groups of fields that are unique together | 20 for each collection, with 2 to 8 fields | `sizes.rs` |
 | Checks and triggers | 100 of each for each collection | `sizes.rs` |
 | Scheduled actions and roles | 100 of each | `sizes.rs` |
+| Time of a scheduled action | 5 seconds, and 5 seconds more for the checks and computed fields. Other writers wait for a run, so an action that runs every minute and always fails can hold them for about 12 seconds of each minute | `serve/tests/planned.rs` |
 | Size of a request to the server | 4 MiB with 200,000 values. With less than 512 MiB of memory for the server: 1 MiB with 120,000 values. `/v1/info` shows the bytes | `memory.rs` |
 | Work of the changes in one request | 128 MiB of records that they read and write, and 30 seconds. A load can have more | `work.rs` |
 | Memory of a schema change, an undo or a purge in the server | One sixteenth of the server's memory, and at most 128 MiB, see [below](#a-large-undo) | `add_fields.rs`, `history.rs` |
+| Notes in the memory | 10,000, with 4,000 bytes of text each. See [its limits](memory.md#limits) | `memory.rs` |
 | Triggers that start each other | 8 in a chain | `triggers.rs` |
 | Length of a query | 64 KiB, with 1,000 operators and 64 levels | `limits.rs` |
+| Patterns with `matches` | 1000 bytes, 32 levels and 256 KiB when built. 20 for each query, 20 in all rules of a collection or a role, 20 in all scheduled actions, and 500 in all rules of a database. The rules of one change use at most 40 at once, also in triggers that start each other. That is at most 80 MiB, and each search of a trigger can use 64 MiB more | `patterns.rs` |
+| Text for a pattern | 64 KiB. A longer one gives an error. A search cannot stop in the middle of a text, so a query with a slow pattern can end 1 to 2 seconds after its time limit | `patterns.rs` |
 | Memory of a query | 1 GiB, and less in the server. A query that needs more gives an error | `limits.rs` |
 | A file to import | 256 MiB and 50 million cells. An `.xls` file: 32 MiB. Divide a larger one | `limits.rs` of the import |
 | A sheet to export | 1,048,575 records and 16,384 columns, as in Excel. CSV and JSON have no limit | |

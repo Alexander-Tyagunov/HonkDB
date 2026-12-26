@@ -240,23 +240,31 @@ impl ExportView {
     }
 }
 
-/// Writes a new file next to the target and then gives it the name. After an error, the earlier
-/// file is as before.
 fn write(
     db: &Database,
     export: &Export,
     path: &Path,
     progress: impl FnMut(usize) -> bool,
 ) -> Result<usize, String> {
+    let snapshot = db.read().map_err(|e| e.to_string())?;
+    save_as(path, |file| {
+        export.run(&snapshot, BufWriter::new(file), progress).map_err(|e| e.to_string())
+    })
+}
+
+/// Writes a new file next to the target and then gives it the name. After an error, the earlier
+/// file is as before.
+pub fn save_as<T>(
+    path: &Path,
+    content: impl FnOnce(File) -> Result<T, String>,
+) -> Result<T, String> {
     let mut part = path.as_os_str().to_owned();
     part.push(".part");
     let part = PathBuf::from(part);
-    let snapshot = db.read().map_err(|e| e.to_string())?;
     let file = create(&part).map_err(|e| format!("Cannot create {}: {e}", part.display()))?;
-    let written = export.run(&snapshot, BufWriter::new(file), progress).map_err(|e| e.to_string());
-    let result = written.and_then(|rows| {
+    let result = content(file).and_then(|done| {
         fs::rename(&part, path).map_err(|e| e.to_string())?;
-        Ok(rows)
+        Ok(done)
     });
     if result.is_err() {
         // This export made the file, and it is not complete.

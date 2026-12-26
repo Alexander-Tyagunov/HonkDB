@@ -12,6 +12,7 @@ repository.workspace = true
 [dependencies]
 lobster-core.workspace = true
 lobster-import.workspace = true
+lobster-plot.workspace = true
 bytemuck.workspace = true
 eframe.workspace = true
 egui-phosphor.workspace = true
@@ -20,6 +21,7 @@ egui_extras.workspace = true
 rfd.workspace = true
 
 [dev-dependencies]
+lobster-store.workspace = true
 rust_xlsxwriter.workspace = true
 egui_kittest.workspace = true
 

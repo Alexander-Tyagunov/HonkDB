@@ -7,6 +7,7 @@ use hyper::{Method, StatusCode};
 use super::api::JSON;
 use super::content::{Download, Hold};
 use super::pages::Page;
+use super::sessions::End;
 
 #[derive(Clone, Copy)]
 pub enum Route {
@@ -25,6 +26,8 @@ pub enum Route {
     Describe,
     /// The collections and fields as JSON.
     Schema,
+    /// The changes of the structure that not every version of the database server can make.
+    SchemaChanges,
     Query,
     /// Explains a pattern, and counts the values that fit. It changes nothing.
     Pattern,
@@ -34,6 +37,8 @@ pub enum Route {
     Import,
     /// All rows of a query as a file.
     Export,
+    /// A plot that is ready to draw, or the files of a chart.
+    Plot,
     /// The file of a record, as a picture or for a download.
     File,
     /// Saves, replaces or removes the file of a record.
@@ -43,7 +48,7 @@ pub enum Route {
 }
 
 /// All of them need the method `POST`, so no value is in an address and no link can start one.
-pub const API: [(&str, Route); 18] = [
+pub const API: [(&str, Route); 20] = [
     ("/api/sign-in", Route::SignIn),
     ("/api/challenge", Route::Challenge),
     ("/api/resume", Route::Resume),
@@ -53,12 +58,14 @@ pub const API: [(&str, Route); 18] = [
     ("/api/confirm", Route::Confirm),
     ("/api/describe", Route::Describe),
     ("/api/schema", Route::Schema),
+    ("/api/schema-changes", Route::SchemaChanges),
     ("/api/query", Route::Query),
     ("/api/pattern", Route::Pattern),
     ("/api/write", Route::Write),
     ("/api/history", Route::History),
     ("/api/import", Route::Import),
     ("/api/export", Route::Export),
+    ("/api/plot", Route::Plot),
     ("/api/file", Route::File),
     ("/api/file-change", Route::FileChange),
     ("/api/limits", Route::Limits),
@@ -86,12 +93,14 @@ impl Route {
             Self::Confirm => "confirm",
             Self::Describe => "describe",
             Self::Schema => "schema",
+            Self::SchemaChanges => "schema_changes",
             Self::Query => "query",
             Self::Pattern => "pattern",
             Self::Write => "write",
             Self::History => "history",
             Self::Import => "import",
             Self::Export => "export",
+            Self::Plot => "plot",
             Self::File => "file",
             Self::FileChange => "file_change",
             Self::Limits => "limits",
@@ -107,7 +116,7 @@ impl Route {
     pub fn most(self) -> usize {
         match self {
             Self::Write => 4 << 20,
-            Self::Query | Self::Pattern | Self::History | Self::Export => 64 << 10,
+            Self::Query | Self::Pattern | Self::History | Self::Export | Self::Plot => 64 << 10,
             _ => 4 << 10,
         }
     }
@@ -126,6 +135,8 @@ pub struct Reply {
     /// The browser removes all that it stored for this address: keys and service workers.
     pub clears: bool,
     pub held: Option<Hold>,
+    /// The body stops at the end of this session.
+    pub end: Option<Box<End>>,
     /// This goes out in place of the body.
     pub file: Option<Box<Download>>,
     /// A browser never shows it as a page. A `file` always has this protection.
@@ -144,6 +155,7 @@ impl Reply {
             tag: None,
             clears: false,
             held: None,
+            end: None,
             file: None,
             is_attachment: false,
         }

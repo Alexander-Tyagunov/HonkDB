@@ -82,7 +82,8 @@ of the cookie. It is not a secret and gives no access. The page sends it back in
 - When somebody signs in while a page still asks for the last session, the page drops these answers and goes on with the
   new session. After a sign-out in another tab, it asks for a sign-in.
 - When another tab reports a sign-in or an end while a page signs in, the page asks `/api/challenge` before it stores its key
-  and shows data. When the cookie has another session by then, the page goes on with that one.
+  and shows data. When the cookie has another session by then, the page goes on with that one. Without a yes, the sign-in fails
+  and the page stores nothing.
 
 | DPoP, RFC 9449 | Here | Reason |
 | --- | --- | --- |

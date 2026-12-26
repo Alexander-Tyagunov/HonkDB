@@ -16,6 +16,7 @@ path = "src/main.rs"
 [dependencies]
 lobster-core.workspace = true
 lobster-import.workspace = true
+lobster-plot.workspace = true
 anyhow.workspace = true
 argon2.workspace = true
 clap.workspace = true

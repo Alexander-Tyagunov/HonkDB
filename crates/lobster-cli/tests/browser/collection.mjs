@@ -86,7 +86,7 @@ test("each field of the form has its button on the same line", async () => {
 });
 
 test("WEB-17: a database without collections offers a new one only to a person who can make it", async () => {
-  for (const [name, expected] of [["anna", ["Import a file", "New collection"]], ["cleo", ["Import a file"]]]) {
+  for (const [name, expected] of [["anna", ["Import a file", "New collection"]], ["bo", []], ["cleo", []]]) {
     const page = await browser.open(app.found, await browser.newContext());
     await page.send("Page.bringToFront");
     await page.wait("#name");
@@ -100,7 +100,7 @@ test("WEB-17: a database without collections offers a new one only to a person w
       };
     });
     await page.signIn(name);
-    await page.wait(".empty .tools");
+    await page.wait(".empty p");
     const offered = await page.run(() => [...document.querySelectorAll(".empty button")].map(({ textContent }) => textContent));
     assert.deepEqual(offered, expected);
     if (name !== "anna") continue;
@@ -111,7 +111,10 @@ test("WEB-17: a database without collections offers a new one only to a person w
 
 test("WEB-17: a person who can only read gets no button and no collection", async () => {
   const page = await signIn("bo");
-  assert.ok(await page.run(() => document.querySelector("#new-collection").hidden));
+  const isHidden = (one) => one.run(() => ["New collection", "Import a file"].map((text) =>
+    [...document.querySelectorAll(".side button")].find(({ textContent }) => textContent === text).hidden));
+  assert.deepEqual(await isHidden(page), [true, true]);
+  assert.deepEqual(await isHidden(await signIn("anna")), [false, false]);
   const status = await page.run(async () => {
     const { call } = await import("/session.js");
     const changes = [{ op: "create_collection", collection: "stolen", fields: [] }];

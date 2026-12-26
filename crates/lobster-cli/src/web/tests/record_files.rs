@@ -540,3 +540,39 @@ async fn the_policy_permits_addresses_of_blobs_only_for_pictures() {
     }
     assert_eq!(rules["script-src"], "'self'");
 }
+
+/// A rename changes no file. An open page keeps the old names until it reads the schema again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_works_under_its_new_name() {
+    let (web, anna) = start().await;
+    let picture = png(40, 30, &[]);
+    assert_eq!(web.put(&anna, &scan(1), "a.png", &picture).await.status, 200);
+    let seen = web.scan_of(&anna, 1).await;
+    let replace = |place: &Json| json!({ "place": place, "name": "b.txt", "seen": seen });
+    let is_refused = |answer: Answer| {
+        assert!((400..500).contains(&answer.status), "{} {}", answer.status, answer.body);
+    };
+    web.database
+        .change(|writer| {
+            writer.rename_field("papers", "scan", "paper")?;
+            writer.rename_collection("papers", "bills")
+        })
+        .unwrap();
+    let (old_field, new) = (place("bills", 1, "scan"), place("bills", 1, "paper"));
+    for old in [&scan(1), &old_field] {
+        is_refused(web.file(&anna, "picture", old).await);
+        is_refused(web.file(&anna, "download", old).await);
+        is_refused(web.change_file(&anna, &replace(old), b"two").await);
+    }
+    let file = async || web.rows(&anna, "bills | where id = 1 | select paper").await[0][0].clone();
+    assert_eq!(file().await, seen);
+    let answer = web.file(&anna, "picture", &new).await;
+    assert_eq!((answer.status, answer.header("content-type")), (200, Some("image/png")));
+    assert_eq!(web.change_file(&anna, &replace(&new), b"two").await.status, 200);
+    assert_eq!(file().await, value("b.txt", "text/plain", b"two"));
+    // The earlier file is gone, so the page has to show the new one first.
+    assert_eq!(web.change_file(&anna, &replace(&new), b"three").await.status, 409);
+    let remove = json!({ "place": new, "name": null, "seen": file().await });
+    assert_eq!(web.change_file(&anna, &remove, b"").await.status, 200);
+    assert_eq!(file().await, Json::Null);
+}

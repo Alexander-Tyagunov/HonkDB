@@ -101,6 +101,10 @@ Then use the name of the role when you make the token, for example `--role sales
 - `me()` is the name of the token, for example `anna`. The condition can use the fields and the computed
   fields of the record, and not its links. When a calculation in it fails, for example because a
   number is too large, the record is hidden.
+- To hide records by a word in a text, write `not note contains "secret"`. With `matches`, write `[\s\S]*` and not `.*`:
+  `.*` stops at the end of a line, so a line break in the text would show the record.
+- `contains` looks at upper and lower case. To ignore it, use `lower(note) contains "secret"`, or `(?i)` at the start
+  of a pattern. Without it, `not note contains "secret"` shows a note with `Secret`.
 - A collection without a part does not exist for the client. A record that the condition refuses does
   not exist either: not in a total, not through a link and not in an error.
 - The client cannot save a record that the condition for `write` refuses. It cannot choose the `id` of a
@@ -137,6 +141,8 @@ the server are encrypted with the same key. The token file is not encrypted.
 | `GET /v1/describe` | read | | collections, fields, links and indexes, as text |
 | `GET /v1/schema` | read | | the same as JSON, for a program |
 | `POST /v1/query` | read | `{"query": "...", "max_rows": 100, "zone": "Europe/Berlin"}`; only `query` is necessary. `params` has [values](#values-in-a-query) | columns, rows and statistics |
+| `POST /v1/pattern` | read | `{"pattern": "...", "values": ["..."]}`, see [patterns](#try-a-pattern) | what the pattern means, and what fits |
+| `POST /v1/recall` | read | `{"text": "refund"}`, see [the contract](api/README.md#memory) | notes of the [memory](memory.md) |
 | `POST /v1/write` | write | `{"changes": [...]}` | the new ids, after the data is on the disk |
 | `GET /v1/file?collection=bills&id=7&field=scan` | read | | the file, as a download |
 | `PUT /v1/file?collection=bills&id=7&field=scan` | write | the bytes of the file, at most 25 MiB, and the header `Lobster-File-Name` | the number of the change |
@@ -300,9 +306,12 @@ Only a token with the role `admin`, or the owner of the file, can remove a part 
 | `{"op": "keep_history", "days": 30}` | `lobster history shop.lobster --keep 30` | removes older changes, a part with each write. Without `days`, or with `forever`, it keeps all |
 | `{"op": "remove_history"}` | `lobster history shop.lobster --keep none` | stops the history and removes all changes from it. `lobster upgrade` must follow |
 
-When a database of an earlier version has a rule with too many levels, the program refuses it and names
-the rule. `lobster repair shop.lobster` lists such rules, and with `--remove` it removes them and keeps
-the earlier file as `.before-repair`, which only its owner can read. No record changes.
+When a database of another version has a rule that this one refuses, the program does not open it and
+names the rule and the reason: too many levels, too many patterns, or a pattern that is too large or
+wrong for this version. `lobster repair shop.lobster` lists such rules, and with `--remove` it removes
+them and keeps the earlier file as `.before-repair`, which only its owner can read. No record changes.
+Then write the removed rules again: until then, no write is tested by a removed check, and a token with
+a removed role does not work.
 
 A purge does not change your backups, and parts of removed values can remain in the file until `lobster upgrade` writes
 a new one. The upgrade keeps the earlier file as `.before-upgrade`. These old files still have the data. Do not delete
@@ -312,6 +321,23 @@ example from a trigger. [After a purge or a deleted history](after-purge.md) has
 `purge` and `remove_history` names them in `note`.
 [Step 7](erase.md#7-remove-what-came-back-and-copies-of-the-value) of the steps for a damaged file says how to find such
 copies. Begin there at the words "The erased value can also be in other records".
+
+
+## Try a pattern
+
+`POST /v1/pattern` explains a [pattern](lobsterquery.md#patterns) in plain words and tries it. It changes nothing.
+
+```json
+{"pattern": "[A-Z]{2}-\\d+", "values": ["DE-1", "DE"], "column": {"collection": "orders", "field": "status"}}
+```
+
+- `parts` has one line for each part of the pattern, and `values` one result for each text. `stops_at` is the byte of
+  the first character that does not fit. Without it, the text ends too early.
+- With `column`, the pattern runs on all values of the field: `fits`, `breaks` and `empty` are numbers of records,
+  and `examples` has the first 20 that do not fit. `condition` is the text for a check, when nothing breaks it.
+- A token with a role of the database gets only the records that it can see. Others can still break the rule.
+- One request tries at most 20 texts with 64 KiB together, and has the time and the memory of a query.
+- `lobster pattern '[A-Z]{2}-\d+' DE-1 --db shop.lobster --field orders.status` does the same without a server.
 
 ## Connect an agent
 
@@ -471,12 +497,14 @@ there without an error. Use a local disk or a block volume of the cloud.
 | An agent | Fewer rows and calls, see [the MCP server](mcp.md#limits) |
 | Queries at the same time | the number of processors, at most 16, and one for each 128 MiB of memory. Others wait for 10 s |
 | Exports at the same time | two, or one with less than 512 MiB of memory or 4 processors. A token can have one. An export ends after 10 minutes, or after 30 s without progress |
+| A backup | one at the same time. The rules have 30 minutes to check the copy. The time to copy and to read the records does not count, so only slow patterns on many records need so much |
 | Loads at the same time | one. A token can also send only one. Others wait for 10 s |
 
 While the server writes a load, other writes wait: in a test on a laptop at most 0.4 s for 14 MiB and 3.4 s for 126 MiB.
 
 The server divides `--memory` in MiB, or 70% of the memory of its container or computer. A half is
-for the rows and groups of queries, for exports and for loads, an eighth for answers, and one sixteenth for files. One file
+for the rows and groups of queries, for exports and for loads, an eighth for answers, and one sixteenth for files. The queries also give 1/32, and at least 8 MiB, for
+[the copy of the notes](memory.md#limits). One file
 needs 75 MiB, so with less than 1.2 GiB the queries give the rest. The answers have at least 48 MiB, which the queries also
 give. With 256 MiB, one query then has about 6 MiB for its rows and groups. A query that needs more gets an error, and the others continue.
 With a value below 512, the program can use about twice as much for a short time, because the system keeps memory

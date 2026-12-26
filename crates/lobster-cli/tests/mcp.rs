@@ -176,7 +176,8 @@ fn the_tools_take_no_path_and_say_that_values_are_data() {
             assert!(!words.iter().any(|word| arg.contains(word)), "{name} takes {arg}");
         }
         let is_write = name == "write";
-        assert_eq!(tool["annotations"]["destructiveHint"] == true, is_write, "{tool}");
+        let is_destructive = is_write || name == "forget";
+        assert_eq!(tool["annotations"]["destructiveHint"] == true, is_destructive, "{tool}");
         assert_eq!(args.contains_key("dry_run"), is_write);
     }
     client.stop();

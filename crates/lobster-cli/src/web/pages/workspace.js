@@ -6,6 +6,7 @@ import { Records } from "./records.js";
 import { Query } from "./query.js";
 import { History } from "./history.js";
 import { Charts } from "./charts.js";
+import { PlotScreen } from "./plot.js";
 import { Import } from "./import.js";
 import { askCollection, canMake } from "./collection.js";
 import { askNewPassword } from "./password.js";
@@ -23,6 +24,7 @@ export class Workspace {
     query: (text) => this.#query(text),
     changed: () => this.#changed(),
     browse: (collection, filter) => this.#open(collection, filter),
+    plot: (of, settings) => this.#leave(() => this.#plot(of, settings)),
   };
 
   /** `leave()` signs out. `renew(message)` asks for a sign-in after a new password. */
@@ -39,7 +41,8 @@ export class Workspace {
       () => this.#leave(() => this.#import()));
     this.fresh = button({ name: "plus", text: "New collection", title: "Makes a place for records, with the fields that you choose.", id: "new-collection" },
       () => this.#leave(() => this.#make()));
-    this.fresh.hidden = true;
+    // The schema says what this account can do.
+    this.fresh.hidden = this.bring.hidden = true;
     this.list = make("ul", {});
     this.zone = make("p", { className: "zone" });
     const out = button({ name: "out", text: "Sign out", id: "sign-out" }, () => this.#leave(leave));
@@ -104,9 +107,12 @@ export class Workspace {
     } else if (screen === "history") {
       await this.#history();
     } else if (screen === "import") {
+      if (!this.#schema.canImport) return false;
       this.#import();
     } else if (!this.#schema.has(collection)) {
       return false;
+    } else if (screen === "plot") {
+      await this.#plot({ collection });
     } else {
       await (screen === "charts" ? this.#charts(collection) : this.#open(collection));
     }
@@ -116,6 +122,7 @@ export class Workspace {
   #drawSide() {
     const current = this.list.querySelector("[aria-current]")?.dataset.collection;
     this.fresh.hidden = !canMake(this.#schema);
+    this.bring.hidden = !this.#schema.canImport;
     this.zone.replaceChildren(icon("globe"), `Time zone: ${this.#schema.zone}`);
     this.list.replaceChildren(...this.#schema.collections.map(({ name, count }) => {
       const entry = button({ name: "layers", text: name }, () => this.#leave(() => this.#open(name)));
@@ -168,8 +175,8 @@ export class Workspace {
     this.title.textContent = "No collections yet";
     // It stops like a screen, when another one replaces it.
     this.#screen = new Scene();
-    const ways = make("div", { className: "tools" },
-      button({ name: "import", text: "Import a file", look: "main" }, () => this.#import()));
+    const ways = make("div", { className: "tools" });
+    if (this.#schema.canImport) ways.append(button({ name: "import", text: "Import a file", look: "main" }, () => this.#import()));
     if (canMake(this.#schema)) ways.append(button({ name: "plus", text: "New collection", look: "quiet" }, () => this.#make()));
     this.content.replaceChildren(make("div", { className: "empty" }, this.#screen.element,
       make("p", { textContent: "This database has no collection that you can see." }), ways));
@@ -187,18 +194,23 @@ export class Workspace {
     this.content.replaceChildren(screen.element);
   }
 
-  /** Only a screen of one collection has the two tabs. */
+  /** Only a screen of one collection has the tabs. */
   #drawTabs(screen) {
     const { collection } = screen;
     this.tabs.hidden = !collection;
     if (!collection) return;
-    const isRecords = screen instanceof Records;
-    const records = button({ name: "table", text: "Records" }, () => isRecords || this.#leave(() => this.#open(collection)));
-    const charts = button({ name: "bars", text: "Charts", title: "Draws what the numbers of this collection say." },
-      () => isRecords && this.#leave(() => this.#charts(collection)));
-    records.setAttribute("aria-pressed", String(isRecords));
-    charts.setAttribute("aria-pressed", String(!isRecords));
-    this.tabs.replaceChildren(records, charts);
+    const tab = (Screen, look, open) => {
+      const isHere = screen instanceof Screen;
+      const entry = button(look, () => isHere || this.#leave(open));
+      entry.setAttribute("aria-pressed", String(isHere));
+      return entry;
+    };
+    this.tabs.replaceChildren(
+      tab(Records, { name: "table", text: "Records" }, () => this.#open(collection)),
+      tab(Charts, { name: "bars", text: "Charts", title: "Draws what the numbers of this collection say." },
+        () => this.#charts(collection)),
+      tab(PlotScreen, { name: "pie", text: "Plot", title: "Makes a plot from the fields that you select." },
+        () => this.#plot({ collection })));
   }
 
   #entry(collection) {
@@ -214,6 +226,13 @@ export class Workspace {
   async #charts(collection) {
     const screen = new Charts(this.#schema, collection, this.#go);
     this.#put(screen, collection, this.#entry(collection));
+    await screen.load();
+  }
+
+  /** A plot of a collection, or of the result of a query. */
+  async #plot(of, settings) {
+    const screen = new PlotScreen(of, this.#go, settings);
+    this.#put(screen, of.collection ?? "Plot of a query", of.collection ? this.#entry(of.collection) : this.ask);
     await screen.load();
   }
 

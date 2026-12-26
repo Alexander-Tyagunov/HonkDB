@@ -243,9 +243,9 @@ fn parse(path: &Path, file: Option<fs::File>) -> Result<AccountFile> {
     serde_json::from_slice(&text).with_context(|| format!("{} has a wrong content", path.display()))
 }
 
-/// Opens the accounts file, or returns `None` when there is none. It must be a usual file that only
-/// this user can use. The look is at the open file, so nobody can exchange it after the look.
-fn open_own(path: &Path) -> Result<Option<fs::File>> {
+/// Opens a file, or returns `None` when there is none. It must be a usual file and not a link. The
+/// look is at the open file, so nobody can exchange it after the look.
+pub fn open_usual(path: &Path) -> Result<Option<fs::File>> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -263,9 +263,16 @@ fn open_own(path: &Path) -> Result<Option<fs::File>> {
     if !data.is_file() {
         bail!("{} is not a usual file", path.display());
     }
+    Ok(Some(file))
+}
+
+/// The same for a private file such as the accounts, which only this user can use.
+pub fn open_own(path: &Path) -> Result<Option<fs::File>> {
+    let Some(file) = open_usual(path)? else { return Ok(None) };
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
+        let data = file.metadata()?;
         if data.uid() != rustix::process::geteuid().as_raw() {
             bail!("{} belongs to another user", path.display());
         }

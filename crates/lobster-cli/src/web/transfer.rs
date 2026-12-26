@@ -22,7 +22,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::timeout;
 
-use super::api::{App, From, broken, defect, no_server, not_valid, object};
+use super::api::{App, From, broken, defect, no_answer, no_server, not_valid, object};
 use super::chunks::Chunks;
 use super::content::Download;
 use super::errors;
@@ -44,6 +44,9 @@ const MOST_ROWS: usize = 512 << 20;
 /// The longest time without a part of an export, and without the file process taking it.
 const PART_TIME: Duration = Duration::from_secs(45);
 const REASON: &str = "import of a file in the web app";
+
+/// The log gets only this text: the reason of an error can have a part of a record.
+const NOT_READABLE: &str = "the file process wrote changes that the web server does not accept";
 
 /// The first line of an upload.
 #[derive(Deserialize)]
@@ -167,7 +170,7 @@ impl App {
             };
         };
         let ready = blocking(move || Ok(Ready::read(output, &into, &is_known, &files)));
-        let ready = ready.await?.map_err(|error| defect(&error))?;
+        let ready = ready.await?.map_err(broken)?;
         // An empty cell would remove the file, and nobody compares it with the one that is there. A check
         // and a save both get their changes from here, so neither can pass this rule.
         if let Some(field) = &ready.file {
@@ -191,7 +194,7 @@ impl App {
         let has_index = schema.iter().any(|change| change["op"] == "create_index");
         if sizes.is_one_write(bytes, values, changes) {
             // All of it is one transaction.
-            let records = String::from_utf8(lines).map_err(|error| defect(&error.into()))?;
+            let records = String::from_utf8(lines).map_err(|_| broken(NOT_READABLE))?;
             let records = records.trim_end().replace('\n', ",");
             let comma = if schema_text.is_empty() || records.is_empty() { "" } else { "," };
             let body = write_body(is_dry, &format!("{schema_text}{comma}{records}"));
@@ -224,12 +227,24 @@ impl App {
         Ok(Reply::json(&answer))
     }
 
+    /// Refuses a person who can only read. This comes before a file, so it takes no place from the others.
+    /// The database server checks each change again.
+    pub async fn can_write(&self, from: &From) -> Step<()> {
+        let schema: Schema = self.ask(Call::Schema, from, b"").await?;
+        if schema.can_write() {
+            return Ok(());
+        }
+        Err(Reply::error(StatusCode::FORBIDDEN, "Your account can only read. Nothing was saved."))
+    }
+
     /// Sends a request and reads its answer. An answer that is not good ends the request.
     pub async fn ask<T: DeserializeOwned>(&self, call: Call, from: &From, body: &[u8]) -> Step<T> {
         let From { headers, signed } = from;
         let may_go = || self.is_still_signed(headers, signed);
-        let answer = self.upstream.send(call, &signed.token, body, &self.memory, &may_go).await;
-        let answer = answer.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;
+        let answer =
+            self.upstream.send(call, &signed.token, body, self.memory.room(0), &may_go).await;
+        let answer =
+            answer.map_err(|error| no_answer(call, &error))?.ok_or_else(Reply::signed_out)?;
         let answer = self.good(from, answer)?;
         serde_json::from_slice(&answer.body)
             .map_err(|_| broken("the database server answered in another form"))
@@ -322,7 +337,8 @@ impl App {
         let body = query.to_string();
         let opened =
             self.upstream.open(&signed.token, body.as_bytes(), &self.memory, &may_go).await;
-        match opened.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)? {
+        let opened = opened.map_err(|error| no_answer(Call::Export, &error))?;
+        match opened.ok_or_else(Reply::signed_out)? {
             Opened::Lines(lines) => Ok(lines),
             Opened::Refused(answer) => {
                 self.good(from, answer)?;
@@ -487,6 +503,15 @@ fn half(reply: &Reply) -> Reply {
 impl Ready {
     /// Reads what the file process wrote, and refuses all that the recipe does not permit.
     fn read(
+        output: Vec<u8>,
+        into: &HashSet<String>,
+        known: &HashSet<String>,
+        files: &FileFields,
+    ) -> Result<Self, &'static str> {
+        Self::parse(output, into, known, files).map_err(|_| NOT_READABLE)
+    }
+
+    fn parse(
         mut output: Vec<u8>,
         into: &HashSet<String>,
         known: &HashSet<String>,
@@ -571,7 +596,7 @@ mod tests {
 
     use super::*;
 
-    fn read(text: &str) -> anyhow::Result<Ready> {
+    fn read(text: &str) -> Result<Ready, &'static str> {
         let set = |name: &str| HashSet::from([name.to_owned()]);
         let files = HashMap::from([("bills".to_owned(), vec!["scan".to_owned()])]);
         Ready::read(text.as_bytes().to_vec(), &set("bills"), &set("bills"), &files)
@@ -603,6 +628,21 @@ mod tests {
             let end = END.replace("[],\"inserted\"", &format!("[{schema}],\"inserted\""));
             assert!(read(&format!("{good}\n{end}\n")).is_err(), "{schema}");
         }
+    }
+
+    /// WEB-25: a line can have a value in each place, and the text for the log has none of them.
+    #[test]
+    fn a_line_that_is_not_correct_has_one_text_for_the_log() {
+        for line in [
+            r#"{"op":"insert","collection":"bills","record":{},"Lia":1}"#,
+            r#"{"op":"insert","collection":"bills","id":["Lia"],"record":{}}"#,
+            r#"{"op":"insert","collection":"bills","id":{"Lia":1,"Lia":2},"record":{}}"#,
+            r#""Lia""#,
+        ] {
+            assert_eq!(read(&format!("{line}\n{END}\n")).err(), Some(NOT_READABLE), "{line}");
+        }
+        let end = END.replace("\"inserted\":1", "\"inserted\":\"Lia\"");
+        assert_eq!(read(&format!("{end}\n")).err(), Some(NOT_READABLE));
     }
 
     /// WEB-21

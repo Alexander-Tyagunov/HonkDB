@@ -1,5 +1,5 @@
-//! Opens the files that release 0.1.0 wrote, with each feature of the format. Never replace a file in
-//! `tests/files`: add a new one when the format gets a new feature.
+//! Opens the files that release 0.1.0 and later versions wrote, with each feature of the format.
+//! Never replace a file in `tests/files`: add a new one when the format gets a new feature.
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
@@ -10,8 +10,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use lobster_core::{
-    Check, Database, Field, History, QueryOptions, Role, Schedule, Secret, Timestamp, Trigger,
-    Writer, Zone,
+    Access, Check, Database, Field, History, QueryOptions, Role, Schedule, Secret, Timestamp,
+    Trigger, Writer, Zone,
 };
 use serde_json::{Value as Json, json};
 use test_dir::TestDir;
@@ -35,6 +35,8 @@ const FEATURES: [&str; 15] = [
     "triggers",
 ];
 const ENCRYPTED: &str = "release-0.1.0-encrypted.lobster";
+/// A later version made this one. It has a pattern in each kind of rule.
+const PATTERNS: &str = "patterns.lobster";
 
 fn password() -> Secret {
     Secret::Password("only for this test".to_owned().into())
@@ -119,6 +121,57 @@ fn make_the_files() {
     }
 }
 
+fn fill_patterns(db: &Database) {
+    db.change(|w| {
+        let german = r#"code matches "DE-\d+""#;
+        w.create_collection(
+            "parts",
+            fields(json!([
+                { "name": "code", "type": "string" },
+                { "name": "german", "type": "bool", "default_expression": german },
+            ])),
+        )?;
+        w.create_collection("log", fields(json!([{ "name": "text", "type": "string" }])))?;
+        let condition = r#"code matches "[A-Z]{2}-\d+""#.into();
+        w.set_checks("parts", vec![Check { condition, message: Some("such as DE-1".into()) }])?;
+        w.set_computed(
+            "parts",
+            serde_json::from_value(
+                json!([{ "name": "short", "expression": r#"code matches ".{4}""# }]),
+            )
+            .unwrap(),
+        )?;
+        w.set_triggers(
+            "parts",
+            vec![Trigger {
+                name: "note".into(),
+                rule: r#"on insert when code matches "FR-.*" do insert log { text: code }"#.into(),
+            }],
+        )?;
+        w.set_schedules(vec![Schedule {
+            name: "clean".into(),
+            rule: r#"every day at 09:00 do delete log where text matches "old.*""#.into(),
+        }])?;
+        w.set_roles(vec![Role {
+            name: "german".into(),
+            rule: r#"read parts where code matches "DE-.*""#.into(),
+        }])?;
+        insert(w, "parts", &json!({ "code": "DE-1" }));
+        insert(w, "parts", &json!({ "code": "FR-22" }));
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Writes the file with patterns to `target/tmp`. Copy it to `tests/files` one time only.
+#[test]
+#[ignore = "it makes the file for the other test"]
+fn make_the_file_with_patterns() {
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(PATTERNS);
+    let _ = fs::remove_file(&path);
+    fill_patterns(&Database::create(&path).unwrap());
+}
+
 fn old_file(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/files").join(name)
 }
@@ -189,4 +242,38 @@ fn a_file_of_release_0_1_0_keeps_all_its_features() {
 #[test]
 fn an_encrypted_file_of_release_0_1_0_opens() {
     look(ENCRYPTED, Some(&password()));
+}
+
+#[test]
+fn a_file_with_patterns_keeps_its_rules() {
+    let bytes = fs::read(old_file(PATTERNS)).unwrap();
+    // An older program must refuse the file.
+    assert!(String::from_utf8_lossy(&bytes[..8192]).contains("patterns"));
+    let dir = TestDir::new("old-patterns");
+    let path = &dir.join(PATTERNS);
+    fs::write(path, bytes).unwrap();
+    let db = Database::open(path).unwrap();
+    let access = Access { role: "german".into(), user: "me".into() };
+    let rows = |query: &str, access: Option<&Access>| {
+        let view = db.read_as(access).unwrap();
+        let rows = view.query(query, &QueryOptions::default()).unwrap().rows;
+        rows.iter()
+            .map(|row| row.iter().map(ToString::to_string).collect::<Vec<_>>().join(" "))
+            .collect::<Vec<_>>()
+    };
+    let parts = "parts | select code, german, short";
+    assert_eq!(rows(parts, None), ["DE-1 true true", "FR-22 false false"]);
+    assert_eq!(rows(parts, Some(&access)), ["DE-1 true true"]);
+    assert_eq!(rows("log | select text", None), ["FR-22"]);
+    assert_eq!(db.read().unwrap().schedules(Timestamp::now()).unwrap().len(), 1);
+    db.check().unwrap();
+
+    let add = |code: &str| {
+        let record = json!({ "code": code });
+        db.change(move |w| w.insert_json("parts", record.as_object().unwrap()))
+    };
+    assert!(add("de-1").unwrap_err().to_string().contains("such as DE-1"));
+    add("FR-3").unwrap();
+    assert_eq!(rows("log | select text", None), ["FR-22", "FR-3"]);
+    db.check().unwrap();
 }

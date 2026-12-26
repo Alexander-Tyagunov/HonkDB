@@ -3,7 +3,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use lobster_core::{Catalog, FullRecord, Result, Type, Value, write_json_text};
+use lobster_core::{Catalog, FullRecord, Result, Type, Value, Vector, write_json_text};
+use serde::Deserialize;
 use serde_json::Value as Json;
 
 /// How an answer shows records.
@@ -32,6 +33,20 @@ impl Form {
 
     pub fn ids(self, ids: &[u64]) -> Json {
         ids.iter().map(|id| self.id(*id)).collect()
+    }
+}
+
+/// A vector as the client sends it, see [`Vector`].
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SentVector {
+    model: String,
+    values: Vec<f32>,
+}
+
+impl From<SentVector> for Vector {
+    fn from(SentVector { model, values }: SentVector) -> Self {
+        Self { model, values }
     }
 }
 
@@ -119,6 +134,13 @@ pub mod id {
             Id::Number(id) => Ok(id),
             Id::Text(text) => lobster_core::id_from_text(&text).ok_or_else(wrong),
         }
+    }
+
+    /// The same for a list of ids.
+    pub fn list<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<u64>, D::Error> {
+        #[derive(Deserialize)]
+        struct Given(#[serde(with = "super::id")] u64);
+        Ok(Vec::<Given>::deserialize(from)?.into_iter().map(|id| id.0).collect())
     }
 
     /// The same for an id that can be missing.

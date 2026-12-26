@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use aws_lc_rs::hmac;
 use aws_lc_rs::rand::SystemRandom;
@@ -40,9 +40,11 @@ use crate::lines::{Stop, Unread};
 use crate::mcp::Client;
 use crate::token::{Role, Tokens};
 use crate::values::Form;
-use crate::{describe, log, mcp, owner};
+use crate::{describe, log, mcp, notes, owner, pattern};
 
 const DEFAULT_ROWS: usize = 1000;
+/// The most time for the rules of a backup. Only slow patterns on many records need so much.
+const BACKUP_RULES: Duration = Duration::from_secs(30 * 60);
 pub(super) const MAX_ROWS: usize = 100_000;
 /// The memory for the answer to an agent. A tool gives about 40,000 bytes, and each quote needs two in
 /// the message. A longer answer, such as an error with a long `id`, takes its memory at the end.
@@ -265,6 +267,28 @@ impl App {
                 };
                 self.limits.pool.run(query).await.unwrap_or_else(|| Err(Reply::crashed()))
             }
+            Route::Pattern => {
+                let place = take(Kind::Queries).await?;
+                let app = Arc::clone(&self);
+                let work = move || {
+                    let _held = (held, place);
+                    app.pattern(&body, &client)
+                };
+                self.limits.pool.run(work).await.unwrap_or_else(|| Err(Reply::crashed()))
+            }
+            Route::Recall => {
+                let place = take(Kind::Queries).await?;
+                let app = Arc::clone(&self);
+                let recall = move || {
+                    let _held = (held, place);
+                    let request: notes::Request = parse(&body)?;
+                    let found =
+                        app.db.read_as(access.as_ref()).and_then(|view| request.find(&view));
+                    let found = found.map_err(|error| app.failed(error))?;
+                    Ok(Reply::json(notes::answer(&found, Form::EXACT)))
+                };
+                self.limits.pool.run(recall).await.unwrap_or_else(|| Err(Reply::crashed()))
+            }
             Route::Write => {
                 let place = take(Kind::Writes).await?;
                 self.blocking(place, move |app| {
@@ -449,6 +473,8 @@ impl App {
         let zone = args.zone.map(|name| Zone::find(&name)).transpose();
         let zone = zone.map_err(|error| self.failed(error.into()))?;
         let access = client.author.access.as_ref();
+        // The patterns of a role need time to build, and this time is a part of the limit.
+        let start = Instant::now();
         let view = self.db.read_as(access).map_err(|error| self.failed(error))?;
         let params = mcp::params(&args.params, zone, &view);
         let options = QueryOptions {
@@ -458,6 +484,7 @@ impl App {
             max_rows: args.max_rows.or(rows).unwrap_or(usize::MAX).min(MAX_ROWS),
             max_memory: self.limits.query_memory,
             timeout: Some(self.limits.query_time),
+            started: Some(start),
             can_read_history: client.role >= Role::Write,
         };
         Ok((view, args.query, options))
@@ -477,6 +504,20 @@ impl App {
             answer.push_str(&format!(",\"state\":\"{state}\"}}"));
         }
         Ok(Reply::json(answer))
+    }
+
+    /// Explains and tries a pattern. Without a column, it does not use the database.
+    fn pattern(&self, body: &[u8], client: &Client) -> Step<Reply> {
+        let request: pattern::Request = parse(body)?;
+        let options = QueryOptions {
+            cancel: Some(Arc::clone(&client.cancel)),
+            max_memory: self.limits.query_memory,
+            timeout: Some(self.limits.query_time),
+            ..QueryOptions::default()
+        };
+        let view = || self.db.read_as(client.author.access.as_ref());
+        let answer = request.answer(view, &options).map_err(|error| self.failed(error))?;
+        Ok(Reply::json(answer.to_string()))
     }
 
     /// A text that is another one when the query reads other data. A client cannot calculate it, or
@@ -508,7 +549,8 @@ impl App {
         let time = Timestamp::now().to_string();
         let time: String = time.chars().filter(char::is_ascii_alphanumeric).collect();
         let name = format!("{}-{time}.lobster", stem(&self.path));
-        let report = self.db.backup(dir.join(&name)).map_err(|error| self.failed(error))?;
+        let report = self.db.backup_within(dir.join(&name), Some(BACKUP_RULES));
+        let report = report.map_err(|error| self.failed(error))?;
         self.metrics.backup_done(SystemTime::now());
         let answer = serde_json::json!({ "file": name, "records": report.records });
         Ok(Reply::json(answer.to_string()))

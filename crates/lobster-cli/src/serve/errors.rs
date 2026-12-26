@@ -56,6 +56,7 @@ impl Code {
             | ErrorCode::RecordChanged
             | ErrorCode::RolesCanUse
             | ErrorCode::NameRetired
+            | ErrorCode::NoteExists
             | ErrorCode::SavedAnswerUnavailable => StatusCode::CONFLICT,
             ErrorCode::Required
             | ErrorCode::CheckFailed

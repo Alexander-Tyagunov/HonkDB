@@ -271,11 +271,17 @@ impl Writer<'_> {
     pub fn purge(&mut self, collection: &str, id: u64) -> Result<()> {
         self.refuse_role("remove a record for ever")?;
         let c = self.catalog.position(collection)?;
+        self.is_purge = true;
         let exists = self.exists(c, id)?;
         if exists {
             // A trigger could copy the record that must go away.
             let were_off = std::mem::replace(&mut self.change.triggers.are_off, true);
-            self.delete(collection, id)?;
+            // The owner does not have to forget a note before.
+            let is_owner = self.is_owner();
+            let writes_note = std::mem::replace(&mut self.change.writes_note, is_owner);
+            let deleted = self.delete(collection, id);
+            self.change.writes_note = writes_note;
+            deleted?;
             self.change.triggers.are_off = were_off;
         }
         self.write_index(c, HISTORY_SLOT)?;

@@ -150,7 +150,7 @@ fn read_pin(file: &Path) -> Result<Vec<u8>> {
 /// Checks a directory. `data` must come from a function that does not follow a link, when a link is
 /// not permitted.
 #[cfg(unix)]
-fn check_owner(dir: &Path, data: &fs::Metadata, users: &[u32], others: u32) -> Result<()> {
+pub fn check_owner(dir: &Path, data: &fs::Metadata, users: &[u32], others: u32) -> Result<()> {
     if !data.is_dir() {
         bail!("{} is not a directory", dir.display());
     }

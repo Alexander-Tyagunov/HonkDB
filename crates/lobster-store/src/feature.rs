@@ -45,15 +45,19 @@ pub enum Feature {
     SavedAnswers,
     /// Saved rules with a number such as `1e-7`, which release 0.1.0 cannot read.
     QueryExponents,
+    /// Rules, computed fields or roles with a pattern for a text.
+    Patterns,
     /// A collection or a field got another name. The schema keeps the old names.
     ChangedSchema,
+    /// A collection with the notes of people and agents, which only its own operations can write.
+    Memory,
     /// All pages are encrypted. Only the envelope of such a file has this feature, see
     /// [`crate::envelope`].
     Encryption,
 }
 
 impl Feature {
-    const ALL: [Self; 19] = [
+    const ALL: [Self; 21] = [
         Self::Choices,
         Self::CompactIndexes,
         Self::Rules,
@@ -71,7 +75,9 @@ impl Feature {
         Self::Roles,
         Self::SavedAnswers,
         Self::QueryExponents,
+        Self::Patterns,
         Self::ChangedSchema,
+        Self::Memory,
         Self::Encryption,
     ];
 
@@ -95,7 +101,9 @@ impl Feature {
             Self::Roles => "roles",
             Self::SavedAnswers => "saved_answers",
             Self::QueryExponents => "query_exponents",
+            Self::Patterns => "patterns",
             Self::ChangedSchema => "changed_schema",
+            Self::Memory => "memory",
             Self::Encryption => "encryption",
         }
     }

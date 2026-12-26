@@ -1,0 +1,181 @@
+# Memory
+
+The memory keeps short notes for the next person or agent: a rule, a decision, a preference, or what a field means. The notes are in the
+database file, beside the records that they explain.
+
+A note is about a collection, or about nothing in the database. An agent finds the notes that fit its question, and gets the pinned ones
+together with the schema.
+
+**This part is a draft.** Only the owner makes the memory. This marks the file, and then a LobsterDB version without the memory cannot open
+it. A file without a memory does not change, and its agents do not see the tools for notes.
+
+## Save and find a note
+
+The first note of the owner makes the memory. `lobster memory create shop.lobster` makes an empty one.
+
+```bash
+lobster memory remember shop.lobster 'refund rule' 'We refund an order for 14 days after the delivery.' --about orders --also 'money back, return' --pinned
+```
+
+```bash
+lobster memory recall shop.lobster 'can a customer get the money back?'
+```
+
+[Give an app and its agents a memory](memory-guide.md) has the steps for your own app.
+
+An agent has the tools `remember`, `recall` and `forget` of [the MCP server](mcp.md#memory). A program uses
+[`/v1/write` and `/v1/recall`](api/README.md#memory).
+
+## What a note has
+
+| Part | Meaning |
+| --- | --- |
+| `topic` | a short name for the one thing that the note is about, up to 120 bytes. `Refund_rule` and `refund rule` are the same |
+| `text` | the note, up to 4,000 bytes. Write one fact that is clear without the conversation, with full names and dates |
+| `also` | other words that somebody could search for, up to 1,000 bytes |
+| `about` | the collection that the note is about |
+| `space` | for whom or what it is, such as `user:42` or `task:move`, up to 200 bytes. A recall without a space does not find it |
+| `source` | where the writer has it from, up to 400 bytes. Nobody checks it |
+| `pinned` | the note comes first when somebody asks without a question. A pinned note of the owner is also in `describe` |
+| `until` | no recall shows the note after this time. A query, the history and a backup still have it |
+| `links` | the ids of at most 8 other notes that belong to this one |
+| `vector` | the meaning as numbers, from a model of your program, with the name of the model. Only a program can send it |
+| `by`, `role` | the name of the token and its role. The engine writes them, and nobody can choose them |
+| `version`, `created`, `updated` | the engine writes these too |
+
+Leave out a part that a note does not have. An empty one is an error, because a program that lost the name of its user must not save a note for everybody.
+
+## Replace a note
+
+The same `topic`, `about` and `space` are the same note. So the memory has one answer to one question, and not five that contradict each other.
+
+1. Another text for a topic that exists is an error, `note_exists`. An agent gets the note that is there.
+2. The writer decides. When the new fact takes the place of the old one, it sends the version that it read in `replaces`. When both are
+   true, it writes both in one text, or uses another topic.
+3. When somebody else changed the note in between, the error is `record_changed`, and nothing is saved.
+
+To send the same note again changes nothing. When a client with more rights sends the text of a note that is there, it needs `replaces`, and the note is then its
+own. A note that replaces another one keeps its pin, and needs all other parts again.
+
+`forget` deletes a note. A program and an agent must send the `version` that they read, and nothing is deleted when the note has another one now.
+[The history](server.md#history-and-undo) has the earlier versions, so an undo can bring one back. `lobster purge shop.lobster
+memories ID` removes a note with all its versions for ever, but it does not change your backups. A note with a link to it keeps the number.
+A vector has the meaning of its text, so it is as private as the text. A query and an export show it.
+
+## How a recall chooses
+
+1. It takes the notes that the client can read, that are not over, and that are for everybody or for the `space` of the question.
+2. It compares the words. A word that few notes have counts more, and a word in the topic counts two times. `refunds` also finds `refund`.
+   Words such as `the` do not count.
+3. It compares the vectors, when the question has one. The meaning counts 40% and the words 60%. A note without a vector of the same model has only its words, and is not
+   behind the others for that.
+4. It follows the links. A note without a word of the question also fits when it has a link to a note that fits, or the other way round. A note of a
+   client with fewer rights does not come by its own link to a note of a client with more, so nobody can put a text beside the notes of the owner. A linked note gets
+   70% of the score of that note, or more when it has some of the words itself. So the first note is always one that has the words.
+5. It returns the best 5 notes with at most 8,000 bytes. `limit` goes to 50 and `max_bytes` to 32,000. `more` counts the others that fit.
+
+Without a question, the pinned notes come first, and then the newest ones.
+
+A client never gets a note through one that it cannot see.
+
+**Without vectors, it finds words and not meanings.** A question about "money back" does not find a note that says only "refund". Write the other words in `also`, or
+ask again with another word. An agent that reads the notes can do both. A link helps too: the rule about returns can name the one about bank transfers.
+
+## Who can write and read
+
+| Client | Writes | Gets from a recall |
+| --- | --- | --- |
+| the owner, or a token with the role `admin` | all notes | the notes of `admin` and `write` |
+| a token with the role `write`, or `lobster mcp --allow-writes` | notes of `write`, and not those of `admin` | the notes of `admin` and `write` |
+| a token with the role `read`, or `lobster mcp` | nothing | the notes of `admin` and `write` |
+| a token with a role of the database | its own notes, when the rule has `write memories` | the notes of `admin`, `write` and its own role, when the rule has `memories` |
+
+- `from_others` in an answer counts the notes that fit and that clients with a role of the database wrote. To see them, ask with `from_others`. So a text of such
+  a client does not come to an agent with `write` or `admin` by itself.
+- **An `admin` gets the notes of the `write` tokens without asking.** A `write` token can change all data, so give it only to programs that you trust as much. Each note shows its `role`.
+- A client with a role never gets a note of another role, and not the number of them.
+- `describe` shows only notes of the owner, and the number of the others. An agent reads it before its work, so nobody else can put a text there.
+- A client with a role gets no note about a collection that its role hides. For it, the memory has no name and is not in the schema.
+  The engine looks only at `about`: a note without it can name what the role hides, and the role gets it.
+- A role that is made again with the same name gets the notes of the earlier one.
+- Only the owner can [rename](fields.md#rename-a-field-or-a-collection) the memory, and nobody can rename its fields. After a rename of any collection, the notes about it have the new name.
+- A client without a role can read all notes with [a query](lobsterquery.md), also those of `from_others`.
+- A rule can also select notes: `read orders; write memories where by = me()`.
+- `space` is an order for the notes, and **not a protection**: a client can name each space. For notes that a client must not see, use a role.
+  An answer can have the id of a linked note in another space.
+
+`insert`, `update` and `delete` do not work for the notes, because they could write another name into `by`. No link, trigger or scheduled action can use the notes
+either. `topic` and `space` cannot have invisible characters.
+
+## A note can lie
+
+An agent reads a note later, perhaps with more rights than its writer had. So a wrong or planted note works longer than a wrong sentence in one
+conversation. LobsterDB marks each note as data and shows who wrote it, but the model decides what it obeys.
+
+- Let an agent that reads texts from strangers have a role of the database, and not the role `write`.
+- Keep the history on. It shows when a note came and who wrote it.
+- Do not write a secret in a note. The engine refuses a text that looks like a common key or token. It knows only some forms, so this does not find each one.
+
+## Limits
+
+| What | Largest |
+| --- | --- |
+| Notes in a database | 10,000. When it is full, a new note removes some that are over. Without such notes, it is an error. One token with the role `write` can fill it |
+| Notes of one client with a role of the database | 1,000 |
+| Notes in one answer | 50, with 32,000 bytes |
+| Notes in `describe` | those of the owner: the pinned ones with 4,000 bytes, and for one collection all about it with 8,000 bytes |
+
+A recall looks at all notes, so its time grows with them. The first recall of a program reads them from the file. The second one also makes a copy in memory, and the next
+ones use it. After a change, a recall reads only the changed notes again. We measured this on a virtual machine with a 2.1 GHz Xeon processor. Half of the recalls took
+less than this:
+
+| Notes | From the file | With the copy |
+| --- | --- | --- |
+| 1,000 of 240 bytes | 1.6 ms | 0.1 ms |
+| 10,000 of 240 bytes | 16 ms | 0.9 ms |
+| the same, with vectors of 384 numbers | 27 ms | 2.3 ms |
+| the same, with vectors of 1,536 numbers | 56 ms | 4.5 ms |
+| 10,000 of 3,000 bytes | 186 ms | 2.7 ms |
+
+These times had a page cache of 128 MiB. With a smaller one, a recall from the file takes longer. The copy itself took 0.1 s for the notes of 240 bytes, and 1.2 s for the ones of 3,000 bytes. A save does not
+wait for it, and other recalls read the file until it is there. A purge or a change of the history removes the copy. Single words of a forgotten note can stay in memory longer, and no client can get them: only a purge, a change of the history or the end of the program removes them at once. A recall directly after a save took at most 0.3 ms more for short notes.
+
+10,000 notes of 240 bytes need about 8 MiB, and 24 MiB with vectors of 1,536 numbers. A server keeps the copy when it fits into 1/32 of `--memory`, or into 8 MiB with
+less than 256 MiB. A program that opens the file itself has half of its page cache, and at least 8 MiB. When the notes need more, each recall reads the file. It
+also does this for a role with a rule that selects notes, such as `read memories where by = me()`. The answers are the same in both ways.
+
+For more text than this, use a normal collection and [a query](lobsterquery.md).
+
+## Why it works this way
+
+We read studies about the memory of agents in December 2026 and measured the search ourselves. These results decided the form. Many of them are preprints, and
+each one is for the data and the models of its authors.
+
+**The text stays as the writer wrote it, and `also` has more words.** In [LongMemEval](https://proceedings.iclr.cc/paper_files/paper/2025/file/d813d324dbf0598bbdc9c8e79740ed01-Paper-Conference.pdf),
+Table 3, the right part of a conversation was in the first 5 results for 58.2% of the questions with the text as the key, for 53.0% with extracted facts,
+and for 64.4% with both.
+
+**A topic has one note.** [StaleBench](https://arxiv.org/html/2611.19752) kept all versions of a fact and searched with BM25. An old version came first for
+59.2% of the questions. With one place for each name, it was 0.4%. This works only when the writer and the reader use the same name: with short forms of the
+names, the right answers fell from 97.2% to 16.9%. This is why `note_exists` shows the note that is there, and `remember` shows notes with a similar topic.
+
+**A link brings a second note.** We measured this on five public sets of questions. The right texts were in the first 5 results for 61.3% with words alone, and for 69.8% with
+links. The gain was 1.8 to 7.2 points in two sets with conversations, and 4.0 to 19.0 in three sets with texts from Wikipedia. Those three have questions that need two linked texts,
+so they are better for links than most memories. On other questions of the same sets, shares of 60% and 70% were the best ones.
+
+**Words and vectors together find more than one of them.** On the same five sets, with the vectors of the model all-MiniLM-L6-v2, the right texts were in the first 5 results for 55.7% with vectors
+alone and 61.3% with words alone. Both together had 65.9%, and 73.1% with links. LobsterDB has no model, so your program makes the vectors for the notes and the questions. A record keeps 33 different
+values for a number, and that found as many right texts as 32-bit numbers. A vector is not checked against its text, so a writer can give a note a vector that fits many questions. The rules about [who gets which note](#who-can-write-and-read) are for it too.
+
+**No model rewrites the notes.** In [one study](https://arxiv.org/html/2605.12978v2), a model solved 19 problems without a memory, and only about half of them after ten rounds in which it rewrote its own notes.
+
+**A note can belong to a collection.** In [BIRD](https://ar5iv.labs.arxiv.org/html/2305.03111), GPT-4 wrote the right SQL for 34.9% of the questions, and for 54.9% with a
+sentence about the data. Those sentences were written for each question, so notes that many questions share help less.
+
+**An answer has few notes, and says who wrote them.** In [MINJA](https://arxiv.org/html/2503.03704v5), a normal user put false records into a shared memory in 98.2% of the tries, only by asking
+questions. In [another study](https://arxiv.org/html/2601.05504v2), an attack on GPT-4o-mini worked in 6% of the cases with 3 records in the answer, and in 38% with 10.
+
+**The search needs no model.** It is [BM25](https://en.wikipedia.org/wiki/Okapi_BM25) with k1 = 0.9 and b = 0.4, a list of words that do not count, and words with the same start.
+We tested it with the conversations of [LoCoMo](https://github.com/snap-research/locomo): 1,535 questions about 5,882 lines, where each question sees only its own conversation. The
+line with the answer was in the first 5 for 54.3% of the questions, and for 47.3% with plain BM25. With the 2,541 short facts of the same data and 1,311 questions, it was 63.2% and 55.2%. A search with vectors can find a meaning
+without a common word. It needs a model for each text, so LobsterDB does not have it.

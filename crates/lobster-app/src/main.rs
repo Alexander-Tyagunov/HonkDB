@@ -2,12 +2,15 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod add_field;
 mod analyze;
 mod app;
 mod charts;
 mod command;
 mod draw;
 mod export;
+mod files;
+mod frame;
 mod grid;
 mod history;
 mod import;
@@ -16,9 +19,11 @@ mod import_tab;
 mod indexes;
 mod insights;
 mod lanes;
-mod layout;
 mod mascot;
+mod paint;
 mod plates;
+mod plot;
+mod plot_controls;
 mod query;
 mod record;
 mod records;
@@ -28,12 +33,17 @@ mod rules;
 mod scale;
 mod scene;
 mod schema;
+mod share;
+mod shot;
 mod space;
 mod stage;
 mod start;
 mod steps;
 mod suggest;
 mod task;
+#[cfg(test)]
+#[path = "../../test_dir.rs"]
+mod test_dir;
 #[cfg(test)]
 mod tests;
 mod theme;

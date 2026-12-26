@@ -19,8 +19,10 @@ use serde::{Deserialize, Serialize};
 use crate::database::{SCHEMA_TREE, damaged_schema};
 use crate::dry_run::FullRecord;
 use crate::error::InputError;
+use crate::pattern_rules::Held;
 use crate::record::{self, Reader};
 use crate::roles::{Limits, WrittenLink};
+use crate::rule_time::RuleTime;
 use crate::triggers::Triggers;
 use crate::work::ChangeWork;
 use crate::{Catalog, Collection, Database, Result, Secret, Timestamp, Type, Value, Writer, keys};
@@ -135,10 +137,15 @@ pub(crate) struct OpenChange {
     pub(crate) undoes: Option<u64>,
     /// An undo gives a record a state of the history now, so its values are not new.
     pub(crate) gives_back: bool,
+    /// An operation of the memory writes now, so a note is not a normal record.
+    pub(crate) writes_note: bool,
     pub(crate) triggers: Triggers,
+    pub(crate) rule_time: RuleTime,
     pub(crate) work: ChangeWork,
     /// The role of the client, and the links that it wrote.
     pub(crate) limits: Option<Arc<Limits>>,
+    /// The place for the patterns of the role.
+    pub(crate) held: Held,
     /// The schema before the change of a client that must not change what a role shows.
     pub(crate) guarded: Option<Box<Catalog>>,
     /// The first part of [`Writer::changed_roles`], until the last call of
@@ -170,6 +177,18 @@ pub(crate) struct OpenChange {
     pub(crate) log: Option<Log>,
     /// For a collection: the first id and the number of ids of the run that still grows.
     pub(crate) runs: BTreeMap<usize, (u64, u64)>,
+}
+
+impl OpenChange {
+    /// The name of the token or of the program.
+    pub(crate) fn author(&self) -> Option<&str> {
+        self.by.as_deref()
+    }
+
+    /// Why the client writes, in its own words.
+    pub(crate) fn reason(&self) -> Option<&str> {
+        self.reason.as_deref()
+    }
 }
 
 /// A time in the file is a number.
@@ -336,6 +355,8 @@ impl Writer<'_> {
         } else {
             self.remove_history()?;
         }
+        // A forgotten note can go away for ever here, so its words must leave the memory too.
+        self.is_purge = true;
         self.catalog.history = history;
         self.change_schema();
         Ok(())
@@ -381,6 +402,9 @@ impl Writer<'_> {
         before: Option<&[Value<'_>]>,
         is_new: bool,
     ) -> Result<()> {
+        if self.catalog.collections[c].memory {
+            self.changed_notes.insert(id);
+        }
         if self.catalog.history.is_none() {
             return Ok(());
         }

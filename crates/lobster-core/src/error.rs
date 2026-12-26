@@ -45,6 +45,8 @@ pub enum ErrorCode {
     CheckFailed,
     /// A record does not have the values any more that the client read.
     RecordChanged,
+    /// The memory has another note with this topic, see [`crate::NewNote::replaces`].
+    NoteExists,
     /// The client has no right to do this.
     NotAllowed,
     /// The query needs too much memory.
@@ -83,6 +85,7 @@ impl ErrorCode {
             Self::BrokenLink => "broken_link",
             Self::CheckFailed => "check_failed",
             Self::RecordChanged => "record_changed",
+            Self::NoteExists => "note_exists",
             Self::NotAllowed => "not_allowed",
             Self::QueryTooLarge => "query_too_large",
             Self::QueryTimeout => "query_timeout",
@@ -116,6 +119,8 @@ pub struct InputError {
     pub(crate) public: Option<Box<str>>,
     /// The link that goes to no record, only for the program. Its ids can be a secret.
     pub link: Option<Box<BrokenLink>>,
+    /// Another version of this program could accept the same rule, so its file is not damaged.
+    pub(crate) by_version: bool,
 }
 
 impl InputError {
@@ -129,6 +134,7 @@ impl InputError {
             position: None,
             public: None,
             link: None,
+            by_version: false,
         }
     }
 
@@ -136,6 +142,14 @@ impl InputError {
     #[must_use]
     pub fn code(mut self, code: ErrorCode) -> Self {
         self.code = code;
+        self
+    }
+
+    /// Tells that another version could accept the same text, because its limits or its patterns are
+    /// different.
+    #[must_use]
+    pub(crate) fn by_version(mut self) -> Self {
+        self.by_version = true;
         self
     }
 

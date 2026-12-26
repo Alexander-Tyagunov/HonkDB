@@ -2,10 +2,11 @@
 
 use std::fmt::Arguments;
 
-use lobster_core::{Collection, Snapshot, Timestamp, Zone};
+use lobster_core::{Collection, Note, Snapshot, Timestamp, Zone};
+use serde_json::Value as Json;
 
-use crate::history;
 use crate::term::one_line;
+use crate::{history, notes};
 
 /// Adds one line. A line end in the text of a rule or an error does not start another one.
 fn add(out: &mut String, text: Arguments<'_>) {
@@ -13,12 +14,34 @@ fn add(out: &mut String, text: Arguments<'_>) {
     out.push('\n');
 }
 
-/// Writes one line for each collection and one line for each field. Only the owner sees the roles with
-/// their rules, and why one of them does not work.
+/// Writes one line for each collection and one line for each field. The pinned notes about a
+/// collection come after it. Only the owner sees the roles with their rules, and why one of them does
+/// not work.
 pub fn text(snapshot: &Snapshot, is_owner: bool) -> lobster_core::Result<String> {
     let mut out = String::new();
-    for collection in &snapshot.catalog().collections {
+    let pinned = notes::of_schema(snapshot)?;
+    for collection in snapshot.catalog().collections.iter().filter(|of| !of.memory) {
         add_collection(&mut out, snapshot, collection)?;
+        let about = |note: &&Note| note.about.as_ref() == Some(&collection.name);
+        pinned.notes.iter().filter(about).for_each(|note| add_note(&mut out, note));
+    }
+    if let Some(memory) = snapshot.memory() {
+        // A role does not know the name of the collection.
+        if snapshot.catalog().collection(&memory.name).is_ok() {
+            let count = snapshot.count(memory)?;
+            add(
+                &mut out,
+                format_args!("{} ({count} notes, the memory of the database)", memory.name),
+            );
+        } else {
+            add(&mut out, format_args!("the memory of the database, with notes"));
+        }
+        pinned
+            .notes
+            .iter()
+            .filter(|note| note.about.is_none())
+            .for_each(|note| add_note(&mut out, note));
+        add_rest(&mut out, pinned.more);
     }
     for state in snapshot.schedules(Timestamp::now())? {
         add(&mut out, format_args!("{}", state.schedule));
@@ -54,7 +77,26 @@ pub fn text(snapshot: &Snapshot, is_owner: bool) -> lobster_core::Result<String>
 pub fn collection(snapshot: &Snapshot, name: &str) -> lobster_core::Result<String> {
     let mut out = String::new();
     add_collection(&mut out, snapshot, snapshot.catalog().collection(name)?)?;
+    let found = notes::of_collection(snapshot, name)?;
+    found.notes.iter().for_each(|note| add_note(&mut out, note));
+    add_rest(&mut out, found.more);
     Ok(out)
+}
+
+/// Writes a note of the owner with its writer, so that a reader knows whose words they are.
+fn add_note(out: &mut String, note: &Note) {
+    let day = note.updated.to_string();
+    let day = day.get(..10).unwrap_or_default();
+    let Note { topic, text, by, role, .. } = note;
+    // In quotes, the end of the text is clear, so it cannot look like the next note.
+    let text = Json::from(format!("{topic}: {text}"));
+    add(out, format_args!("  note by {by} ({role}, {day}) {text}"));
+}
+
+fn add_rest(out: &mut String, more: usize) {
+    if more > 0 {
+        add(out, format_args!("  {more} more notes, which can be from others: use recall"));
+    }
 }
 
 /// Writes only the names and the record counts, for a schema that is too long for an agent.

@@ -2,8 +2,9 @@
 
 import assert from "node:assert/strict";
 import { after, afterEach, before, test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 
-import { chrome, end, PASSWORD, shop, sleep, web } from "./chrome.mjs";
+import { allCharts, chrome, end, PASSWORD, shop, sleep, web } from "./chrome.mjs";
 
 let app;
 let browser;
@@ -92,6 +93,17 @@ test("WEB-15: values of the database are only text", async () => {
   // WEB-24: neither the address nor the storage has a value.
   const places = () => [location.href, localStorage.length, sessionStorage.length].join(" ");
   assert.equal(await page.run(places), `${app.found} 0 0`);
+});
+
+test("a query in a low window shows its rows", async () => {
+  const page = await open("customers");
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 780, height: 430, deviceScaleFactor: 1, mobile: false });
+  await page.run(() => document.querySelectorAll(".side button")[1].click());
+  await page.wait("#query");
+  await page.type("#query", "customers");
+  await page.click(".records .main");
+  await page.wait(".grid-row:not(.waiting)");
+  assert.ok(await page.run(() => document.querySelector(".grid").clientHeight) >= 130);
 });
 
 test("a large table has few elements and shows the correct rows", async () => {
@@ -194,9 +206,9 @@ test("a person who can only read sees records without the history", async () => 
 /** Opens the charts of a collection and waits until all of them are there. */
 async function charts(collection) {
   const page = await open(collection);
-  await page.click(".stage > header .tabs button:last-child");
+  await page.click(".stage > header .tabs button:nth-of-type(2)");
   await page.wait(".first .chart");
-  await page.wait(".analysis:not([aria-busy]) .charts article");
+  await allCharts(page);
   return page;
 }
 
@@ -242,8 +254,7 @@ test("the 3D view keeps its shape and its texts in each window size and turn", a
     await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     for (const key of ["ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown"]) {
       await turn(key, 20);
-      await sleep(700);
-      const found = await page.run(() => {
+      const look = () => page.run(() => {
         const canvas = document.querySelector(".stage3d canvas");
         const area = canvas.getBoundingClientRect();
         const texts = [...document.querySelectorAll(".labels span:not([hidden])")];
@@ -258,7 +269,15 @@ test("the 3D view keeps its shape and its texts in each window size and turn", a
         const stretch = (canvas.width / canvas.height) / (area.width / area.height);
         return { outside: outside.map((text) => text.textContent), covered, isTrue: Math.abs(stretch - 1) < 0.01 };
       });
-      assert.deepEqual(found, { outside: [], covered: [], isTrue: true }, `${width} ${key}`);
+      const good = { outside: [], covered: [], isTrue: true };
+      let found;
+      // The picture turns for a moment, and longer on a computer without a graphics card.
+      for (let i = 0; i < 8; i++) {
+        await sleep(700);
+        found = await look();
+        if (isDeepStrictEqual(found, good)) break;
+      }
+      assert.deepEqual(found, good, `${width} ${key}`);
     }
   }
 });
@@ -277,7 +296,7 @@ test("a click on a bar or on a block opens exactly its records", async () => {
   });
   await in3d(page);
   await expect(page, isOpen, true);
-  await page.run(() => document.querySelector(".first").scrollIntoView());
+  await page.run(() => document.querySelector(".first .stage3d").scrollIntoView());
   // The lower end of the line of the highest block is just above this block.
   const [x, y] = await page.run(() => {
     const top = document.querySelector(".labels .top");
@@ -396,8 +415,9 @@ test("WEB-15: names of categories in the charts are only text", async () => {
     const changes = [5, 6].map((id) => ({ op: "update", collection: "orders", id, record: { status: name } }));
     await call("/api/write", { changes });
   }, hostile);
-  await page.click(".stage > header .tabs button:last-child");
-  await page.wait(".analysis:not([aria-busy]) .charts article");
+  await page.click(".stage > header .tabs button:nth-of-type(2)");
+  await page.wait(".first .chart");
+  await allCharts(page);
   assert.ok((await page.text(".charts")).includes(hostile));
   await in3d(page);
   await expect(page, isOpen, true);
