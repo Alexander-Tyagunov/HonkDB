@@ -40,6 +40,7 @@ mod edits;
 mod faults;
 mod help;
 mod language;
+mod large;
 #[cfg(unix)]
 mod panel;
 #[cfg(unix)]

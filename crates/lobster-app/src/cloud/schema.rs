@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use lobster_core::{
     Catalog, ChangeInfo, Choices, Collection, Column, Computed, Error, ErrorCode, Field, File,
-    FullRecord, ID, InputError, QueryResult, RecordChange, State, Stats, Type, Value, Zone,
-    ZoneSetting,
+    FullRecord, ID, InputError, MAX_FIELDS, QueryResult, RecordChange, State, Stats, Type, Value,
+    Zone, ZoneSetting,
 };
 use serde_json::{Value as Json, json};
 
@@ -31,6 +31,9 @@ pub struct Schema {
     pub with_unknown: HashSet<String>,
 }
 
+/// The most columns of an answer, which is more than a collection can have. The window makes each one wide.
+const MOST_COLUMNS: usize = 2 * MAX_FIELDS;
+
 fn wrong(what: &str) -> Error {
     InputError::new(format!("The database server sent {what} that this app does not know.")).into()
 }
@@ -40,9 +43,13 @@ pub fn schema(json: &Json) -> Read<Schema> {
     let mut schema = Schema::default();
     let role = json["caller"]["role"].as_str().unwrap_or_default();
     let is_owner = json["caller"]["database_role"].is_null();
+    let mut known = HashSet::new();
     for (number, part) in list(&json["collections"])?.iter().enumerate() {
         let name = name(&part["name"])?;
         let all = list(&part["fields"])?;
+        if all.len() + list(&part["computed"])?.len() >= MOST_COLUMNS {
+            return Err(wrong("a collection with too many fields"));
+        }
         let fields: Vec<Field> =
             all.iter().filter_map(|json| field(json).transpose()).collect::<Read<_>>()?;
         if fields.len() < all.len() {
@@ -60,9 +67,7 @@ pub fn schema(json: &Json) -> Read<Schema> {
         let mut names = HashSet::from([ID]);
         let fields = collection.fields.iter().map(|field| field.name.as_str());
         let computed = collection.computed.iter().map(|one| one.name.as_str());
-        if !fields.chain(computed).all(|name| names.insert(name))
-            || schema.catalog.collections.iter().any(|other| other.name == name)
-        {
+        if !fields.chain(computed).all(|name| names.insert(name)) || !known.insert(name.clone()) {
             return Err(wrong("a name two times"));
         }
         collection.memory = part["memory"] == true;
@@ -124,6 +129,10 @@ pub fn rows(json: &Json, known: &HashMap<&str, &Type>, catalog: &Catalog) -> Rea
     let names = json["columns"].as_array().ok_or_else(unknown)?;
     if names.is_empty() {
         return Err(unknown());
+    }
+    if names.len() > MOST_COLUMNS {
+        let error = format!("The app shows at most {MOST_COLUMNS} columns.");
+        return Err(InputError::new(error).hint("select fewer fields").into());
     }
     let types = json["types"].as_array().filter(|types| types.len() == names.len());
     let rows = json["rows"].as_array().ok_or_else(unknown)?;
@@ -378,6 +387,18 @@ mod tests {
             vec![collection("a", &["x"], &[]), collection("a", &["y"], &[])],
         ] {
             assert!(read(&bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn an_answer_has_a_limit_for_its_columns() {
+        let many = |count: usize| (0..count).map(|i| format!("f{i}")).collect::<Vec<_>>();
+        for (count, is_good) in [(MOST_COLUMNS - 1, true), (MOST_COLUMNS + 1, false)] {
+            let names = many(count);
+            let answer = json!({ "columns": names, "types": vec!["int"; count], "rows": [] });
+            assert_eq!(rows(&answer, &HashMap::new(), &Catalog::default()).is_ok(), is_good);
+            let fields: Vec<&str> = names.iter().map(String::as_str).collect();
+            assert_eq!(read(&[collection("a", &fields, &[])]).is_ok(), is_good);
         }
     }
 

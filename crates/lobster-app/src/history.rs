@@ -7,7 +7,7 @@ use lobster_core::{ChangeInfo, FullRecord, History, RecordChange, State, Timesta
 use crate::app::Action;
 use crate::data::{Database, Snapshot};
 use crate::delete_history::DeleteHistory;
-use crate::grid::{self, record_name, with_separators};
+use crate::grid::{self, LONG, record_name, start_of, with_separators};
 use crate::theme::{note, palette};
 use crate::ui::{Look, button, caption, card, heading, no_data, problem};
 
@@ -311,6 +311,7 @@ fn show_difference(ui: &mut Ui, snapshot: &Snapshot, record: RecordChange) {
         let ty = schema.and_then(|s| Some(&s.fields[s.field(name).ok()?].ty));
         match (value, ty) {
             (Value::Int(id), Some(Type::Link(target))) => record_name(snapshot, target, *id),
+            (Value::Str(text) | Value::Json(text), _) => start_of(text, LONG).into_owned(),
             _ => grid::text(value, grid::zone(snapshot)),
         }
     };

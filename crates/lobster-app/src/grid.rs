@@ -1,5 +1,7 @@
 //! Tables and cells that the views share.
 
+use std::borrow::Cow;
+
 use eframe::egui::{
     Align, Color32, Label, Layout, Rangef, Rect, RichText, ScrollArea, Sense, Stroke, TextStyle,
     Ui, vec2,
@@ -19,6 +21,14 @@ pub const ROW_HEIGHT: f32 = 36.0;
 const ROW_EDGE: f32 = 10.0;
 const HEADER_HEIGHT: f32 = 30.0;
 
+/// The most characters of a text in one line. No line of a window has a place for more.
+const LINE: usize = 500;
+/// The most characters of a text at first. A longer one makes each frame slow.
+pub const LONG: usize = 10_000;
+/// A table with more columns builds only the cells on the screen. A smaller one builds all of them, so that a
+/// screen reader finds them.
+const MANY_COLUMNS: usize = 100;
+
 /// Returns `true` for types that align to the right.
 pub fn is_number(ty: &Type) -> bool {
     matches!(ty, Type::Int | Type::Float | Type::Decimal | Type::Money(_))
@@ -36,6 +46,27 @@ pub fn text(value: &Value<'_>, zone: Zone) -> String {
     }
 }
 
+/// The start of a text, with a sign when that is not all.
+pub fn start_of(text: &str, most: usize) -> Cow<'_, str> {
+    match text.char_indices().nth(most) {
+        Some((end, _)) => format!("{}…", &text[..end]).into(),
+        None => text.into(),
+    }
+}
+
+/// The start of a text for one line.
+pub fn one_line(text: &str) -> String {
+    start_of(text, LINE).replace('\n', " ")
+}
+
+/// The text of a value for one line.
+pub fn line(value: &Value<'_>, zone: Zone) -> String {
+    match value {
+        Value::Str(text) | Value::Json(text) => one_line(text),
+        value => text(value, zone),
+    }
+}
+
 /// The time zone in which the app shows the database.
 pub fn zone(snapshot: &Snapshot) -> Zone {
     snapshot.catalog().zone().unwrap_or(Zone::UTC)
@@ -46,7 +77,7 @@ pub fn record_name(snapshot: &Snapshot, collection: &str, id: i64) -> String {
     let name = || {
         let field = name_field(snapshot.catalog().collection(collection).ok()?)?;
         let record = snapshot.get(collection, u64::try_from(id).ok()?).ok()??;
-        let name = text(&record.value(&field.name).ok()?, zone(snapshot));
+        let name = line(&record.value(&field.name).ok()?, zone(snapshot));
         (!name.is_empty()).then_some(name)
     };
     name().unwrap_or_else(|| format!("{collection} {id}"))
@@ -69,8 +100,7 @@ pub fn cell(ui: &mut Ui, snapshot: &Snapshot, value: &Value<'_>, ty: &Type) -> O
             plain(ui, name.as_ref());
         }
         (Type::Money(_), Value::Decimal(_)) => plain(ui, with_separators(&value.show(ty))),
-        (Type::Int | Type::Decimal, value) => plain(ui, text(value, zone(snapshot))),
-        (_, value) => plain(ui, text(value, zone(snapshot)).replace('\n', " ")),
+        (_, value) => plain(ui, line(value, zone(snapshot))),
     }
     action
 }
@@ -165,6 +195,8 @@ impl Grid<'_> {
         let p = palette(ui);
         let widths = self.widths(ui.available_width());
         let line = ui.available_rect_before_wrap().x_range();
+        let has_many = self.columns.len() > MANY_COLUMNS;
+        let is_seen = |ui: &Ui| !has_many || ui.is_rect_visible(ui.max_rect());
         // The widths fit the panel. A new width of the panel makes them again.
         let salt = (&self.name, (ui.available_width() / 24.0) as i32);
         ScrollArea::horizontal().id_salt((&self.name, "sideways")).show(ui, |ui| {
@@ -187,6 +219,9 @@ impl Grid<'_> {
                 .header(HEADER_HEIGHT, |mut header| {
                     for (i, (name, ty)) in self.columns.iter().enumerate() {
                         let (_, response) = header.col(|ui| {
+                            if !is_seen(ui) {
+                                return;
+                            }
                             ui.with_layout(cell_layout(ty), |ui| {
                                 let arrow = self.sorted.filter(|(sorted, _)| sorted == name);
                                 let arrow = arrow.map(|(_, down)| match down {
@@ -198,7 +233,7 @@ impl Grid<'_> {
                                 if let Some(arrow) = arrow.filter(|_| is_right) {
                                     sign(ui, arrow);
                                 }
-                                plain(ui, note(*name, p));
+                                plain(ui, note(start_of(name, LINE), p));
                                 if let Some(arrow) = arrow.filter(|_| !is_right) {
                                     sign(ui, arrow);
                                 }
@@ -218,7 +253,9 @@ impl Grid<'_> {
                                 if i == 0 {
                                     show_row(ui, line, self.selected == Some(index));
                                 }
-                                ui.with_layout(cell_layout(ty), |ui| add_cell(ui, index, i));
+                                if is_seen(ui) {
+                                    ui.with_layout(cell_layout(ty), |ui| add_cell(ui, index, i));
+                                }
                             });
                         }
                         if row.response().clicked() {
@@ -266,4 +303,39 @@ pub fn result(ui: &mut Ui, snapshot: &Snapshot, result: &QueryResult) -> Option<
         action = action.take().or(clicked);
     });
     action
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_has_only_the_start_of_a_long_text() {
+        let line = |text: &str| line(&Value::Str(text.into()), Zone::UTC);
+        assert_eq!(line("ä\nb"), "ä b");
+        let most = "ä".repeat(LINE);
+        assert_eq!(line(&most), most);
+        assert_eq!(line(&format!("{most}b")), format!("{most}…"));
+    }
+
+    #[test]
+    fn a_table_with_many_columns_builds_only_the_ones_on_the_screen() {
+        for (count, builds_all) in [(MANY_COLUMNS, true), (2000, false)] {
+            let mut built = 0;
+            let mut grid = |ui: &mut Ui| {
+                crate::theme::install(ui.ctx());
+                let columns = vec![("name", &Type::Int); count];
+                let grid =
+                    Grid { name: "a".into(), columns, rows: 1, selected: None, sorted: None };
+                built = 0;
+                grid.show(ui, |_, _, _| built += 1);
+            };
+            let ctx = eframe::egui::Context::default();
+            for _ in 0..3 {
+                ctx.run_ui(Default::default(), &mut grid).textures_delta.clear();
+            }
+            assert_eq!(built == count, builds_all, "{built} of {count}");
+            assert!(built > 0);
+        }
+    }
 }

@@ -16,7 +16,7 @@ use lobster_import::{Export, FileKind, Source, cell_text};
 use crate::app::Action;
 use crate::cloud::Cloud;
 use crate::data::Database;
-use crate::grid::{self, Grid, plain, with_separators};
+use crate::grid::{self, Grid, one_line, plain, with_separators};
 use crate::steps::StepList;
 use crate::task::{FILE_FAULT, Task, finished};
 use crate::theme::{note, palette, title};
@@ -171,7 +171,7 @@ impl ExportView {
             sorted: None,
         };
         grid.show(ui, |ui, row, column| {
-            plain(ui, cell_text(&table.rows[row][column]).replace('\n', " "));
+            plain(ui, one_line(&cell_text(&table.rows[row][column])));
         });
     }
 
