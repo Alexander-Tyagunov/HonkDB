@@ -125,6 +125,7 @@ enum Command {
         access: owner::AccessArgs,
     },
     Pattern(pattern::Args),
+    Docs(mcp::docs::Args),
     /// Show the time zone of the database, or set it, for example Europe/Berlin
     Zone {
         db: PathBuf,
@@ -278,6 +279,11 @@ fn run(command: Command) -> Result<ExitCode> {
             return print_query(&view, &query, &options);
         }
         Command::Pattern(args) => return pattern::run(args),
+        Command::Docs(args) => {
+            for line in args.run()?.lines() {
+                term::line(format_args!("{line}"))?;
+            }
+        }
         Command::Zone { db, zone } => owner::zone(&open(&db)?, zone.as_deref())?,
         Command::Trigger(command) => {
             let db = open(&command.db)?;

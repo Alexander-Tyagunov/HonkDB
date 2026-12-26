@@ -4,7 +4,7 @@
 //! has a limit, and shows characters that a person cannot see.
 
 mod answer;
-mod docs;
+pub mod docs;
 mod memory;
 mod picture;
 mod quota;

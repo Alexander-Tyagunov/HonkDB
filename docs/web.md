@@ -121,6 +121,7 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 | Plot | Makes a plot from the fields that you select: bars, lines, areas, a progression, pies, points, a histogram or a table of colors. A query result has it too |
 | Export this chart | Saves a chart as a PNG or SVG picture, as a web page without a script, or as CSV. The 3D view has PNG, CSV and a web page that a reader can turn. The window lists the fields in the file, and says when it has the values of single records. A name has at most 200 characters in a file, and a file has at most 8 MiB. A plot can also become a [live frame](frames.md) in a website on this computer |
 | Ask a query | Runs a query. It never changes your data. While you type, it suggests names and words. Press Tab to fill in the word with the hint, or select another with the arrow keys. Escape closes the suggestions, and then Tab leaves the editor |
+| Help | Shows the documents of this version, also without the internet. It opens at the part for the screen on which you are, searches, and opens the [citation](agent-docs.md#citations) that an agent gave you. The triangle in an example runs the query on your data when you have such a collection. The documents are the same for everybody, so the page gives them also without a sign-in |
 | History | Shows each saved change, with who made it and when. **Take back** gives the records their old values |
 | Import a file | Reads Excel, CSV and JSON. An account that can only read does not get this |
 | New collection | Makes a collection with the fields that you choose. You see the result before it is saved. An account that can only read, or that has a role, does not get this |
@@ -311,7 +312,7 @@ cargo build -p lobster-cli
 ```
 
 ```bash
-node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,messages,marks,owners,covered,plots,records,edit,files,pictures,late-files,place,collection,helpers,rules,pattern,new-fields,panel}.mjs
+node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,messages,marks,owners,covered,plots,records,edit,files,pictures,late-files,place,collection,helpers,rules,pattern,new-fields,panel,help}.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library. When a run ends, also after an

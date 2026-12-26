@@ -35,6 +35,25 @@ A link in `text` that goes to another page for agents has an address: `[limits](
 The pages under "For contributors" are not in the two files. Some of them are plans, and an agent could take a plan for
 a fact.
 
+## Citations
+
+An answer about LobsterDB is easy to check when each statement names the section that it comes from. The citation has the
+title, the address and the version:
+
+```text
+[Learn LobsterQuery > Follow a link](query-guide#follow-a-link), LobsterDB 0.2.0
+```
+
+| Who | What to do |
+|---|---|
+| An agent | Read the section with the tool `docs` before the answer, and write the text of `cite` after each statement from it. Do not write an address from memory. When no section has the answer, say so |
+| A person with the web app | Paste the citation or the address into the search of **Help**. The section opens. The button beside a heading copies its citation |
+| A person with a terminal | `lobster docs query-guide#follow-a-link` prints the section |
+| A program | `docs.json` has the section in `sections`. `lobster web` gives the same file at `/help.json`, also without a sign-in |
+
+A citation names the version, because another version can say something else. `lobster --version` shows yours. It proves only
+where a statement comes from. Read the section to see if the statement is correct.
+
 ## Rules for a program that serves them
 
 - Build the file into the program. Then the text always belongs to the version that runs, and needs no network.
@@ -53,6 +72,13 @@ Other programs, answers and agents keep addresses. So an address does not change
   `"server#old-heading": "server#new-heading"`. The new address must exist.
 - `scripts/docs.py build` stops when an address went away without such a line.
 - Two headings with the same text on one page get `-1` at the end of the second one. Give them different texts.
+
+## Examples in a page
+
+A code block without a language is a query. In [query-guide.md](query-guide.md) and [query-mistakes.md](query-mistakes.md),
+the table below it is its result. A block with the language `wrong` is a query with an error, and the `text` block below
+it has the error and the hint. A test compares all of them with the program, see
+[the writing guide](writing-guide.md#check-the-examples).
 
 ## Change a document
 

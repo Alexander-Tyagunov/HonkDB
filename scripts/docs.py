@@ -129,6 +129,10 @@ def sections(path, title, known):
         if not body:
             continue
         place = [title] + [above[k] for k in sorted(above) if k > 1]
+        # The change of links looks at one line, so a link with a line break in it would keep its file name.
+        broken = re.search(r"\]\([^()\s]*\.md[)#]", body)
+        if broken:
+            raise Wrong(f"{path.relative_to(ROOT)}:{number}: write the link '{broken[0]}' in one line")
         size = len(body.encode())
         if size > MAX_SECTION:
             raise Wrong(f"{path.relative_to(ROOT)}:{number}: '{name}' has {size} bytes. Divide it")

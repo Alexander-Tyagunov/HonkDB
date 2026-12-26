@@ -11,7 +11,13 @@ import { Import } from "./import.js";
 import { askCollection, canMake } from "./collection.js";
 import { askNewPassword } from "./password.js";
 import { Scene } from "./scene.js";
+import { Help, wantedHelp } from "./help.js";
 
+/** The section of the help for each screen. */
+const HELP = new Map([
+  [Records, "web-start#look-at-your-records"], [Query, "query-guide"], [History, "web-start#take-a-change-back"],
+  [Charts, "web-start#see-the-numbers-as-charts"], [PlotScreen, "web-start#see-the-numbers-as-charts"], [Import, "web#import-a-file"],
+]);
 const IS_MAC = navigator.platform.startsWith("Mac");
 
 export class Workspace {
@@ -42,6 +48,8 @@ export class Workspace {
       () => this.#leave(() => this.#import()));
     this.fresh = button({ name: "plus", text: "New collection", title: "Makes a place for records, with the fields that you choose.", id: "new-collection" },
       () => this.#leave(() => this.#make()));
+    this.help = button({ name: "help", text: "Help", title: "How to use the app and LobsterQuery.", id: "help" },
+      () => this.#leave(() => this.#help(HELP.get(this.#screen?.constructor))));
     // The schema says what this account can do.
     this.fresh.hidden = this.bring.hidden = true;
     this.list = make("ul", {});
@@ -49,7 +57,7 @@ export class Workspace {
     const out = button({ name: "out", text: "Sign out", id: "sign-out" }, () => this.#leave(leave));
     this.side = make("nav", { className: "side" },
       make("p", { className: "brand" }, make("img", { src: "/mark.svg", alt: "", width: 28, height: 28 }), "LobsterDB"),
-      go, this.ask, this.past, this.bring, this.fresh, make("h2", { textContent: "Collections" }), this.list,
+      go, this.ask, this.past, this.bring, this.fresh, this.help, make("h2", { textContent: "Collections" }), this.list,
       make("div", { className: "foot" }, this.zone,
         make("p", { id: "who", textContent: `Signed in as ${name}` }),
         button({ name: "key", text: "Change password" }, () => this.#leave(() => askNewPassword(name, renew))), out));
@@ -62,6 +70,13 @@ export class Workspace {
     this.element = make("div", { className: "workspace" }, this.side,
       make("div", { className: "stage" }, make("header", {}, this.title, this.tabs), this.content));
     const { signal } = this.#abort;
+    // A link to a section of the help, also one that a person puts into the address.
+    addEventListener("hashchange", () => {
+      const address = wantedHelp();
+      if (address === null || !this.#schema) return;
+      if (this.#screen instanceof Help) this.#screen.open(address);
+      else this.#leave(() => this.#help(address));
+    }, { signal });
     addEventListener("keydown", (event) => {
       if (event.key.toLowerCase() !== "k" || !(IS_MAC ? event.metaKey : event.ctrlKey)) return;
       event.preventDefault();
@@ -91,6 +106,8 @@ export class Workspace {
     if (this.#abort.signal.aborted) return;
     this.#drawSide();
     const [first] = this.#schema.collections;
+    const address = wantedHelp();
+    if (address !== null) return this.#help(address);
     if (place && await this.#return(place)) return;
     if (first) await this.#open(first.name);
     else this.#showEmpty();
@@ -102,11 +119,13 @@ export class Workspace {
   }
 
   /** Returns false when this place does not exist any more. */
-  async #return({ screen, collection }) {
+  async #return({ screen, collection, address }) {
     if (screen === "query") {
       await this.#query();
     } else if (screen === "history") {
       await this.#history();
+    } else if (screen === "help") {
+      await this.#help(address);
     } else if (screen === "import") {
       if (!this.#schema.canImport) return false;
       this.#import();
@@ -165,6 +184,14 @@ export class Workspace {
     if (!this.#schema) return;
     const screen = new History(this.#schema, this.#go);
     this.#put(screen, "History", this.past);
+    await screen.load();
+  }
+
+  /** The documents. They need no collection, so they are there for an empty database too. */
+  async #help(address) {
+    if (!this.#schema) return;
+    const screen = new Help(this.#schema, this.#go, address);
+    this.#put(screen, "Help", this.help);
     await screen.load();
   }
 

@@ -17,6 +17,14 @@ New in the command and the server:
 
 - `lobster pattern` and `POST /v1/pattern` explain a pattern in words, and try it on texts and on all values of a field. They change nothing.
   The address of the server is a draft.
+- `lobster docs` prints the documents of this version, or one section of them, and searches in them.
+- The tool `docs` of `lobster mcp` and of the server gives `cite`, the text with which an agent names the section of a statement, and `more`
+  for the other sections of a page.
+
+New in the web app:
+
+- **Help** shows the documents without the internet. It searches, opens the section that an agent cites, and runs an example on your data.
+  A message about a wrong query has a link to the common mistakes.
 
 Changed:
 

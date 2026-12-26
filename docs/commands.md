@@ -90,8 +90,8 @@ Without a name, each command shows what exists. With a name and a rule, it sets 
 | `lobster schedule DB NAME RULE` | does something at a time. Only `lobster serve` runs it. `--run` runs it now |
 | `lobster role DB NAME RULE` | permits only some collections and records |
 
-[LobsterQuery](lobsterquery.md) describes the rules of triggers and scheduled actions, and [the
-server](server.md#tokens) those of roles.
+[LobsterQuery](lobsterquery.md) describes the rules of triggers and scheduled actions, and
+[the server](server.md#tokens) those of roles.
 
 ## Memory
 
@@ -212,6 +212,17 @@ command. `repair` prints the complete text of each rule, so you can write it aga
 For an encrypted database, each command takes `--key-file FILE` or `--password-file FILE`. The variable
 `LOBSTER_KEY_FILE` can also name the key file. No option takes the password itself, because other programs could read
 it.
+
+## Read the documents
+
+| Command | Effect |
+| --- | --- |
+| `lobster docs` | lists the pages of the documents of this version |
+| `lobster docs ADDRESS` | prints a page, such as `limits`, or one section, such as `query-guide#follow-a-link` |
+| `lobster docs --search WORDS` | shows the sections with these words, and the address of each |
+
+They need no network and no database. An agent cites these addresses when it answers a question about LobsterDB, so
+you can read the section and compare. `--json` prints what the agent gets.
 
 ## Serve it
 
