@@ -180,6 +180,10 @@ enum Command {
         /// Let the agent add, change and delete records
         #[arg(long)]
         allow_writes: bool,
+        /// The address of the web app, for example <https://localhost:7700>. A citation from the documents
+        /// is then a link that opens the section there. It needs `lobster web` with --tls-cert
+        #[arg(long, value_name = "ADDRESS")]
+        web_address: Option<mcp::docs::WebAddress>,
         #[command(flatten)]
         access: owner::AccessArgs,
     },
@@ -322,8 +326,8 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Purge { db, collection, id } => owner::purge(&open(&db)?, &collection, id)?,
         Command::File(command) => command.run(open)?,
         Command::Shell { db } => shell::run(&open(&db)?)?,
-        Command::Mcp { db, allow_writes, access } => {
-            mcp::run(open(&db)?, db, allow_writes, access.access())?;
+        Command::Mcp { db, allow_writes, web_address, access } => {
+            mcp::run(open(&db)?, db, allow_writes, access.access(), web_address)?;
         }
         Command::Serve(args) => {
             serve::run(args, open_with_cache)?;

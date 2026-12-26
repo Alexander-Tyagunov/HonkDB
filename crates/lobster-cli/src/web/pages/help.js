@@ -10,16 +10,17 @@ const FIRST = "web-start";
 const MOST_FOUND = 20;
 const EXCERPT = 180;
 
-/** The section of the address in the browser, or null. It is only a key into the documents. */
-export function wantedHelp() {
-  if (!location.hash.startsWith(MARK)) return null;
-  const text = location.hash.slice(MARK.length);
+/** A link writes the second # as %23. */
+function decoded(text) {
   try {
     return decodeURIComponent(text);
   } catch {
     return text;
   }
 }
+
+/** The section of the address in the browser, or null. It is only a key into the documents. */
+export const wantedHelp = () => (location.hash.startsWith(MARK) ? decoded(location.hash.slice(MARK.length)) : null);
 
 /** A link to a section, for another screen. */
 export const helpLink = (address, text) => make("a", { className: "link", href: MARK + address, textContent: text });
@@ -217,9 +218,10 @@ export class Help {
   #cited(text) {
     const { byAddress, moved } = this.#docs;
     const find = (word) => byAddress.get(word) ?? byAddress.get(moved.get(word));
-    const words = text.split(/[\s()[\],]+/).map((word) => word.slice(word.lastIndexOf(MARK) + (word.includes(MARK) ? MARK.length : 1)));
     const isNamed = (word) => word.includes("#") || word === text || text.includes(`(${word})`);
-    return words.filter(isNamed).map(find).find(Boolean);
+    // A link has the address after the mark, as the address of this page does.
+    const words = text.split(/[\s()[\],]+/).filter(isNamed).map((word) => (word.includes(MARK) ? decoded(word.split(MARK).at(-1)) : word));
+    return words.map(find).find(Boolean);
   }
 
   #search() {

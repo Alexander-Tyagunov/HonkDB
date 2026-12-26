@@ -82,6 +82,16 @@ test("a person opens the section that an agent cites", async () => {
   assert.equal(await page.run(() => Math.abs(document.querySelector(".here").getBoundingClientRect().top
     - document.querySelector(".help-main").getBoundingClientRect().top) < 40), true);
   await shot("help-cited");
+  // The same section as a link, in the address and in the search.
+  await go("#help/limits");
+  await until(async () => (await here()) === "limits", "the other page");
+  await go(`#help/${SECTION.replace("#", "%23")}`);
+  await until(async () => (await here()) === SECTION, "the section of the link");
+  for (const link of [`[Limits](https://localhost:7700/#help/limits), LobsterDB 0.2.0`, "https://localhost:7700/#help/limits"]) {
+    await page.type("#help-search", link);
+    await page.wait(".help-found a");
+    assert.equal(await page.run(() => document.querySelector(".help-found a").hash), "#help/limits", link);
+  }
 });
 
 test("a search finds sections, and a wrong address says so", async () => {

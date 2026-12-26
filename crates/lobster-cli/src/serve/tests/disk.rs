@@ -43,7 +43,8 @@ async fn a_commit_with_an_unknown_outcome_ends_the_standard_input() {
         let (_end, thread) = mpsc::channel();
         let input = Input { lines, thread: Some(thread) };
         let path = dir.join("shop.lobster");
-        let server = thread::spawn(move || crate::mcp::run_on(db, path, true, None, input, output));
+        let server =
+            thread::spawn(move || crate::mcp::run_on(db, path, true, None, None, input, output));
         let mut answers = BufReader::new(answers).lines();
         let mut ask = async |line: String| {
             client.write_all(format!("{line}\n").as_bytes()).await.unwrap();

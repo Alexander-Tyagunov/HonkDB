@@ -30,6 +30,7 @@ use serde_json::Value as Json;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use self::answer::{MAX_ANSWER, short};
+use self::docs::WebAddress;
 use self::picture::{Answer, Read, Source};
 pub use self::quota::Quota;
 use self::split::{Arguments, Sent, unpack};
@@ -71,6 +72,8 @@ pub struct Server {
     /// For a client without a token, on the standard input.
     pub allow_writes: bool,
     pub access: Option<Access>,
+    /// For the links in citations.
+    pub web: Option<WebAddress>,
     /// For one query.
     pub max_memory: usize,
     /// For one change of the schema, an undo or a purge.
@@ -156,8 +159,14 @@ struct FileArgs {
 }
 
 /// Serves the database on the standard input and output, see [`run_on`].
-pub fn run(db: Database, path: PathBuf, allow_writes: bool, access: Option<Access>) -> Result<()> {
-    run_on(db, path, allow_writes, access, tokio::io::stdin(), tokio::io::stdout())
+pub fn run(
+    db: Database,
+    path: PathBuf,
+    allow_writes: bool,
+    access: Option<Access>,
+    web: Option<WebAddress>,
+) -> Result<()> {
+    run_on(db, path, allow_writes, access, web, tokio::io::stdin(), tokio::io::stdout())
 }
 
 /// Serves the database until the client closes the connection, or until the outcome of a commit is
@@ -167,6 +176,7 @@ pub fn run_on(
     path: PathBuf,
     allow_writes: bool,
     access: Option<Access>,
+    web: Option<WebAddress>,
     input: impl AsyncRead + Send + Unpin + 'static,
     output: impl AsyncWrite + Send + Unpin + 'static,
 ) -> Result<()> {
@@ -180,6 +190,7 @@ pub fn run_on(
             db,
             allow_writes,
             access,
+            web,
             max_memory: MAX_MEMORY,
             schema_memory: changes::MAX_MEMORY,
             max_time: TIMEOUT,
@@ -292,7 +303,9 @@ impl Server {
             }
             "docs" => {
                 let request: docs::Request = parse(args)?;
-                Ok(visible::json(request.answer().map_err(Error::from)?.to_string()))
+                Ok(visible::json(
+                    request.answer_for(self.web.as_ref()).map_err(Error::from)?.to_string(),
+                ))
             }
             "recall" => memory::recall(&view()?, args),
             "remember" | "forget" => {

@@ -108,7 +108,7 @@ impl Server {
     ) -> Self {
         let path = dir.join("shop.lobster");
         let backups = Some(dir.to_path_buf());
-        let mut app = App::new(db.clone(), path.clone(), Tokens::of(&path), limits, backups);
+        let mut app = App::new(db.clone(), path.clone(), Tokens::of(&path), limits, backups, None);
         app.clock = clock.clone();
         let address = listeners.addresses().unwrap().first().map(ToString::to_string);
         let (stop, stopped) = oneshot::channel();

@@ -4,6 +4,7 @@
 //! web, and no value of a database is here.
 
 use std::collections::BTreeMap;
+use std::str::FromStr;
 use std::sync::LazyLock;
 
 use lobster_core::InputError;
@@ -101,7 +102,49 @@ impl Args {
     }
 }
 
+/// The address of the web app, from the owner who starts the program. It never comes from a request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WebAddress(String);
+
+impl FromStr for WebAddress {
+    type Err = String;
+
+    /// Only `https://NAME` or `https://NAME:PORT`. An address without TLS has another name after each
+    /// start, and nobody else may know that name.
+    fn from_str(text: &str) -> Result<Self, String> {
+        let wrong = "write https:// and the name, for example https://localhost:7700";
+        let rest = text.strip_prefix("https://").ok_or(wrong)?;
+        let rest = rest.strip_suffix('/').unwrap_or(rest);
+        let (name, port) = rest.split_once(':').unwrap_or((rest, "443"));
+        let is_name = name.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-.".contains(&b));
+        let is_port = port.bytes().all(|b| b.is_ascii_digit())
+            && port.parse::<u16>().is_ok_and(|port| port > 0);
+        if !is_name || !is_port {
+            return Err(wrong.into());
+        }
+        Ok(Self(format!("https://{rest}")))
+    }
+}
+
+impl WebAddress {
+    /// The link to a section. A second `#` in an address is not permitted, so it becomes `%23`.
+    fn section(&self, address: &str) -> String {
+        format!("{}/#help/{}", self.0, address.replace('#', "%23"))
+    }
+}
+
 impl Request {
+    /// With the address of the web app, a citation is a link that opens the section there.
+    pub fn answer_for(&self, web: Option<&WebAddress>) -> Result<Json, InputError> {
+        let mut answer = self.answer()?;
+        if let (Some(web), Some(address)) = (web, answer["address"].as_str()) {
+            let link = web.section(address);
+            answer["cite"] = citation(answer["title"].as_str().unwrap_or_default(), &link).into();
+        }
+        Ok(answer)
+    }
+
     pub fn answer(&self) -> Result<Json, InputError> {
         match (&self.search, &self.read) {
             (Some(words), None) => DOCS.search(words),
@@ -132,7 +175,7 @@ impl Docs {
         let mut answer = json!({
             "address": section.address, "title": section.title,
             "source": source.map(|page| &page.source), "version": self.version,
-            "text": section.text, "cite": self.citation(section),
+            "text": section.text, "cite": citation(&section.title, &section.address),
         });
         // The start of a page is short. The rest has addresses of its own.
         if address == section.page {
@@ -140,12 +183,6 @@ impl Docs {
             answer["more"] = rest.map(|it| it.address.as_str()).collect();
         }
         Ok(answer)
-    }
-
-    /// What an answer writes after a statement from this section. The help of the web app has the
-    /// same form, and opens the section when a person pastes it there.
-    fn citation(&self, section: &Section) -> String {
-        format!("[{}]({}), LobsterDB {}", section.title, section.address, self.version)
     }
 
     /// The pages with their descriptions.
@@ -276,6 +313,12 @@ fn excerpt(text: &str, small: &str, words: &[(&str, f64)]) -> String {
     format!("{before}{}{after}", text[from..to].trim())
 }
 
+/// What an answer writes after a statement from a section. The help of the web app has the same form, and
+/// opens the section when a person pastes it there.
+fn citation(title: &str, target: &str) -> String {
+    format!("[{title}]({target}), LobsterDB {}", DOCS.version)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,6 +356,49 @@ mod tests {
             ask(json!({ "read": address })).unwrap();
         }
         assert!(page["more"].as_array().unwrap().len() > 5);
+    }
+
+    #[test]
+    fn a_citation_is_a_link_when_the_owner_gave_the_address() {
+        let ask = |address: &str| {
+            let web: WebAddress = "https://localhost:7700/".parse().unwrap();
+            let request: Request = serde_json::from_value(json!({ "read": address })).unwrap();
+            request.answer_for(Some(&web)).unwrap()["cite"].as_str().unwrap().to_owned()
+        };
+        let link = "](https://localhost:7700/#help/query-guide%23follow-a-link), LobsterDB ";
+        assert!(ask("query-guide#follow-a-link").contains(link));
+        assert!(ask("limits").contains("](https://localhost:7700/#help/limits), "));
+    }
+
+    #[test]
+    fn an_address_of_the_web_app_has_only_a_name_and_a_port() {
+        for good in ["https://localhost:7700", "https://db.example.com", "https://localhost/"] {
+            good.parse::<WebAddress>().unwrap();
+        }
+        for bad in [
+            "",
+            "localhost:7700",
+            "http://localhost:7700",
+            "https://",
+            "https://:7700",
+            "https://a:0",
+            "https://a:",
+            "https://a:70000",
+            "https://a:+1",
+            "https://a:1:2",
+            "https://a@b",
+            "https://a/b",
+            "https://a#b",
+            "https://a?b",
+            "https://a)b",
+            "https://a b",
+            "https://a\nb",
+            "https://-a",
+            "https://a//",
+            "javascript:alert(1)",
+        ] {
+            assert!(bad.parse::<WebAddress>().is_err(), "{bad}");
+        }
     }
 
     #[test]

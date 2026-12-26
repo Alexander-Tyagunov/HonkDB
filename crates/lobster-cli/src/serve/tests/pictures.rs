@@ -301,7 +301,7 @@ async fn a_client_that_goes_away_ends_each_wait() {
     let secret = token::add(&path, "anna", Role::Read, None, Some(1)).unwrap();
     let tokens = Tokens::of(&path);
     let token = Arc::new(tokens.find(&secret).unwrap().unwrap());
-    let app = Arc::new(App::new(db, path, tokens, Limits::new(256 << 20), None));
+    let app = Arc::new(App::new(db, path, tokens, Limits::new(256 << 20), None, None));
     let limits = &app.limits;
     let (anna, other) = (limits.user("anna", false), limits.user("other", false));
     let most = crate::mcp::picture_memory();

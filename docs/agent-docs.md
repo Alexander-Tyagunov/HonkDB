@@ -48,8 +48,22 @@ title, the address and the version:
 |---|---|
 | An agent | Read the section with the tool `docs` before the answer, and write the text of `cite` after each statement from it. Do not write an address from memory. When no section has the answer, say so |
 | A person with the web app | Paste the citation or the address into the search of **Help**. The section opens. The button beside a heading copies its citation |
+| A person who wants to click | Start `lobster web` with a [certificate](web.md#start-it), so that its address stays the same. Then give this address to the program of the agent, as below |
 | A person with a terminal | `lobster docs query-guide#follow-a-link` prints the section |
 | A program | `docs.json` has the section in `sections`. `lobster web` gives the same file at `/help.json`, also without a sign-in |
+
+With the address of the web app, a citation is a link, and a click opens the section. You sign in first when no session is open:
+
+```bash
+lobster mcp shop.lobster --web-address https://localhost:7700
+```
+
+```text
+[Learn LobsterQuery > Follow a link](https://localhost:7700/#help/query-guide%23follow-a-link), LobsterDB 0.2.0
+```
+
+`lobster serve` has the same option. Without `--tls-cert`, `lobster web` has another secret name after each start. Do not give that
+name to an agent. For this reason the option takes only an address with `https://`. The link works on the computer where `lobster web` runs.
 
 A citation names the version, because another version can say something else. `lobster --version` shows yours. It proves only
 where a statement comes from. Read the section to see if the statement is correct.

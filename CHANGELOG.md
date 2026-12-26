@@ -23,6 +23,7 @@ New in the command and the server:
 - `lobster docs` prints the documents of this version, or one section of them, and searches in them.
 - The tool `docs` of `lobster mcp` and of the server gives `cite`, the text with which an agent names the section of a statement, and `more`
   for the other sections of a page.
+- `--web-address` of `lobster mcp` and `lobster serve` turns these citations into links that open the section in the web app.
 
 New installers, see [Install](docs/install.md):
 
