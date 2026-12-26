@@ -57,6 +57,8 @@ New in the web app:
   A message about a wrong query has a link to the common mistakes.
 - **Go to** and **Help** open the record that an agent cites, mark the cited fields, and say if they changed since then.
 - **Ask a query** shows the codes of signs in a query that nobody can see.
+- **Values and time zone** in **Ask a query** takes the values for the names with a `$`, as JSON, and a time zone for one query. The values of a
+  citation go there on their own.
 
 New in the desktop app:
 

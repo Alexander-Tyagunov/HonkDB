@@ -122,7 +122,7 @@ function lose(isRefused) {
   return new Failure(0);
 }
 
-/** Sends a request. A `Blob` goes out as it is, and `isWrite` marks one that can save something. */
+/** Sends a request. A `Blob` and a text with JSON go out as they are, and `isWrite` marks one that can save something. */
 async function send(path, body, signal, session) {
   if (isLost) throw new Failure(0);
   if (path !== "/api/write" && !body.isWrite) return exchange(path, body, signal, session, false);
@@ -147,7 +147,7 @@ async function exchange(path, body, signal, session, isWrite) {
         // The server refuses a request with the data of one person and the cookie of another one.
         ...(own && { "X-Lobster-Session": own }),
       },
-      body: isFile ? body : JSON.stringify(body),
+      body: isFile || typeof body === "string" ? body : JSON.stringify(body),
       cache: "no-store",
       // The browser does not follow it, and the page sees that something answered.
       redirect: "manual",

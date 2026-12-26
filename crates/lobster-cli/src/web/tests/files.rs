@@ -400,6 +400,14 @@ async fn an_export_is_a_download_and_needs_a_recent_password() {
     assert_eq!(answer.header("content-type"), Some("application/octet-stream"));
     assert_eq!(answer.header("content-disposition"), Some("attachment"));
     assert_eq!(answer.header("cache-control"), Some("no-store"));
+    let query = "items | take 1 | select n = $n, on = date($at)";
+    let at = json!({ "type": "timestamp", "value": "2025-12-31T20:00:00Z" });
+    let mut with_values = json!({ "query": query, "params": { "n": 7, "at": at },
+        "zone": "Asia/Tokyo", "kind": "csv", "name": "items" });
+    let answer = web.call(&anna, "/api/export", &with_values).await;
+    assert_eq!(answer.body, "n,on\n7,2026-01-01\n");
+    with_values["zone"] = "Nowhere/Land".into();
+    assert_eq!(web.call(&anna, "/api/export", &with_values).await.status, 400);
     let wrong = json!({ "query": "secrets", "kind": "csv", "name": "x" });
     assert_eq!(web.call(&anna, "/api/export", &wrong).await.status, 400);
 
