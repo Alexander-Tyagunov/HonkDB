@@ -24,6 +24,7 @@ use super::{role_limits, user};
 pub const LIMITS: Limits =
     Limits { file: 64 << 20, unpacked: 512 << 20, cells: 5_000_000, text: 256 << 20 };
 /// The largest file that an export writes.
+#[cfg(unix)]
 pub const MOST_EXPORT: u64 = 256 << 20;
 /// The file and this text about it are in one file, so the text needs an end.
 const MOST_JOB: u64 = 128 << 20;
@@ -180,6 +181,7 @@ impl Schema {
 
     /// The schema without the fields that have a type this program does not know. Who needs one of them
     /// then gets the error for a field that is not there.
+    #[cfg(unix)]
     pub fn without_unknown_types(mut self) -> Self {
         for part in &mut self.collections {
             part.fields.retain(|field| field.field().is_ok());

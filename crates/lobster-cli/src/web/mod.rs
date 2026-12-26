@@ -35,7 +35,7 @@ pub(crate) mod route;
 pub(crate) mod secret;
 mod sessions;
 mod sizes;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub mod tests;
 mod throttle;
 mod transfer;

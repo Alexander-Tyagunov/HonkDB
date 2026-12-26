@@ -218,7 +218,7 @@ impl App {
         matches!(self.screen, Screen::Open(_))
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn panel(&self) -> Option<&Panel> {
         match &self.screen {
             Screen::Panel(panel) => Some(panel),

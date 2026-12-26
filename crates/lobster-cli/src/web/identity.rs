@@ -33,10 +33,12 @@ use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
 /// The name that `lobster serve` gives its socket.
+#[cfg(unix)]
 pub use crate::serve::socket::HOST as SOCKET;
 /// The `Host` that the server accepts at a port.
 const LOCAL: &str = "127.0.0.1";
 /// The most bytes of a path that each system permits for a socket.
+#[cfg(unix)]
 const MOST_PATH: usize = 103;
 const MOST_CERT: u64 = 64 << 10;
 

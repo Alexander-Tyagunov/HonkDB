@@ -318,7 +318,7 @@ impl Accounts {
     }
 
     /// One account for the time of this process. No file has the token, also not encrypted.
-    #[cfg(any(unix, test))]
+    #[cfg(unix)]
     pub fn held(name: &str, token: &ServerToken, password: &str) -> Result<Self> {
         let account = Account::seal(name, token.expose(), password)?;
         let loaded = Loaded {

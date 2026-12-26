@@ -60,7 +60,7 @@ fn this_process() -> Option<Process> {
 
 /// Reads the text of `/proc/self/status`. The users are the real, the effective and the saved one, and
 /// the one for files. A right that is only permitted counts too, because the process can turn it on.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 pub fn read_status(status: &str) -> Option<Process> {
     let line =
         |name: &str| status.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(':'));
