@@ -6,7 +6,7 @@ How LobsterDB gets to a computer, and why. [docs/install.md](../docs/install.md)
 | Package | State |
 | --- | --- |
 | `macos/`: a disk image with the app and the command | built, and tested on one Mac |
-| `deb/`: a Debian package with the server as a service | built for arm64 and amd64, tested only in containers |
+| `deb/`: a Debian package with the server as a service | built for arm64 and amd64, tested in containers, and for amd64 on one machine with Debian 12 |
 | `Dockerfile`: an image with the server | exists |
 | An image with the web app, for the administration | waits, see below |
 | A package for Amazon Linux and Fedora (`.rpm`) | later, with the same service |
