@@ -46,6 +46,7 @@ mod planned;
 mod queries;
 mod repeat;
 mod roles;
+mod run;
 #[cfg(unix)]
 mod socket;
 mod together;

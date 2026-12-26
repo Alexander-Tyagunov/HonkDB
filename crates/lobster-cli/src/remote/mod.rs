@@ -6,13 +6,16 @@
 //! 3. [`client`] asks for a token and sends the requests of a command. The token decides what a person
 //!    can read, as for each client of the server.
 //!
-//! These commands only read. For changes, there is `lobster panel ssh://HOST`.
+//! The commands that change data use a [`crate::target::Target`], which sends the same changes to a file
+//! here or to the server.
 
 #[cfg(unix)]
 pub mod client;
 #[cfg(unix)]
-mod commands;
+pub mod commands;
 pub mod host;
+#[cfg(unix)]
+pub mod import;
 #[cfg(unix)]
 pub mod tunnel;
 
@@ -76,8 +79,17 @@ impl RemoteArgs {
 pub enum Task<'t> {
     Describe,
     History(Request),
+    /// The body of a `/v1/write`, as a person wrote it.
+    Write {
+        body: &'t [u8],
+    },
     Shell,
-    Query { query: &'t str, max_rows: usize, zone: Option<&'t str>, params: Option<&'t str> },
+    Query {
+        query: &'t str,
+        max_rows: usize,
+        zone: Option<&'t str>,
+        params: Option<&'t str>,
+    },
     Export(Export<'t>),
 }
 
@@ -107,7 +119,7 @@ pub fn refuse(db: &Path) -> Result<()> {
     if is_remote(db) {
         bail!(
             "this command needs the file of the database. Run it on the computer that has the file. \
-             ssh:// works with shell, query, describe, export, history and panel"
+             ssh:// works with the commands that show a --server-port in their --help"
         );
     }
     Ok(())

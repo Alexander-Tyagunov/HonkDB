@@ -292,6 +292,10 @@ write as another one:
 A query can also show earlier data: `orders as of "2026-12-01" | agg sum(total)`. It needs the role `write`
 too. [LobsterQuery](lobsterquery.md#earlier-data) has the rules.
 
+`{"op": "run", "action": "update orders where id = 7 set status = \"paid\""}` in a write runs [an action](lobsterquery.md#change-records-by-hand)
+of LobsterQuery. It must be the only change of its request. It needs a token with the role `write` or `admin` and without a role of the
+database. The answer has `ran` with the number of records. (Draft)
+
 `{"op": "undo", "change": 1841}` in a write gives all records of that change their earlier values.
 Send it with `dry_run` first to see them. An undo follows all rules, and you can undo it too. It fails
 when a later change touched one of the records. The schema always stays as it is, see
@@ -415,12 +419,17 @@ on macOS and Linux with these commands:
 
 | Command | Effect |
 | --- | --- |
-| `lobster shell ssh://HOST` | asks queries interactively |
+| `lobster shell ssh://HOST` | runs queries and changes interactively |
+| `lobster write ssh://HOST ACTION` | [changes records](commands.md#change-records) with one line of LobsterQuery |
 | `lobster query ssh://HOST QUERY` | runs one query and prints JSON |
 | `lobster describe ssh://HOST` | shows the collections, fields, links and indexes |
 | `lobster export ssh://HOST QUERY -o FILE` | writes a file on your computer |
 | `lobster history ssh://HOST` | shows who changed what. The token needs the role `write` |
-| `lobster panel ssh://HOST` | opens [the web app](web.md#open-a-database-on-another-computer) in your browser. Only this command can change data |
+| `lobster panel ssh://HOST` | opens [the web app](web.md#open-a-database-on-another-computer) in your browser |
+| `lobster import ssh://HOST FILE` | imports a file of your computer |
+| `lobster file put`, `file get` | saves a file in a record, or writes it to your computer |
+| `lobster undo`, `zone`, `field`, `collection`, `schema apply`, `memory` | do the same as with a file |
+| `lobster purge`, `history --keep` | remove data for ever. The token needs the role `admin` |
 
 First `ssh` connects, and asks for a password when it needs one. Then the command asks for a [token](#tokens) of the
 server. The token decides what you can read and change. It is only in the memory of the command. The server needs no
@@ -442,8 +451,19 @@ Some things to know:
 - SSH proves the computer and not the program at the port. Another user of that computer can take the port while the server is
   stopped, and then gets the token. `--server-cert` prevents this.
 - When the connection ends, the command ends too, and does not connect again.
+- A command sends a change one time. When the connection ends before the answer, or you stop the command, it says that nobody knows
+  if the change is saved. Look with `lobster history ssh://HOST` before you try again.
+- For daily work, use a token with the role `write`. Make an `admin` token only when you need it, for a short time: `--days 1`.
+- `purge`, `history --keep` and an action with `where true` ask first and name the computer. `schema apply` asks when its file has one of
+  them. A script needs `--yes`.
+- An import that is too large for one request sends new collections, fields and indexes first. It says so. The records are always one
+  transaction. It cannot replace files in old records.
+- `field add` and `import` ask when a role can use the new fields. Only an `admin` token shows the names of the roles.
+- `schema apply` has [the limits of the server](limits.md), and not the ones of the command with a file.
+- `memory forget` needs `--note-version`, the version that `memory recall` shows, because others can write at the same time.
 - `query` prints the JSON of [the server](#requests), which has whole and decimal numbers as texts, and at most 100,000 rows.
-- The commands that need the file itself, such as `import`, `backup` and `token`, run on the computer with the file.
+- The commands that need the file itself, such as `backup` and `token`, run on the computer with the file. `trigger`, `schedule` and
+  `role` do too.
 
 ## Open it to other computers
 

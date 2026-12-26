@@ -163,7 +163,12 @@ Only `lobster serve`, `lobster web`, `lobster frames` and `lobster charts` use t
   it off. Without a terminal, an unknown key is an error. A program that takes the port of the server on that computer gets the token.
   With `--server-cert`, only the server with this certificate gets it, and there is no way back to a connection without TLS.
 - **The token is only in the memory.** No file has it, also not encrypted, and it is in no argument, variable, message or log.
-  The folder of the panel has a password that ends with the process. An `admin` token does not work with the panel.
+  The folder of the panel has a password that ends with the process. An `admin` token does not work with the panel, but the other commands accept it.
+- **A change goes out one time.** When its answer does not arrive, the command says that the change can be saved or not, also after a
+  signal, and never sends it again. A change that removes data for ever, or an action with `where true`, asks first and names the computer.
+- **The operation `run` gives no new right.** It is for a client that can write all records. A client with a role of the database is
+  refused before the server reads the action. The tools for agents and the web app do not have it. It has the limits of a scheduled
+  action, is the only change of its request, and its text is in no log.
 - **The address cannot become an option or a command.** The parts have only letters, digits, dots, `-` and `_`, and start with a letter or a
   digit. No shell gets them from LobsterDB. `ssh` comes from a full path of `PATH`, and never from the current folder.
 - **Options in `~/.ssh/config` cannot weaken the connection in these points:** no shared connection, no process in the background, no

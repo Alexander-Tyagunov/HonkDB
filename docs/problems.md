@@ -94,6 +94,8 @@ The error says where the problem is, and often what to write. [Errors](query-ref
 | `Connection refused` | no server answers at the port on that computer. Start it, or give its port with `--server-port` |
 | `there is no good answer from the database server` | another program has the port, or the server uses TLS: give `--server-cert` |
 | `does not accept this token` | the token is wrong, was removed or ended |
+| `nobody knows if the change is saved` | the answer did not arrive. Look at `lobster history ssh://HOST` before you repeat the change |
+| `the server has an older version of LobsterDB` | nothing was saved. Install the same version on that computer |
 | `the SSH connection to HOST ended` | start the command again. Look at the history before you repeat a change |
 | `ssh cannot use the temporary folder` | set `TMPDIR` to a folder with a simple name |
 

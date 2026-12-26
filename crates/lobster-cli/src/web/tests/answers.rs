@@ -123,3 +123,17 @@ async fn an_answer_too_many_does_not_go_to_the_next_person() {
     }
     assert_eq!(connections.load(Ordering::Relaxed), 2, "the second one needs a new connection");
 }
+
+/// The panel and the web app cannot run a line of LobsterQuery that changes data.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_cannot_run_an_action() {
+    let web = Web::start().await;
+    let anna = web.sign_in("anna").await;
+    let insert = json!({ "op": "insert", "collection": "items", "record": { "name": "a" } });
+    let run = json!({ "op": "run", "action": "insert items { name: \"b\" }" });
+    for changes in [json!([run]), json!([insert, run])] {
+        let answer = web.call(&anna, "/api/write", &json!({ "changes": changes })).await;
+        assert_eq!(answer.status, 403, "{}", answer.body);
+    }
+    assert_eq!(web.rows(&anna, "items | agg count()").await, json!([["0"]]));
+}

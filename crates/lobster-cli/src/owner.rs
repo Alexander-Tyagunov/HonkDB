@@ -3,6 +3,7 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, Subcommand};
@@ -10,12 +11,15 @@ use lobster_core::{
     AFTER_PURGE, Access, Database, Error, History, InputError, Role, Schedule, StoreError,
     Timestamp, Trigger, Zone,
 };
+use serde_json::json;
 
 use crate::changes::{Author, Changes};
 use crate::history::{DEFAULT_LINES, Request, setting};
+use crate::remote::host::is_remote;
 use crate::remote::{self, RemoteArgs, Task};
+use crate::target::Target;
 use crate::values::Form;
-use crate::{names, term};
+use crate::{field, names, shell, term};
 
 /// The arguments of `lobster history`.
 #[derive(Args)]
@@ -34,19 +38,15 @@ pub struct HistoryArgs {
     /// Keep the history for this many days, or `forever`, or `none` to stop it and remove all of it
     #[arg(long, value_name = "DAYS", conflicts_with_all = ["collection", "change"])]
     keep: Option<String>,
+    /// Do not ask before --keep. It is for scripts
+    #[arg(long, requires = "keep")]
+    yes: bool,
     #[command(flatten)]
     remote: RemoteArgs,
 }
 
 impl HistoryArgs {
     pub fn run(self, open: impl FnOnce(&Path) -> Result<Database>) -> Result<()> {
-        if let Some(place) = self.remote.place(&self.db)? {
-            if self.keep.is_some() {
-                bail!("--keep needs the file of the database. Run it on the computer that has it");
-            }
-            return remote::run(place, Task::History(self.request())).map(drop);
-        }
-        let db = open(&self.db)?;
         if let Some(keep) = self.keep {
             let history = match keep.as_str() {
                 "none" => None,
@@ -56,17 +56,29 @@ impl HistoryArgs {
                     Some(History { days: Some(days) })
                 }
             };
-            db.change_alone(|writer| {
-                writer.sign(BY, None);
-                writer.set_history(history)
-            })?;
+            let name = self.db.display();
+            let text = match history {
+                None => format!("This removes the whole history of {name} for ever."),
+                Some(_) => format!("This can remove the older history of {name} for ever."),
+            };
+            if !is_sure(&self.db, &text, self.yes)? {
+                bail!("nothing was changed");
+            }
+            let change = match history {
+                None => json!({ "op": "remove_history" }),
+                Some(History { days }) => json!({ "op": "keep_history", "days": days }),
+            };
+            Target::open(&self.db, &self.remote, open)?.send(&change, false, Form::EXACT)?;
             term::line(format_args!("{}", setting(history)))?;
             if history.is_none() {
                 term::line(format_args!("{AFTER_PURGE}"))?;
             }
             return Ok(());
         }
-        term::line(format_args!("{}", self.request().answer(&db.read()?)?))?;
+        if let Some(place) = self.remote.place(&self.db)? {
+            return remote::run(place, Task::History(self.request())).map(drop);
+        }
+        term::line(format_args!("{}", self.request().answer(&open(&self.db)?.read()?)?))?;
         Ok(())
     }
 
@@ -79,6 +91,12 @@ impl HistoryArgs {
             limit: Some(self.limit),
         }
     }
+}
+
+/// Asks before a change that nobody can take back, when the database is on another computer. A command
+/// for a file here names the file itself.
+fn is_sure(db: &Path, text: &str, has_yes: bool) -> Result<bool> {
+    Ok(has_yes || !is_remote(db) || field::ask(text, "Continue?", "--yes")?)
 }
 
 /// The name of a person at the command line in the history.
@@ -96,22 +114,36 @@ pub enum SchemaCommand {
     ///
     /// The file has the same form as the body of `/v1/write`: `{"changes": [...]}`. All changes
     /// are saved, or none. They can take any time and change any number of records, and no server or
-    /// app can use the database until they end. A new index needs about its size in memory.
+    /// app can use the database until they end. A new index needs about its size in memory. With
+    /// <ssh://HOST>, the server makes them with its limits.
     Apply {
         db: PathBuf,
         /// The JSON file with the changes
         #[arg(long)]
         file: PathBuf,
+        /// Do not ask before a change on another computer that removes data. It is for scripts
+        #[arg(long)]
+        yes: bool,
+        #[command(flatten)]
+        remote: RemoteArgs,
     },
 }
 
 impl SchemaCommand {
     pub fn run(self, open: impl Fn(&Path) -> Result<Database>) -> Result<()> {
-        let Self::Apply { db, file } = self;
+        let Self::Apply { db, file, yes, remote } = self;
         let wrong = || format!("{} has no correct changes", file.display());
         let text = fs::read(&file).with_context(|| format!("cannot read {}", file.display()))?;
         names::check(&text).with_context(wrong)?;
         let changes: Changes = serde_json::from_slice(&text).with_context(wrong)?;
+        if let Some(place) = remote.place(&db)? {
+            let losses = changes.losses();
+            let question = format!("In {}, this file\n{}", db.display(), losses.join("\n"));
+            if !losses.is_empty() && !is_sure(&db, &question, yes)? {
+                bail!("nothing was changed");
+            }
+            return remote::run(place, Task::Write { body: &text }).map(drop);
+        }
         let changes = changes.with_text(text).without_limits();
         let db = open(&db).map_err(|error| match error.downcast_ref() {
             Some(Error::Store(StoreError::Locked)) => {
@@ -300,25 +332,72 @@ impl AccessArgs {
 }
 
 /// Shows the time zone, or sets a new one.
-pub fn zone(db: &Database, name: Option<&str>) -> Result<()> {
+pub fn zone(target: &mut Target, name: Option<&str>) -> Result<()> {
     if let Some(name) = name {
-        let zone = Zone::find(name)?;
-        db.change_alone(|writer| {
-            writer.sign(BY, None);
-            writer.set_zone(zone)
-        })?;
+        Zone::find(name)?;
+        target.send(&json!({ "op": "set_time_zone", "zone": name }), false, Form::EXACT)?;
     }
-    term::line(format_args!("{}", db.read()?.catalog().zone()?.name()))?;
+    term::line(format_args!("{}", target.zone()?.name()))?;
     Ok(())
 }
 
-pub fn undo(db: &Database, change: u64) -> Result<()> {
-    let undone = db.change_alone(|writer| {
-        writer.sign(BY, None);
-        writer.undo(change)
-    })?;
-    term::line(format_args!("took back change {change}: {} records", undone.records.len()))?;
-    if undone.keeps_schema {
+/// The arguments of `lobster write`.
+#[derive(Args)]
+pub struct WriteArgs {
+    /// The file, or <ssh://HOST> for a server on another computer
+    pub db: PathBuf,
+    /// For example: update orders where id = 7 set status = "paid"
+    action: String,
+    /// Show the records before and after the change, but save nothing
+    #[arg(long)]
+    dry_run: bool,
+    /// Why, for the history
+    #[arg(long)]
+    reason: Option<String>,
+    /// Do not ask before a change of all records. It is for scripts
+    #[arg(long)]
+    yes: bool,
+    #[command(flatten)]
+    remote: RemoteArgs,
+}
+
+impl WriteArgs {
+    pub fn run(self, open: impl FnOnce(&Path) -> Result<Database>) -> Result<ExitCode> {
+        let Self { db, action, dry_run, reason, yes, remote } = self;
+        if !shell::agrees(&action, &db.display().to_string(), yes || dry_run)? {
+            bail!("nothing was changed");
+        }
+        let change = json!({ "op": "run", "action": action });
+        let body = json!({ "changes": [change], "dry_run": dry_run, "reason": reason });
+        let (text, code) = match Target::open(&db, &remote, open)?.save(&body, Form::EXACT)? {
+            Ok(answer) => (answer, ExitCode::SUCCESS),
+            Err(refusal) => (refusal.json, ExitCode::FAILURE),
+        };
+        term::line(format_args!("{}", text.trim_end()))?;
+        Ok(code)
+    }
+}
+
+pub fn undo(target: &mut Target, change: u64) -> Result<()> {
+    let keeps_schema = match target {
+        Target::File(db) => {
+            let undone = db.change_alone(|writer| {
+                writer.sign(BY, None);
+                writer.undo(change)
+            })?;
+            let count = undone.records.len();
+            term::line(format_args!("took back change {change}: {count} records"))?;
+            undone.keeps_schema
+        }
+        #[cfg(unix)]
+        Target::Remote(_) => {
+            let undo = json!({ "op": "undo", "change": change });
+            let answer = target.send(&undo, false, Form::EXACT)?;
+            term::line(format_args!("took back change {change}"))?;
+            answer["schema_kept"] == true
+        }
+    };
+    if keeps_schema {
         term::line(format_args!("what it changed in the schema stays, for example a new field"))?;
     }
     Ok(())
@@ -334,15 +413,48 @@ pub fn damaged(error: &Error) -> Option<String> {
     is_damage.then(|| format!("nothing was changed or purged: {error}"))
 }
 
-pub fn purge(db: &Database, name: &str, id: u64) -> Result<()> {
-    db.change_alone(|writer| {
-        writer.sign(BY, None);
-        writer.purge(name, id)
-    })
-    .map_err(|error| match damaged(&error) {
-        Some(text) => anyhow!("{text}. {DAMAGE_HELP}"),
-        None => error.into(),
-    })?;
+/// The arguments of `lobster purge`.
+#[derive(Args)]
+pub struct PurgeArgs {
+    /// The file, or <ssh://HOST> for a server on another computer
+    pub db: PathBuf,
+    collection: String,
+    id: u64,
+    /// Do not ask before a change on another computer. It is for scripts
+    #[arg(long)]
+    yes: bool,
+    #[command(flatten)]
+    remote: RemoteArgs,
+}
+
+impl PurgeArgs {
+    pub fn run(self, open: impl FnOnce(&Path) -> Result<Database>) -> Result<()> {
+        let Self { db, collection, id, yes, remote } = self;
+        let text = format!("This removes {collection} {id} from {} for ever.", db.display());
+        if !is_sure(&db, &text, yes)? {
+            bail!("nothing was changed");
+        }
+        purge(&mut Target::open(&db, &remote, open)?, &collection, id)
+    }
+}
+
+fn purge(target: &mut Target, name: &str, id: u64) -> Result<()> {
+    match target {
+        Target::File(db) => db
+            .change_alone(|writer| {
+                writer.sign(BY, None);
+                writer.purge(name, id)
+            })
+            .map_err(|error| match damaged(&error) {
+                Some(text) => anyhow!("{text}. {DAMAGE_HELP}"),
+                None => error.into(),
+            })?,
+        #[cfg(unix)]
+        Target::Remote(_) => {
+            let change = json!({ "op": "purge", "collection": name, "id": id.to_string() });
+            target.send(&change, false, Form::EXACT)?;
+        }
+    }
     writeln!(
         term::out(),
         "removed {name} {id} and its history. {AFTER_PURGE} See docs/after-purge.md"

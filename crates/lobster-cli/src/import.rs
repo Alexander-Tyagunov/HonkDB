@@ -5,11 +5,17 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use lobster_core::{Catalog, Database};
+use lobster_core::Catalog;
 use lobster_import::{
-    Link, Otherwise, Recipe, Source, Step, TabRecipe, column_name, read_tabs, suggest,
+    Imported, Link, Otherwise, Recipe, Source, Step, TabRecipe, column_name, read_tabs, suggest,
 };
 
+#[cfg(unix)]
+use crate::remote;
+use crate::remote::RemoteArgs;
+use crate::target::Target;
+#[cfg(unix)]
+use crate::web::upstream::Call;
 use crate::{field, term};
 
 /// Import an Excel, CSV or JSON file as one transaction
@@ -19,7 +25,8 @@ use crate::{field, term};
 /// recipe, change it, and import with --recipe.
 #[derive(clap::Args)]
 pub struct Args {
-    db: PathBuf,
+    /// The file of the database, or <ssh://HOST> for a server on another computer
+    pub db: PathBuf,
     /// A .xlsx, .xlsm, .xls, .csv, .tsv, .json or .jsonl file
     file: PathBuf,
     /// Import with the recipe in this file
@@ -58,6 +65,8 @@ pub struct Args {
     /// Do not ask when a role can use the new fields, or works again with them. It is for scripts
     #[arg(long)]
     roles_can_use: bool,
+    #[command(flatten)]
+    remote: RemoteArgs,
 }
 
 fn parse_link(text: &str) -> Result<Link, String> {
@@ -72,7 +81,17 @@ fn parse_link(text: &str) -> Result<Link, String> {
 pub fn run(args: &Args) -> Result<()> {
     let file = args.file.display();
     let tabs = read_tabs(&args.file).with_context(|| format!("cannot read {file}"))?;
-    let db = crate::open(&args.db)?;
+    let mut target = Target::open(&args.db, &args.remote, crate::open)?;
+    #[cfg(unix)]
+    let schema = match &mut target {
+        Target::File(_) => None,
+        Target::Remote(client) => Some(remote::import::schema(client)?),
+    };
+    let catalog = match &target {
+        Target::File(db) => db.read()?.catalog().clone(),
+        #[cfg(unix)]
+        Target::Remote(_) => schema.as_ref().context("there is no schema")?.catalog()?,
+    };
     let mut out = term::out();
     let recipe = if let Some(path) = &args.recipe {
         let text = fs::read_to_string(path);
@@ -82,9 +101,9 @@ pub fn run(args: &Args) -> Result<()> {
             let names: Vec<_> = tabs.iter().map(|tab| format!("'{}'", tab.name)).collect();
             bail!("the file has several tabs, select one with --tab: {}", names.join(", "));
         }
-        args.recipe_for(into, &db)?
+        args.recipe_for(into, &catalog)?
     } else {
-        let suggestion = suggest(&tabs, db.read()?.catalog())?;
+        let suggestion = suggest(&tabs, &catalog)?;
         for note in &suggestion.notes {
             writeln!(out, "# {}: {}", note.tab, note.text)?;
         }
@@ -98,7 +117,27 @@ pub fn run(args: &Args) -> Result<()> {
         }
         suggestion.recipe
     };
-    import(&db, recipe, &tabs, args, &mut out)
+    let (recipe, tables, hints) = prepare(&catalog, recipe, &tabs, args, &mut out)?;
+    let is_new = recipe.tabs.iter().any(|tab| catalog.collection(&tab.into).is_err());
+    let description = match &mut target {
+        Target::File(db) => {
+            print(&recipe.run(db, tables, |_| true)?, &mut out)?;
+            if is_new { crate::describe::text(&db.read()?, true)? } else { String::new() }
+        }
+        #[cfg(unix)]
+        Target::Remote(client) => {
+            let schema = schema.context("there is no schema")?;
+            remote::import::run(client, &schema, &recipe, &tabs, args.roles_can_use)?;
+            if is_new { client.get(Call::Describe, b"")? } else { String::new() }
+        }
+    };
+    if is_new {
+        write!(out, "{description}")?;
+    }
+    for hint in hints {
+        writeln!(out, "hint: {hint}")?;
+    }
+    Ok(())
 }
 
 /// The most characters of an example.
@@ -151,13 +190,13 @@ impl Args {
 }
 
 impl Args {
-    fn recipe_for(&self, into: &str, db: &Database) -> Result<Recipe> {
+    fn recipe_for(&self, into: &str, catalog: &Catalog) -> Result<Recipe> {
         let mut steps = Vec::new();
         for step in &self.step {
             steps.push(Step::read(step)?);
         }
         for column in &self.choice {
-            if db.read()?.catalog().collection(into).is_ok() {
+            if catalog.collection(into).is_ok() {
                 bail!("--choice works only for a new collection, and '{into}' exists");
             }
             steps.push(Step::Cast { column: column_name(column), ty: None, or: Otherwise::Error });
@@ -176,25 +215,25 @@ impl Args {
     }
 }
 
-fn import(
-    db: &Database,
+/// Asks all questions before the first change. The last part of the result is for the end of the output.
+fn prepare(
+    catalog: &Catalog,
     mut recipe: Recipe,
     tabs: &[lobster_import::Tab],
     args: &Args,
     out: &mut impl Write,
-) -> Result<()> {
-    let before = db.read()?;
-    let tables = recipe.tables(tabs, before.catalog().zone()?)?;
+) -> Result<(Recipe, Vec<Source>, Vec<String>)> {
+    let tables = recipe.tables(tabs, catalog.zone()?)?;
     for (tab, table) in recipe.tabs.iter_mut().zip(&tables) {
         let known = tab.new_fields.len();
-        args.ask_for_fields(before.catalog(), tab, table)?;
+        args.ask_for_fields(catalog, tab, table)?;
         if tab.new_fields.len() > known {
             let fields = tab.new_fields.join(", ");
             writeln!(out, "note: a recipe keeps this choice with the line: new fields {fields}")?;
         }
     }
     // A new collection can also have the name that a role needs, so this looks at all tabs.
-    let changed = recipe.roles_changed(before.catalog(), &tables);
+    let changed = recipe.roles_changed(catalog, &tables);
     if !field::agree_to_roles(&changed, args.roles_can_use)? {
         bail!("nothing was imported");
     }
@@ -206,32 +245,29 @@ fn import(
             let note = "the ids in the file are not positive integers, so they go to 'ext_id'";
             writeln!(out, "note: {note}")?;
         }
-        if before.catalog().collection(&tab.into).is_ok() {
+        if catalog.collection(&tab.into).is_ok() {
             continue;
         }
         for column in table.typed_columns() {
             let is_link = tab.links.iter().any(|link| link.column == column.name);
             let field = lobster_core::Field::new(column.name, column.ty);
-            if let Some(to) = lobster_import::suggest_link(before.catalog(), &field)
+            if let Some(to) = lobster_import::suggest_link(catalog, &field)
                 && !is_link
             {
                 hints.push(format!("'{0}' can be a link: import with --link {0}={to}", field.name));
             }
         }
     }
-    let imported = recipe.run(db, tables, |_| true)?;
-    for tab in &imported {
+    Ok((recipe, tables, hints))
+}
+
+fn print(imported: &[Imported], out: &mut impl Write) -> Result<()> {
+    for tab in imported {
         writeln!(out, "imported {} records into {}", tab.records, tab.into)?;
         if tab.replaced_files > 0 {
             let files = if tab.replaced_files == 1 { "file" } else { "files" };
             writeln!(out, "replaced {} {files} in {}", tab.replaced_files, tab.into)?;
         }
-    }
-    if imported.iter().any(|tab| before.catalog().collection(&tab.into).is_err()) {
-        write!(out, "{}", crate::describe::text(&db.read()?, true)?)?;
-    }
-    for hint in hints {
-        writeln!(out, "hint: {hint}")?;
     }
     Ok(())
 }

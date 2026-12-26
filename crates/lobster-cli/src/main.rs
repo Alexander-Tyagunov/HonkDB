@@ -33,6 +33,7 @@ mod remote;
 mod serve;
 mod shell;
 mod table;
+mod target;
 mod term;
 #[cfg(test)]
 #[path = "../../test_dir.rs"]
@@ -56,6 +57,7 @@ use lobster_core::{
 use remote::host::is_remote;
 use remote::{RemoteArgs, Task};
 use serde_json::{Map, Value as Json};
+use target::Target;
 
 /// A small, fast database in one file.
 #[derive(Parser)]
@@ -149,6 +151,8 @@ enum Command {
     Zone {
         db: PathBuf,
         zone: Option<String>,
+        #[command(flatten)]
+        remote: RemoteArgs,
     },
     /// Show the triggers, or set or remove one. A trigger writes after a write, in the same change
     Trigger(owner::TriggerArgs),
@@ -177,17 +181,19 @@ enum Command {
     Undo {
         db: PathBuf,
         change: u64,
+        #[command(flatten)]
+        remote: RemoteArgs,
     },
     /// Delete a record for ever, with all its earlier states in the history
-    Purge {
-        db: PathBuf,
-        collection: String,
-        id: u64,
-    },
+    Purge(owner::PurgeArgs),
     /// Put a file in a record, or save the one of a record
     #[command(subcommand)]
     File(files::Command),
-    /// Query a database interactively
+    /// Insert, update or delete records with one line of LobsterQuery, and print JSON
+    ///
+    /// One command can change at most 100,000 records, and all of them are saved or none.
+    Write(owner::WriteArgs),
+    /// Query and change a database interactively
     Shell {
         /// The file, or <ssh://HOST> for a server on another computer
         db: PathBuf,
@@ -267,7 +273,16 @@ impl Command {
             Self::Describe { db, .. } | Self::Query { db, .. } | Self::Shell { db, .. } => {
                 is_remote(db)
             }
+            Self::Zone { db, .. } | Self::Undo { db, .. } => is_remote(db),
             Self::Export(args) => is_remote(&args.db),
+            Self::Import(args) => is_remote(&args.db),
+            Self::Write(args) => is_remote(&args.db),
+            Self::Purge(args) => is_remote(&args.db),
+            Self::Field(command) => is_remote(command.db()),
+            Self::Collection(command) => is_remote(command.db()),
+            Self::Memory(command) => is_remote(command.db()),
+            Self::File(command) => is_remote(command.db()),
+            Self::Schema(owner::SchemaCommand::Apply { db, .. }) => is_remote(db),
             Self::History(args) => is_remote(&args.db),
             #[cfg(unix)]
             Self::Panel(args) => is_remote(&args.db),
@@ -359,7 +374,9 @@ fn run(command: Command) -> Result<ExitCode> {
                 term::line(format_args!("{line}"))?;
             }
         }
-        Command::Zone { db, zone } => owner::zone(&open(&db)?, zone.as_deref())?,
+        Command::Zone { db, zone, remote } => {
+            owner::zone(&mut Target::open(&db, &remote, open)?, zone.as_deref())?;
+        }
         Command::Trigger(command) => {
             let db = open(&command.db)?;
             command.run(&db)?;
@@ -377,12 +394,15 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Schema(command) => command.run(open)?,
         Command::Memory(command) => command.run(open)?,
         Command::History(command) => command.run(open)?,
-        Command::Undo { db, change } => owner::undo(&open(&db)?, change)?,
-        Command::Purge { db, collection, id } => owner::purge(&open(&db)?, &collection, id)?,
+        Command::Undo { db, change, remote } => {
+            owner::undo(&mut Target::open(&db, &remote, open)?, change)?;
+        }
+        Command::Purge(command) => command.run(open)?,
+        Command::Write(command) => return command.run(open),
         Command::File(command) => command.run(open)?,
         Command::Shell { db, remote } => match remote.place(&db)? {
             Some(place) => return remote::run(place, Task::Shell),
-            None => shell::run(&mut &open(&db)?)?,
+            None => shell::run(&mut &open(&db)?, &db.display().to_string(), "lobster> ")?,
         },
         Command::Mcp { db, allow_writes, web_address, access } => {
             mcp::run(open(&db)?, db, allow_writes, access.access(), web_address)?;

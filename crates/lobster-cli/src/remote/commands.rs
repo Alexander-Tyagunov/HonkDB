@@ -1,4 +1,4 @@
-//! The commands that read a database on another computer.
+//! The shell and the commands that read a database on another computer.
 
 use std::fs;
 use std::io::{BufWriter, Write};
@@ -14,6 +14,7 @@ use serde_json::{Map, Value as Json, json};
 use super::client::{Access, Client};
 use super::{Export, Place, Task};
 use crate::shell::{MAX_ROWS, Source, print_error};
+use crate::target::Answered;
 use crate::web::files::{type_of, write_table};
 use crate::web::upstream::Call;
 use crate::{table, term};
@@ -39,13 +40,19 @@ pub fn run(place: Place, task: Task<'_>) -> Result<ExitCode> {
         }
         Task::Export(export) => json!({ "query": export.query }).to_string(),
         Task::History(request) => serde_json::to_string(request)?,
-        Task::Describe | Task::Shell => String::new(),
+        Task::Describe | Task::Shell | Task::Write { .. } => String::new(),
     };
     let mut client = Client::new(Access::open(place)?)?;
     match task {
         Task::Describe => write!(term::out(), "{}", client.get(Call::Describe, b"")?)?,
         Task::History(_) => {
             let text = client.get(Call::History, body.as_bytes())?;
+            term::line(format_args!("{}", text.trim_end()))?;
+        }
+        Task::Write { body } => {
+            let is_dry = serde_json::from_slice::<Json>(body)?["dry_run"] == true;
+            let answered = client.save_text(Call::Write { is_dry }, body, is_dry)?;
+            let text = answered.map_err(|refusal| refusal.error)?;
             term::line(format_args!("{}", text.trim_end()))?;
         }
         Task::Query { .. } => {
@@ -60,8 +67,8 @@ pub fn run(place: Place, task: Task<'_>) -> Result<ExitCode> {
         Task::Export(export) => write_file(&mut client, &export, &body)?,
         Task::Shell => {
             let zone = zone(&mut client)?;
-            term::line(format_args!("Connected to {name}. This shell only reads."))?;
-            crate::shell::run(&mut Remote { client, zone })?;
+            term::line(format_args!("Connected to {name}. A change is saved at once."))?;
+            crate::shell::run(&mut Remote { client, zone }, &name, &format!("{name}> "))?;
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -93,7 +100,7 @@ fn write_file(client: &mut Client, export: &Export<'_>, body: &str) -> Result<()
     Ok(result?)
 }
 
-fn zone(client: &mut Client) -> Result<Zone> {
+pub fn zone(client: &mut Client) -> Result<Zone> {
     #[derive(Deserialize)]
     struct Schema {
         zone: String,
@@ -127,6 +134,10 @@ impl Source for Remote {
             }
         }
         Ok(())
+    }
+
+    fn save(&mut self, body: &Json) -> Result<Answered> {
+        self.client.save(body)
     }
 }
 

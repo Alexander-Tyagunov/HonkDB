@@ -16,6 +16,7 @@
 {"kind": "operation", "name": "insert", "desktop": "yes", "web": "yes", "mcp": "yes", "sdk": "yes"}
 {"kind": "operation", "name": "update", "desktop": "yes", "web": "yes", "mcp": "yes", "sdk": "yes"}
 {"kind": "operation", "name": "delete", "desktop": "yes", "web": "yes", "mcp": "yes", "sdk": "yes"}
+{"kind": "operation", "name": "run", "desktop": "later: the query field only reads", "web": "no: only the lobster command and the API run an action", "mcp": "no: an agent uses insert, update and delete", "sdk": "raw"}
 {"kind": "operation", "name": "undo", "desktop": "yes", "web": "yes", "mcp": "yes", "sdk": "raw"}
 {"kind": "operation", "name": "purge", "desktop": "yes", "web": "no: a stolen session must not erase", "mcp": "no: an agent must not erase", "sdk": "raw"}
 {"kind": "operation", "name": "set_time_zone", "desktop": "yes", "web": "no: only the owner sets the zone", "mcp": "yes", "sdk": "raw"}

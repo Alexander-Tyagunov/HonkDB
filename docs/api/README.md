@@ -123,7 +123,7 @@ a database with the first file format. The answer to the repeated write then cou
   - `schema` is for collections, fields, indexes, rules, checks, computed fields, choices, numbers, currencies and the time zone. `set_choices` with `replace`
     and `add_fields` with `fill` change records, so they also need `update`. `rename_field` and `rename_collection` need `schema` and `read`.
   - When it is built, `/v1/info`, `/mcp` and the web app give the same rule.
-  - `undo` can insert, change and delete records, so it needs all three: `insert`, `update` and `delete`.
+  - `undo` and `run` can insert, change and delete records, so each of them needs all three: `insert`, `update` and `delete`.
   - `--can` is only for the role `write`. So `purge` and all other operations of `admin` are never possible with it.
   - The server refuses each operation that this list does not name, also a new one of a later version, with `403 not_allowed`.
 - Without `admin`, a client cannot change what a role of the database shows: a computed field, a list of

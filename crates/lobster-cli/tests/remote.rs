@@ -1,5 +1,4 @@
-//! `ssh://HOST` with a program that stands for `ssh`. It writes its arguments to a file and waits, and the
-//! test carries the bytes between its socket and the server. So no test needs an SSH server.
+//! The commands that read a database on another computer, and its panel. See `common/shop.rs`.
 
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
@@ -7,173 +6,15 @@
 mod common;
 
 use std::fs;
-use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::path::Path;
+use std::process::{Child, Stdio};
 
 use common::dir::Dir;
-use rustix::process::{Pid, Signal, kill_process, test_kill_process};
-
-const HOST: &str = "ssh://anna@db.example.com:2222";
-/// Like the real one, it does not know each option of its command line, and it runs until a signal.
-const SSH: &str = r#"#!/bin/sh
-case "$*" in *-V*) exit 0 ;; esac
-for word in "$@"; do printf '%s\n' "$word"; done >"$HERE/words.new"
-echo $$ >"$HERE/pid"
-/bin/mv "$HERE/words.new" "$HERE/words"
-exec /bin/sleep 60
-"#;
-
-/// A folder with a database, its server, its tokens and the other `ssh`.
-struct Shop {
-    dir: Dir,
-    server: Option<Child>,
-    address: String,
-}
-
-impl Drop for Shop {
-    fn drop(&mut self) {
-        if let Some(server) = &mut self.server {
-            let _ = server.kill();
-            let _ = server.wait();
-        }
-    }
-}
-
-impl Shop {
-    fn new(name: &str, more: &[&str]) -> Self {
-        let mut shop = Self::empty(name);
-        let run = |args: &[&str]| {
-            let output = common::lobster().current_dir(&*shop.dir).args(args).output().unwrap();
-            assert!(output.status.success(), "{output:?}");
-            output.stdout
-        };
-        fs::write(shop.dir.join("a.csv"), "name,total\nBo,1.50\nCy,12345678901.25\n\"D,e\",\n")
-            .unwrap();
-        run(&["new", "db"]);
-        run(&["import", "db", "a.csv", "--into", "orders"]);
-        for role in ["read", "write", "admin"] {
-            private(&shop.dir.join(role), &run(&["token", "add", "db", role, "--role", role]));
-        }
-        let mut server = common::lobster();
-        server.current_dir(&*shop.dir).args(["serve", "db", "--listen", "127.0.0.1:0"]).args(more);
-        let mut server = server.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
-        shop.dir.guard(&server);
-        let mut line = String::new();
-        let mut log = BufReader::new(server.stderr.take().unwrap());
-        log.read_line(&mut line).unwrap();
-        thread::spawn(move || io::copy(&mut log, &mut io::sink()));
-        shop.server = Some(server);
-        shop.address = line.split("://").nth(1).expect(&line).split('"').next().unwrap().into();
-        shop
-    }
-
-    /// Without a database, for a false server.
-    fn empty(name: &str) -> Self {
-        // The path of a socket must be short. On a Mac, the temporary folder of the system is too long.
-        let dir = Dir::new(Path::new("/tmp").join(format!("lr-{name}-{}", std::process::id())));
-        for folder in ["bin", "tmp"] {
-            fs::create_dir(dir.join(folder)).unwrap();
-        }
-        program(&dir.join("bin/ssh"), SSH);
-        private(&dir.join("read"), b"marker_token\n");
-        Self { dir, server: None, address: String::new() }
-    }
-
-    fn command(&self, args: &[&str]) -> Command {
-        let _ = fs::remove_file(self.dir.join("words"));
-        let mut command = common::lobster();
-        command.current_dir(&*self.dir).env("HERE", &*self.dir).env("TMPDIR", self.dir.join("tmp"));
-        command.env("PATH", self.dir.join("bin")).args(args).stdin(Stdio::null());
-        command.stdout(Stdio::piped()).stderr(Stdio::piped());
-        command
-    }
-
-    /// What `ssh` does: the socket of its option -L leads to the server.
-    fn carry(&self, child: &Child) {
-        self.dir.guard(child);
-        let words = self.words();
-        let at = words.iter().position(|word| word == "-L").unwrap();
-        let (socket, place) = words[at + 1].split_once(':').unwrap();
-        assert_eq!(place, "127.0.0.1:7600");
-        let (listener, to) = (UnixListener::bind(socket).unwrap(), self.address.clone());
-        thread::spawn(move || {
-            for client in listener.incoming().map_while(Result::ok) {
-                let to = to.clone();
-                thread::spawn(move || carry(client, TcpStream::connect(to).unwrap()));
-            }
-        });
-    }
-
-    fn start(&self, args: &[&str]) -> Child {
-        let child = self.command(args).spawn().unwrap();
-        self.carry(&child);
-        child
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        self.start(args).wait_with_output().unwrap()
-    }
-
-    fn words(&self) -> Vec<String> {
-        until("ssh", || self.dir.join("words").exists());
-        fs::read_to_string(self.dir.join("words")).unwrap().lines().map(str::to_owned).collect()
-    }
-
-    fn ssh(&self) -> Pid {
-        let id = fs::read_to_string(self.dir.join("pid")).unwrap().trim().parse().unwrap();
-        Pid::from_raw(id).unwrap()
-    }
-
-    /// The private folders of the commands.
-    fn folders(&self) -> Vec<PathBuf> {
-        fs::read_dir(self.dir.join("tmp")).unwrap().map(|entry| entry.unwrap().path()).collect()
-    }
-
-    fn is_clean(&self) {
-        until("the end of ssh", || test_kill_process(self.ssh()).is_err());
-        until("the end of the folder", || self.folders().is_empty());
-    }
-}
-
-fn carry(client: UnixStream, server: TcpStream) {
-    let (mut from, mut to) = (client.try_clone().unwrap(), server.try_clone().unwrap());
-    let there = thread::spawn(move || {
-        let _ = io::copy(&mut from, &mut to);
-        let _ = to.shutdown(Shutdown::Write);
-    });
-    let (mut from, mut to) = (server, client);
-    let _ = io::copy(&mut from, &mut to);
-    let _ = to.shutdown(Shutdown::Both);
-    there.join().unwrap();
-}
-
-fn until(what: &str, is_so: impl Fn() -> bool) {
-    let start = Instant::now();
-    while !is_so() {
-        assert!(start.elapsed() < Duration::from_secs(20), "{what}");
-        thread::sleep(Duration::from_millis(10));
-    }
-}
-
-fn private(path: &Path, text: &[u8]) {
-    fs::write(path, text).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
-}
-
-fn program(path: &Path, text: &str) {
-    fs::write(path, text).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
-}
-
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8(bytes.to_vec()).unwrap()
-}
+use common::shop::{HOST, SSH, Shop, false_server, private, program, text, until};
+use rustix::process::{Pid, Signal, kill_process};
 
 #[test]
 fn a_command_gives_the_same_as_with_the_file() {
@@ -414,7 +255,6 @@ fn an_address_is_never_an_option_a_file_or_a_program_of_this_folder() {
         &["check"][..],
         &["new"],
         &["demo"],
-        &["zone"],
         &["serve"],
         &["mcp"],
         &["upgrade"],
@@ -424,13 +264,21 @@ fn an_address_is_never_an_option_a_file_or_a_program_of_this_folder() {
         &["key", "remove"],
         &["trigger"],
         &["role"],
-        &["undo"],
     ] {
-        let last = if command == ["undo"] { &["1"][..] } else { &[] };
-        fails(&[command, &[HOST], last].concat(), "needs the file of the database");
+        fails(&[command, &[HOST]].concat(), "needs the file of the database");
     }
     fails(&["backup", "db", HOST], "needs the file of the database");
-    fails(&["history", HOST, "--keep", "none"], "--keep needs the file");
+    // The question about these comes before the connection, and nobody can answer it here.
+    for args in [
+        &["history", HOST, "--keep", "none"][..],
+        &["purge", HOST, "orders", "1"],
+        &["write", HOST, "delete orders where true"],
+    ] {
+        let output = shop.command(args).output().unwrap();
+        assert!(text(&output.stdout).contains(HOST) && !output.status.success(), "{output:?}");
+        assert!(text(&output.stderr).contains("--yes"), "{args:?}: {output:?}");
+        assert!(!shop.dir.join("words").exists(), "{args:?}: ssh started");
+    }
     fails(&["query", HOST, "orders", "--role", "x"], "The token has its own role");
     fails(&["--key-file", "x", "query", HOST, "orders"], "for a file on this computer");
     fails(&["query", "db", "orders", "--server-port", "1"], "only for ssh://HOST");
@@ -445,52 +293,6 @@ fn an_address_is_never_an_option_a_file_or_a_program_of_this_folder() {
         assert!(!shop.dir.join("words").exists(), "{path}");
     }
     assert!(shop.folders().is_empty());
-}
-
-/// Answers each request with the same bytes. With 0 times, they come once and the answer does not end.
-fn false_server(shop: &mut Shop, head: &'static str, body: &'static [u8], times: usize) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    shop.address = listener.local_addr().unwrap().to_string();
-    thread::spawn(move || {
-        let mut held = Vec::new();
-        for mut stream in listener.incoming().map_while(Result::ok) {
-            let (mut check, mut length, mut is_schema) = (String::new(), 0, false);
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            loop {
-                let mut line = String::new();
-                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
-                    break;
-                }
-                is_schema |= line.contains("/v1/schema");
-                let (name, value) = line.trim().split_once(": ").unwrap_or_default();
-                match name {
-                    "Lobster-Request-Check" => value.clone_into(&mut check),
-                    "Content-Length" => length = value.parse().unwrap(),
-                    _ => {}
-                }
-            }
-            let _ = reader.read_exact(&mut vec![0; length]);
-            // An export asks for it first.
-            let schema = &br#"{"zone":"UTC"}"#[..];
-            let (head, body, times) = if is_schema {
-                ("HTTP/1.1 200 OK\r\nContent-Length: 14", schema, 1)
-            } else {
-                (head, body, times)
-            };
-            let head = format!(
-                "{head}\r\nLobster-Api-Version: 1\r\nLobster-Request-Check: {check}\r\n\r\n"
-            );
-            let _ = stream.write_all(head.as_bytes());
-            for _ in 0..times.max(1) {
-                if stream.write_all(body).is_err() {
-                    break;
-                }
-            }
-            if times == 0 {
-                held.push(stream);
-            }
-        }
-    });
 }
 
 #[test]

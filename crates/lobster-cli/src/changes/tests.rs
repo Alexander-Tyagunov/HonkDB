@@ -126,6 +126,7 @@ fn only_changes_of_records_share_a_commit() {
         json!({ "op": "set_numbers", "collection": "a", "field": "b" }),
         json!({ "op": "set_currency", "collection": "a", "field": "b", "currency": "EUR" }),
         json!({ "op": "set_choices", "collection": "a", "field": "b", "choices": [] }),
+        json!({ "op": "run", "action": "delete a where true" }),
         json!({ "op": "undo", "change": 1 }),
         json!({ "op": "purge", "collection": "a", "id": "1" }),
         json!({ "op": "set_time_zone", "zone": "UTC" }),

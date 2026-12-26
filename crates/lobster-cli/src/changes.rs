@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use lobster_core::{
     AFTER_PURGE, Access, Catalog, Check, Computed, Database, Error, ErrorCode, Field, FullRecord,
     History, InputError, JsonTexts, Replace, Result, Role, Rules, SavedAnswer, SavedNote, Schedule,
-    State, Trigger, TriggerRun, Type, Writer, Zone,
+    State, Trigger, TriggerRun, Type, Writer, Zone, is_for_all,
 };
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
@@ -224,6 +224,11 @@ pub enum Change {
         #[serde(default, deserialize_with = "not_null")]
         expected: Option<Map<String, Json>>,
     },
+    /// Runs `insert`, `update` or `delete` of LobsterQuery, such as
+    /// `update orders where id = 7 set status = "paid"`.
+    Run {
+        action: String,
+    },
     /// Takes back an earlier change.
     Undo {
         change: u64,
@@ -283,6 +288,8 @@ pub struct Saved {
     /// For each new record that got default values or a number: its collection, its id and these.
     defaults: Vec<(String, u64, FullRecord)>,
     triggers: Vec<TriggerRun>,
+    /// What the operations `run` did. They have no name.
+    ran: Vec<TriggerRun>,
     /// The new fields of collections that were there before.
     added: Vec<Added>,
     renames: Renames,
@@ -393,6 +400,18 @@ fn runs_json(runs: &[TriggerRun], form: Form) -> String {
     runs.iter().map(one).collect::<Json>().to_string()
 }
 
+/// The member of the answer for the operations `run`, with a comma at its start, or nothing.
+fn ran_member(runs: &[TriggerRun], form: Form) -> String {
+    let one = |run: &TriggerRun| {
+        let changed = run.changed.iter().map(|(name, ids)| (name.clone(), form.ids(ids)));
+        serde_json::json!({ "writes": run.writes, "changed": changed.collect::<Map<_, _>>() })
+    };
+    if runs.is_empty() {
+        return String::new();
+    }
+    format!(r#","ran":{}"#, runs.iter().map(one).collect::<Json>())
+}
+
 /// The members that the file can keep, without the end of the object.
 fn start_of(answer: &SavedAnswer, form: Form, has_role: bool) -> String {
     let mut json = format!(r#"{{"committed":true,"inserted_ids":{}"#, form.ids(&answer.ids()));
@@ -408,6 +427,7 @@ impl Saved {
     fn json(&self, defaults: &str, form: Form, has_role: bool) -> String {
         let mut json = start_of(&self.answer, form, has_role);
         json.push_str(defaults);
+        json.push_str(&ran_member(&self.ran, form));
         // A trigger can touch hidden records.
         if !self.triggers.is_empty() && !has_role {
             json.push_str(&format!(r#","triggers":{}"#, runs_json(&self.triggers, form)));
@@ -603,6 +623,32 @@ impl Changes {
         self.changes.iter().any(|change| !change.is_for_records() && !change.is_note())
     }
 
+    /// What these changes remove for ever or do to all records, for the question before them. A dry run
+    /// does nothing.
+    #[allow(dead_code, reason = "the fuzz target does not use it")]
+    pub fn losses(&self) -> Vec<String> {
+        let loss = |change: &Change| match change {
+            Change::Purge { collection, id } => {
+                Some(format!("- removes {collection} {id} for ever"))
+            }
+            Change::KeepHistory { days: Some(days) } => {
+                Some(format!("- removes the history that is older than {days} days"))
+            }
+            Change::RemoveHistory => Some("- removes the complete history".into()),
+            Change::Run { action } if is_for_all(action).unwrap_or(false) => {
+                Some(format!("- changes all records of a collection: {action}"))
+            }
+            _ => None,
+        };
+        let is_saved = |_: &&Change| !self.dry_run;
+        self.changes.iter().filter(is_saved).filter_map(loss).collect()
+    }
+
+    /// Returns `true` when one of the changes is a `run`, which can change very many records.
+    pub fn has_run(&self) -> bool {
+        self.changes.iter().any(|change| matches!(change, Change::Run { .. }))
+    }
+
     /// Returns `true` when the changes need no place for new data.
     #[allow(dead_code, reason = "the fuzz target does not use it")]
     pub fn only_remove(&self) -> bool {
@@ -677,7 +723,7 @@ impl Changes {
     ) -> Result<Run<'a>> {
         let mut run = Run::start(writer, author, self.reason.as_deref(), form)?;
         run.is_dry = self.dry_run;
-        if self.has_no_limits {
+        if self.has_no_limits && !self.has_run() {
             writer.limit_work(u64::MAX, None);
             writer.limit_rules(Duration::MAX);
             return Ok(run);
@@ -696,7 +742,8 @@ impl Changes {
             let state = |record| {
                 if let Some(fields) = record { State::Record(fields) } else { State::Absent }
             };
-            let of_triggers = saved.triggers.iter().flat_map(|run| &run.changed);
+            let runs = saved.ran.iter().chain(&saved.triggers);
+            let of_triggers = runs.flat_map(|run| &run.changed);
             let of_triggers =
                 of_triggers.flat_map(|(name, ids)| ids.iter().map(move |id| (name.clone(), *id)));
             let touched: Vec<_> = saved.records.iter().cloned().chain(of_triggers).collect();
@@ -744,7 +791,7 @@ impl Changes {
                 schema.push_str(SCHEMA_KEPT);
                 schema.push(',');
             }
-            let notes = notes::member(&saved.notes, form, true);
+            let notes = notes::member(&saved.notes, form, true) + &ran_member(&saved.ran, form);
             Ok(format!(
                 r#"{{"committed":false,"dry_run":true{notes},{types}{triggers}{schema}{records}"#
             ))
@@ -768,6 +815,11 @@ impl Changes {
                 run.check(writer, i, change)?;
             }
             has_new_names |= change.is_rename();
+        }
+        if self.has_run() && self.changes.len() > 1 {
+            // Each run has the full limits, so several of them would have no limit together.
+            let error = InputError::new("run must be the only change of a request");
+            return Err(error.hint("put a ; between two actions of one run").into());
         }
         let parts = OnceCell::new();
         let part = |i: usize| {
@@ -966,6 +1018,7 @@ impl<'a> Run<'a> {
                 saved.answer.deleted += 1;
                 writer.delete(collection, *id)
             }
+            Change::Run { action } => writer.run_action(action).map(|run| saved.ran.push(run)),
             Change::Undo { change } => writer.undo(*change).map(|undone| {
                 saved.records.extend(undone.records);
                 saved.keeps_schema |= undone.keeps_schema;

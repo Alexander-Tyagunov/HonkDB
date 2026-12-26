@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::validate_name;
 use crate::database::View;
 use crate::error::InputError;
-use crate::query::{Action, Deadline, On, Rule, Write, rule};
+use crate::query::{Action, Deadline, On, Rule, Write, actions, count_patterns, rule};
 use crate::writer::Writer;
 use crate::{Catalog, Collection, Error, QueryOptions, Result, Value, Zone};
 
@@ -265,6 +265,28 @@ impl Writer<'_> {
         self.run_actions(&rule.actions, place, self.catalog.zone()?, Some((c, rule, written)))?;
         self.change.triggers.running.pop();
         Ok(())
+    }
+
+    /// Runs an action that a person wrote, such as `delete drafts where day < today() - 30`. A `;` is
+    /// between two of them. It has the limits of a scheduled action. The result has the first records
+    /// that it wrote, and [`Writer::trigger_runs`] does not have it.
+    pub fn run_action(&mut self, text: &str) -> Result<TriggerRun> {
+        // Its condition could tell something about a hidden record.
+        self.refuse_role("run an action")?;
+        if text.len() > MAX_RULE {
+            let error = InputError::new("the action is too long");
+            return Err(error.hint(format!("use at most {MAX_RULE} bytes")).into());
+        }
+        let mut all = actions(text)?;
+        let zone = self.catalog.zone()?;
+        all.iter_mut().try_for_each(|action| action.check(&self.catalog, zone, None))?;
+        let _held = self.hold_patterns(count_patterns(text))?;
+        // No trigger and no scheduled action can have this name.
+        self.run_planned("", &all, zone)?;
+        let runs = &mut self.change.triggers.runs;
+        let place = runs.iter().position(|run| run.collection.is_none() && run.trigger.is_empty());
+        let place = place.ok_or_else(|| InputError::new("the action did not run"))?;
+        Ok(runs.remove(place))
     }
 
     /// Runs the actions of a scheduled action, and returns the number of their writes.

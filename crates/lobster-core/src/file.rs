@@ -147,6 +147,11 @@ impl File {
         self.size
     }
 
+    /// The content of a new file. A file from a record has none here, see [`Snapshot::content`].
+    pub fn new_content(&self) -> Option<&[u8]> {
+        self.content.as_deref()
+    }
+
     /// The SHA-256 of the content.
     pub fn sha256(&self) -> [u8; 32] {
         self.hash
@@ -475,15 +480,19 @@ fn read_content(snapshot: &Snapshot, hash: &Hash, size: u64) -> Result<Option<By
 }
 
 /// Writes the content of a file to a new file on the disk. Only the user can read it, and nobody
-/// can run it as a program.
+/// can run it as a program. It never replaces a file, and an error leaves no part of the new one.
 pub fn write_copy(path: &Path, content: &[u8]) -> io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options.open(path)?;
-    file.write_all(content)?;
-    file.sync_all()
+    let result = file.write_all(content).and_then(|()| file.sync_all());
+    if result.is_err() {
+        drop(file);
+        let _ = fs::remove_file(path);
+    }
+    result
 }
 
 fn wrong_uses() -> crate::Error {

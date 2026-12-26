@@ -34,11 +34,11 @@ mod role_limits;
 pub(crate) mod route;
 pub(crate) mod secret;
 mod sessions;
-mod sizes;
+pub mod sizes;
 #[cfg(all(test, unix))]
 pub mod tests;
 mod throttle;
-mod transfer;
+pub mod transfer;
 mod upload;
 pub(crate) mod upstream;
 pub(crate) mod user;

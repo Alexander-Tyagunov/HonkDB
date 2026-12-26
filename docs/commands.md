@@ -4,8 +4,7 @@ Each command of `lobster`, with its options. `lobster help COMMAND` shows the sa
 `lobster --version` shows the version and the commit of the source. In the examples, `shop.lobster` is the shop that
 `lobster demo shop.lobster` makes.
 
-`shell`, `query`, `describe`, `export`, `history` and `panel` also take `ssh://HOST` in the place of `DB`, for a server on
-another computer, see [Use it from your computer over SSH](server.md#use-it-from-your-computer-over-ssh).
+Many commands also take `ssh://HOST` in the place of `DB`, for a server on another computer, see [Use it from your computer over SSH](server.md#use-it-from-your-computer-over-ssh).
 
 One program at a time can have a database open. While the app, `lobster mcp` or `lobster serve` has it, other commands
 stop with an error. Only the commands for [tokens and accounts](#serve-it) and `lobster web` also work while the server
@@ -49,13 +48,28 @@ An export goes to the standard output, or to a new file with `--output FILE`. Th
 format, or `--format` with `xlsx`, `csv`, `json` or `jsonl`. `--step` changes the data in the file, and not in the
 database.
 
+## Change records
+
+```bash
+lobster write shop.lobster 'update orders where id = 7 set status = "paid"'
+```
+
+The line is [an action](lobsterquery.md#change-records-by-hand): `insert`, `update` or `delete`. The command prints JSON. `ran` has the number
+of changed records, and `change` is the number for `lobster undo`. In `lobster shell`, type the same line. It is saved at once.
+
+| Option of `write` | Effect |
+| --- | --- |
+| `--dry-run` | shows the records before and after, and saves nothing |
+| `--reason TEXT` | tells the others in the history why |
+| `--yes` | does not ask before a change of all records, `where true`. A script needs it |
+
 ## Ask
 
 | Command | Effect |
 | --- | --- |
 | `lobster describe DB` | shows the collections, fields, links and indexes |
 | `lobster query DB QUERY` | runs one [query](lobsterquery.md) and prints JSON |
-| `lobster shell DB` | reads queries that you type. `.schema` shows the collections, and `.quit` leaves |
+| `lobster shell DB` | runs queries and [changes](#change-records) that you type. `.schema` shows the collections, `.undo N` takes a change back, and `.quit` leaves |
 | `lobster pattern PATTERN [TEXT...]` | explains a [pattern](lobsterquery.md#patterns) in words, and tries it on the texts. It changes nothing |
 
 | Option of `query` | Effect |
@@ -104,7 +118,7 @@ Without a name, each command shows what exists. With a name and a rule, it sets 
 | --- | --- |
 | `lobster memory remember DB TOPIC TEXT` | saves a note. The first one of the owner makes the collection `memories` |
 | `lobster memory recall DB WORDS` | finds notes. Without words, it shows the pinned and then the newest ones |
-| `lobster memory forget DB ID` | deletes a note. The history keeps it |
+| `lobster memory forget DB ID` | deletes a note. The history keeps it. With `--note-version N`, only when it still has this version |
 | `lobster memory create DB --name NAME` | makes the memory with another name |
 
 | Option | Effect |

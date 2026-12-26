@@ -951,6 +951,17 @@ components:
           description: Only in a dry run, as visible_to_roles
           type: [array, boolean]
           items: { type: string }
+    Ran:
+      description: What the action of run did
+      x-state: draft
+      type: object
+      required: [writes, changed]
+      properties:
+        writes: { $ref: "#/components/schemas/Count", description: How many records it inserted, updated or deleted }
+        changed:
+          description: The ids of the first records, by the name of the collection
+          type: object
+          additionalProperties: { type: array, items: { $ref: "#/components/schemas/AnswerId" } }
     SecondLink:
       description: A warning. The collection has two links to the target now, so has() must name one of them.
       x-state: draft
@@ -967,7 +978,7 @@ components:
       required: [op]
       properties:
         op:
-          enum: [create_collection, create_index, set_rules, set_computed, set_unique_together, set_checks, set_triggers, set_schedules, set_roles, set_numbers, set_currency, set_choices, set_time_zone, undo, purge, keep_history, remove_history]
+          enum: [create_collection, create_index, set_rules, set_computed, set_unique_together, set_checks, set_triggers, set_schedules, set_roles, set_numbers, set_currency, set_choices, set_time_zone, run, undo, purge, keep_history, remove_history]
     Written:
       type: object
       required: [committed, inserted_ids]
@@ -1018,6 +1029,7 @@ components:
           x-state: draft
           type: string
         triggers: { type: array, items: { type: object } }
+        ran: { type: array, x-state: draft, items: { $ref: "#/components/schemas/Ran" }, description: "Only with run, and never in a repeated answer" }
         notes: { type: array, x-state: draft, items: { $ref: "#/components/schemas/SavedNote" }, description: "One for each remember, and never in a repeated answer" }
     DryRun:
       type: object
@@ -1055,6 +1067,7 @@ components:
           type: string
         schema_kept: { const: true, x-state: draft, description: "Only for an undo, as in Written" }
         triggers: { type: array, items: { type: object } }
+        ran: { type: array, x-state: draft, items: { $ref: "#/components/schemas/Ran" } }
         notes: { type: array, x-state: draft, items: { $ref: "#/components/schemas/SavedNote" } }
     Difference:
       type: object

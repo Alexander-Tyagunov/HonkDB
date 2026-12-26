@@ -268,7 +268,7 @@ collection: `customer.overdue` is an error.
   with null. A file shows its name, type, size and `sha256`.
 - The orders of a customer as a column, or a condition in `has()`. Start from `orders` and group by
   `customer`: `orders | where status = "paid" | group customer | agg count()`.
-- Writes. Use `import`, the Rust API, or the `write` tool of the MCP server.
+- Writes in a query. [Change records by hand](#change-records-by-hand) with `lobster write`, use `import`, the Rust API, or the `write` tool of the MCP server.
 
 ## Grammar
 
@@ -320,6 +320,22 @@ on delete do delete notes where order = old.id; insert log { text: old.name }
 Set them in the app under Rules, or with `lobster trigger shop.lobster orders pay 'on update …'`. Over the
 server, `set_triggers` needs a token with the role admin. Other clients can try a trigger with `dry_run`.
 The answer of a write lists the triggers that ran.
+
+## Change records by hand
+
+`lobster write` and `lobster shell` run the actions of a trigger directly:
+
+```text
+insert customers { name: "Bo", country: "DE" }
+update orders where id = 7 set status = "paid"
+delete orders where status = "draft" and created_at < today() - 30
+```
+
+- A `;` is between two actions. All of them are one change, so all are saved, or none.
+- To change all records, write `where true`. The commands ask before that.
+- The limits are those of [a scheduled action](#scheduled-actions): 100,000 records and 5 seconds. The text has at most 4000 bytes.
+- `old` and `new` do not exist here, because there is no event.
+- `lobster query` and the tools for agents refuse them.
 
 ## Scheduled actions
 

@@ -107,6 +107,10 @@ impl Tunnel {
         }
     }
 
+    pub fn host(&self) -> &Host {
+        &self.host
+    }
+
     pub fn lost(&self) -> anyhow::Error {
         anyhow::anyhow!("the SSH connection to {} ended", self.host)
     }

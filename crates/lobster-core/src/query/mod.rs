@@ -32,7 +32,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-pub(crate) use action::{Action, On, Rule, Write, rule};
+pub use action::is_for_all;
+pub(crate) use action::{Action, On, Rule, Write, actions, rule};
 pub use bind::Column;
 pub(crate) use budget::Deadline;
 pub(crate) use every::{Plan, plan};

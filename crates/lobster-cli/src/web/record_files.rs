@@ -21,7 +21,7 @@ use super::sessions::Signed;
 use super::sizes;
 use super::transfer::blocking;
 use super::upload::with_hint;
-use super::upstream::{Answer, Call, NewFile};
+use super::upstream::{Answer, Call, NewFile, Replaces};
 use crate::files::Place;
 use crate::image::{Image, Refusal};
 
@@ -157,7 +157,8 @@ impl App {
         // This is the last look at the session, directly before the first byte goes out. After it, only
         // the database server can refuse the file, with the token and the rule of its role.
         let may_go = || self.is_still_signed(headers, signed);
-        let new = (&place, NewFile { name: &name, replaces });
+        let replaces = replaces.map_or(Replaces::Nothing, Replaces::Hash);
+        let new = (&place, NewFile { name: &name, replaces, kind: None });
         let sent =
             self.upstream.save_file(new, &signed.token, &content, &self.memory, &may_go).await;
         let answer = sent.map_err(|error| no_server(&error))?.ok_or_else(Reply::signed_out)?;

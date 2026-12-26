@@ -32,6 +32,17 @@ pub struct Request {
 }
 
 impl Request {
+    /// The body of a `/v1/recall`.
+    #[cfg(unix)]
+    pub fn json(&self) -> String {
+        json!({
+            "text": self.text, "topic": self.topic, "about": self.about, "space": self.space,
+            "pinned": self.pinned, "from_others": self.from_others, "limit": self.limit,
+            "max_bytes": self.max_bytes,
+        })
+        .to_string()
+    }
+
     pub fn find(self, view: &Snapshot) -> Result<Recalled> {
         let timeout = Some(TIMEOUT);
         let Self { text, vector, topic, about, space, pinned, from_others, limit, max_bytes } =

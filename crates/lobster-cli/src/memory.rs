@@ -2,12 +2,16 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use lobster_core::Database;
-use serde_json::{Value as Json, json};
+use serde_json::json;
 
-use crate::changes::Changes;
+use crate::remote::RemoteArgs;
+use crate::remote::host::is_remote;
+use crate::target::Target;
 use crate::values::Form;
+#[cfg(unix)]
+use crate::web::upstream::Call;
 use crate::{notes, owner, term};
 
 /// The commands of `lobster memory`.
@@ -19,13 +23,24 @@ pub enum Command {
         /// Use this name, for a database that has a collection memories already
         #[arg(long)]
         name: Option<String>,
+        #[command(flatten)]
+        remote: RemoteArgs,
     },
     /// Find notes, and print them as JSON. Without words: the pinned ones, then the newest
     Recall(Recall),
     /// Save a note
     Remember(Remember),
     /// Delete a note. The history keeps it: lobster purge removes it for ever
-    Forget { db: PathBuf, id: u64 },
+    Forget {
+        db: PathBuf,
+        id: u64,
+        /// The version that you read with recall. When the note has another one now, it stays. With
+        /// <ssh://HOST> this is necessary, because others can write at the same time
+        #[arg(long, value_name = "VERSION")]
+        note_version: Option<u64>,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
 }
 
 #[derive(clap::Args)]
@@ -51,6 +66,8 @@ pub struct Recall {
     /// Show at most this many notes, up to 50
     #[arg(long, default_value_t = 20)]
     limit: usize,
+    #[command(flatten)]
+    remote: RemoteArgs,
 }
 
 #[derive(clap::Args)]
@@ -83,16 +100,37 @@ pub struct Remember {
     /// The version of the note that this one replaces
     #[arg(long, value_name = "VERSION")]
     replaces: Option<u64>,
+    #[command(flatten)]
+    remote: RemoteArgs,
 }
 
 impl Command {
+    pub fn db(&self) -> &Path {
+        match self {
+            Self::Create { db, .. } | Self::Forget { db, .. } => db,
+            Self::Recall(args) => &args.db,
+            Self::Remember(args) => &args.db,
+        }
+    }
+
     pub fn run(self, open: impl Fn(&Path) -> Result<Database>) -> Result<()> {
         match self {
-            Self::Create { db, name } => {
-                send(&open(&db)?, &json!({ "op": "create_memory", "collection": name }))?;
+            Self::Create { db, name, remote } => {
+                let change = json!({ "op": "create_memory", "collection": name });
+                Target::open(&db, &remote, open)?.send(&change, false, Form::default())?;
                 term::line(format_args!("made the memory"))?;
             }
-            Self::Recall(Recall { db, text, topic, about, space, pinned, from_others, limit }) => {
+            Self::Recall(Recall {
+                db,
+                text,
+                topic,
+                about,
+                space,
+                pinned,
+                from_others,
+                limit,
+                remote,
+            }) => {
                 let limit = Some(limit);
                 let max_bytes = Some(usize::MAX);
                 let request = notes::Request {
@@ -106,8 +144,14 @@ impl Command {
                     limit,
                     max_bytes,
                 };
-                let found = request.find(&open(&db)?.read()?)?;
-                term::line(format_args!("{}", notes::answer(&found, Form::default())))?;
+                let text = match Target::open(&db, &remote, open)? {
+                    Target::File(db) => notes::answer(&request.find(&db.read()?)?, Form::default()),
+                    #[cfg(unix)]
+                    Target::Remote(mut client) => {
+                        client.get(Call::Recall, request.json().as_bytes())?
+                    }
+                };
+                term::line(format_args!("{}", text.trim_end()))?;
             }
             Self::Remember(Remember {
                 db,
@@ -121,32 +165,35 @@ impl Command {
                 until,
                 links,
                 replaces,
+                remote,
             }) => {
-                let saved = send(
-                    &open(&db)?,
-                    &json!({
-                        "op": "remember", "topic": topic, "text": text, "also": also, "about": about,
-                        "space": space, "source": source, "pinned": pinned.then_some(true), "until": until,
-                        "links": links, "replaces": replaces,
-                    }),
-                )?;
+                let change = json!({
+                    "op": "remember", "topic": topic, "text": text, "also": also, "about": about,
+                    "space": space, "source": source, "pinned": pinned.then_some(true), "until": until,
+                    "links": links, "replaces": replaces,
+                });
+                let saved =
+                    Target::open(&db, &remote, open)?.send(&change, false, Form::default())?;
                 term::line(format_args!("{}", saved["notes"][0]))?;
             }
-            Self::Forget { db, id } => {
-                open(&db)?.change(move |writer| {
-                    writer.sign(owner::BY, None);
-                    writer.forget(id, None, true)
-                })?;
+            Self::Forget { db, id, note_version, remote } => {
+                if is_remote(&db) && note_version.is_none() {
+                    bail!("read the note with recall, and give its version with --note-version");
+                }
+                match Target::open(&db, &remote, open)? {
+                    Target::File(db) => db.change(move |writer| {
+                        writer.sign(owner::BY, None);
+                        writer.forget(id, note_version, true)
+                    })?,
+                    #[cfg(unix)]
+                    mut target @ Target::Remote(_) => {
+                        let change = json!({ "op": "forget", "id": id.to_string(), "version": note_version });
+                        target.send(&change, false, Form::default())?;
+                    }
+                }
                 term::line(format_args!("deleted the note {id}"))?;
             }
         }
         Ok(())
     }
-}
-
-/// Sends the operation as a client does, and returns the answer.
-fn send(db: &Database, change: &Json) -> Result<Json> {
-    let changes: Changes = serde_json::from_value(json!({ "changes": [change] }))?;
-    let answer = changes.save_as(db, owner::author(), Form::default())?;
-    Ok(serde_json::from_str(&answer)?)
 }

@@ -351,7 +351,7 @@ pub fn read(mut file: File, out: &mut impl Write) -> Result<()> {
 
 /// Each change is a line. The last line has the numbers and the changes of the schema, so a reader
 /// knows that nothing is missing.
-fn changes(
+pub fn changes(
     tabs: &[Tab],
     catalog: &Catalog,
     recipe: &Recipe,
