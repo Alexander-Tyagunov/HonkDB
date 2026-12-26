@@ -160,9 +160,14 @@ Host lobster
   UserKnownHostsFile ~/.ssh/google_compute_known_hosts
   HostKeyAlias compute.NUMBER
   ProxyCommand THE_PROXY_COMMAND
+  ProxyUseFdpass no
+  CheckHostIP no
+  HashKnownHosts no
+  StrictHostKeyChecking yes
 ```
 
-Nobody tested this entry on Google Cloud yet.
+We tested this entry on 26 December 2026 from a Mac with OpenSSH 10.6, with `query`, `describe`, `shell` and `panel`. Each command
+took 3 to 4 seconds. `gcloud` prints a hint about NumPy at each connection, and you can ignore it.
 
 Copy the backup files with `gcloud compute scp --recurse deploy lobster:~ --zone=$ZONE --tunnel-through-iap`.
 
