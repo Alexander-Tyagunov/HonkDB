@@ -38,8 +38,9 @@ const BODY_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 })
 const MOST_ROWS: u64 = 10_000;
 /// What a person can change from the page. The owner does the rest with the `lobster` command, so a
 /// stolen session cannot remove the history or change who sees what.
-const CHANGES: [&str; 12] = [
+const CHANGES: [&str; 13] = [
     "create_collection",
+    "add_fields",
     "create_index",
     "set_rules",
     "set_computed",
@@ -177,6 +178,10 @@ impl App {
             Route::Confirm => self.confirm(signed, &body).await,
             Route::Describe => self.call(Call::Describe, &from, b"").await,
             Route::Schema => self.call(Call::Schema, &from, b"").await,
+            Route::SchemaChanges => {
+                let info: Json = self.ask(Call::Info, &from, b"").await?;
+                Ok(Reply::json(&json!({ "schema_changes": schema_changes(&info) })))
+            }
             Route::Export => self.export(&from, &body, gone).await,
             Route::Plot => self.plot(&from, &body).await,
             Route::Limits => {
@@ -232,6 +237,13 @@ impl Service for App {
 pub struct From {
     pub headers: HeaderMap,
     pub signed: Signed,
+}
+
+/// The new changes of the structure that the database server knows and a page can send. The rest of
+/// the answer, such as its token and its version, does not go to the browser.
+pub fn schema_changes(info: &Json) -> Vec<&str> {
+    let known = info["schema_changes"].as_array().into_iter().flatten().filter_map(Json::as_str);
+    known.filter(|name| CHANGES.contains(name)).collect()
 }
 
 /// Refuses each change that is not in the list. The server gets the text that this function read,
@@ -332,7 +344,10 @@ async fn answer(
     let is_attachment = reply.is_attachment || reply.file.is_some();
     let content = match reply.file {
         Some(file) => Content::file(*file),
-        None => Content::Held(Held::new(reply.body, reply.held)),
+        None => Content::Held {
+            held: Held::new(reply.body, reply.held),
+            end: reply.end.map(|end| *end),
+        },
     };
     let mut response = Response::new(content);
     *response.status_mut() = reply.status;
@@ -417,11 +432,13 @@ async fn check_and_run(
             let signed = app.signed(&parts.headers).await?;
             place.is_signed_in();
             *user = Some(signed.name.clone());
-            let turn = app.files.enter(&signed.name).await?;
+            let from = From { headers: parts.headers, signed };
+            app.can_write(&from).await?;
+            let turn = app.files.enter(&from.signed.name).await?;
             let (_waiting, gone) = wait();
             let upload = receive(body, LIMITS.file);
-            let (job, file) = app.while_wanted(&signed, gone, upload).await?;
-            let (app, from) = (Arc::clone(app), From { headers: parts.headers, signed });
+            let (job, file) = app.while_wanted(&from.signed, gone, upload).await?;
+            let app = Arc::clone(app);
             // Nobody may stop a save halfway, so it has a task of its own.
             let (_waiting, gone) = wait();
             let task = tokio::spawn(async move {
@@ -442,8 +459,9 @@ async fn check_and_run(
             let signed = app.signed(&parts.headers).await?;
             place.is_signed_in();
             *user = Some(signed.name.clone());
-            let turn = app.files.enter(&signed.name).await?;
             let from = From { headers: parts.headers, signed };
+            app.can_write(&from).await?;
+            let turn = app.files.enter(&from.signed.name).await?;
             let (_waiting, gone) = wait();
             let upload = async {
                 // The database server would refuse a larger file only after all of it arrived here.

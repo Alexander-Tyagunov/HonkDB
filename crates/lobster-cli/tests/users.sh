@@ -99,9 +99,9 @@ as_normal() {
     grep -qF "is not a usual file" output || fail "$list_accounts: $(cat output)"
     # An error about the file has another code, so the process did read it.
     printf 'the content of a file' >upload
-    code=0
-    ./lobster web-file read <upload >output 2>&1 || code=$?
-    test "$code" = 1 || fail "the file process ended with $code: $(cat output)"
+    # It cannot write into a file, so its output goes through a pipe, as in the web app.
+    { ./lobster web-file read <upload 2>&1 || printf '\ncode %s\n' "$?"; } | cat >output
+    grep -qx "code 1" output || fail "the file process did not end with 1: $(cat output)"
     echo "ok: a normal user passes the check, and its file process reads the file"
 }
 

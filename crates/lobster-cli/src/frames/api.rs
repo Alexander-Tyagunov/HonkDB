@@ -376,7 +376,10 @@ impl Service for App {
 
 /// The answer to a request. Only a page of a frame has a website.
 pub fn response(reply: Reply, website: Option<&str>) -> Response<Content> {
-    let mut response = Response::new(Content::Held(Held::new(reply.body, reply.held)));
+    let mut response = Response::new(Content::Held {
+        held: Held::new(reply.body, reply.held),
+        end: reply.end.map(|end| *end),
+    });
     *response.status_mut() = reply.status;
     let headers = response.headers_mut();
     protect(headers, website);

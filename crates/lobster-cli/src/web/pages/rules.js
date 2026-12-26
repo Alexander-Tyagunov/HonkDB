@@ -15,7 +15,15 @@ function defaultText({ default: value, default_expression: expression }) {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
-function readDefault(text, type) {
+/** JavaScript rounds a long number in JSON, and the server would save the rounded one. */
+export function checkDefault(text, type, name) {
+  if (type !== "json" || text.startsWith("=") || !/\d{16}/.test(text)) return;
+  throw Object.assign(new Error(`The default of ${name} has a number that a browser cannot send exactly.`),
+    { hint: "Use the lobster command for this field." });
+}
+
+/** The default for the server, from the text of a person. */
+export function readDefault(text, type) {
   if (!text) return {};
   if (text.startsWith("=")) return { default_expression: text.slice(1).trim() };
   if (["bool", "float", "json"].includes(type)) {
@@ -58,11 +66,7 @@ class FieldRow {
     const text = this.text.value.trim();
     const isSameDefault = text === defaultText(field).trim();
     if (this.required.checked !== field.required || this.unique.checked !== field.unique || !isSameDefault) {
-      // JavaScript rounds a long number in JSON, and the server would save the rounded one.
-      if (field.type === "json" && !text.startsWith("=") && /\d{16}/.test(text)) {
-        throw Object.assign(new Error(`The default of ${field.name} has a number that a browser cannot send exactly.`),
-          { hint: "Use the lobster command for this field." });
-      }
+      checkDefault(text, field.type, field.name);
       // The server replaces all rules of the field, so the ones without a change go with them.
       const old = { ...(field.default !== undefined && { default: field.default }),
         ...(field.default_expression !== undefined && { default_expression: field.default_expression }) };

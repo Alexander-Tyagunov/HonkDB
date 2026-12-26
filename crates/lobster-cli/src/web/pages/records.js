@@ -11,6 +11,7 @@ import { FileField } from "./file.js";
 import { canMake } from "./collection.js";
 import { askFields, changeable } from "./fields.js";
 import { linkedFrom } from "./links.js";
+import { askNewFields, canAdd } from "./new-fields.js";
 import { askRules } from "./rules.js";
 import { columnsOf, idOf, isNumber, linkTarget, show, typeIcon } from "./schema.js";
 
@@ -98,6 +99,11 @@ export class Records {
       const change = (name, title, id, ask) => button({ name, title, id }, async () => {
         if (await mayLeave()) ask(this.schema, collection, () => this.go.changed());
       });
+      if (canAdd(schema, collection)) {
+        // An open form stays, so there is no question about its texts.
+        line.append(button({ name: "plus", text: "Add field", look: "quiet", id: "add-field" },
+          () => askNewFields(this.schema, collection, () => this.#hasNewFields())));
+      }
       if (canMake(schema)) {
         line.append(change("toggle", "Rules and indexes", "rules", askRules));
         if (changeable(schema, collection).length) line.append(change("list", "Choices and currency of a field", "fields", askFields));
@@ -232,6 +238,16 @@ export class Records {
       if (this.shown === id) await this.open(id);
     }, requests).catch(() => null);
     if (changes && !requests.signal.aborted) this.panel.append(changes);
+  }
+
+  /** Shows the new fields in the list, in an open form for a new record, and in an open record. */
+  async #hasNewFields() {
+    const { shown } = this;
+    await this.go.changed();
+    if (this.#requests.signal.aborted) return;
+    if (this.#editor) this.#editor.grow(this.schema);
+    // With a form on its way, `shown` is no id.
+    else if (typeof shown !== "object" && this.shown === shown) await this.open(shown);
   }
 
   /** Loads the list and the open record after a change of the file in the field `name`. */

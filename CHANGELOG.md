@@ -100,6 +100,9 @@ New in the web app, see [the guide](docs/web.md#files-and-pictures):
 - Before an upload, the page warns when it finds a place in a photo.
 - A record of a collection with only `json` and `file` fields can be deleted.
 - **Ask a query**: Tab fills in the suggestion that has the hint **Press Tab to autofill**.
+- **Add field** above the records adds fields to a collection. Before it saves, it shows the records that get a value, and that roles can read or
+  write the field. An open form keeps its texts and gets the new fields.
+- An account that can only read does not get **Import a file**.
 
 New in the desktop app:
 

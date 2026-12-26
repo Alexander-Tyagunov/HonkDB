@@ -92,8 +92,9 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 | Export this chart | Saves a chart as a PNG or SVG picture, as a web page without a script, or as CSV. The 3D view has PNG, CSV and a web page that a reader can turn. The window lists the fields in the file, and says when it has the values of single records. A name has at most 200 characters in a file, and a file has at most 8 MiB. A plot can also become a [live frame](frames.md) in a website on this computer |
 | Ask a query | Runs a query. It never changes your data. While you type, it suggests names and words. Press Tab to fill in the word with the hint, or select another with the arrow keys. Escape closes the suggestions, and then Tab leaves the editor |
 | History | Shows each saved change, with who made it and when. **Take back** gives the records their old values |
-| Import a file | Reads Excel, CSV and JSON |
+| Import a file | Reads Excel, CSV and JSON. An account that can only read does not get this |
 | New collection | Makes a collection with the fields that you choose. You see the result before it is saved. An account that can only read, or that has a role, does not get this |
+| Add field | The button above the records adds fields to a collection. **Value for the existing records** gives all of them a value. Without it, they stay empty in the new field, also when the field has a default. You first see how many records change, and if a role of the database can use the new field. In that case, you must agree before you can save. An account that can only read, or that has a role, does not get this, and an older database server does not have it |
 
 **Two people can edit the same record.** When somebody saved it before you, your save changes nothing. The form
 then shows both values, and you select one for each field. The form cannot change fields with the type `file`, and it
@@ -277,7 +278,7 @@ cargo build -p lobster-cli
 ```
 
 ```bash
-node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,messages,marks,owners,covered,plots,records,edit,files,pictures,late-files,place,collection,helpers,rules,pattern}.mjs
+node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,messages,marks,owners,covered,plots,records,edit,files,pictures,late-files,place,collection,helpers,rules,pattern,new-fields}.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library. When a run ends, also after an

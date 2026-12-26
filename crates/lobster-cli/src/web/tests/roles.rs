@@ -343,6 +343,10 @@ async fn a_role_cannot_change_the_structure() {
     for change in [
         json!({ "op": "create_collection", "collection": "mine",
             "fields": [{ "name": "a", "type": "string" }] }),
+        json!({ "op": "add_fields", "collection": "orders", "roles_can_use": true,
+            "fields": [{ "name": "a", "type": "string" }] }),
+        json!({ "op": "add_fields", "collection": "hidden_plans", "roles_can_use": true,
+            "fields": [{ "name": "a", "type": "string" }] }),
         json!({ "op": "set_choices", "collection": "orders", "field": "title", "choices": ["one"] }),
         json!({ "op": "set_currency", "collection": "orders", "field": "total", "currency": "EUR" }),
         json!({ "op": "create_index", "collection": "orders", "field": "title" }),

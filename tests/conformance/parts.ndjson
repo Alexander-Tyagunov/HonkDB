@@ -1,5 +1,5 @@
 {"kind": "operation", "name": "create_collection", "desktop": "yes", "web": "yes", "mcp": "yes", "sdk": "raw"}
-{"kind": "operation", "name": "add_fields", "desktop": "yes", "web": "later: no screen yet", "mcp": "yes", "sdk": "raw"}
+{"kind": "operation", "name": "add_fields", "desktop": "yes", "web": "yes", "mcp": "yes", "sdk": "raw"}
 {"kind": "operation", "name": "rename_field", "desktop": "later: no screen yet", "web": "later: no screen yet", "mcp": "yes", "sdk": "raw"}
 {"kind": "operation", "name": "rename_collection", "desktop": "later: no screen yet", "web": "later: no screen yet", "mcp": "yes", "sdk": "raw"}
 {"kind": "operation", "name": "create_index", "desktop": "yes", "web": "yes", "mcp": "yes", "sdk": "raw"}

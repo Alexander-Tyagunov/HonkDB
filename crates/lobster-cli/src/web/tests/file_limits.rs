@@ -1,6 +1,6 @@
 //! WEB-21: the limits for files of records, so that nobody can stop the others.
 
-use lobster_core::MAX_FILE;
+use lobster_core::{MAX_FILE, Role};
 
 use super::record_files::{scan, start};
 use super::*;
@@ -21,6 +21,39 @@ async fn each_person_has_one_file_of_a_kind_at_one_time() {
     // A preview does not wait for an import of the same person.
     let _import = files.enter("anna").await.ok().unwrap();
     assert!(files.previews.turns.enter("anna").await.is_ok());
+}
+
+/// WEB-17, WEB-21: a person who can only read gets the answer without a place for a file. The upload of
+/// a person who can write waits for a place, and gets none here.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_who_can_only_read_takes_no_place() {
+    let (web, anna) = start().await;
+    let (bo, cleo) = (web.sign_in("bo").await, web.sign_in("cleo").await);
+    let mut held = Vec::new();
+    for name in ["w", "x", "y", "z"] {
+        held.extend(web.app.files.enter(name).await.ok());
+    }
+    let both = async |person: &Person| {
+        let import = web.import(person, "look", None, "title\na\n").await;
+        let change = web.put(person, &scan(1), "a.txt", b"a").await;
+        [import, change].map(|answer| (answer.status, answer.body))
+    };
+    let record = scan(1);
+    let (import, change) = tokio::join!(
+        web.import(&anna, "look", None, "title\na\n"),
+        web.put(&cleo, &record, "a.txt", b"a")
+    );
+    assert_eq!((import.status, change.status), (503, 503));
+    let rule = vec![Role { name: "sales".into(), rule: "read papers".into() }];
+    web.database.change(move |writer| writer.set_roles(rule.clone())).unwrap();
+    for person in [&bo, &cleo] {
+        for (status, body) in both(person).await {
+            assert_eq!(status, 403, "{body}");
+            assert!(body.contains("can only read"), "{body}");
+        }
+    }
+    drop(held);
+    assert_eq!(web.put(&anna, &scan(1), "a.txt", b"a").await.status, 200);
 }
 
 /// WEB-21: three browsers take their pictures slowly, or never.
@@ -115,7 +148,14 @@ async fn a_smaller_limit_of_the_database_server_counts() {
     assert_eq!(limits().await, json!({ "file_bytes": MAX_FILE }));
     // The open connections end, so the next request needs a new one.
     tokio::time::sleep(Duration::from_millis(700)).await;
-    let info = json!({ "limits": { "file_bytes": 2048 } }).to_string();
+    // One text answers both questions: if the person can write, and the limit.
+    let info = json!({
+        "zone": "UTC",
+        "caller": { "role": "write", "database_role": null },
+        "collections": [],
+        "limits": { "file_bytes": 2048 }
+    });
+    let info = info.to_string();
     let answer = format!(
         "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{info}",
         info.len()
@@ -126,8 +166,8 @@ async fn a_smaller_limit_of_the_database_server_counts() {
     let answer = web.put(&anna, &scan(1), "a.txt", &[0; 2049]).await;
     assert_eq!(answer.status, 413, "{}", answer.body);
     assert!(answer.body.contains("at most 2 KiB"), "{}", answer.body);
-    // It only asked for the limit.
-    assert_eq!(web.false_answer.count.load(Ordering::Relaxed), before + 1);
+    // It asked only these two questions, so it sent no file.
+    assert_eq!(web.false_answer.count.load(Ordering::Relaxed), before + 2);
     *web.false_answer.text.lock().unwrap() = None;
     assert_eq!(web.put(&anna, &scan(1), "a.txt", &[0; 2049]).await.status, 200);
 }
