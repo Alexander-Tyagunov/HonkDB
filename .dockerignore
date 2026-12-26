@@ -1,7 +1,9 @@
-# The build needs only the code, and the documents that the program contains.
+# The build needs only the code, and the documents and pictures that the program contains.
 *
 !Cargo.toml
 !Cargo.lock
 !LICENSE
 !crates
 !docs/agent/docs.json
+!assets/mascot/mark-tiny.svg
+!assets/mascot/night-rider.svg
