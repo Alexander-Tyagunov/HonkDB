@@ -8,11 +8,16 @@
 //! - TLS with one exact certificate. A certificate is public, so the server also proves with its
 //!   signature in the handshake that it has the private key.
 //!
+//! With `ssh://HOST`, the socket is the one of our own `ssh`, and the server is on another computer. `ssh`
+//! proves that computer. Only a certificate also proves the server on it.
+//!
 //! A program of the same user passes the first check. It can also read the database file.
 
 use std::fs;
 use std::io::Read;
-use std::net::SocketAddr;
+#[cfg(unix)]
+use std::net::Ipv4Addr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -29,6 +34,8 @@ use tokio_rustls::TlsConnector;
 
 /// The name that `lobster serve` gives its socket.
 pub use crate::serve::socket::HOST as SOCKET;
+/// The `Host` that the server accepts at a port.
+const LOCAL: &str = "127.0.0.1";
 /// The most bytes of a path that each system permits for a socket.
 const MOST_PATH: usize = 103;
 const MOST_CERT: u64 = 64 << 10;
@@ -39,11 +46,20 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> Link for T {}
 /// A connection to a server that passed the check.
 pub type Stream = Box<dyn Link>;
 
+#[derive(Clone)]
 pub enum Server {
     #[cfg(unix)]
     Socket {
         dir: PathBuf,
         user: u32,
+    },
+    /// The socket of `ssh`, which leads to a port of `127.0.0.1` on another computer.
+    #[cfg(unix)]
+    Tunnel {
+        dir: PathBuf,
+        user: u32,
+        /// With `--server-cert`. There is no way back to a connection without TLS.
+        connector: Option<TlsConnector>,
     },
     Pinned {
         address: SocketAddr,
@@ -67,21 +83,15 @@ impl Server {
         bail!("this system has no Unix sockets. Use --server with --server-cert")
     }
 
-    /// The certificate stays the same until the next start, so a changed file is never used by
-    /// itself.
+    /// `dir` is the folder with the socket of `ssh`.
+    #[cfg(unix)]
+    pub fn tunnel(dir: PathBuf, cert: Option<&Path>) -> Result<Self> {
+        let connector = cert.map(pinned).transpose()?;
+        Ok(Self::Tunnel { dir, user: rustix::process::geteuid().as_raw(), connector })
+    }
+
     pub fn pinned(address: SocketAddr, file: &Path) -> Result<Self> {
-        let pem = read_pin(file)?;
-        // In a chain, the first certificate is the one of the server.
-        let cert = CertificateDer::from_pem_slice(&pem)
-            .with_context(|| format!("{} has no certificate", file.display()))?;
-        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let mut config = ClientConfig::builder_with_provider(Arc::clone(&provider))
-            .with_protocol_versions(&[&TLS13])?
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(Pinned { cert, provider }))
-            .with_no_client_auth();
-        config.alpn_protocols = vec![b"http/1.1".to_vec()];
-        Ok(Self::Pinned { address, connector: Arc::new(config).into() })
+        Ok(Self::Pinned { address, connector: pinned(file)? })
     }
 
     /// The only `Host` that the server accepts here.
@@ -89,7 +99,9 @@ impl Server {
         match self {
             #[cfg(unix)]
             Self::Socket { .. } => SOCKET,
-            Self::Pinned { .. } => "127.0.0.1",
+            #[cfg(unix)]
+            Self::Tunnel { .. } => LOCAL,
+            Self::Pinned { .. } => LOCAL,
         }
     }
 
@@ -97,22 +109,54 @@ impl Server {
     pub async fn connect(&self) -> Result<Stream> {
         match self {
             #[cfg(unix)]
-            Self::Socket { dir, user } => {
-                // This gives a clear error early. Only the check after it is a proof.
-                check_owner(dir, &fs::symlink_metadata(dir)?, &[*user], 0o077)?;
-                let stream = tokio::net::UnixStream::connect(dir.join(SOCKET)).await?;
-                check_peer(&stream, *user)?;
-                Ok(Box::new(stream))
+            Self::Socket { dir, user } => Ok(Box::new(connect_own(dir, *user).await?)),
+            #[cfg(unix)]
+            Self::Tunnel { dir, user, connector } => {
+                let stream = connect_own(dir, *user).await?;
+                match connector {
+                    Some(connector) => secure(connector, Ipv4Addr::LOCALHOST.into(), stream).await,
+                    None => Ok(Box::new(stream)),
+                }
             }
             Self::Pinned { address, connector } => {
                 let stream = TcpStream::connect(address).await?;
                 stream.set_nodelay(true)?;
-                let name = ServerName::IpAddress(address.ip().into());
-                let stream = connector.connect(name, stream).await;
-                Ok(Box::new(stream.context("the server is not the one of --server-cert")?))
+                secure(connector, address.ip(), stream).await
             }
         }
     }
+}
+
+/// Connects to a socket in a folder that only this user can open.
+#[cfg(unix)]
+async fn connect_own(dir: &Path, user: u32) -> Result<tokio::net::UnixStream> {
+    // This gives a clear error early. Only the check after it is a proof.
+    check_owner(dir, &fs::symlink_metadata(dir)?, &[user], 0o077)?;
+    let stream = tokio::net::UnixStream::connect(dir.join(SOCKET)).await?;
+    check_peer(&stream, user)?;
+    Ok(stream)
+}
+
+/// Checks the certificate of the server at the other end.
+async fn secure(to: &TlsConnector, address: IpAddr, stream: impl Link + 'static) -> Result<Stream> {
+    let stream = to.connect(ServerName::IpAddress(address.into()), stream).await;
+    Ok(Box::new(stream.context("the server is not the one of --server-cert")?))
+}
+
+/// The certificate stays the same until the next start, so a changed file is never used by itself.
+fn pinned(file: &Path) -> Result<TlsConnector> {
+    let pem = read_pin(file)?;
+    // In a chain, the first certificate is the one of the server.
+    let cert = CertificateDer::from_pem_slice(&pem)
+        .with_context(|| format!("{} has no certificate", file.display()))?;
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let mut config = ClientConfig::builder_with_provider(Arc::clone(&provider))
+        .with_protocol_versions(&[&TLS13])?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(Pinned { cert, provider }))
+        .with_no_client_auth();
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(Arc::new(config).into())
 }
 
 /// Asks the system who runs the program at the other end.

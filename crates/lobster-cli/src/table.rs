@@ -4,12 +4,12 @@ use std::io::{self, Write};
 
 use lobster_core::{QueryResult, Type, Value};
 
-use crate::term::is_hidden;
+use crate::term::{is_hidden, one_line};
 
 const MAX_WIDTH: usize = 40;
 
 pub fn print(result: &QueryResult, out: &mut impl Write) -> io::Result<()> {
-    let header = result.columns.iter().map(|c| c.name.clone()).collect();
+    let header = result.columns.iter().map(|c| one_line(&c.name)).collect();
     let cells = |row: &Vec<Value<'static>>| {
         let cells = row.iter().zip(&result.columns);
         cells.map(|(value, column)| shorten(&value.show(&column.ty))).collect()
@@ -37,14 +37,17 @@ pub fn print(result: &QueryResult, out: &mut impl Write) -> io::Result<()> {
         }
     }
     let stats = &result.stats;
+    let more = if stats.truncated { " (more exist, use take)" } else { "" };
+    if stats.is_hidden {
+        return writeln!(out, "{} rows{more}", result.rows.len());
+    }
     writeln!(
         out,
-        "{} rows{}, {} scanned, {:.3} ms, {}",
+        "{} rows{more}, {} scanned, {:.3} ms, {}",
         result.rows.len(),
-        if stats.truncated { " (more exist, use take)" } else { "" },
         stats.scanned,
         stats.elapsed.as_secs_f64() * 1000.0,
-        stats.plan
+        one_line(&stats.plan)
     )
 }
 

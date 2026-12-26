@@ -401,6 +401,50 @@ and not through `--scope local`. A proxy was tried only with `NO_PROXY` as `127.
 line that sets both names did not run in this form, and nobody tested `no_proxy` in Claude Code. Nobody tried the steps
 on Linux, on Windows or with other agents.
 
+## Use it from your computer over SSH
+
+When the server runs on another computer and you can reach that computer with `ssh`, use `ssh://HOST` in the place of the
+database file:
+
+```bash
+lobster shell ssh://HOST
+```
+
+`HOST` is what you give to `ssh`: a name from `~/.ssh/config`, or an address such as `anna@db.example.com:2222`. This works
+on macOS and Linux with these commands:
+
+| Command | Effect |
+| --- | --- |
+| `lobster shell ssh://HOST` | asks queries interactively |
+| `lobster query ssh://HOST QUERY` | runs one query and prints JSON |
+| `lobster describe ssh://HOST` | shows the collections, fields, links and indexes |
+| `lobster export ssh://HOST QUERY -o FILE` | writes a file on your computer |
+| `lobster history ssh://HOST` | shows who changed what. The token needs the role `write` |
+| `lobster panel ssh://HOST` | opens [the web app](web.md#open-a-database-on-another-computer) in your browser. Only this command can change data |
+
+First `ssh` connects, and asks for a password when it needs one. Then the command asks for a [token](#tokens) of the
+server. The token decides what you can read and change. It is only in the memory of the command. The server needs no
+open port and no other option, because the connection goes to `127.0.0.1` on its computer.
+
+| Option | Effect |
+| --- | --- |
+| `--token-file FILE` | reads the token from a private file and does not ask |
+| `--server-port PORT` | uses another port than 7600 on the other computer |
+| `--server-cert FILE` | is the certificate of a server that uses TLS. No other server gets the token |
+
+Some things to know:
+
+- LobsterDB starts the `ssh` of your system, so your keys, your agent and `~/.ssh/config` work as usual. It turns off a shared
+  connection (`ControlMaster`), the forwarding of your agent, and commands at the start of a connection. Other
+  forwardings in `~/.ssh/config` stay on, and when one of them fails, the connection fails.
+- A new computer needs your answer to the question about its key. Without a terminal, `ssh` asks nothing: connect one
+  time by hand first.
+- SSH proves the computer and not the program at the port. Another user of that computer can take the port while the server is
+  stopped, and then gets the token. `--server-cert` prevents this.
+- When the connection ends, the command ends too, and does not connect again.
+- `query` prints the JSON of [the server](#requests), which has whole and decimal numbers as texts, and at most 100,000 rows.
+- The commands that need the file itself, such as `import`, `backup` and `token`, run on the computer with the file.
+
 ## Open it to other computers
 
 Another address needs TLS, because a token on an open network is not a secret:

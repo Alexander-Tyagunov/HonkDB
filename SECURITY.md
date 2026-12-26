@@ -154,6 +154,29 @@ Only `lobster serve`, `lobster web`, `lobster frames` and `lobster charts` use t
 - **When it stops, an open page says so** and sends nothing more. The page asks for no password, because another program
   can have the port.
 
+### A database on another computer
+
+`ssh://HOST` in the place of a database file starts the `ssh` of the system. LobsterDB has no SSH code of its own. The web app of
+`lobster panel ssh://HOST` still works only for browsers on the same computer.
+
+- **SSH proves the computer, and not the server on it.** The check of the host key is always on, also when `~/.ssh/config` turns
+  it off. Without a terminal, an unknown key is an error. A program that takes the port of the server on that computer gets the token.
+  With `--server-cert`, only the server with this certificate gets it, and there is no way back to a connection without TLS.
+- **The token is only in the memory.** No file has it, also not encrypted, and it is in no argument, variable, message or log.
+  The folder of the panel has a password that ends with the process. An `admin` token does not work with the panel.
+- **The address cannot become an option or a command.** The parts have only letters, digits, dots, `-` and `_`, and start with a letter or a
+  digit. No shell gets them from LobsterDB. `ssh` comes from a full path of `PATH`, and never from the current folder.
+- **Options in `~/.ssh/config` cannot weaken the connection in these points:** no shared connection, no process in the background, no
+  forwarding of the agent, of X11 or of a network, and no command here or there. `ProxyCommand` and other forwardings stay as they are.
+- **Only this user can use the local end.** It is a socket in a folder with the mode 700, and the web app asks the system for the
+  user at the other end before each connection.
+- **`ssh` ends with the command**, also after `kill -9`. A small process holds it and sees the end of the command. If somebody kills
+  only this small process with `kill -9`, `ssh` can stay until the connection ends or somebody stops it. The command then ends too.
+- **The other server can send anything.** Its answers have limits of size and time, a redirect is an error, and its texts cannot control
+  the terminal. An export writes only the file that you named, and replaces none.
+- **The administrator of that computer sees all that you send to the server**, with the token. Use a token with only the rights
+  that you need, and remove it when you do not trust the computer any more.
+
 ### Files, saves and sign-out in the web app
 
 - **A process of its own reads each uploaded file.** It gets no environment, no name of a file and no token, and it ends

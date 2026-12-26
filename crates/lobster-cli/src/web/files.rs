@@ -506,7 +506,7 @@ fn rows(from: &[Vec<Json>], left: &mut usize) -> Json {
     rows.into()
 }
 
-/// Writes a file from the lines of `/v1/export`.
+/// Does a [`WriteJob`].
 pub fn write(mut lines: impl BufRead, out: File) -> Result<()> {
     let mut line = String::new();
     lines.read_line(&mut line)?;
@@ -514,12 +514,24 @@ pub fn write(mut lines: impl BufRead, out: File) -> Result<()> {
     let kind: FileKind = job.kind.parse()?;
     let steps = job.steps.iter().map(|step| Step::read(step)).collect::<Result<Vec<_>>>()?;
     let zone = Zone::find(&job.zone)?;
+    write_table(lines, BufWriter::new(out), kind, &job.name, &steps, zone)
+}
+
+/// Writes a file from the lines of `/v1/export`. `name` is the name of the sheet in Excel.
+pub fn write_table(
+    mut lines: impl BufRead,
+    out: impl Write + Send + 'static,
+    kind: FileKind,
+    name: &str,
+    steps: &[Step],
+    zone: Zone,
+) -> Result<()> {
+    let mut line = String::new();
     #[derive(Deserialize)]
     struct Head {
         columns: Vec<String>,
         types: Vec<String>,
     }
-    line.clear();
     lines.read_line(&mut line)?;
     let head: Head = serde_json::from_str(&line)?;
     if head.columns.len() != head.types.len() {
@@ -529,8 +541,8 @@ pub fn write(mut lines: impl BufRead, out: File) -> Result<()> {
     let columns = columns.map(|(name, ty)| Ok(Column { name, ty: type_of(ty)? }));
     let columns = columns.collect::<Result<Vec<_>>>()?;
     let rows = Rows { lines, line, count: 0, is_done: false };
-    let start = |columns| TableWriter::new(BufWriter::new(out), kind, &job.name, columns);
-    write_rows(columns, rows, &steps, zone, start).map(drop)
+    let start = |columns| TableWriter::new(out, kind, name, columns);
+    write_rows(columns, rows, steps, zone, start).map(drop)
 }
 
 /// The server does not send the list of a choice, and sends only the description of a file.

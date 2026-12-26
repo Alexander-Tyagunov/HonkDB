@@ -4,7 +4,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, Subcommand};
 use lobster_core::{
     AFTER_PURGE, Access, Database, Error, History, InputError, Role, Schedule, StoreError,
@@ -13,6 +13,7 @@ use lobster_core::{
 
 use crate::changes::{Author, Changes};
 use crate::history::{DEFAULT_LINES, Request, setting};
+use crate::remote::{self, RemoteArgs, Task};
 use crate::values::Form;
 use crate::{names, term};
 
@@ -33,10 +34,19 @@ pub struct HistoryArgs {
     /// Keep the history for this many days, or `forever`, or `none` to stop it and remove all of it
     #[arg(long, value_name = "DAYS", conflicts_with_all = ["collection", "change"])]
     keep: Option<String>,
+    #[command(flatten)]
+    remote: RemoteArgs,
 }
 
 impl HistoryArgs {
-    pub fn run(self, db: &Database) -> Result<()> {
+    pub fn run(self, open: impl FnOnce(&Path) -> Result<Database>) -> Result<()> {
+        if let Some(place) = self.remote.place(&self.db)? {
+            if self.keep.is_some() {
+                bail!("--keep needs the file of the database. Run it on the computer that has it");
+            }
+            return remote::run(place, Task::History(self.request())).map(drop);
+        }
+        let db = open(&self.db)?;
         if let Some(keep) = self.keep {
             let history = match keep.as_str() {
                 "none" => None,
@@ -56,15 +66,18 @@ impl HistoryArgs {
             }
             return Ok(());
         }
-        let request = Request {
-            collection: self.collection,
+        term::line(format_args!("{}", self.request().answer(&db.read()?)?))?;
+        Ok(())
+    }
+
+    fn request(&self) -> Request {
+        Request {
+            collection: self.collection.clone(),
             id: self.id,
             change: self.change,
             before: None,
             limit: Some(self.limit),
-        };
-        term::line(format_args!("{}", request.answer(&db.read()?)?))?;
-        Ok(())
+        }
     }
 }
 
@@ -277,6 +290,10 @@ pub struct AccessArgs {
 }
 
 impl AccessArgs {
+    pub fn is_given(&self) -> bool {
+        self.role.is_some()
+    }
+
     pub fn access(self) -> Option<Access> {
         Some(Access { role: self.role?, user: self.user })
     }

@@ -4,6 +4,9 @@ Each command of `lobster`, with its options. `lobster help COMMAND` shows the sa
 `lobster --version` shows the version and the commit of the source. In the examples, `shop.lobster` is the shop that
 `lobster demo shop.lobster` makes.
 
+`shell`, `query`, `describe`, `export`, `history` and `panel` also take `ssh://HOST` in the place of `DB`, for a server on
+another computer, see [Use it from your computer over SSH](server.md#use-it-from-your-computer-over-ssh).
+
 One program at a time can have a database open. While the app, `lobster mcp` or `lobster serve` has it, other commands
 stop with an error. Only the commands for [tokens and accounts](#serve-it) and `lobster web` also work while the server
 runs.
@@ -234,6 +237,7 @@ you can read the section and compare. `--json` prints what the agent gets.
 | `lobster token list DB` | shows the names, roles and last days, and not the tokens |
 | `lobster token remove DB NAME` | stops a token at the next request |
 | `lobster panel DB` | opens a database in the browser of this computer, without a server and an account. No other program can use the database until you stop it with Ctrl-C |
+| `lobster panel ssh://HOST` | opens the database of a server on [another computer](web.md#open-a-database-on-another-computer) in the browser of this one |
 | `lobster web DB --socket DIR` | gives people a web page for a database that `lobster serve DB --socket DIR` has open. Only for browsers on this computer, on port 7700 |
 | `lobster web DB --server ADDRESS --server-cert FILE` | the same, for a server that uses TLS and not a socket |
 | `lobster web-account add DB NAME` | adds a person and asks for the password. The person can only read, and the account ends after 365 days |

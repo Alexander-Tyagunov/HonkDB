@@ -6,7 +6,7 @@
 pub mod accounts;
 pub(crate) mod api;
 pub(crate) mod builds;
-mod chunks;
+pub(crate) mod chunks;
 mod clock;
 pub(crate) mod content;
 mod entry;
@@ -27,7 +27,7 @@ pub(crate) mod plot_data;
 mod plot_files;
 pub(crate) mod plot_form;
 pub(crate) mod ports;
-mod prompt;
+pub(crate) mod prompt;
 mod proofs;
 mod record_files;
 mod role_limits;
@@ -46,8 +46,6 @@ mod wanted;
 
 use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-#[cfg(unix)]
-use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -80,6 +78,7 @@ pub const BLOCKING_THREADS: usize = 16;
 #[derive(clap::Args)]
 pub struct Args {
     /// The database. This command does not open it, and reads only the accounts beside it
+    #[arg(value_parser = crate::remote::local())]
     db: PathBuf,
     /// The directory with the socket of `lobster serve`, from its option --socket. Both programs
     /// must run as the same user
@@ -153,18 +152,17 @@ pub fn refuse_root() -> Result<()> {
     user::check_start()
 }
 
-/// The web app for `lobster panel`, on a port that the system selects. The server has its socket in the
-/// folder `dir`, and the accounts are beside the path `accounts`. `show` gets the address when a browser
-/// can open it.
+/// The web app for `lobster panel`, on a port that the system selects. `show` gets the address when a
+/// browser can open it.
 #[cfg(unix)]
-pub async fn run_on_socket(
-    dir: &Path,
-    accounts: &Path,
+pub async fn run_here(
+    accounts: Accounts,
+    server: Server,
     show: impl FnOnce(String) -> Result<()>,
     stop: impl Future<Output = ()>,
 ) -> Result<()> {
     let ports = Ports::open(0)?;
-    let app = make_app(&ports, false, Accounts::of(accounts), Server::socket(dir.into())?)?;
+    let app = make_app(&ports, false, accounts, server)?;
     show(app.site.address())?;
     serve(ports, None, Arc::new(app), stop).await
 }

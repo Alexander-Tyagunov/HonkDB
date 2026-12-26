@@ -26,6 +26,25 @@ Some things to know:
 
 If several people use the database, or programs need it at the same time, see [Start it](#start-it).
 
+## Open a database on another computer
+
+When `lobster serve` runs on another computer, for example in a private network of a cloud, and you can reach it with `ssh`:
+
+```bash
+lobster panel ssh://HOST
+```
+
+The web app runs on your computer, and its requests go through SSH to the server. The command asks for a
+[token](server.md#tokens) with the role `read` or `write`, or with a role of the database. It refuses an `admin` token. Other
+people and programs can use the database at the same time, and the history shows the name of the token.
+[Use it from your computer over SSH](server.md#use-it-from-your-computer-over-ssh) has the options.
+
+The token is only in the memory of the command. The private folder has the password of this start, which
+opens nothing after the end of the command, and the folder goes away also after `kill -9`.
+
+When the SSH connection ends, the command ends. A change that waited for its answer at that moment can be saved or not: look
+at the history before you make it again.
+
 ## Start it from the desktop app
 
 Open the database in the desktop app and select **Open admin panel**. The web app opens in your browser and signs you in. The database is

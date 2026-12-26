@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use super::*;
-use crate::web::accounts::Command;
+use crate::web::accounts::{Change, Command};
 use crate::web::secret::ServerToken;
 
 /// WEB-07, WEB-08, WEB-18
@@ -222,6 +222,22 @@ async fn only_some_checks_of_passwords_run_at_one_time() {
     }
     assert_eq!(counts.values().sum::<usize>(), 100);
     assert!(counts.keys().all(|status| [401, 503].contains(status)), "{counts:?}");
+}
+
+/// The account of `lobster panel ssh://HOST`.
+#[test]
+fn an_account_in_the_memory_opens_only_with_its_password_and_never_changes() {
+    let token = ServerToken::new("lob_marker".to_owned().into()).unwrap();
+    let all = Accounts::held("panel", &token, PASSWORD).unwrap();
+    let (version, found) = all.open("panel", PASSWORD).unwrap().unwrap();
+    assert_eq!(found.expose(), "lob_marker");
+    assert_eq!(all.version("panel").unwrap(), Some(version.clone()));
+    all.tidy("panel", &version, &found).unwrap();
+    for (name, password) in [("panel", "another password"), ("anna", PASSWORD)] {
+        assert!(all.open(name, password).unwrap().is_none(), "{name}");
+    }
+    let changed = all.change_password("panel", PASSWORD, "another password").unwrap();
+    assert!(matches!(changed, Change::Fixed), "{changed:?}");
 }
 
 /// WEB-03, WEB-06, WEB-18

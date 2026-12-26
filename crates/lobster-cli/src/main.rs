@@ -11,6 +11,8 @@ mod export;
 mod field;
 mod files;
 #[cfg(unix)]
+mod folder;
+#[cfg(unix)]
 mod frames;
 mod history;
 mod image;
@@ -27,6 +29,7 @@ mod owner;
 mod panel;
 mod pattern;
 mod pool;
+mod remote;
 mod serve;
 mod shell;
 mod table;
@@ -44,11 +47,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use lobster_core::{
     DEFAULT_CACHE, Database, Error, InputError, QueryOptions, Snapshot, Zone, write_json_text,
 };
+use remote::host::is_remote;
+use remote::{RemoteArgs, Task};
 
 /// A small, fast database in one file.
 #[derive(Parser)]
@@ -74,7 +79,10 @@ enum Command {
     Export(export::Args),
     /// Show the collections, fields, links and indexes
     Describe {
+        /// The file, or <ssh://HOST> for a server on another computer
         db: PathBuf,
+        #[command(flatten)]
+        remote: RemoteArgs,
     },
     /// Read the complete file and report damage in pages, records, indexes and links
     Check {
@@ -83,11 +91,13 @@ enum Command {
     /// Copy the database to a new file and check the copy
     Backup {
         db: PathBuf,
+        #[arg(value_parser = crate::remote::local())]
         to: PathBuf,
     },
     /// Check a backup and make a database from it
     Restore {
         backup: PathBuf,
+        #[arg(value_parser = crate::remote::local())]
         db: PathBuf,
         /// Replace an existing database. It is kept as DB.before-restore
         #[arg(long)]
@@ -98,6 +108,7 @@ enum Command {
     /// The earlier file does not change. It is kept as DB.before-upgrade.
     #[command(visible_alias = "compact")]
     Upgrade {
+        #[arg(value_parser = crate::remote::local())]
         db: PathBuf,
     },
     /// Show the rules of another version that this one refuses, or remove them
@@ -105,6 +116,7 @@ enum Command {
     /// For a database that does not open because this version refuses one of its rules, and for roles
     /// that do not work.
     Repair {
+        #[arg(value_parser = crate::remote::local())]
         db: PathBuf,
         /// Remove them. The earlier file is kept as DB.before-repair
         #[arg(long)]
@@ -112,6 +124,7 @@ enum Command {
     },
     /// Run one query and print JSON
     Query {
+        /// The file, or <ssh://HOST> for a server on another computer
         db: PathBuf,
         query: String,
         /// Return at most this number of rows
@@ -125,6 +138,8 @@ enum Command {
         params: Option<String>,
         #[command(flatten)]
         access: owner::AccessArgs,
+        #[command(flatten)]
+        remote: RemoteArgs,
     },
     Pattern(pattern::Args),
     Docs(mcp::docs::Args),
@@ -172,7 +187,10 @@ enum Command {
     File(files::Command),
     /// Query a database interactively
     Shell {
+        /// The file, or <ssh://HOST> for a server on another computer
         db: PathBuf,
+        #[command(flatten)]
+        remote: RemoteArgs,
     },
     /// Serve a database to an agent over MCP on the standard input and output
     Mcp {
@@ -191,6 +209,10 @@ enum Command {
     Serve(serve::Args),
     /// Give people a web page for a database that `lobster serve` has open
     Web(web::Args),
+    /// Holds `ssh` for the commands with <ssh://HOST>, which start this themselves
+    #[cfg(unix)]
+    #[command(hide = true)]
+    SshGuard(remote::tunnel::Guard),
     /// Open a database in the browser of this computer, without an account
     #[cfg(unix)]
     Panel(panel::Args),
@@ -236,21 +258,45 @@ enum Command {
     Token(token::Command),
 }
 
+impl Command {
+    /// The database is on another computer, and the command can work with it.
+    fn is_remote(&self) -> bool {
+        match self {
+            Self::Describe { db, .. } | Self::Query { db, .. } | Self::Shell { db, .. } => {
+                is_remote(db)
+            }
+            Self::Export(args) => is_remote(&args.db),
+            Self::History(args) => is_remote(&args.db),
+            #[cfg(unix)]
+            Self::Panel(args) => is_remote(&args.db),
+            _ => false,
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let Args { key, command } = Args::parse();
     let is_new = matches!(command, Command::New { .. } | Command::Demo { .. });
+    let is_remote = command.is_remote();
     // These need no database, and the variable can name a file that `key new` must write.
-    let needs_key = !matches!(
-        command,
-        Command::Key(key::Command::New { .. })
-            | Command::Token(_)
-            | Command::Web(_)
-            | Command::WebAccount(_)
-            | Command::WebFile { .. }
-            | Command::Frames { .. }
-            | Command::Charts { .. }
-    );
-    let loaded = if needs_key { key.load(is_new) } else { Ok(()) };
+    let needs_key = !is_remote
+        && !matches!(
+            command,
+            Command::Key(key::Command::New { .. })
+                | Command::Token(_)
+                | Command::Web(_)
+                | Command::WebAccount(_)
+                | Command::WebFile { .. }
+                | Command::Frames { .. }
+                | Command::Charts { .. }
+        );
+    #[cfg(unix)]
+    let needs_key = needs_key && !matches!(command, Command::SshGuard(_));
+    let loaded = match (needs_key, is_remote) {
+        (true, _) => key.load(is_new),
+        (_, true) => key.refuse(),
+        _ => Ok(()),
+    };
     match loaded.and_then(|()| run(command)) {
         Ok(code) => code,
         // The reader closed the pipe, for example `lobster export ... | head`.
@@ -276,7 +322,12 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Demo { db } => create_demo(&db)?,
         Command::Import(args) => import::run(&args)?,
         Command::Export(args) => export::run(&args)?,
-        Command::Describe { db } => {
+        #[cfg(unix)]
+        Command::SshGuard(args) => return remote::tunnel::guard(&args),
+        Command::Describe { db, remote } => {
+            if let Some(place) = remote.place(&db)? {
+                return remote::run(place, Task::Describe);
+            }
             write!(term::out(), "{}", describe::text(&open(&db)?.read()?, true)?)?;
         }
         Command::Check { db } => check(&db)?,
@@ -286,7 +337,15 @@ fn run(command: Command) -> Result<ExitCode> {
         }
         Command::Upgrade { db } => backup::upgrade(&db)?,
         Command::Repair { db, remove } => backup::repair(&db, remove)?,
-        Command::Query { db, query, max_rows, zone, params, access } => {
+        Command::Query { db, query, max_rows, zone, params, access, remote } => {
+            if let Some(place) = remote.place(&db)? {
+                if access.is_given() {
+                    bail!("--role does not work with ssh://. The token has its own role");
+                }
+                let (zone, params) = (zone.as_deref(), params.as_deref());
+                let task = Task::Query { query: &query, max_rows, zone, params };
+                return remote::run(place, task);
+            }
             let zone = zone.map(|name| Zone::find(&name)).transpose()?;
             let view = open(&db)?.read_as(access.access().as_ref())?;
             let params = params.map(|text| serde_json::from_str(&text)).transpose();
@@ -318,14 +377,14 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Collection(command) => command.run(open)?,
         Command::Schema(command) => command.run(open)?,
         Command::Memory(command) => command.run(open)?,
-        Command::History(command) => {
-            let db = open(&command.db)?;
-            command.run(&db)?;
-        }
+        Command::History(command) => command.run(open)?,
         Command::Undo { db, change } => owner::undo(&open(&db)?, change)?,
         Command::Purge { db, collection, id } => owner::purge(&open(&db)?, &collection, id)?,
         Command::File(command) => command.run(open)?,
-        Command::Shell { db } => shell::run(&open(&db)?)?,
+        Command::Shell { db, remote } => match remote.place(&db)? {
+            Some(place) => return remote::run(place, Task::Shell),
+            None => shell::run(&mut &open(&db)?)?,
+        },
         Command::Mcp { db, allow_writes, web_address, access } => {
             mcp::run(open(&db)?, db, allow_writes, access.access(), web_address)?;
         }
@@ -339,15 +398,15 @@ fn run(command: Command) -> Result<ExitCode> {
         #[cfg(unix)]
         Command::Panel(args) => return panel::run(&args, open_with_cache),
         #[cfg(not(unix))]
-        Command::Panel { .. } => anyhow::bail!("lobster panel works only on macOS and Linux"),
+        Command::Panel { .. } => bail!("lobster panel works only on macOS and Linux"),
         #[cfg(unix)]
         Command::Frames(command) => frames::run(command)?,
         #[cfg(not(unix))]
-        Command::Frames { .. } => anyhow::bail!("lobster frames works only on macOS and Linux"),
+        Command::Frames { .. } => bail!("lobster frames works only on macOS and Linux"),
         #[cfg(unix)]
         Command::Charts(command) => charts::run(command)?,
         #[cfg(not(unix))]
-        Command::Charts { .. } => anyhow::bail!("lobster charts works only on macOS and Linux"),
+        Command::Charts { .. } => bail!("lobster charts works only on macOS and Linux"),
         Command::WebFile { work } => return Ok(web::files::run(work)),
     }
     Ok(ExitCode::SUCCESS)
@@ -368,6 +427,7 @@ fn create_demo(path: &Path) -> Result<()> {
 }
 
 fn create(path: &Path) -> Result<Database> {
+    remote::refuse(path)?;
     Database::create_with_history_as(path, key::secret())
         .with_context(|| format!("cannot create {}", path.display()))
 }
@@ -377,6 +437,7 @@ fn open(path: &Path) -> Result<Database> {
 }
 
 fn open_with_cache(path: &Path, cache: usize) -> Result<Database> {
+    remote::refuse(path)?;
     let db = key::explain(path, Database::open_as(path, key::secret(), cache))?;
     if db.is_recovered() {
         eprintln!(

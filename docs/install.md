@@ -100,7 +100,8 @@ time. [Tokens](server.md#tokens) shows how to write it to a file and not to the 
 sudo -u lobsterdb lobster token add /var/lib/lobsterdb/main.lobster laptop --role read
 ```
 
-From your own computer, use a tunnel through SSH:
+From your own computer, `lobster panel ssh://HOST` opens the database in your browser, and `lobster shell ssh://HOST` asks
+queries, see [Use it from your computer over SSH](server.md#use-it-from-your-computer-over-ssh). A program needs a tunnel:
 
 ```bash
 ssh -N -L 7600:127.0.0.1:7600 HOST

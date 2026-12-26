@@ -35,6 +35,7 @@ pub enum Command {
     /// The first time, it writes a new file, and the earlier file without encryption stays as
     /// DB.before-upgrade.
     Set {
+        #[arg(value_parser = crate::remote::local())]
         db: PathBuf,
         /// The key file for the database from now on
         #[arg(long, required_unless_present = "new_password_file")]
@@ -48,10 +49,24 @@ pub enum Command {
         rewrite: bool,
     },
     /// Write a database again without encryption. The encrypted file stays as DB.before-upgrade
-    Remove { db: PathBuf },
+    Remove {
+        #[arg(value_parser = crate::remote::local())]
+        db: PathBuf,
+    },
 }
 
 impl KeyArgs {
+    /// For a database on another computer. The variable is for the files here, so it is no error.
+    pub fn refuse(&self) -> Result<()> {
+        if self.key_file.is_some() || self.password_file.is_some() {
+            bail!(
+                "--key-file and --password-file are for a file on this computer. The server on the \
+                 other one has its database open already"
+            );
+        }
+        Ok(())
+    }
+
     /// Reads the secret before a command starts.
     pub fn load(&self, is_new: bool) -> Result<()> {
         let variable = || std::env::var_os(KEY_FILE).filter(|name| !name.is_empty());

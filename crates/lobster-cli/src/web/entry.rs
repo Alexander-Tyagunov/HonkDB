@@ -205,6 +205,11 @@ impl App {
                 let message = "The old password is not correct.";
                 return Err(Reply::error(StatusCode::BAD_REQUEST, message));
             }
+            Change::Fixed => {
+                let message = "This account has no password that you can change. It ends with \
+                               lobster panel.";
+                return Err(Reply::error(StatusCode::BAD_REQUEST, message));
+            }
             Change::Done => true,
             Change::OldTokenStays(error) => {
                 log::error(&format!("an old token of an account is still valid: {error:#}"));

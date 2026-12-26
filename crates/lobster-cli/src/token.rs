@@ -64,6 +64,7 @@ struct TokenFile {
 pub enum Command {
     /// Make a token and print it one time
     Add {
+        #[arg(value_parser = crate::remote::local())]
         db: PathBuf,
         /// Who or what uses it, for example "website". It is the result of `me()` in a role
         name: String,
@@ -78,9 +79,16 @@ pub enum Command {
         no_end: bool,
     },
     /// Show the names, the roles and the last days
-    List { db: PathBuf },
+    List {
+        #[arg(value_parser = crate::remote::local())]
+        db: PathBuf,
+    },
     /// Remove a token. A server that runs refuses it from the next request
-    Remove { db: PathBuf, name: String },
+    Remove {
+        #[arg(value_parser = crate::remote::local())]
+        db: PathBuf,
+        name: String,
+    },
 }
 
 pub fn run(command: Command) -> Result<()> {

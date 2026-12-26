@@ -86,6 +86,17 @@ The error says where the problem is, and often what to write. [Errors](query-ref
 | `... where a lock or a sync may not work` | the file is on a network disk | move the file to a local disk |
 | `the certificate and the key do not fit` | the two files are not a pair | give the certificate and the key from the same request |
 
+## A command with ssh:// does not connect
+
+| Message | What to do |
+| --- | --- |
+| `there is no SSH connection to HOST` | read the line of `ssh` above it, and try `ssh HOST` |
+| `Connection refused` | no server answers at the port on that computer. Start it, or give its port with `--server-port` |
+| `there is no good answer from the database server` | another program has the port, or the server uses TLS: give `--server-cert` |
+| `does not accept this token` | the token is wrong, was removed or ended |
+| `the SSH connection to HOST ended` | start the command again. Look at the history before you repeat a change |
+| `ssh cannot use the temporary folder` | set `TMPDIR` to a folder with a simple name |
+
 ## The server refuses a request
 
 | Status | What to do |

@@ -20,6 +20,9 @@ New in the command and the server:
 - `lobster charts` keeps charts up to date as finished web pages in a folder, see [charts](docs/charts.md). You copy the pages to a website or a
   cloud and decide there who can open them, and the database can stay in a private network. A page shows only groups of at least 5 records, and a
   new name of a group only after you confirmed it.
+- `ssh://HOST` in the place of the database file works with a server on another computer: `lobster panel ssh://HOST` opens its database in your
+  browser, and `shell`, `query`, `describe`, `export` and `history` read it. `ssh` makes the connection, and the token stays in the memory, see
+  [Use it from your computer over SSH](docs/server.md#use-it-from-your-computer-over-ssh).
 - A web page of a chart, a live frame and a page of `lobster charts` say when their numbers are rounded, and how. Before, 18,646 was shown as 18,600
   without a word. The commands say it before you confirm. The numbers are the same as before.
 - `lobster docs` prints the documents of this version, or one section of them, and searches in them.
