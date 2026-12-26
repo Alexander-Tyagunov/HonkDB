@@ -195,7 +195,14 @@ the last upload.
 
 ## 5. Restore
 
-Try this before you need it. Copy the backup to `/srv/lobster/backups`. Then:
+Try this before you need it. Copy the backup to the machine, and give it to the user of the container. With another
+owner, `restore` can fail, because it cannot read the file:
+
+```bash
+sudo install -o 65532 -g 65532 -m 600 BACKUP.lobster /srv/lobster/backups/
+```
+
+Then stop the server, restore, and start it again:
 
 ```bash
 sudo docker stop lobster

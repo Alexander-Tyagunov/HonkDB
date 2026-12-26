@@ -91,7 +91,7 @@ The error says where the problem is, and often what to write. [Errors](query-ref
 | Status | What to do |
 | --- | --- |
 | 400 | read `message` and `hint` in the answer. Nothing was saved |
-| 401 | the token is wrong, was removed or ended. `lobster token list` shows the last days |
+| 401 | the token is wrong, was removed or ended. `lobster token list` shows the last days. When the server refuses **every** token and its log says `cannot read ....tokens`, `root` ran a command: see [Commands on the database of the service](install.md#commands-on-the-database-of-the-service) |
 | 403 | the role of the token does not permit this. Do not use an admin token for it: make a role that fits |
 | 421 | the server does not know the name in the address. Use its literal address, or start it with [`--host`](server.md#open-it-to-other-computers) |
 | 429 | too many requests, or too many wrong tokens. Wait for the time in `Retry-After`. A valid token still works after wrong ones |
