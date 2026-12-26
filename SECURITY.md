@@ -133,6 +133,8 @@ Only `lobster serve`, `lobster web`, `lobster frames` and `lobster charts` use t
   browsers. 64 more can wait in each of the two queues, in the order in which they came.
 - **Connections without a session have their own places.** They cannot take the ones of people who are signed in.
 - **The page loads nothing from another host**, and its policy permits no script in the text of a page.
+- **The help shows only the documents of the program.** The page has their SHA-256, and any other answer counts as the end of the
+  server. A link to the help can come from a stranger, so the message about a wrong one does not repeat its text.
 - **It checks the database server before it sends a token.** With a Unix socket, the system must say that the
   same user runs the server. With TLS, the server must have one exact certificate and its private key. There is
   no option without a check.

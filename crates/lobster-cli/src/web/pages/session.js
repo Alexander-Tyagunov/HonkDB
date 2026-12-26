@@ -209,6 +209,27 @@ async function readNamed(path, body, name, signal, session = current.signal) {
   return answer;
 }
 
+/**
+ * Reads a file of the program that is the same for everybody. `hash` is its SHA-256, in a script that came with
+ * the page. Another program on the port gets no cookie and no proof, and nothing of its answer reaches a screen.
+ */
+export async function readFile(path, hash) {
+  if (isLost) throw new Failure(0);
+  const asked = clocks();
+  let answer;
+  try {
+    answer = await fetch(path, { cache: "no-store", redirect: "manual", credentials: "omit" });
+  } catch {
+    throw lose(elapsed(asked) < REFUSED);
+  }
+  if ([429, 503].includes(answer.status)) {
+    throw new Failure(answer.status, { error: { message: "The server is busy. Try again in a moment." } });
+  }
+  const content = answer.ok ? await answer.arrayBuffer().catch(() => null) : null;
+  if (!content || hex(await crypto.subtle.digest("SHA-256", content)) !== hash) throw lose(false);
+  return new TextDecoder().decode(content);
+}
+
 /** Sends a request of a person who is signed in. Returns the answer: "json", "text" or "blob". */
 export function call(path, body = {}, signal, kind) {
   return ask(path, body, signal, kind, current.signal);

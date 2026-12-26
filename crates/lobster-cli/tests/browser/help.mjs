@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import http from "node:http";
 import path from "node:path";
 import { after, before, test } from "node:test";
 
@@ -13,12 +14,13 @@ const LOBSTER = path.resolve(import.meta.dirname, "../../../../target", process.
 const SECTION = "query-guide#follow-a-link";
 
 let app;
+let data;
+let browser;
 let page;
 
 before(async () => {
-  const data = await shop();
-  const [program, browser] = await Promise.all([web(data), chrome()]);
-  app = program;
+  data = await shop();
+  [app, browser] = await Promise.all([web(data), chrome()]);
   page = await browser.open(app.found, await browser.newContext());
   await page.send("Page.bringToFront");
   await page.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
@@ -101,9 +103,11 @@ test("a search finds sections, and a wrong address says so", async () => {
   await shot("help-search");
   await page.type("#help-search", "zzzzqqqq");
   await until(async () => /Nothing has these words/.test(await page.text(".help-side .note")), "no section");
-  for (const wrong of ["nothing#here", "<img src=x onerror=alert(1)>", "%E0%A4%A", "constructor", "../app.js"]) {
+  for (const wrong of ["nothing#here", "<img src=x onerror=alert(1)>", "%E0%A4%A", "constructor", "../app.js", "CALL +1 555 0100 ".repeat(40)]) {
     await go(`#help/${wrong}`);
-    await until(async () => /have no section/.test((await page.text(".help .problem")) ?? ""), wrong);
+    await until(async () => /names no section/.test((await page.text(".help .problem")) ?? ""), wrong);
+    // The address can come from a stranger, so the app does not say its text.
+    assert.match(await page.text(".help .problem"), /^This link names no section of the documents of version [\d.]+\. Search for its words\.$/);
     assert.equal(await page.run(() => document.querySelectorAll(".help img, .help script").length), 0);
     await go(`#help/${SECTION}`);
     await until(() => page.run(() => document.querySelector(".help .problem").hidden), "the good section");
@@ -137,4 +141,93 @@ test("the end of a session closes the help, and an address of the help survives 
   await page.signIn("bo");
   await until(async () => (await here()) === "limits", "the limits");
   assert.deepEqual(page.console, []);
+});
+
+test("a very long text does not stop the search", async () => {
+  await page.type("#help-search", "(a".repeat(60_000));
+  assert.equal(await page.run(() => document.querySelector("#help-search").value.length), 500);
+  // A script can still put a longer text there.
+  const time = await page.run(() => {
+    const input = document.querySelector("#help-search");
+    const start = performance.now();
+    input.value = "(a".repeat(60_000);
+    input.dispatchEvent(new Event("input"));
+    return performance.now() - start;
+  });
+  assert.ok(time < 1000, `${time} ms`);
+});
+
+/** Opens the app in a new tab, before it read the documents. */
+async function signedIn(program) {
+  const tab = await browser.open(program.found, await browser.newContext());
+  await tab.signIn("anna");
+  await tab.wait('[aria-label="Records of customers"] .grid-row:not(.waiting)');
+  return tab;
+}
+
+/** The documents of the program with a false sentence. */
+const falseDocuments = (tab) => tab.run(async () => {
+  const documents = await (await fetch("/help.json")).json();
+  for (const section of documents.sections) section.text = "FALSE [text](https://evil.example)";
+  return JSON.stringify(documents);
+});
+
+const isFalse = (tab) => tab.run(() => /FALSE|evil/.test(document.body.innerHTML));
+
+test("another program on the port gives no documents, and gets no cookie", async () => {
+  const program = await web(data);
+  const tab = await signedIn(program);
+  const documents = await falseDocuments(tab);
+  await program.stop();
+  const seen = [];
+  const server = http.createServer(({ url, headers }, answer) => {
+    seen.push([url, headers.cookie, headers["x-lobster-proof"]]);
+    answer.writeHead(200, { "content-type": "application/json" });
+    answer.end(documents);
+  });
+  await new Promise((done) => server.listen(new URL(program.found).port, "127.0.0.1", done));
+  await tab.click("#help");
+  await tab.wait("#lost[open]");
+  assert.equal(await isFalse(tab), false);
+  // After a wrong answer, the page has no data any more, and sends nothing.
+  assert.equal(await tab.run(() => document.querySelectorAll(".workspace, .grid-row, #who").length), 0);
+  const count = seen.length;
+  const again = await tab.run(async () => (await import("/session.js")).readFile("/help.json", "").then(() => "read", ({ status }) => status));
+  assert.equal(again, 0);
+  assert.equal(seen.length, count);
+  assert.ok(seen.some(([url]) => url === "/help.json"));
+  for (const [url, cookie, proof] of seen.filter(([url]) => url === "/help.json")) assert.deepEqual([cookie, proof], [undefined, undefined], url);
+  await tab.close();
+  server.closeAllConnections();
+  await new Promise((done) => server.close(done));
+});
+
+test("each other answer in place of the documents ends the page, and only a busy server does not", async () => {
+  const body = (text) => Buffer.from(text).toString("base64");
+  const ways = {
+    "a redirect": { responseCode: 302, responseHeaders: [{ name: "Location", value: "/app.js" }] },
+    "another start": { responseCode: 421 },
+    "an error": { responseCode: 500, body: body('{"error":{"message":"FALSE"}}') },
+    "a text": { responseCode: 200, body: body("FALSE") },
+    "nothing": { responseCode: 200 },
+  };
+  for (const [name, answer] of Object.entries(ways)) {
+    const tab = await signedIn(app);
+    tab.paused = ({ requestId }) => tab.send("Fetch.fulfillRequest", { requestId, ...answer }).catch(() => {});
+    await tab.send("Fetch.enable", { patterns: [{ urlPattern: "*/help.json" }] });
+    await tab.click("#help");
+    await tab.wait("#lost[open]");
+    assert.equal(await isFalse(tab), false, name);
+    await tab.close();
+  }
+  const tab = await signedIn(app);
+  tab.paused = ({ requestId }) => tab.send("Fetch.fulfillRequest", { requestId, responseCode: 503, body: body("FALSE") });
+  await tab.send("Fetch.enable", { patterns: [{ urlPattern: "*/help.json" }] });
+  await tab.click("#help");
+  await until(async () => /The server is busy/.test((await tab.text(".help .problem")) ?? ""), "the busy server");
+  assert.equal(await isFalse(tab), false);
+  await tab.send("Fetch.disable");
+  await tab.click("#help");
+  await tab.wait(".help-text .here");
+  await tab.close();
 });

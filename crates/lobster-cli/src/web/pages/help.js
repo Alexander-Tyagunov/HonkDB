@@ -4,11 +4,15 @@
 
 import { button, make, plural, shortened, showError } from "./ui.js";
 import { markdown } from "./markdown.js";
+import { readFile } from "./session.js";
+import { HASH } from "./help-hash.js";
 
 const MARK = "#help/";
 const FIRST = "web-start";
 const MOST_FOUND = 20;
 const EXCERPT = 180;
+/** Longer texts make a search slow, and no citation is so long. */
+const LONGEST_SEARCH = 500;
 
 /** A link writes the second # as %23. */
 function decoded(text) {
@@ -29,9 +33,7 @@ let documents = null;
 
 /** Reads the documents one time. They are the same for everybody. */
 async function readDocuments() {
-  const answer = await fetch("/help.json");
-  if (!answer.ok) throw new Error("The documents did not arrive. Try again.");
-  const { version, pages, sections, moved } = await answer.json();
+  const { version, pages, sections, moved } = JSON.parse(await readFile("/help.json", HASH));
   const byAddress = new Map(sections.map((section) => [section.address, section]));
   // A page without a text before its first heading starts with the section of that heading.
   for (const { page, sections: [first] } of pages) if (!byAddress.has(page)) byAddress.set(page, byAddress.get(first));
@@ -84,7 +86,7 @@ export class Help {
     this.schema = schema;
     this.go = go;
     this.address = address || FIRST;
-    this.input = make("input", { type: "search", id: "help-search", autocomplete: "off", spellcheck: false, placeholder: "Search, or paste an address" });
+    this.input = make("input", { type: "search", id: "help-search", autocomplete: "off", spellcheck: false, maxLength: LONGEST_SEARCH, placeholder: "Search, or paste an address" });
     this.input.setAttribute("aria-label", "Search the help");
     this.input.addEventListener("input", () => this.#search());
     this.list = make("nav", { className: "help-pages" });
@@ -126,8 +128,9 @@ export class Help {
     }
     const { byAddress, moved, pages } = this.#docs;
     const section = byAddress.get(address) ?? byAddress.get(moved.get(address));
+    // The address can come from a stranger, so the message does not repeat it.
     showError(this.problem, section ? null
-      : new Error(`These documents are for version ${this.#docs.version} and have no section ${address}. Search for its words.`));
+      : new Error(`This link names no section of the documents of version ${this.#docs.version}. Search for its words.`));
     this.input.value = "";
     this.status.textContent = "";
     const known = section ?? byAddress.get(this.#page ?? FIRST);
@@ -226,7 +229,7 @@ export class Help {
 
   #search() {
     if (!this.#docs) return;
-    const text = this.input.value.trim();
+    const text = this.input.value.slice(0, LONGEST_SEARCH).trim();
     // A citation has the address of a section in it.
     const cited = this.#cited(text);
     const page = this.#docs.pages.find(({ page }) => page === this.#page);

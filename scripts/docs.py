@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Makes the documents for agents from docs/, and checks all documents.
 
-    scripts/docs.py build    writes docs/llms.txt and docs/agent/docs.json
+    scripts/docs.py build    writes docs/llms.txt, docs/agent/docs.json and its hash for the web app
     scripts/docs.py check    fails when they are old, or when a document breaks a rule
 
 docs/README.md is the list of pages. docs/agent-docs.md has the format, and docs/writing-guide.md the rules.
 It uses only the standard library of Python 3.9 or later, and no network.
 """
 
+import hashlib
 import json
 import re
 import sys
@@ -19,6 +20,7 @@ DOCS = ROOT / "docs"
 INDEX = DOCS / "README.md"
 LLMS = DOCS / "llms.txt"
 AGENT = DOCS / "agent" / "docs.json"
+HASH = ROOT / "crates/lobster-cli/src/web/pages/help-hash.js"
 MOVED = DOCS / "agent" / "moved.json"
 # A client reads a complete section, so it must fit in one answer.
 MAX_SECTION = 8 * 1024
@@ -150,7 +152,7 @@ def version():
 
 
 def build():
-    """The new content of the two files, and the problems with addresses that went away."""
+    """The new content of the three files, and the problems with addresses that went away."""
     parts = pages()
     public = [(name, entries) for name, entries in parts if name != NOT_FOR_AGENTS]
     known = {path for _, entries in public for path, _, _ in entries}
@@ -187,7 +189,10 @@ def build():
     for part, entries in public:
         links = [f"- [{title}]({Path(*rel(path)).as_posix()}): {about}" for path, title, about in entries]
         llms.append(f"## {part}\n\n" + "\n".join(links))
-    return {LLMS: "\n\n".join(llms) + "\n", AGENT: agent}, problems
+    digest = hashlib.sha256(agent.encode()).hexdigest()
+    page = ("// The SHA-256 of /help.json. The page shows no other documents. `scripts/docs.py build` writes this file.\n"
+            f'export const HASH = "{digest}";\n')
+    return {LLMS: "\n\n".join(llms) + "\n", AGENT: agent, HASH: page}, problems
 
 
 def rel(path):

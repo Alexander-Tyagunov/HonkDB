@@ -50,7 +50,7 @@ title, the address and the version:
 | A person with the web app | Paste the citation or the address into the search of **Help**. The section opens. The button beside a heading copies its citation |
 | A person who wants to click | Start `lobster web` with a [certificate](web.md#start-it), so that its address stays the same. Then give this address to the program of the agent, as below |
 | A person with a terminal | `lobster docs query-guide#follow-a-link` prints the section |
-| A program | `docs.json` has the section in `sections`. `lobster web` gives the same file at `/help.json`, also without a sign-in |
+| A program | `docs.json` has the section in `sections`. `lobster web` gives the same file at `/help.json`, also without a sign-in, and its page shows only a file with the SHA-256 that `docs.py build` wrote |
 
 With the address of the web app, a citation is a link, and a click opens the section. You sign in first when no session is open:
 

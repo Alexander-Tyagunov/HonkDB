@@ -27,7 +27,7 @@ macro_rules! page {
     };
 }
 
-pub static PAGES: [Page; 49] = [
+pub static PAGES: [Page; 50] = [
     page!("/", "text/html; charset=utf-8", "index.html"),
     page!("/app.css", "text/css; charset=utf-8", "app.css"),
     page!("/app.js", "text/javascript; charset=utf-8", "app.js"),
@@ -57,6 +57,7 @@ pub static PAGES: [Page; 49] = [
     page!("/suggest.js", "text/javascript; charset=utf-8", "suggest.js"),
     page!("/help.js", "text/javascript; charset=utf-8", "help.js"),
     page!("/markdown.js", "text/javascript; charset=utf-8", "markdown.js"),
+    page!("/help-hash.js", "text/javascript; charset=utf-8", "help-hash.js"),
     // The documents of this version. They have no data, and an agent gets the same text.
     page!("/help.json", "application/json", in "../../../../docs/agent/", "docs.json"),
     page!("/password.js", "text/javascript; charset=utf-8", "password.js"),
