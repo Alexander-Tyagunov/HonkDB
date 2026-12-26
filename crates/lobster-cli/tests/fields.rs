@@ -369,5 +369,9 @@ fn an_empty_cell_in_an_import_removes_no_file() {
         import("bills.json", &format!("[{},{}]", row("a", "seven"), row("b", "eight")), &[]);
     assert!(is_good, "{text}");
     assert!(text.contains("replaced 2 files in bills\n"), "{text}");
+    // A new name of the field protects its files too.
+    good(&dir, &["field", "rename", "a.lobster", "bills", "scan", "paper", "--yes"]);
+    let (is_good, text) = import("bills.csv", "code,paper\nb,\n", &[]);
+    assert!(!is_good && text.contains("column 'paper': the empty cell would remove"), "{text}");
     good(&dir, &["check", "a.lobster"]);
 }
