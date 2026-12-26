@@ -6,6 +6,8 @@ mod common;
 #[path = "common/notes.rs"]
 mod notes;
 
+use std::time::Duration;
+
 use lobster_core::{Database, ErrorCode, QueryOptions, Recall, Role, State, Writer};
 use notes::*;
 
@@ -147,4 +149,23 @@ fn a_role_that_reads_all_writes_only_its_own_notes() {
     assert_eq!(code(SHOP.remember(db, replace)), ErrorCode::NotAllowed);
     SHOP.forget(db, mine).unwrap();
     assert_eq!(SHOP.recall(db, everything()).notes.len(), 2);
+}
+
+#[test]
+fn a_role_can_select_notes_with_a_pattern_and_the_search_has_a_limit() {
+    let test = shop("memory-pattern");
+    let db = &test.db;
+    OWNER.remember(db, note("price list", "It changes in May.")).unwrap();
+    OWNER.remember(db, note("staff", "Nine people work here.")).unwrap();
+    let rule = r#"read orders; write memories where topic matches "price.*""#;
+    let role = Role { name: "sales".into(), rule: rule.into() };
+    db.change(move |writer| writer.set_roles(vec![role.clone()])).unwrap();
+    assert_eq!(SHOP.topics(db, Recall::default()), ["price list"]);
+    SHOP.remember(db, note("price of tea", "It is 4 EUR.")).unwrap();
+    assert_eq!(code(SHOP.remember(db, note("staff room", "x"))), ErrorCode::NotAllowed);
+    for client in [SHOP, OWNER] {
+        let view = db.read_as(client.access().as_ref()).unwrap();
+        let wanted = Recall { timeout: Some(Duration::ZERO), ..Recall::default() };
+        assert_eq!(code(view.recall(&wanted)), ErrorCode::QueryTimeout);
+    }
 }

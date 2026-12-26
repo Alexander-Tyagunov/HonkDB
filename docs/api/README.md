@@ -651,6 +651,7 @@ which can be in one list with others and in a dry run:
 - `text` is the question, up to 4,000 bytes. `topic` finds only the note with this topic, `about` only notes about this collection, and `"pinned": true` only pinned ones. `space` adds the notes of
   this space to those without one, and an empty one is `400 invalid_value`.
 - `limit` is 5 without a value and at most 50. `max_bytes` is 8,000 and at most 32,000. A larger number gives the most, and no error. The best note is always there.
+- A recall has 30 seconds, as a query has. A role with a slow pattern for the notes can need more, and the error is `422 query_timeout`.
 - `also`, `about`, `space`, `source`, `pinned` and `until` are missing in a note that does not have them.
 - `more` counts the notes that fit and are not in the answer. `from_others` counts those of clients with a role of the database, and `"from_others": true` in the request adds
   them. For a client with such a role, the number is always 0, and it never gets the notes of another role.

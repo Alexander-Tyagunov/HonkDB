@@ -234,6 +234,7 @@ async fn no_new_member_surprises_a_frame() {
     // A member that is only sometimes there must be in this example.
     let changes = json!({ "changes": [
         { "op": "keep_history", "days": 90 },
+        { "op": "create_memory", "collection": "notes" },
         { "op": "create_collection", "collection": "bills",
           "fields": [
             { "name": "number", "type": "string", "auto": "B-{0000}" },
