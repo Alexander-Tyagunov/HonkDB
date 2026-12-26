@@ -24,7 +24,14 @@ Some things to know:
 - After a crash, or `kill -9`, the folder stays, and its password works for nothing.
 - For an encrypted database, name the key as for each other command, see [encryption](encryption.md).
 
-If several people use the database, or programs need it at the same time, use the way below.
+If several people use the database, or programs need it at the same time, see [Start it](#start-it).
+
+## Start it from the desktop app
+
+Open the database in the desktop app and select **Open admin panel**. The web app opens in your browser and signs you in. The database is
+closed in the desktop app until you select **Stop** there. This also stops when you close the desktop app.
+
+An encrypted database cannot do this yet. Close it in the app and use `lobster panel`.
 
 ## Start it
 

@@ -101,6 +101,10 @@ impl Workspace {
         &self.path
     }
 
+    pub fn is_encrypted(&self) -> bool {
+        self.db.is_encrypted()
+    }
+
     #[cfg(test)]
     pub fn database(&self) -> &Database {
         &self.db
@@ -144,6 +148,7 @@ impl Workspace {
             Action::Changed(_)
             | Action::Saved(_)
             | Action::Purged(_)
+            | Action::Panel
             | Action::Close
             | Action::Upgrade => {}
         }
@@ -264,9 +269,21 @@ impl Workspace {
             Command::Go(view) => self.view = view,
             Command::Query(text) => return Some(Action::Query(text)),
             Command::NewCollection => self.new_collection = Some(NewCollection::default()),
+            Command::Panel => return self.open_panel(),
             Command::Close => return Some(Action::Close),
         }
         None
+    }
+
+    /// The panel closes the database here, so edits must be saved or discarded before.
+    fn open_panel(&mut self) -> Option<Action> {
+        match &mut self.record {
+            Some(panel) if panel.is_editing() => {
+                panel.warn_unsaved();
+                None
+            }
+            _ => Some(Action::Panel),
+        }
     }
 
     fn select(&mut self, collection: String) {
@@ -303,6 +320,9 @@ impl Workspace {
             let is_history = self.view == View::History;
             if nav(ui, icon::CLOCK_COUNTER_CLOCKWISE, "History", "", is_history) {
                 self.view = View::History;
+            }
+            if nav(ui, icon::BROWSER, "Open admin panel", "", false) {
+                actions.extend(self.open_panel());
             }
             ui.add_space(18.0);
             ui.horizontal(|ui| {

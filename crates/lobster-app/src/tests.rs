@@ -33,6 +33,8 @@ use crate::workspace::View;
 
 mod add_field;
 mod edits;
+#[cfg(unix)]
+mod panel;
 
 /// An app with the demo shop in a private directory. Drop removes the directory.
 struct Shop {

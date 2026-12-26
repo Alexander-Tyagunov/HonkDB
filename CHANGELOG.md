@@ -125,6 +125,8 @@ New in the desktop app:
 - A record that changed after a click on **Delete** is not deleted. The app shows the new values first.
 - **New field** adds a field to a collection that exists. Before it saves, it shows the records that get a value, and the roles that can read and write
   the field.
+- **Open admin panel** opens the web app for the database, and signs you in. The database is closed in the desktop app until you select **Stop**.
+  An encrypted database cannot do this yet.
 
 New for agents, see [pictures](docs/mcp.md#pictures):
 

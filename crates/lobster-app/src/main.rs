@@ -21,6 +21,7 @@ mod insights;
 mod lanes;
 mod mascot;
 mod paint;
+mod panel;
 mod plates;
 mod plot;
 mod plot_controls;
