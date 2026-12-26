@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use lobster_core::{Catalog, Column, InputError, QueryResult, Stats, Type, Value, Zone};
-use lobster_plot::{Fields, LinkNames, Plot, Shape, Source, link_names};
+use lobster_plot::{Fields, GroupNames, LinkNames, Plot, Shape, Source, link_names};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -47,12 +47,14 @@ impl<E> From<InputError> for Failed<E> {
 }
 
 /// Who sees the numbers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Viewer {
     /// The person whose rights the query has.
     Own,
     /// Other people. They get no number of a small group.
     Others,
+    /// Everybody. A group has its name only when the owner confirmed it.
+    Everybody(Arc<GroupNames>),
 }
 
 /// The data that a plot can use.
@@ -132,18 +134,26 @@ impl Known {
         loop {
             let query = match viewer {
                 Viewer::Own => lobster_plot::query(plot, &self.fields(), before.as_ref()),
-                Viewer::Others => {
+                Viewer::Others | Viewer::Everybody(_) => {
                     lobster_plot::counted_query(plot, &self.fields(), before.as_ref())
                 }
             }?;
             let answer = self.rows(ask, &query).await?;
-            let finish = match viewer {
-                Viewer::Own => lobster_plot::shape,
-                Viewer::Others => lobster_plot::shape_of_large_groups,
-            };
             // The rows go away with this work.
             let (own, data, first_rows) = (plot.clone(), Arc::clone(self), before.clone());
-            let work = move || finish(&own, &data.fields(), first_rows.as_ref(), &answer);
+            let viewer = viewer.clone();
+            let work = move || {
+                let (fields, first) = (data.fields(), first_rows.as_ref());
+                match viewer {
+                    Viewer::Own => lobster_plot::shape(&own, &fields, first, &answer),
+                    Viewer::Others => {
+                        lobster_plot::shape_of_large_groups(&own, &fields, first, &answer)
+                    }
+                    Viewer::Everybody(names) => {
+                        lobster_plot::shape_of_known_groups(&own, &fields, first, &answer, &names)
+                    }
+                }
+            };
             let shape = ask.work(work).await.map_err(Failed::Asked)?;
             let (Err(error), Some(first)) = (&shape, &first) else {
                 return Ok((query, shape?));

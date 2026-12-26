@@ -14,6 +14,9 @@ use crate::{
 /// The size of the drawing. A browser makes it smaller or larger.
 const SIZE: (f64, f64) = (960.0, 500.0);
 
+/// The most bytes of a [`live_page`]. Many people can load it, and each of them costs money.
+pub const MAX_LIVE_PAGE: usize = 256 << 10;
+
 /// The style sheet. After a change, the test of the page says the new [`STYLE_HASH`].
 const STYLE: &str = "\
 :root{color-scheme:light dark;--page:#ffffff;--ink:#191919;--quiet:#666666;--grid:#e4e4e4;\
@@ -46,34 +49,77 @@ const STYLE_HASH: &str = "J4vTfQxIDZV9xqyq8bfUv2JcoapncGtL6z/hR6O3q4c=";
 ///
 /// Returns an error when the page would have more than [`MAX_FILE`] bytes.
 pub fn page(shape: &Shape, day: Date) -> Result<String> {
-    let title = escaped(&shape.title);
-    let mut out = Text::new(MAX_FILE);
-    out.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n");
-    // The policy must be before everything that it is about.
-    add(&mut out, format_args!("<meta charset=\"utf-8\">"));
-    add(
-        &mut out,
-        format_args!(
-            "<meta http-equiv=\"Content-Security-Policy\" \
-             content=\"default-src 'none'; style-src 'sha256-{STYLE_HASH}'\">"
-        ),
+    let note = format!("Exported on {day}. The numbers here do not change.");
+    write(shape, &note, None, MAX_FILE)
+}
+
+/// Makes the same page for a chart that a program keeps up to date. `note` is the line below the
+/// title. The page loads itself again after this number of minutes.
+///
+/// # Errors
+///
+/// Returns an error when the page would have more than [`MAX_LIVE_PAGE`] bytes.
+pub fn live_page(shape: &Shape, note: &str, minutes: u32) -> Result<String> {
+    write(shape, note, Some(minutes), MAX_LIVE_PAGE)
+}
+
+/// Takes the place of a [`live_page`] without numbers. It is the same text for each chart.
+pub fn empty_live_page(minutes: u32) -> Result<String> {
+    let mut out = Text::new(MAX_LIVE_PAGE);
+    head(&mut out, "Chart", Some(minutes));
+    out.push_str(
+        "<body>\n<main>\n<p>This chart is not available.</p>\n</main>\n</body>\n</html>\n",
     );
-    out.push_str("<meta name=\"viewport\" content=\"width=device-width\">\n");
-    add(&mut out, format_args!("<title>{title}</title>\n<style>{STYLE}</style>\n</head>"));
+    out.finish()
+}
+
+/// The rules of the page for a browser.
+fn page_policy() -> String {
+    format!("default-src 'none'; style-src 'sha256-{STYLE_HASH}'")
+}
+
+fn write(shape: &Shape, note: &str, minutes: Option<u32>, most: usize) -> Result<String> {
+    let title = escaped(&shape.title);
+    let mut out = Text::new(most);
+    head(&mut out, &title, minutes);
     add(&mut out, format_args!("<body>\n<main>\n<h1>{title}</h1>"));
-    add(&mut out, format_args!("<p>Exported on {day}. The numbers here do not change.</p>"));
+    add(&mut out, format_args!("<p>{}</p>", escaped(note)));
     drawing(&mut out, shape, &title);
     table(&mut out, shape);
     out.push_str("</main>\n</body>\n</html>\n");
     out.finish()
 }
 
+fn head(out: &mut Text, title: &str, minutes: Option<u32>) {
+    out.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n");
+    // The policy must be before everything that it is about.
+    add(out, format_args!("<meta charset=\"utf-8\">"));
+    let policy = page_policy();
+    add(out, format_args!("<meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">"));
+    if let Some(minutes) = minutes {
+        let seconds = u64::from(minutes) * 60;
+        add(out, format_args!("<meta http-equiv=\"refresh\" content=\"{seconds}\">"));
+    }
+    out.push_str("<meta name=\"viewport\" content=\"width=device-width\">\n");
+    add(out, format_args!("<title>{title}</title>\n<style>{STYLE}</style>\n</head>"));
+}
+
 /// The code that shows the page of a plot in another page. The frame has no rights at all.
 pub fn embed_code(shape: &Shape) -> String {
+    embed("ADDRESS-OF-THE-FILE", &shape.title, "")
+}
+
+/// The same for a [`live_page`]. A page can load itself again only with the right to run scripts, and
+/// its policy still forbids all of them.
+pub fn live_embed_code(file: &str, title: &str) -> String {
+    embed(&format!("https://YOUR-ADDRESS/{file}"), title, "allow-scripts")
+}
+
+fn embed(address: &str, title: &str, rights: &str) -> String {
     format!(
-        "<iframe src=\"ADDRESS-OF-THE-FILE\" title=\"{}\" sandbox=\"\" width=\"100%\" \
+        "<iframe src=\"{address}\" title=\"{}\" sandbox=\"{rights}\" width=\"100%\" \
          height=\"640\"></iframe>",
-        escaped(&shape.title)
+        escaped(title)
     )
 }
 

@@ -9,16 +9,19 @@ use lobster_core::Date;
 use lobster_plot::REFRESH;
 use zeroize::Zeroizing;
 
-use super::definition::{Access, Definition, Folder, Id, token_text};
-use super::drawn::Finished;
+use super::definition::{Access, Definition, Folder, Id};
+use super::drawn::{Finished, Wanted};
 use super::kept::Kept;
 use super::prepared::{Prepared, Shows};
 use super::reader::{Reader, Rights, Told};
 use super::results::is_shorter;
+use super::store::token_text;
 use super::trouble::Trouble;
 use crate::term::{line, one_line};
 use crate::web::builds::{Builds, Reading};
+use crate::web::identity::Server;
 use crate::web::memory::Memory;
+use crate::web::plot_data::Viewer;
 use crate::web::plot_form::Of;
 use crate::web::secret::ServerToken;
 
@@ -121,14 +124,14 @@ pub fn tested(folder: &Folder, id: &str) -> Result<Vec<String>> {
     ensure!(frame.is_live(), "the last day of the frame was {}", day(frame.last_day));
     let token = folder.token(&id)?;
     let own = Rights { database_role: frame.database_role.clone(), last_day: frame.last_day };
-    let (told, finished, kept) = read(
-        &frame.socket,
-        token,
-        &frame.title,
-        &frame.shows,
-        Some(&frame.kept),
-        frame.is_rounded,
-    )?;
+    let wanted = Wanted {
+        title: &frame.title,
+        shows: &frame.shows,
+        kept: Some(&frame.kept),
+        is_rounded: frame.is_rounded,
+        viewer: Viewer::Others,
+    };
+    let (told, finished, kept) = read(Server::socket(frame.socket.clone())?, token, &wanted)?;
     ensure!(told.rights == own, "the role or the last day of the token changed");
     // As in the program, the owner can change or stop the frame while the query runs.
     ensure!(folder.live(&id)?.as_ref() == Some(&frame), "the frame changed during this test");
@@ -169,13 +172,13 @@ fn say_key(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn find(name: &str, downloads: Option<&Path>) -> Result<Prepared> {
+pub fn find(name: &str, downloads: Option<&Path>) -> Result<Prepared> {
     let (path, prepared) = Prepared::find(name, downloads)?;
     line(format_args!("file: {}", path.display()))?;
     Ok(prepared)
 }
 
-fn day(days: i32) -> String {
+pub fn day(days: i32) -> String {
     Date::from_days(days.into()).map(|day| day.to_string()).unwrap_or_default()
 }
 
@@ -191,7 +194,9 @@ fn look(prepared: Prepared, from: Origin, ask: Ask<'_>) -> Result<(Definition, Z
     let text = token_text(&token_file)?;
     let token = ServerToken::new(text.clone()).context("the file has no token")?;
     let Prepared { title, shows, website, refresh_minutes, is_rounded } = &prepared;
-    let (told, finished, kept) = read(&socket, token, title, shows, None, *is_rounded)?;
+    let (is_rounded, viewer) = (*is_rounded, Viewer::Others);
+    let wanted = Wanted { title, shows, kept: None, is_rounded, viewer };
+    let (told, finished, kept) = read(Server::socket(socket.clone())?, token, &wanted)?;
     let Told { rights, is_filtered, .. } = told;
     ensure!(rights.last_day >= Date::today().days(), "the token ended");
 
@@ -215,7 +220,7 @@ fn look(prepared: Prepared, from: Origin, ask: Ask<'_>) -> Result<(Definition, Z
             "the role reads only some of the records, so there are new numbers after one hour at most"
         ))?;
     }
-    let numbers = if *is_rounded { "two digits" } else { "the digits that the chart shows" };
+    let numbers = if is_rounded { "two digits" } else { "the digits that the chart shows" };
     line(format_args!("numbers: {numbers}"))?;
     line(format_args!("last day: {} (UTC)", day(rights.last_day)))?;
     line(format_args!("everybody with a pass from this website can see and copy these numbers"))?;
@@ -231,7 +236,7 @@ fn look(prepared: Prepared, from: Origin, ask: Ask<'_>) -> Result<(Definition, Z
 }
 
 /// The fields, the formulas and the first rows, one line for each.
-fn numbers(finished: &Finished, kept: &Kept) -> Vec<String> {
+pub fn numbers(finished: &Finished, kept: &Kept) -> Vec<String> {
     let (rows, count) = finished.sample();
     let mut lines = vec![format!("fields: {}", finished.fields().join(", "))];
     let formulas = kept.formulas.iter();
@@ -247,21 +252,18 @@ fn confirm(question: &str, ask: Ask<'_>) -> Result<()> {
     Ok(())
 }
 
-fn read(
-    socket: &Path,
+/// Reads the numbers one time, for a command of the owner.
+pub fn read(
+    server: Server,
     token: ServerToken,
-    title: &str,
-    shows: &Shows,
-    kept: Option<&Kept>,
-    is_rounded: bool,
+    wanted: &Wanted<'_>,
 ) -> Result<(Told, Finished, Kept)> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let reading = Reading::new(&Arc::new(Builds::new()), &Arc::new(Memory::new(super::MEMORY)));
-    let reader = Reader::new(socket, token, reading, Box::new(|| true), Arc::default())?;
+    let reader = Reader::new(server, token, reading, Box::new(|| true), Arc::default());
     let work = async {
         let told = reader.rights().await?;
-        let (finished, kept, _) =
-            Finished::read(&reader, &told, title, shows, kept, is_rounded).await?;
+        let (finished, kept, _) = Finished::read(&reader, &told, wanted).await?;
         // The owner learns here that the answers would be too large, and not from an empty frame.
         finished.store()?;
         Ok((told, finished, kept))

@@ -22,14 +22,28 @@ pub(crate) struct Parts {
     pub other: Vec<usize>,
 }
 
-/// Selects at most `max` groups, with the one for the others. With `counts`, no small group is in
-/// the plot by itself.
+/// What is behind a group of a plot that other people see.
+#[derive(Clone, Copy)]
+pub(crate) struct Behind {
+    pub records: u64,
+    /// Nobody confirmed the name of the group, see [`crate::shape_of_known_groups`].
+    pub is_new: bool,
+}
+
+/// Selects at most `max` groups, with the one for the others. With `behind`, no small and no new
+/// group is in the plot by itself.
 ///
 /// Only sums have others. They are at least two groups and [`LEAST`] records, or a reader could find
 /// the number of the one small group in them.
-pub(crate) fn parts(totals: &[Amount], counts: Option<&[u64]>, max: usize, is_sum: bool) -> Parts {
-    let is_small = |i: &usize| counts.is_some_and(|counts| counts[*i] < LEAST);
-    let (mut other, mut kept): (Vec<usize>, Vec<usize>) = (0..totals.len()).partition(is_small);
+pub(crate) fn parts(
+    totals: &[Amount],
+    behind: Option<&[Behind]>,
+    max: usize,
+    is_sum: bool,
+) -> Parts {
+    let is_hidden =
+        |i: &usize| behind.is_some_and(|behind| behind[*i].records < LEAST || behind[*i].is_new);
+    let (mut other, mut kept): (Vec<usize>, Vec<usize>) = (0..totals.len()).partition(is_hidden);
     if !is_sum {
         return Parts { kept, other: Vec::new() };
     }
@@ -38,8 +52,8 @@ pub(crate) fn parts(totals: &[Amount], counts: Option<&[u64]>, max: usize, is_su
     if kept.len() > room {
         other.extend(kept.drain(max - 1..));
     }
-    if let Some(counts) = counts {
-        while !other.is_empty() && !is_safe(&other, counts) {
+    if let Some(behind) = behind {
+        while !other.is_empty() && !is_safe(&other, behind) {
             match kept.pop() {
                 Some(next) => other.push(next),
                 None => other.clear(),
@@ -49,19 +63,19 @@ pub(crate) fn parts(totals: &[Amount], counts: Option<&[u64]>, max: usize, is_su
     Parts { kept, other }
 }
 
-fn is_safe(other: &[usize], counts: &[u64]) -> bool {
-    other.len() > 1 && other.iter().map(|i| counts[*i]).sum::<u64>() >= LEAST
+fn is_safe(other: &[usize], behind: &[Behind]) -> bool {
+    other.len() > 1 && other.iter().map(|i| behind[*i].records).sum::<u64>() >= LEAST
 }
 
-/// Puts the small groups of names into one, or removes them when they have no sum. The others keep
+/// Puts the small and the new groups of names into one, or removes them when they have no sum. The others keep
 /// their order.
 pub(crate) fn merge(lines: Vec<Line>, is_sum: bool) -> Result<Vec<Line>> {
-    let counts: Vec<u64> = lines.iter().map(Line::count).collect();
+    let behind: Vec<Behind> = lines.iter().map(Line::behind).collect();
     let mut totals = Vec::with_capacity(lines.len());
     for line in &lines {
         totals.push(line.total()?.unwrap_or(Amount::ZERO));
     }
-    let Parts { kept, other } = parts(&totals, Some(&counts), usize::MAX, is_sum);
+    let Parts { kept, other } = parts(&totals, Some(&behind), usize::MAX, is_sum);
     let mut is_other = vec![None; lines.len()];
     for i in kept {
         is_other[i] = Some(false);
@@ -153,9 +167,18 @@ impl Shape {
 mod tests {
     use super::*;
 
+    fn behind(counts: &[u64]) -> Vec<Behind> {
+        counts.iter().map(|records| Behind { records: *records, is_new: false }).collect()
+    }
+
     fn select(counts: &[u64], max: usize) -> (Vec<usize>, Vec<usize>) {
-        let totals: Vec<Amount> = counts.iter().map(|count| Amount::from_count(*count)).collect();
-        let Parts { kept, mut other } = parts(&totals, Some(counts), max, true);
+        select_of(&behind(counts), max)
+    }
+
+    fn select_of(behind: &[Behind], max: usize) -> (Vec<usize>, Vec<usize>) {
+        let totals: Vec<Amount> =
+            behind.iter().map(|group| Amount::from_count(group.records)).collect();
+        let Parts { kept, mut other } = parts(&totals, Some(behind), max, true);
         other.sort_unstable();
         (kept, other)
     }
@@ -181,8 +204,18 @@ mod tests {
     }
 
     #[test]
+    fn a_new_group_is_with_the_others_also_when_it_is_large() {
+        let mut groups = behind(&[9, 100, 7, 80]);
+        groups[1].is_new = true;
+        // The only new group takes the smallest known one, or its number would be there.
+        assert_eq!(select_of(&groups, 9), (vec![3, 0], vec![1, 2]));
+        groups[3].is_new = true;
+        assert_eq!(select_of(&groups, 9), (vec![0, 2], vec![1, 3]));
+    }
+
+    #[test]
     fn groups_without_a_sum_have_no_others() {
-        let Parts { kept, other } = parts(&[Amount::ZERO; 3], Some(&[5, 4, 6]), 9, false);
+        let Parts { kept, other } = parts(&[Amount::ZERO; 3], Some(&behind(&[5, 4, 6])), 9, false);
         assert_eq!((kept, other), (vec![0, 2], vec![]));
     }
 
