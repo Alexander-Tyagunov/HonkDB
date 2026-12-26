@@ -134,12 +134,21 @@ fn the_other_commands_change_the_server() {
     assert!(applied.contains(r#""committed":true"#), "{applied}");
 
     // A file can come from another person, so the command shows what is lost.
+    let set_triggers = json!({ "op": "set_triggers", "collection": "bills", "triggers": [
+        { "name": "a", "rule": "on insert do delete bills where id = 1" },
+        { "name": "b", "rule": "on insert do delete bills where true" },
+    ] });
+    let set_schedules = json!({ "op": "set_schedules", "schedules": [
+        { "name": "late", "rule": "every day at 09:00 do delete bills where true" },
+    ] });
     for (change, loss) in [
         (json!({ "op": "purge", "collection": "bills", "id": "3" }), "removes bills 3 for ever"),
         (json!({ "op": "keep_history", "days": 1 }), "older than 1 days"),
         (json!({ "op": "remove_history" }), "removes the complete history"),
         (json!({ "op": "run", "action": "delete bills where true" }), "all records"),
         (json!({ "op": "set_roles", "roles": [] }), "replaces all roles"),
+        (set_triggers, "lets 'b' change all records"),
+        (set_schedules, "lets 'late' change all records"),
         (json!({ "op": "set_role", "name": "a", "rule": null, "expected": "b" }), "the role 'a'"),
     ] {
         fs::write(shop.dir.join("loss.json"), json!({ "changes": [change] }).to_string()).unwrap();

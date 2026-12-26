@@ -456,7 +456,7 @@ Some things to know:
   if the change is saved. Look with `lobster history ssh://HOST` before you try again.
 - For daily work, use a token with the role `write`. Make an `admin` token only when you need it, for a short time: `--days 1`.
 - `purge`, `history --keep` and an action with `where true` ask first and name the computer. `schema apply` asks when its file has one of
-  them. A script needs `--yes`.
+  them, also in a trigger or a scheduled action. A script needs `--yes`.
 - An import that is too large for one request sends new collections, fields and indexes first. It says so. The records are always one
   transaction. It cannot replace files in old records.
 - `field add` and `import` ask when a role can use the new fields. Only an `admin` token shows the names of the roles.
