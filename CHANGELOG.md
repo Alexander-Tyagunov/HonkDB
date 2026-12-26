@@ -13,6 +13,9 @@ New in LobsterQuery:
 - `matches` tests a complete text with a regular expression: `code matches "[A-Z]{2}-\d+"`. It works in queries, checks, calculated fields,
   defaults, triggers, scheduled actions and roles, see [Patterns](docs/lobsterquery.md#patterns).
 
+- A wrong text of a query has the code `invalid_query` everywhere. Before, `lobster query` with a file and `lobster mcp` said `invalid_input`.
+  A wrong `--zone` or a wrong value in `--params` is an error in JSON now, with a file as with `ssh://HOST`.
+
 New in the command and the server:
 
 - `lobster pattern` and `POST /v1/pattern` explain a pattern in words, and try it on texts and on all values of a field. They change nothing.

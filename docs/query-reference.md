@@ -167,7 +167,8 @@ place in the text, in bytes:
 
 | Code | Reason |
 | --- | --- |
-| `invalid_input`, or `invalid_query` from the server | the text of the query is wrong |
+| `invalid_query` | the text of the query is wrong |
+| `invalid_input` | the text is right, and the query cannot run, for example because a sum is too large |
 | `unknown_name` | a collection, field, function or parameter does not exist, or the client cannot see it |
 | `invalid_value` | a parameter does not fit its type, or it has another currency or another collection than the field |
 | `query_too_large` | the query needs more memory than it can have |

@@ -50,10 +50,12 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use lobster_core::{
-    DEFAULT_CACHE, Database, Error, InputError, QueryOptions, Snapshot, Zone, write_json_text,
+    DEFAULT_CACHE, Database, Error, InputError, QueryOptions, QueryResult, Snapshot, Zone,
+    write_json_text,
 };
 use remote::host::is_remote;
 use remote::{RemoteArgs, Task};
+use serde_json::{Map, Value as Json};
 
 /// A small, fast database in one file.
 #[derive(Parser)]
@@ -346,13 +348,10 @@ fn run(command: Command) -> Result<ExitCode> {
                 let task = Task::Query { query: &query, max_rows, zone, params };
                 return remote::run(place, task);
             }
-            let zone = zone.map(|name| Zone::find(&name)).transpose()?;
-            let view = open(&db)?.read_as(access.access().as_ref())?;
             let params = params.map(|text| serde_json::from_str(&text)).transpose();
             let params = params.context("--params is not a JSON object")?.unwrap_or_default();
-            let params = mcp::params(&params, zone, &view)?;
-            let options = QueryOptions { max_rows, zone, params, ..QueryOptions::default() };
-            return print_query(&view, &query, &options);
+            let view = open(&db)?.read_as(access.access().as_ref())?;
+            return print_answer(answer(&view, &query, max_rows, zone.as_deref(), &params));
         }
         Command::Pattern(args) => return pattern::run(args),
         Command::Docs(args) => {
@@ -473,8 +472,20 @@ fn check(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn print_query(view: &Snapshot, query: &str, options: &QueryOptions) -> Result<ExitCode> {
-    match view.query(query, options) {
+fn answer(
+    view: &Snapshot,
+    query: &str,
+    max_rows: usize,
+    zone: Option<&str>,
+    params: &Map<String, Json>,
+) -> lobster_core::Result<QueryResult> {
+    let zone = zone.map(Zone::find).transpose()?;
+    let params = mcp::params(params, zone, view)?;
+    view.query(query, &QueryOptions { max_rows, zone, params, ..QueryOptions::default() })
+}
+
+fn print_answer(answer: lobster_core::Result<QueryResult>) -> Result<ExitCode> {
+    match answer {
         Ok(result) => {
             term::line(format_args!("{}", result.into_json()))?;
             Ok(ExitCode::SUCCESS)
@@ -489,7 +500,7 @@ fn print_query(view: &Snapshot, query: &str, options: &QueryOptions) -> Result<E
 
 /// Writes an input error as JSON, with the position in the query when it is known.
 fn error_json(error: &InputError) -> String {
-    let mut out = format!("{{\"error\":{{\"code\":\"{}\",\"message\":", error.code.name());
+    let mut out = format!("{{\"error\":{{\"code\":\"{}\",\"message\":", error.code_name());
     write_json_text(&error.message, &mut out);
     if let Some(hint) = &error.hint {
         out.push_str(",\"hint\":");
