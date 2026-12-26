@@ -182,7 +182,7 @@ export function askNewFields(schema, collection, done) {
       make("div", { id: "new-fields-access" }, make("h3", { textContent: "Who can use it" }),
         ...who.map((textContent) => make("p", { textContent })),
         ...(isSome ? [make("label", {}, box, " These roles can read or write this field too")] : [])),
-      make("p", { className: "note", textContent: "Nothing is saved yet. This page cannot rename or remove a field later." })];
+      make("p", { className: "note", textContent: "Nothing is saved yet. This page cannot remove a field later." })];
   };
 
   askInSteps({ id: "new-fields", title: `Add a field to ${collection}`, action: "Add to the collection",

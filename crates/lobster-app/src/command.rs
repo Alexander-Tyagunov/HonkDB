@@ -18,6 +18,8 @@ pub enum Command {
     Go(View),
     Query(String),
     NewCollection,
+    /// Opens the web app for this database.
+    Panel,
     Close,
 }
 
@@ -205,6 +207,7 @@ fn find(catalog: &Catalog, text: &str, is_reduced: bool) -> Vec<Entry> {
         entry(icon::DOWNLOAD_SIMPLE, "Import a file".into(), Some(Command::Go(View::Import))),
         entry(icon::CLOCK_COUNTER_CLOCKWISE, "History".into(), Some(Command::Go(View::History))),
         entry(icon::PLUS, "New collection".into(), Some(Command::NewCollection)),
+        entry(icon::BROWSER, "Open admin panel".into(), Some(Command::Panel)),
         entry(icon::MOON, THEME.into(), None),
         entry(icon::WIND, motion.into(), None),
         entry(icon::SIGN_OUT, "Close database".into(), Some(Command::Close)),

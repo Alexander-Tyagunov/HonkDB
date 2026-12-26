@@ -31,7 +31,7 @@ pub struct RecordPanel {
     draft: Option<Vec<String>>,
     /// The record as the form knows it. A new record has nothing here.
     start: Start,
-    /// The schema that the form knows.
+    /// The schema that the panel or its form knows. It has the number of the collection.
     seen: Option<Catalog>,
     /// The positions of the fields that somebody else changed before the last save, which was refused.
     /// The form marks them.
@@ -95,6 +95,13 @@ impl RecordPanel {
         *self = next;
     }
 
+    /// Uses the new name of a collection on the way back. The panel finds its own one by itself.
+    pub fn rename(&mut self, old: &str, now: &str) {
+        for (name, _) in self.trail.iter_mut().filter(|(name, _)| name == old) {
+            now.clone_into(name);
+        }
+    }
+
     /// Returns `true` while there are changes that are not saved.
     pub fn is_editing(&self) -> bool {
         self.draft.is_some()
@@ -112,9 +119,9 @@ impl RecordPanel {
         self.error = None;
     }
 
-    /// Keeps the form at its collection when that one gets another name.
+    /// Keeps the panel at its collection when that one gets another name.
     fn follow_new_name(&mut self, snapshot: &Snapshot) {
-        let Some(seen) = &mut self.seen else { return };
+        let seen = self.seen.get_or_insert_with(|| snapshot.catalog().clone());
         if let Some(now) = snapshot.catalog().same_collection(seen, &self.collection)
             && now.name != self.collection
         {

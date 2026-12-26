@@ -2298,6 +2298,7 @@ dependencies = [
  "lobster-store",
  "rfd",
  "rust_xlsxwriter",
+ "serde_json",
 ]
 
 [[package]]

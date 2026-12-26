@@ -3,6 +3,36 @@
 `lobster web` lets people use a database of `lobster serve` in a browser on the same computer. They can look at
 records and change them, ask queries, see charts, import and export files, and take changes back.
 
+## Open a database with one command
+
+For a database that only you use, on your own computer:
+
+```bash
+lobster panel shop.lobster
+```
+
+This opens the web app in your browser and signs you in as `panel`. This account can read and change the complete
+database. Stop the command with Ctrl-C. While it runs, no other program can open the database, and the desktop app can't either.
+
+The command needs no `lobster serve` and no account. The tokens and the accounts of the database do not work here, and their
+files stay as they are. The password is new for each start, and it is in a private temporary folder that goes away at the end.
+Some things to know:
+
+- Your browser can keep the address with this password in its history. A browser that shares its history between your
+  devices can send it there too. The password works only on this computer, and only while the command runs.
+- Other programs of your user can read this folder. They can read the database file too.
+- After a crash, or `kill -9`, the folder stays, and its password works for nothing.
+- For an encrypted database, name the key as for each other command, see [encryption](encryption.md).
+
+If several people use the database, or programs need it at the same time, see [Start it](#start-it).
+
+## Start it from the desktop app
+
+Open the database in the desktop app and select **Open admin panel**. The web app opens in your browser and signs you in. The database is
+closed in the desktop app until you select **Stop** there. This also stops when you close the desktop app.
+
+An encrypted database cannot do this yet. Close it in the app and use `lobster panel`.
+
 ## Start it
 
 Use a normal user for all commands here. `lobster web` and `lobster web-account` refuse to run as root.
@@ -84,7 +114,7 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 | Screen | What it does |
 | --- | --- |
 | Records | Shows a collection. The filter takes a condition of [LobsterQuery](lobsterquery.md), such as `total > 100`. Select a record to read it, and **Edit** to change it. **Linked from** counts the records that link to it |
-| Choices and currency | The list button above the records changes the choices of a field, makes a choice of a text field, or gives an exact number a currency. For a removed choice, you select what its records get. You see the result before it is saved |
+| Choices, currency and numbers | The list button above the records changes the choices of a field, makes a choice of a text field, or gives an exact number a currency. For a removed choice, you select what its records get. It can also start [automatic numbers](fields.md#automatic-numbers) in a text field, but only the owner can stop them, with the command or the API. You see the result before it is saved |
 | Rules and indexes | The switch button above the records shows the rules of a collection: required and unique fields, defaults, checks, fields that are unique together, computed fields and indexes. The server tries a change on all records before you save it. When records break a new rule, nothing changes. When the structure changed after you opened the window, the page saves nothing and tells you. An account that can only read, or that has a role, does not get this |
 | Test a pattern | Explains a pattern for texts part by part, tries it on your own examples, and counts the records whose value fits. Open it below a query, or with the button next to a field in **Rules and indexes**. When all values fit, you can make a rule of the pattern. An account that can only read, or that has a role, can test a pattern but not make a rule. Everybody who can read the structure of a collection can read the patterns in its rules |
 | Charts | Draws the numbers of a collection. The 3D view shows the same numbers as the flat chart, seen from the side. **Open as a plot** opens a chart on the Plot page with the same fields. A chart that no kind of plot can show does not have it |
@@ -95,6 +125,7 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 | Import a file | Reads Excel, CSV and JSON. An account that can only read does not get this |
 | New collection | Makes a collection with the fields that you choose. You see the result before it is saved. An account that can only read, or that has a role, does not get this |
 | Add field | The button above the records adds fields to a collection. **Value for the existing records** gives all of them a value. Without it, they stay empty in the new field, also when the field has a default. You first see how many records change, and if a role of the database can use the new field. In that case, you must agree before you can save. An account that can only read, or that has a role, does not get this, and an older database server does not have it |
+| Rename | The button above the records gives the collection or one of its fields [another name](fields.md#rename-a-field-or-a-collection). You first see how many links and saved rules get the name, and what keeps the old one. When a role, a trigger or a scheduled action has the name in its rule, only the owner can rename it. An account that can only read, or that has a role, does not get this |
 
 **Two people can edit the same record.** When somebody saved it before you, your save changes nothing. The form
 then shows both values, and you select one for each field. The form cannot change fields with the type `file`, and it
@@ -280,7 +311,7 @@ cargo build -p lobster-cli
 ```
 
 ```bash
-node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,messages,marks,owners,covered,plots,records,edit,files,pictures,late-files,place,collection,helpers,rules,pattern,new-fields}.mjs
+node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,messages,marks,owners,covered,plots,records,edit,files,pictures,late-files,place,collection,helpers,rules,pattern,new-fields,panel}.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library. When a run ends, also after an

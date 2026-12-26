@@ -95,6 +95,7 @@ async fn the_page_gets_only_the_names_of_the_new_changes() {
     let (web, anna) = start().await;
     let answer = web.call(&anna, "/api/schema-changes", &json!({})).await;
     assert_eq!(answer.status, 200, "{}", answer.body);
-    assert_eq!(answer.json(), json!({ "schema_changes": ["add_fields"] }));
+    let names = ["add_fields", "rename_field", "rename_collection"];
+    assert_eq!(answer.json(), json!({ "schema_changes": names }));
     assert_eq!(web.post("/api/schema-changes", "", "{}").await.status, 401);
 }

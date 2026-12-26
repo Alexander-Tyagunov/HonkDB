@@ -38,6 +38,11 @@ impl Records {
         }
     }
 
+    /// Uses the new name of the collection. The sort goes, because its field can have another name.
+    pub fn rename(&mut self, now: String) {
+        *self = Self::new(now, std::mem::take(&mut self.filter));
+    }
+
     /// Reads the ids again, for example after a change.
     pub fn reload(&mut self) {
         self.stale = true;

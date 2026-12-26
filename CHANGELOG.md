@@ -112,7 +112,11 @@ New in the web app, see [the guide](docs/web.md#files-and-pictures):
 - **Ask a query**: Tab fills in the suggestion that has the hint **Press Tab to autofill**.
 - **Add field** above the records adds fields to a collection. Before it saves, it shows the records that get a value, and that roles can read or
   write the field. An open form keeps its texts and gets the new fields.
+- **Rename** above the records gives a collection or a field another name. Before it saves, it shows how many links and saved rules get the name.
+- The window for choices and currencies can also start automatic numbers in a text field that exists.
+- **Ask a query** also suggests `upper`, `weekday`, `date` and `has`.
 - An account that can only read does not get **Import a file**.
+- `lobster panel DB` opens a database in the browser with one command, see [the guide](docs/web.md#open-a-database-with-one-command).
 
 New in the desktop app:
 
@@ -124,6 +128,10 @@ New in the desktop app:
 - A record that changed after a click on **Delete** is not deleted. The app shows the new values first.
 - **New field** adds a field to a collection that exists. Before it saves, it shows the records that get a value, and the roles that can read and write
   the field.
+- **Open admin panel** opens the web app for the database, and signs you in. The database is closed in the desktop app until you select **Stop**.
+  An encrypted database cannot do this yet.
+- **Rename** gives a collection or a field another name. Before it saves, it shows the links and the saved rules that get the name.
+- **Ask a query** also suggests `upper`, `weekday`, `date` and `has`.
 
 New for agents, see [pictures](docs/mcp.md#pictures):
 

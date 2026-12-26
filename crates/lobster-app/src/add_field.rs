@@ -7,16 +7,14 @@
 use eframe::egui::{Key, TextEdit, Ui};
 use egui_phosphor::regular as icon;
 use lobster_core::{
-    AddedFields, Catalog, Database, Error, ErrorCode, Field, InputError, Result, RoleChange, Rules,
-    Snapshot, Writer,
+    AddedFields, Catalog, Database, Error, ErrorCode, Field, InputError, Result, Rules, Snapshot,
+    Writer,
 };
 
 use crate::app::Action;
+use crate::confirm::{self, Step, Steps, Summary};
 use crate::grid::with_separators;
-use crate::history::BY;
-use crate::import_fields::YES_ROLES;
 use crate::schema::{Answer, NewField, type_name};
-use crate::task::{Task, finished};
 use crate::theme::{note, palette, title};
 use crate::ui::{Look, button, dialog, problem};
 
@@ -29,17 +27,11 @@ pub struct AddField {
     default: String,
     /// The text of the value for the records that are there.
     fill: String,
-    /// What the change does. It is there on the second page.
-    shown: Option<Summary>,
     /// The person said yes to the roles on the second page.
     is_agreed: bool,
-    /// The person said yes to the roles that work again.
-    gives_back: bool,
-    running: Option<Task<std::result::Result<Outcome, String>>>,
-    error: Option<String>,
+    steps: Steps<Plan>,
 }
 
-/// The change that the form describes.
 #[derive(Clone, PartialEq)]
 struct Plan {
     collection: String,
@@ -48,62 +40,39 @@ struct Plan {
     fill: Rules,
 }
 
-/// What a plan does to the database as it is now.
 #[derive(Clone, PartialEq)]
-struct Summary {
-    plan: Plan,
+struct Effect {
     records: u64,
     added: AddedFields,
     /// The names of the roles that can read and write the collection.
     readers: Vec<String>,
     writers: Vec<String>,
-    /// The roles that work again with the new field.
-    changed: Vec<RoleChange>,
-    /// The schema before the change. A role with another rule needs another yes, also when no name
-    /// changes, and so does another collection that has the same name now.
-    before: Catalog,
 }
 
-enum Outcome {
-    /// Nothing is saved. `is_other` is true when the person saw something else before.
-    Look {
-        now: Box<Summary>,
-        is_other: bool,
-    },
-    Saved,
-}
+impl confirm::Plan for Plan {
+    type Effect = Effect;
 
-impl Plan {
-    /// Makes the change in a transaction, and tells what it does.
-    fn run(&self, before: &Snapshot, writer: &mut Writer<'_>) -> Result<Summary> {
+    fn run(&self, before: &Snapshot, writer: &mut Writer<'_>) -> Result<Effect> {
         let records = before.count(before.catalog().collection(&self.collection)?)?;
         let value = self.fill.default.clone().map(|value| (self.field.name.clone(), value));
         let fill = value.into_iter().collect();
         let added = writer.add_fields(&self.collection, vec![self.field.clone()], &fill)?;
         let (readers, writers) = writer.catalog().roles_of(&self.collection)?;
-        let (changed, before) = (writer.roles_changed()?, before.catalog().clone());
-        Ok(Summary { plan: self.clone(), records, added, readers, writers, changed, before })
+        Ok(Effect { records, added, readers, writers })
     }
 
-    fn try_it(&self, db: &Database) -> Result<Summary> {
-        db.dry_run(|before, writer| self.run(before, writer))
-    }
-}
-
-impl Summary {
-    /// Saves the change when it still does the same.
-    fn save(self, db: &Database) -> Result<Outcome> {
-        let mut writer = db.write()?;
-        // No one can commit after the first line, so both have the same state.
-        let before = db.read()?;
-        writer.sign(BY, None);
-        let now = self.plan.run(&before, &mut writer)?;
-        if now == self {
-            writer.commit()?;
-            return Ok(Outcome::Saved);
+    fn explain(error: Error) -> String {
+        match error {
+            Error::Input(error) if error.code == ErrorCode::Required => format!(
+                "{}. Write a value for them, or add the field without Required.",
+                error.message
+            ),
+            Error::Input(error) if error.code == ErrorCode::NameRetired => format!(
+                "{}. Programs can still use the old name. Pick another name.",
+                error.message
+            ),
+            other => other.to_string(),
         }
-        drop(writer);
-        Ok(Outcome::Look { now: Box::new(self.plan.try_it(db)?), is_other: true })
     }
 }
 
@@ -114,17 +83,14 @@ impl AddField {
             new: NewField::new(""),
             default: String::new(),
             fill: String::new(),
-            shown: None,
             is_agreed: false,
-            gives_back: false,
-            running: None,
-            error: None,
+            steps: Steps::new(),
         }
     }
 
     #[cfg(test)]
     pub fn is_ready(&self) -> bool {
-        self.running.is_none()
+        !self.steps.is_running()
     }
 
     pub fn show(&mut self, ui: &Ui, db: &Database, snapshot: &Snapshot) -> Answer {
@@ -138,12 +104,12 @@ impl AddField {
         dialog(ui.ctx(), "add field").show(ui.ctx(), |ui| {
             ui.set_width(560.0);
             ui.label(title(format!("New field in {}", self.collection), 20.0));
-            let is_idle = self.running.is_none();
-            ui.add_enabled_ui(is_idle, |ui| match self.shown.clone() {
+            let is_idle = !self.steps.is_running();
+            ui.add_enabled_ui(is_idle, |ui| match self.steps.shown.clone() {
                 None => self.show_form(ui, catalog, records),
                 Some(shown) => self.show_summary(ui, &shown),
             });
-            if let Some(error) = &self.error {
+            if let Some(error) = &self.steps.error {
                 ui.add_space(6.0);
                 problem(ui, error);
             }
@@ -161,7 +127,7 @@ impl AddField {
             });
         });
         // The answer of the other thread must arrive, also when it is an error.
-        if self.running.is_some() {
+        if self.steps.is_running() {
             return Answer::Open;
         }
         // A click next to the dialog does not close it, because it would lose the texts.
@@ -216,9 +182,9 @@ impl AddField {
         }
     }
 
-    fn show_summary(&mut self, ui: &mut Ui, shown: &Summary) {
+    fn show_summary(&mut self, ui: &mut Ui, shown: &Summary<Plan>) {
         let p = palette(ui);
-        let field = &shown.plan.field;
+        let (field, effect) = (&shown.plan.field, &shown.effect);
         let kind = if self.new.has_numbers() {
             crate::schema::NUMBER.to_owned()
         } else {
@@ -227,15 +193,15 @@ impl AddField {
         ui.label(note("Nothing is saved yet. This is what the change does:", p));
         ui.add_space(8.0);
         ui.label(format!("{} gets the field {} ({kind}).", shown.plan.collection, field.name));
-        let filled = shown.added.fields.iter().map(|(_, count)| count).sum::<u64>();
+        let filled = effect.added.fields.iter().map(|(_, count)| count).sum::<u64>();
         if filled > 0 {
             let count = records_text(filled);
             ui.label(format!("Value for the {count} that are there: {}", self.fill.trim()));
-        } else if shown.records > 0 {
-            let count = records_text(shown.records);
+        } else if effect.records > 0 {
+            let count = records_text(effect.records);
             ui.label(format!("The {count} that are there stay empty in this field."));
         }
-        for link in &shown.added.second_links {
+        for link in &effect.added.second_links {
             let (from, target, instead) = (&link.collection, &link.target, &link.instead);
             ui.add_space(6.0);
             problem(
@@ -255,23 +221,17 @@ impl AddField {
                  gets an error from now on. Go back to give it a default.",
             );
         }
-        if !shown.changed.is_empty() {
-            ui.add_space(6.0);
-            for role in &shown.changed {
-                problem(ui, &format!("With this field, {role}."));
-            }
-            ui.checkbox(&mut self.gives_back, YES_ROLES);
-        }
+        self.steps.ask_roles(ui, "this field");
         ui.add_space(8.0);
-        if shown.readers.is_empty() {
+        if effect.readers.is_empty() {
             ui.label("No role can use this collection, so no role can see the new field.");
             return;
         }
         let names = |roles: &[String]| {
             if roles.is_empty() { "nobody".to_owned() } else { roles.join(", ") }
         };
-        ui.label(format!("Roles that can read it: {}", names(&shown.readers)));
-        ui.label(format!("Roles that can write it: {}", names(&shown.writers)));
+        ui.label(format!("Roles that can read it: {}", names(&effect.readers)));
+        ui.label(format!("Roles that can write it: {}", names(&effect.writers)));
         ui.label(note(
             "A role can use all fields of a collection. Put values that a role must not see in \
              another collection.",
@@ -281,28 +241,14 @@ impl AddField {
     }
 
     fn show_buttons(&mut self, ui: &mut Ui, db: &Database) {
-        let Some(shown) = &self.shown else {
+        let Some(shown) = &self.steps.shown else {
             if button(ui, icon::ARROW_RIGHT, "Continue", Look::Main).clicked() {
-                match self.plan() {
-                    Ok(plan) => {
-                        self.start(ui, db, move |db| {
-                            let now = Box::new(plan.try_it(db)?);
-                            Ok(Outcome::Look { now, is_other: false })
-                        });
-                    }
-                    Err(error) => self.error = Some(explain(error)),
-                }
+                self.steps.look(ui, db, self.plan());
             }
             return;
         };
-        let missing = if !shown.changed.is_empty() && !self.gives_back {
-            Some(YES_ROLES)
-        } else if !shown.readers.is_empty() && !self.is_agreed {
-            Some(YES)
-        } else {
-            None
-        };
-        let shown = shown.clone();
+        let has_yes = shown.effect.readers.is_empty() || self.is_agreed;
+        let missing = self.steps.missing().or((!has_yes).then_some(YES));
         let add = ui.add_enabled_ui(missing.is_none(), |ui| {
             button(ui, icon::CHECK, "Add field", Look::Main)
         });
@@ -310,11 +256,10 @@ impl AddField {
             .inner
             .on_disabled_hover_text(format!("First select: {}", missing.unwrap_or_default()));
         if add.clicked() {
-            self.start(ui, db, move |db| shown.save(db));
+            self.steps.save(ui, db);
         }
         if button(ui, icon::ARROW_LEFT, "Back", Look::Quiet).clicked() {
-            self.shown = None;
-            self.error = None;
+            self.steps.back();
         }
     }
 
@@ -340,51 +285,18 @@ impl AddField {
         Ok(Plan { collection: self.collection.clone(), field, fill })
     }
 
-    fn start(
-        &mut self,
-        ui: &Ui,
-        db: &Database,
-        work: impl FnOnce(&Database) -> Result<Outcome> + Send + 'static,
-    ) {
-        let db = db.clone();
-        self.error = None;
-        let work = move || work(&db).map_err(explain);
-        self.running = Some(Task::start(ui.ctx(), work));
-    }
-
     fn finish(&mut self) -> Option<Answer> {
-        match finished(&mut self.running)? {
-            Ok(Outcome::Look { now, is_other }) => {
-                // A yes is only for what the person saw.
-                (self.is_agreed, self.gives_back) = (false, false);
-                self.shown = Some(*now);
-                self.error = is_other.then(|| {
-                    "The database changed in the meantime, so nothing is saved. This is what the \
-                     change does now."
-                        .to_owned()
-                });
+        match self.steps.finish()? {
+            Step::Look => {
+                self.is_agreed = false;
+                None
             }
-            Ok(Outcome::Saved) => {
+            Step::Saved => {
                 let name = self.new.field.name.trim();
                 let message = format!("{} has the field {name} now", self.collection);
-                return Some(Answer::Created(vec![Action::Changed(message)]));
+                Some(Answer::Created(vec![Action::Changed(message)]))
             }
-            Err(error) => self.error = Some(error),
         }
-        None
-    }
-}
-
-/// The hints of the engine for these errors name operations that this dialog does not have.
-fn explain(error: Error) -> String {
-    match error {
-        Error::Input(error) if error.code == ErrorCode::Required => {
-            format!("{}. Write a value for them, or add the field without Required.", error.message)
-        }
-        Error::Input(error) if error.code == ErrorCode::NameRetired => {
-            format!("{}. Programs can still use the old name. Pick another name.", error.message)
-        }
-        other => other.to_string(),
     }
 }
 

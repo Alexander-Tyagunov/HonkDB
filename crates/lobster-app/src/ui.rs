@@ -298,7 +298,8 @@ pub fn nav(ui: &mut Ui, icon: &str, name: &str, number: &str, selected: bool) ->
     let at = pos2(rect.left() + 21.0, y);
     painter.text(at, Align2::CENTER_CENTER, icon, FontId::new(16.0, icons()), icon_ink);
     let at = pos2(rect.left() + 38.0, y);
-    let clip = Rect::from_min_max(rect.min, pos2(rect.right() - 62.0, rect.bottom()));
+    let room = if number.is_empty() { 12.0 } else { 62.0 };
+    let clip = Rect::from_min_max(rect.min, pos2(rect.right() - room, rect.bottom()));
     let font = FontId::new(13.5, medium());
     painter.with_clip_rect(clip).text(at, Align2::LEFT_CENTER, name, font, ink);
     let at = pos2(rect.right() - 12.0, y);

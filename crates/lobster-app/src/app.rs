@@ -6,6 +6,7 @@ use eframe::egui::{Align2, Area, Context, Frame, Id, Order, RawInput, Ui, Vec2};
 use lobster_core::Database;
 use lobster_plot::Plot;
 
+use crate::panel::{Closed, Panel, Programs};
 use crate::share::{self, Picture};
 use crate::shot;
 use crate::start::Start;
@@ -17,6 +18,7 @@ use crate::workspace::Workspace;
 const NOTICE_TIME: f64 = 4.0;
 /// The time for a text about possible damage, or with steps that the person must do.
 const WARNING_TIME: f64 = 30.0;
+const NO_PANEL: &str = "The admin panel cannot open an encrypted database yet. This comes later.";
 const RECOVERED: &str = "One part of this file is damaged, and the app uses the copy. This is normal \
                          after a power cut. If there was none, the last change can be missing: check \
                          your disk.";
@@ -27,11 +29,14 @@ pub struct App {
     notice: Option<(String, f64)>,
     /// A picture of a chart on its way to a file.
     saving: Option<Task<Result<String, String>>>,
+    pub programs: Programs,
 }
 
 enum Screen {
     Start(Start),
     Open(Box<Workspace>),
+    /// The admin panel has the database.
+    Panel(Box<Panel>),
 }
 
 /// What a view asks the window to do.
@@ -50,10 +55,14 @@ pub enum Action {
     Share(Box<Picture>),
     /// A file with a chart is there. The data is as before.
     Saved(String),
+    /// The collection, or a field of it, has another name. `now` is the name of the collection.
+    Renamed { collection: String, now: String },
     /// The data changed, so all views must read it again.
     Changed(String),
     /// Like `Changed`, but the text has the steps after a purge and stays longer.
     Purged(String),
+    /// Closes the database here, and opens the admin panel for it.
+    Panel,
     /// Closes the database.
     Close,
     /// Writes the file again in the newest format, and opens it.
@@ -63,7 +72,12 @@ pub enum Action {
 impl App {
     /// Makes the app. It opens the database at `path` when there is one.
     pub fn new(path: Option<&Path>) -> Self {
-        let mut app = Self { screen: Screen::Start(Start::default()), notice: None, saving: None };
+        let mut app = Self {
+            screen: Screen::Start(Start::default()),
+            notice: None,
+            saving: None,
+            programs: Programs::default(),
+        };
         if let Some(path) = path {
             app.screen = match Database::open(path) {
                 Ok(db) => {
@@ -95,6 +109,18 @@ impl App {
                             self.screen = Screen::Start(Start::default());
                             break;
                         }
+                        Action::Panel if workspace.is_encrypted() => {
+                            self.notice =
+                                Some((NO_PANEL.into(), ui.input(|i| i.time) + NOTICE_TIME));
+                        }
+                        Action::Panel => {
+                            let path = workspace.path().to_owned();
+                            // This closes the database, because the panel needs the file alone.
+                            self.screen = Screen::Start(Start::default());
+                            let panel = Panel::start(ui, path, &self.programs);
+                            self.screen = Screen::Panel(Box::new(panel));
+                            break;
+                        }
                         Action::Upgrade => {
                             let path = workspace.path().to_owned();
                             // This closes the database, because an upgrade needs the file alone.
@@ -119,6 +145,15 @@ impl App {
                         }
                         other => workspace.go(ui.ctx(), other),
                     }
+                }
+            }
+            Screen::Panel(panel) => {
+                if let Some(Closed(message)) = panel.show(ui) {
+                    let until = ui.input(|i| i.time) + NOTICE_TIME;
+                    self.notice = message.map(|message| (message, until));
+                    let mut start = Start::default();
+                    start.open(ui, panel.path.clone());
+                    self.screen = Screen::Start(start);
                 }
             }
         }
@@ -173,10 +208,18 @@ impl App {
     }
 
     #[cfg(test)]
+    pub fn panel(&self) -> Option<&Panel> {
+        match &self.screen {
+            Screen::Panel(panel) => Some(panel),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
     pub fn workspace(&mut self) -> &mut Workspace {
         match &mut self.screen {
             Screen::Open(workspace) => workspace,
-            Screen::Start(_) => panic!("no database is open"),
+            _ => panic!("no database is open"),
         }
     }
 }

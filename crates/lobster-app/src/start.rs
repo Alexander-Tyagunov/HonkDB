@@ -164,6 +164,11 @@ impl Start {
         }
     }
 
+    /// Opens a database that the app had open before.
+    pub fn open(&mut self, ui: &Ui, path: PathBuf) {
+        self.start(ui, path, Choice::Open, None);
+    }
+
     /// Writes the database again in the newest format, and then opens it.
     pub fn upgrade(&mut self, ui: &Ui, path: PathBuf) {
         self.start(ui, path, Choice::Upgrade, None);

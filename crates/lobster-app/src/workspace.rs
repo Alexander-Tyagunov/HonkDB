@@ -22,6 +22,7 @@ use crate::plot::PlotView;
 use crate::query::QueryView;
 use crate::record::RecordPanel;
 use crate::records::Records;
+use crate::rename::Rename;
 use crate::rules::Rules;
 use crate::schema::{Answer, NewCollection};
 use crate::share::{self, ShareView};
@@ -45,6 +46,7 @@ pub struct Workspace {
     record: Option<RecordPanel>,
     new_collection: Option<NewCollection>,
     pub add_field: Option<AddField>,
+    pub rename: Option<Rename>,
     pub indexes: Option<Indexes>,
     pub rules: Option<Rules>,
     zones: Option<Zones>,
@@ -91,6 +93,7 @@ impl Workspace {
             record: None,
             new_collection: None,
             add_field: None,
+            rename: None,
             indexes: None,
             zones: None,
             rules: None,
@@ -99,6 +102,10 @@ impl Workspace {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub fn is_encrypted(&self) -> bool {
+        self.db.is_encrypted()
     }
 
     #[cfg(test)]
@@ -140,10 +147,23 @@ impl Workspace {
             }
             Action::Export(query) => self.export = Some(ExportView::new(query)),
             Action::Share(picture) => self.share = Some(ShareView::new(*picture)),
+            Action::Renamed { collection, now } => {
+                if let Some(panel) = &mut self.record {
+                    panel.rename(&collection, &now);
+                }
+                if let Some(records) = &mut self.records
+                    && records.collection == collection
+                {
+                    records.rename(now);
+                }
+                // Its settings have the old name.
+                self.plot = None;
+            }
             // The app handles these.
             Action::Changed(_)
             | Action::Saved(_)
             | Action::Purged(_)
+            | Action::Panel
             | Action::Close
             | Action::Upgrade => {}
         }
@@ -191,6 +211,16 @@ impl Workspace {
                 Answer::Created(created) => {
                     actions.extend(created);
                     self.add_field = None;
+                }
+            }
+        }
+        if let Some(dialog) = &mut self.rename {
+            match dialog.show(ui, &self.db, &snapshot) {
+                Answer::Open => {}
+                Answer::Cancelled => self.rename = None,
+                Answer::Created(created) => {
+                    actions.extend(created);
+                    self.rename = None;
                 }
             }
         }
@@ -264,9 +294,21 @@ impl Workspace {
             Command::Go(view) => self.view = view,
             Command::Query(text) => return Some(Action::Query(text)),
             Command::NewCollection => self.new_collection = Some(NewCollection::default()),
+            Command::Panel => return self.open_panel(),
             Command::Close => return Some(Action::Close),
         }
         None
+    }
+
+    /// The panel closes the database here, so edits must be saved or discarded before.
+    fn open_panel(&mut self) -> Option<Action> {
+        match &mut self.record {
+            Some(panel) if panel.is_editing() => {
+                panel.warn_unsaved();
+                None
+            }
+            _ => Some(Action::Panel),
+        }
     }
 
     fn select(&mut self, collection: String) {
@@ -303,6 +345,9 @@ impl Workspace {
             let is_history = self.view == View::History;
             if nav(ui, icon::CLOCK_COUNTER_CLOCKWISE, "History", "", is_history) {
                 self.view = View::History;
+            }
+            if nav(ui, icon::BROWSER, "Open admin panel", "", false) {
+                actions.extend(self.open_panel());
             }
             ui.add_space(18.0);
             ui.horizontal(|ui| {
@@ -410,6 +455,9 @@ impl Workspace {
                 }
                 if icon_button(ui, icon::TEXT_COLUMNS, "New field").clicked() {
                     self.add_field = Some(AddField::new(records.collection.clone()));
+                }
+                if icon_button(ui, icon::PENCIL_SIMPLE, "Rename").clicked() {
+                    self.rename = Some(Rename::new(records.collection.clone()));
                 }
                 if icon_button(ui, icon::SHIELD_CHECK, "Rules").clicked() {
                     self.rules = Some(Rules::new(schema, snapshot.catalog()));

@@ -38,9 +38,11 @@ const BODY_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 })
 const MOST_ROWS: u64 = 10_000;
 /// What a person can change from the page. The owner does the rest with the `lobster` command, so a
 /// stolen session cannot remove the history or change who sees what.
-const CHANGES: [&str; 13] = [
+const CHANGES: [&str; 16] = [
     "create_collection",
     "add_fields",
+    "rename_field",
+    "rename_collection",
     "create_index",
     "set_rules",
     "set_computed",
@@ -48,6 +50,7 @@ const CHANGES: [&str; 13] = [
     "set_checks",
     "set_currency",
     "set_choices",
+    "set_numbers",
     "insert",
     "update",
     "delete",
@@ -253,8 +256,12 @@ fn allowed(body: &[u8]) -> Step<Json> {
     let list = changes.get("changes").and_then(Json::as_array).ok_or_else(not_valid)?;
     let is_allowed = |change: &Json| {
         let op = change.get("op").and_then(Json::as_str);
+        // Without numbers, anybody who can write could change and delete the numbered records. So only the
+        // owner can stop them.
+        let stops_numbers = op == Some("set_numbers") && !change["auto"].is_string();
         // Only the owner can use an old name again, and only with the command or the API.
-        op.is_some_and(|op| CHANGES.contains(&op)) && change.get("reuse_names").is_none()
+        let reuses = change.get("reuse_names").is_some();
+        op.is_some_and(|op| CHANGES.contains(&op)) && !stops_numbers && !reuses
     };
     if !list.iter().all(is_allowed) {
         let message = "The web app cannot make this change. Use the lobster command.";

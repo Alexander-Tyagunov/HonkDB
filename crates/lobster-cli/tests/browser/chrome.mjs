@@ -62,7 +62,7 @@ async function start(command, args, find, options = {}) {
 /** Makes a database with example data and three people, one of them with a role of the database, and starts `lobster serve`. */
 export async function shop() {
   const dir = newDir();
-  const run = (args, input = "") => execFileSync(LOBSTER, args, { cwd: dir, env, input, stdio: "pipe" });
+  const run = (args, input = "", more = {}) => execFileSync(LOBSTER, args, { cwd: dir, env: { ...env, ...more }, input, stdio: "pipe" });
   run(["demo", "shop.lobster"]);
   run(["role", "shop.lobster", "sales", "write customers; read orders"]);
   for (const [name, role] of [["anna", "write"], ["bo", "read"], ["cleo", "sales"]]) {
@@ -85,6 +85,12 @@ export function web(shop, port = 0) {
   const to = ["--server", shop.address, "--server-cert", "server-cert"];
   const args = ["web", "shop.lobster", "--listen", `127.0.0.1:${port}`, ...to];
   return start(LOBSTER, args, ({ out }) => out.match(/http:\S+/)?.[0], { cwd: shop.dir });
+}
+
+/** Starts `lobster panel` as the desktop app does. `found` is what it tells about itself. */
+export function panel(dir, db) {
+  const find = ({ out }) => out.endsWith("\n") && JSON.parse(out);
+  return start(LOBSTER, ["panel", db, "--app"], find, { cwd: dir, stdio: ["pipe", "pipe", "pipe"] });
 }
 
 /** Starts Chrome without a window. */

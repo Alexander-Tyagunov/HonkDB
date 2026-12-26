@@ -5,7 +5,8 @@ import { linkTarget } from "./schema.js";
 
 const STAGES = ["where", "select", "sort", "group", "agg", "take", "skip"];
 const WORDS = ["and", "or", "not", "in", "contains", "starts_with", "matches", "null", "today()", "now()", "count()",
-  "sum(", "avg(","min(", "max(", "month(", "week(", "quarter(", "year(", "add_months(", "workdays(", "lower(", "round("];
+  "sum(", "avg(","min(", "max(", "month(", "week(", "quarter(", "year(", "add_months(", "workdays(", "lower(", "round(",
+  "upper(", "weekday(", "date(", "has("];
 /** What can come directly after the collection. */
 const EARLIER = ["as of today()", 'as of "', "as of change "];
 const MOST = 9;
