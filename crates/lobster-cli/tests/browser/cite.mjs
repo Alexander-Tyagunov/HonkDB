@@ -227,7 +227,7 @@ test("a person pastes what the tool of an agent gave", async () => {
   const run = (args, input = "") => execFileSync(LOBSTER, args, { cwd: dir, env: {}, input, encoding: "utf8", stdio: ["pipe", "pipe", "ignore"] });
   run(["demo", "a.lobster"]);
   const query = "orders | where id = 17 | select id, total";
-  const total = "orders | where status = $s | agg n = count()";
+  const total = "orders | where note = $s | agg n = count()";
   const line = (id, method, params) => `${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`;
   const out = run(["mcp", "a.lobster", "--web-address", "https://localhost:7700"], [
     line(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } }),

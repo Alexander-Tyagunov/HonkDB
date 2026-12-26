@@ -412,8 +412,9 @@ test("WEB-15: names of categories in the charts are only text", async () => {
   const hostile = `<img src=x onerror="window.attacked=1">' or 1 = 1`;
   await page.run(async (name) => {
     const { call } = await import("/session.js");
+    const choices = ["open", "paid", "shipped", "refunded", name];
     const changes = [5, 6].map((id) => ({ op: "update", collection: "orders", id, record: { status: name } }));
-    await call("/api/write", { changes });
+    await call("/api/write", { changes: [{ op: "set_choices", collection: "orders", field: "status", choices }, ...changes] });
   }, hostile);
   await page.click(".stage > header .tabs button:nth-of-type(2)");
   await page.wait(".first .chart");

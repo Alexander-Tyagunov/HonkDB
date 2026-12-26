@@ -1,6 +1,6 @@
 //! A demo shop: customers, products, orders and items.
 
-use lobster_core::{Database, Date, Field, Result, Type, Value};
+use lobster_core::{Database, Date, Field, Result, Type, Value, Zone};
 
 const CUSTOMERS: u64 = 5_000;
 const PRODUCTS: u64 = 500;
@@ -36,6 +36,8 @@ const OLD: [&str; 20] = [
     "shipped", "shipped", "shipped", "shipped", "shipped", "shipped", "shipped", "open",
     "refunded", "refunded",
 ];
+/// The steps of an order, in their order.
+const STATUS: &str = "choice [open, paid, shipped, refunded]";
 /// The orders in each month, in percent of a usual month. People buy more before the holidays.
 const SEASON: [u64; 12] = [78, 80, 92, 98, 104, 100, 86, 82, 98, 108, 148, 172];
 
@@ -114,11 +116,12 @@ pub fn fill(db: &Database) -> Result<u64> {
             Field::new("price", Type::Decimal),
         ],
     )?;
+    let steps: Type = STATUS.parse()?;
     w.create_collection(
         "orders",
         vec![
             Field::new("customer", link("customers")),
-            Field::new("status", Type::String).indexed(),
+            Field::new("status", steps.clone()).indexed(),
             Field::new("placed", Type::Date).indexed(),
             Field::new("total", Type::Decimal).indexed(),
             Field::new("note", Type::String),
@@ -168,7 +171,8 @@ pub fn fill(db: &Database) -> Result<u64> {
         let placed = day_before(before);
         // Both use one random number, so the other values do not depend on it.
         let is_recent = i >= ORDERS - RECENT;
-        let status = text(if is_recent { rng.pick(&NEW) } else { rng.pick(&OLD) });
+        let status = if is_recent { rng.pick(&NEW) } else { rng.pick(&OLD) };
+        let status = Value::from_text(status, &steps, Zone::UTC)?;
         let order = w.insert("orders", None, &[customer, status, placed, cents(total), note])?;
         for (product, quantity) in lines {
             let link = |id: u64| Value::Int(id as i64);
