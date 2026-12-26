@@ -319,7 +319,7 @@ impl Cloud {
         let types: HashMap<&str, &Type> =
             collection.fields.iter().map(|field| (field.name.as_str(), &field.ty)).collect();
         let json = serde_json::from_slice(&answer).unwrap_or_default();
-        let result = schema::rows(&json, &types, schema.catalog.zone()?)?;
+        let result = schema::rows(&json, &types, &schema.catalog)?;
         let row = |mut values: Vec<Value<'static>>| {
             let Value::Int(id) = values.remove(0) else { return None };
             let row = Row { names: Arc::clone(&names), values, stored: collection.fields.len() };
@@ -480,14 +480,14 @@ impl View {
     /// The server uses its own limits for the memory and the time.
     pub fn query(&self, query: &str, options: &QueryOptions) -> Read<QueryResult> {
         let body = json!({ "query": query, "max_rows": options.max_rows.min(MOST_ROWS) });
-        let zone = self.schema.catalog.zone()?;
+        let (known, catalog) = (HashMap::new(), &self.schema.catalog);
         if self.waits {
             let stop = options.cancel.as_deref();
             let answer = self.cloud.ask(&json!("query"), body.to_string().as_bytes(), stop)?;
             let json = serde_json::from_slice(&answer).unwrap_or_default();
-            return schema::rows(&json, &HashMap::new(), zone);
+            return schema::rows(&json, &known, catalog);
         }
-        schema::rows(&*self.answer("query", body.to_string())?, &HashMap::new(), zone)
+        schema::rows(&*self.answer("query", body.to_string())?, &known, catalog)
     }
 
     pub fn count(&self, collection: &Collection) -> Read<u64> {

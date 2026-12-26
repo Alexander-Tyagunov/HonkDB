@@ -41,13 +41,19 @@ struct Remote {
 impl Remote {
     /// The start page of an app, and a server with the demo shop.
     fn new(name: &str) -> Self {
+        Self::with(name, |db| {
+            demo::fill(db).unwrap();
+        })
+    }
+
+    fn with(name: &str, fill: impl Fn(&Database)) -> Self {
         let mut far = shop::Shop::empty(name);
-        demo::fill(&Database::create_with_history(far.dir.join("db")).unwrap()).unwrap();
+        fill(&Database::create_with_history(far.dir.join("db")).unwrap());
         far.serve(&[]);
         let near = far.dir.join("near");
         fs::create_dir(&near).unwrap();
         let same = Database::create(near.join("same")).unwrap();
-        demo::fill(&same).unwrap();
+        fill(&same);
         let mut ui = harness(App::new(None), Theme::Light);
         // The app gives its own environment to the program.
         let lobster = near.join("lobster");
@@ -174,6 +180,16 @@ fn a_cloud_database_is_open_like_a_file() {
 
     remote.shop.ui.state_mut().workspace().view = View::History;
     remote.wait("This token cannot read the history");
+}
+
+#[test]
+fn a_query_means_the_same_in_a_cloud_database() {
+    let mut remote = Remote::with("app-language", language::fill);
+    language::allow_all_signs(&remote.shop);
+    remote.ask(&remote.token("read"));
+    remote.far.connect();
+    remote.wait("things");
+    language::check(&mut remote.shop);
 }
 
 #[test]

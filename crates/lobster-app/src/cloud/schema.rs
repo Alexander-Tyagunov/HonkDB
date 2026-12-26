@@ -105,21 +105,26 @@ fn field(json: &Json) -> Read<Option<Field>> {
 
 /// The rows of `/v1/query`. `known` has the exact types of some columns by their name: an answer does not
 /// have the list of a choice.
-pub fn rows(json: &Json, known: &HashMap<&str, &Type>, zone: Zone) -> Read<QueryResult> {
+pub fn rows(json: &Json, known: &HashMap<&str, &Type>, catalog: &Catalog) -> Read<QueryResult> {
+    let zone = catalog.zone()?;
     let unknown = || wrong("rows");
     let names = json["columns"].as_array().ok_or_else(unknown)?;
     let types = json["types"].as_array().filter(|types| types.len() == names.len());
-    let columns = names.iter().zip(types.ok_or_else(unknown)?).map(|(name, ty)| {
-        let name = name.as_str().ok_or_else(unknown)?;
-        let ty = match (known.get(name), ty.as_str().ok_or_else(unknown)?) {
-            (Some(ty), _) => (*ty).clone(),
-            (None, "choice") => Type::String,
-            (None, ty) => ty.parse()?,
-        };
-        Ok(Column { name: name.to_owned(), ty })
-    });
+    let rows = json["rows"].as_array().ok_or_else(unknown)?;
+    let columns =
+        names.iter().zip(types.ok_or_else(unknown)?).enumerate().map(|(i, (name, ty))| {
+            let name = name.as_str().ok_or_else(unknown)?;
+            let ty = match (known.get(name), ty.as_str().ok_or_else(unknown)?) {
+                (Some(ty), _) => (*ty).clone(),
+                (None, "choice") => {
+                    choice(&rows.iter().filter_map(|row| row[i].as_str()).collect(), catalog)
+                }
+                (None, ty) => ty.parse()?,
+            };
+            Ok(Column { name: name.to_owned(), ty })
+        });
     let columns: Vec<Column> = columns.collect::<Read<_>>()?;
-    let rows = json["rows"].as_array().ok_or_else(unknown)?.iter().map(|row| {
+    let rows = rows.iter().map(|row| {
         let row = row.as_array().filter(|row| row.len() == columns.len()).ok_or_else(unknown)?;
         row.iter().zip(&columns).map(|(cell, column)| value(cell, &column.ty, zone)).collect()
     });
@@ -135,6 +140,23 @@ pub fn rows(json: &Json, known: &HashMap<&str, &Type>, zone: Zone) -> Read<Query
         is_hidden: plan.is_none(),
     };
     Ok(QueryResult { columns, rows, stats, versions: None, source: None })
+}
+
+/// The only list of the database with all these names. With two such lists it is a text, because a wrong
+/// list gives wrong colors.
+fn choice(names: &HashSet<&str>, catalog: &Catalog) -> Type {
+    let has_all = |ty: &&Type| match ty {
+        Type::Choice(list) => {
+            list.names().filter(|name| names.contains(name)).count() == names.len()
+        }
+        _ => false,
+    };
+    let fields = catalog.collections.iter().flat_map(|collection| &collection.fields);
+    let mut lists = fields.map(|field| &field.ty).filter(has_all);
+    match lists.next() {
+        Some(first) if lists.all(|list| list == first) => first.clone(),
+        _ => Type::String,
+    }
 }
 
 /// One value of an answer.
@@ -168,9 +190,10 @@ pub fn error(status: u64, body: &[u8]) -> Error {
     input.hint = error["hint"].as_str().map(shown);
     let at = |name: &str| error[name].as_u64().map(|at| at as usize);
     input.span = at("start").zip(at("end")).map(|(start, end)| start..end);
-    // The windows look only for these.
+    // The windows need no other ones.
     input.code = match error["code"].as_str().unwrap_or_default() {
         "unknown_name" => ErrorCode::UnknownName,
+        "invalid_value" => ErrorCode::InvalidValue,
         "record_changed" => ErrorCode::RecordChanged,
         "record_not_found" => ErrorCode::RecordNotFound,
         "result_too_large" => ErrorCode::QueryTooLarge,
