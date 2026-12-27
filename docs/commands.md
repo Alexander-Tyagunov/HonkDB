@@ -290,6 +290,7 @@ you can read the section and compare. `--json` prints what the agent gets.
 | `honk token remove DB NAME` | stops a token at the next request |
 | `honk token publish DB NAME` | permits this token to publish live views. `--off` takes the right away and stops its views |
 | `honk web-view DB` | opens the Web view of a database, in the browser of this computer, without a server and an account. No other program can use the database until you stop it with Ctrl-C |
+| `honk web-view DB DB ...` | opens [several databases](web.md#open-several-databases), each in its own page |
 | `honk web-view ssh://HOST` | opens the database of a server on [another computer](web.md#open-a-database-on-another-computer) in the browser of this one |
 | `honk web DB --socket DIR` | gives people a web page for a database that `honk serve DB --socket DIR` has open. Only for browsers on this computer, on port 7700 |
 | `honk web DB --server ADDRESS --server-cert FILE` | the same, for a server that uses TLS and not a socket |

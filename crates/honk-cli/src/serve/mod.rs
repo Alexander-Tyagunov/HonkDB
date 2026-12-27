@@ -354,6 +354,10 @@ async fn serve(
     Ok(last)
 }
 
+/// The least memory for one of several databases of `honk web-view`, when the computer has it.
+#[cfg(unix)]
+const LEAST_SHARE: u64 = 512 << 20;
+
 /// The server of `honk web-view`: only on a socket, with tokens from another place.
 #[cfg(unix)]
 pub struct Private {
@@ -364,8 +368,16 @@ pub struct Private {
 
 #[cfg(unix)]
 impl Private {
-    pub fn open(path: &Path, open: impl FnOnce(&Path, usize) -> Result<Database>) -> Result<Self> {
-        let limits = Limits::new(place::memory());
+    /// `among` is the number of databases that one command opens. Each has its server, and they share the
+    /// memory. A server with less than [`LEAST_SHARE`] would take only small requests.
+    pub fn open(
+        path: &Path,
+        among: u8,
+        open: impl FnOnce(&Path, usize) -> Result<Database>,
+    ) -> Result<Self> {
+        let all = place::memory();
+        let share = (all / u64::from(among.max(1))).max(LEAST_SHARE).min(all);
+        let limits = Limits::new(share);
         let db = open(path, limits.cache)?;
         if let Some(kind) = place::network_disk(path)? {
             bail!(

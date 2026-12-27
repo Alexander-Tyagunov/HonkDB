@@ -16,6 +16,7 @@ use super::accounts::Accounts;
 use super::builds::Builds;
 use super::clock::Clock;
 use super::content::Content;
+use super::databases::Databases;
 use super::errors;
 use super::files::LIMITS;
 use super::guard::{Site, is_from, proof};
@@ -69,6 +70,7 @@ pub struct App {
     pub known: Lane,
     pub files: Files,
     pub builds: Arc<Builds>,
+    pub databases: Arc<Databases>,
 }
 
 impl App {
@@ -91,6 +93,7 @@ impl App {
             known: Lane::new(),
             files,
             builds: Arc::new(Builds::new()),
+            databases: Arc::default(),
         }
     }
 
@@ -177,6 +180,7 @@ impl App {
         }
         match route {
             Route::Me => Ok(Self::describe(signed)),
+            Route::Databases => Ok(Reply::json(&self.databases.json())),
             Route::ChangePassword => self.change_password(signed, &body).await,
             Route::Confirm => self.confirm(signed, &body).await,
             Route::Describe => self.call(Call::Describe, &from, b"").await,

@@ -5,11 +5,15 @@
 //! account and its token are in this folder too, so the tokens and the accounts of the database do not
 //! work here, and their files stay as they are.
 //!
-//! With `ssh://HOST`, only the web app runs here, see [`serve_remote`].
+//! With `ssh://HOST`, only the web app runs here, see [`serve_remote`]. With several databases, each one has
+//! its own process, see [`many`].
 
-use std::io::{self, IsTerminal, Write};
+mod many;
+
+use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -20,10 +24,12 @@ use tokio::sync::oneshot;
 use zeroize::Zeroizing;
 
 use crate::folder::Folder;
+use crate::key::KeyArgs;
 use crate::remote::client::{Access, Client};
 use crate::remote::{Place, RemoteArgs};
 use crate::token::{hex, random};
 use crate::web::accounts::{self, Accounts};
+use crate::web::databases::{Databases, MOST, MOST_LINE};
 use crate::web::identity::Server;
 use crate::{log, serve, web};
 
@@ -34,26 +40,50 @@ pub const START_PAGE: &str = "open.html";
 
 #[derive(clap::Args)]
 pub struct Args {
-    /// The file, or <ssh://HOST> for a server on another computer
-    pub db: PathBuf,
+    /// The file, or <ssh://HOST> for a server on another computer. With more than one, each database has
+    /// its own page, and the pages list all of them
+    #[arg(required = true, value_name = "DB")]
+    pub dbs: Vec<PathBuf>,
     /// For another program: open no browser, print one line of JSON, and stop when the standard input
     /// ends
     #[arg(long)]
     app: bool,
+    /// `honk web-view` starts itself with this for each of several databases. The standard input then
+    /// has the list for the pages
+    #[arg(long, hide = true, requires = "app", value_parser = clap::value_parser!(u8).range(2..=MOST as i64))]
+    among: Option<u8>,
     #[command(flatten)]
     remote: RemoteArgs,
 }
 
+impl Args {
+    /// The other databases have their own process, which reads the key by itself.
+    pub fn is_many(&self) -> bool {
+        self.dbs.len() > 1
+    }
+
+    fn among(&self) -> u8 {
+        self.among.unwrap_or(1)
+    }
+}
+
 /// `open` gets the path of the database and the bytes for the page cache.
-pub fn run(args: &Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> Result<ExitCode> {
+pub fn run(
+    args: &Args,
+    key: &KeyArgs,
+    open: impl FnOnce(&Path, usize) -> Result<Database>,
+) -> Result<ExitCode> {
     if args.app && io::stdout().is_terminal() {
         bail!("--app is for another program, and its output has a password. Leave it out");
     }
     let mut is_told = false;
-    let result = match args.remote.place(&args.db) {
-        Ok(Some(place)) => serve_remote(args, place, &mut is_told),
-        Ok(None) => serve_both(args, open, &mut is_told),
-        Err(error) => Err(error),
+    let result = match args.dbs.as_slice() {
+        [db] => match args.remote.place(db) {
+            Ok(Some(place)) => serve_remote(args, place, &mut is_told),
+            Ok(None) => serve_both(args, db, open, &mut is_told),
+            Err(error) => Err(error),
+        },
+        _ => many::run(args, key, &mut is_told),
     };
     match result {
         // The program waits for one line. After it, an error is only for the log.
@@ -67,11 +97,12 @@ pub fn run(args: &Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> 
 
 fn serve_both(
     args: &Args,
+    db: &Path,
     open: impl FnOnce(&Path, usize) -> Result<Database>,
     is_told: &mut bool,
 ) -> Result<()> {
     web::refuse_root()?;
-    let server = serve::Private::open(&args.db, open)?;
+    let server = serve::Private::open(db, args.among(), open)?;
     let folder = Folder::new(&std::env::temp_dir())?;
     let password = Zeroizing::new(hex(&random::<16>()?));
     let accounts = folder.join(NAME);
@@ -92,6 +123,7 @@ fn serve_both(
         .enable_all()
         .max_blocking_threads(web::BLOCKING_THREADS)
         .build()?;
+    let databases = Arc::<Databases>::default();
     let result = runtime.block_on(async {
         if is_ready.await.is_err() {
             // The thread has the reason.
@@ -105,12 +137,12 @@ fn serve_both(
             tokio::select! {
                 () = serve::stop_signal() => {}
                 () = hangup() => {}
-                () = input_end(), if args.app => {}
+                () = other_program(args, &databases), if args.app => {}
                 _ = is_gone => {}
             }
         };
-        web::run_here(Accounts::of(&accounts), Server::socket(folder.to_path_buf())?, show, stop)
-            .await
+        let (accounts, server) = (Accounts::of(&accounts), Server::socket(folder.to_path_buf())?);
+        web::run_here(accounts, server, Arc::clone(&databases), args.among(), show, stop).await
     });
     runtime.shutdown_timeout(Duration::from_secs(1));
     // The web app is gone now, so nobody sends the server a new request.
@@ -127,7 +159,7 @@ fn serve_both(
 fn serve_remote(args: &Args, place: Place, is_told: &mut bool) -> Result<()> {
     web::refuse_root()?;
     place.needs_ssh()?;
-    if args.app && place.token_file.is_none() {
+    if args.app && args.among.is_none() && place.token_file.is_none() {
         bail!("--app with ssh:// needs --token-file, because it asks nothing");
     }
     let mut client = Client::new(Access::open(place)?)?;
@@ -144,6 +176,7 @@ fn serve_remote(args: &Args, place: Place, is_told: &mut bool) -> Result<()> {
         .build()?;
     let folder = tunnel.folder.to_path_buf();
     let mut is_lost = false;
+    let databases = Arc::<Databases>::default();
     let result = runtime.block_on(async {
         let show = |address: String| {
             let start = start_page(&folder, &address, &password)?;
@@ -156,11 +189,11 @@ fn serve_remote(args: &Args, place: Place, is_told: &mut bool) -> Result<()> {
             tokio::select! {
                 () = serve::stop_signal() => {}
                 () = hangup() => {}
-                () = input_end(), if args.app => {}
+                () = other_program(args, &databases), if args.app => {}
                 () = tunnel.end() => is_lost = true,
             }
         };
-        web::run_here(accounts, server, show, stop).await
+        web::run_here(accounts, server, Arc::clone(&databases), args.among(), show, stop).await
     });
     runtime.shutdown_timeout(Duration::from_secs(1));
     log::flush();
@@ -207,7 +240,7 @@ fn start_page(folder: &Path, address: &str, password: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Opens the start page. Google Chrome comes first, because the app is tested there.
+/// Tells the person about the start page, and opens it.
 fn show_browser(start: &Path, address: &str, password: &str) -> Result<()> {
     let mut out = io::stdout().lock();
     writeln!(
@@ -220,9 +253,13 @@ fn show_browser(start: &Path, address: &str, password: &str) -> Result<()> {
         writeln!(out, "Or sign in at {address} with the name {NAME} and the password {password}")?;
     }
     writeln!(out, "Stop it with Ctrl-C.")?;
-    let start = start.to_owned();
-    // A browser can take long, and it can run until its window closes.
-    thread::spawn(move || {
+    open_browser(vec![start.to_owned()]);
+    Ok(())
+}
+
+/// Google Chrome comes first, because the app is tested there.
+fn open_browser(pages: Vec<PathBuf>) {
+    let open = |page: &Path| {
         let tries: &[&[&str]] = if cfg!(target_os = "macos") {
             &[&["/usr/bin/open", "-a", "Google Chrome"], &["/usr/bin/open"]]
         } else {
@@ -230,14 +267,18 @@ fn show_browser(start: &Path, address: &str, password: &str) -> Result<()> {
         };
         for command in tries {
             let mut open = Command::new(command[0]);
-            open.args(&command[1..]).arg(&start);
+            open.args(&command[1..]).arg(page);
             open.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
             if open.status().is_ok_and(|status| status.success()) {
                 return;
             }
         }
-    });
-    Ok(())
+    };
+    // A browser can take long, and it can run until its window closes. Then the next page waits for it, so
+    // each page has its own thread.
+    for page in pages {
+        thread::spawn(move || open(&page));
+    }
 }
 
 /// The window of the Terminal closed.
@@ -246,6 +287,34 @@ pub async fn hangup() {
     match signal(SignalKind::hangup()) {
         Ok(mut hangup) => drop(hangup.recv().await),
         Err(_) => std::future::pending().await,
+    }
+}
+
+/// Ends when the other program is gone. For one of several databases, that program also sends the list.
+async fn other_program(args: &Args, databases: &Arc<Databases>) {
+    if args.among.is_none() {
+        return input_end().await;
+    }
+    let (ended, is_ended) = oneshot::channel::<()>();
+    let databases = Arc::clone(databases);
+    thread::spawn(move || {
+        if let Err(error) = read_lists(BufReader::new(io::stdin()), &databases) {
+            log::error(&format!("the list of the databases is not correct: {error:#}"));
+        }
+        drop(ended);
+    });
+    let _ = is_ended.await;
+}
+
+/// Reads one list from each line. After a line that is not correct, nobody can trust the next ones.
+fn read_lists(mut input: impl BufRead, databases: &Databases) -> Result<()> {
+    loop {
+        let mut line = Vec::new();
+        input.by_ref().take(MOST_LINE as u64 + 1).read_until(b'\n', &mut line)?;
+        if line.is_empty() {
+            return Ok(());
+        }
+        databases.set(&line)?;
     }
 }
 

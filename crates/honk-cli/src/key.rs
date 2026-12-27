@@ -56,6 +56,22 @@ pub enum Command {
 }
 
 impl KeyArgs {
+    /// The same options for another start of this program. The variable goes there by itself.
+    #[cfg(unix)]
+    pub fn again(&self) -> Result<Vec<&std::ffi::OsStr>> {
+        let mut args = Vec::new();
+        if let Some(file) = &self.key_file {
+            args.extend(["--key-file".as_ref(), file.as_os_str()]);
+        }
+        if let Some(file) = &self.password_file {
+            if file == Path::new("-") {
+                bail!("--password-file - works only with one database. Use a file");
+            }
+            args.extend(["--password-file".as_ref(), file.as_os_str()]);
+        }
+        Ok(args)
+    }
+
     /// For a database on another computer. The variable is for the files here, so it is no error.
     pub fn refuse(&self) -> Result<()> {
         if self.key_file.is_some() || self.password_file.is_some() {

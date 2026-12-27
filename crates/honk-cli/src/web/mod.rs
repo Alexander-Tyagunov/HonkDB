@@ -9,6 +9,8 @@ pub(crate) mod builds;
 pub(crate) mod chunks;
 mod clock;
 pub(crate) mod content;
+#[cfg_attr(not(unix), allow(dead_code, reason = "honk web-view does not work there"))]
+pub mod databases;
 mod entry;
 mod errors;
 pub mod files;
@@ -59,6 +61,7 @@ use crate::token::{hex, random};
 use accounts::Accounts;
 use api::App;
 use clock::Clock;
+use databases::Databases;
 use guard::Site;
 use identity::Server;
 use memory::Memory;
@@ -128,7 +131,7 @@ fn run_after(check_user: impl FnOnce() -> Result<()>, args: Args) -> Result<()> 
         .build()?;
     let result = runtime.block_on(async {
         let ports = Ports::open(args.listen.port())?;
-        let app = make_app(&ports, tls.is_some(), accounts, server)?;
+        let app = make_app(&ports, tls.is_some(), accounts, server, MEMORY)?;
         // Not in the log: a log can go to other people and programs.
         writeln!(io::stdout(), "Open this address in a browser: {}", app.site.address())?;
         serve(ports, tls, Arc::new(app), stop_signal()).await
@@ -138,11 +141,17 @@ fn run_after(check_user: impl FnOnce() -> Result<()>, args: Args) -> Result<()> 
     result
 }
 
-fn make_app(ports: &Ports, is_tls: bool, accounts: Accounts, server: Server) -> Result<App> {
+fn make_app(
+    ports: &Ports,
+    is_tls: bool,
+    accounts: Accounts,
+    server: Server,
+    memory: usize,
+) -> Result<App> {
     let label = hex(&random::<16>()?);
     let site = Site::new(ports.port(), (!is_tls).then_some(&label));
     let files = Files::new(std::env::current_exe()?);
-    let (upstream, memory) = (Upstream::new(server), Memory::new(MEMORY));
+    let (upstream, memory) = (Upstream::new(server), Memory::new(memory));
     Ok(App::new(site, accounts, upstream, memory, files, Clock::default()))
 }
 
@@ -153,16 +162,20 @@ pub fn refuse_root() -> Result<()> {
 }
 
 /// The web app for `honk web-view`, on a port that the system selects. `show` gets the address when a
-/// browser can open it.
+/// browser can open it. `among` is the number of databases that the command opened, which share the memory.
 #[cfg(unix)]
 pub async fn run_here(
     accounts: Accounts,
     server: Server,
+    databases: Arc<Databases>,
+    among: u8,
     show: impl FnOnce(String) -> Result<()>,
     stop: impl Future<Output = ()>,
 ) -> Result<()> {
     let ports = Ports::open(0)?;
-    let app = make_app(&ports, false, accounts, server)?;
+    let memory = (MEMORY / usize::from(among.max(1))).max(MEMORY / 2);
+    let mut app = make_app(&ports, false, accounts, server, memory)?;
+    app.databases = databases;
     show(app.site.address())?;
     serve(ports, None, Arc::new(app), stop).await
 }

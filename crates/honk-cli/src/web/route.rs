@@ -48,10 +48,12 @@ pub enum Route {
     /// The live views, and what a person does with them.
     Views,
     ChangeViews,
+    /// The databases that the same command opened, see [`super::databases`].
+    Databases,
 }
 
 /// All of them need the method `POST`, so no value is in an address and no link can start one.
-pub const API: [(&str, Route); 22] = [
+pub const API: [(&str, Route); 23] = [
     ("/api/sign-in", Route::SignIn),
     ("/api/challenge", Route::Challenge),
     ("/api/resume", Route::Resume),
@@ -74,6 +76,7 @@ pub const API: [(&str, Route); 22] = [
     ("/api/limits", Route::Limits),
     ("/api/views", Route::Views),
     ("/api/views-change", Route::ChangeViews),
+    ("/api/databases", Route::Databases),
 ];
 
 impl Route {
@@ -111,6 +114,7 @@ impl Route {
             Self::Limits => "limits",
             Self::Views => "views",
             Self::ChangeViews => "change_views",
+            Self::Databases => "databases",
         }
     }
 

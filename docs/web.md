@@ -26,6 +26,24 @@ Some things to know:
 
 If several people use the database, or programs need it at the same time, see [Start it](#start-it).
 
+## Open several databases
+
+Name more than one database, also one on [another computer](#open-a-database-on-another-computer):
+
+```bash
+honk web-view shop.honk office.honk ssh://HOST
+```
+
+Each database opens in its own page and signs you in there. At the side, each page lists the **Databases** of the command, and a click goes to
+the page of another one. Ctrl-C stops all of them.
+
+- Each page has its own address and its own session, so a page can read and change only its own database.
+- When one database stops, the others go on, and the list says **stopped**.
+- When one database cannot start, the command stops the others and says why.
+- One command opens at most 20 databases. Together they share the memory, but each one can use up to 512 MiB.
+- `--key-file` or `--password-file` is for all files of the command. If only some files are encrypted, use a second command for the others.
+- `--token-file`, `--server-cert` and `--server-port` work with exactly one `ssh://HOST`. Without `--token-file`, the command asks for each token.
+
 ## Open a database on another computer
 
 When `honk serve` runs on another computer, for example in a private network of a cloud, and you can reach it with `ssh`:
@@ -348,7 +366,7 @@ cargo build -p honk-cli
 ```
 
 ```bash
-node --test --test-force-exit crates/honk-cli/tests/browser/{security,sessions,ends,exports,messages,marks,owners,covered,plots,records,edit,files,pictures,late-files,place,collection,helpers,rules,pattern,new-fields,web-view,help}.mjs
+node --test --test-force-exit crates/honk-cli/tests/browser/{security,sessions,ends,exports,messages,marks,owners,covered,plots,records,edit,files,pictures,late-files,place,collection,helpers,rules,pattern,new-fields,web-view,databases,help}.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library. When a run ends, also after an

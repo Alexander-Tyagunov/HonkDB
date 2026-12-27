@@ -172,6 +172,20 @@ Only `honk serve`, `honk web`, `honk frames` and `honk views` use the network. [
   asks for its own token and key.
 - **The shell gives no right.** `.create`, `.add` and `.rename` are operations of `/v1/write`, and the server checks the token for each.
 
+### Several databases in the Web view
+
+`honk web-view` with several databases starts one process for each database, with its own web app.
+
+- **A page reaches only its own database.** Each page has its own origin with 128 random bits in its name, and each process knows only its own
+  sessions and its own database server. So a stolen session, a script in a page or a mistake in one process does not open another database.
+- **This does not hold against a program that runs in one of the processes.** All of them have the same user of the system, so such a program can read
+  the other files too. A sandbox for each process does not exist yet.
+- **The list has only names and addresses.** Each page can read it after the sign-in, so a stolen session shows the names of the other databases.
+  An address gives no access. Each process accepts only addresses of the exact form that a web app here has, and it stops after a list that is not correct.
+- **The page asks again before it goes to another database.** After the end of a database, another program can take its port.
+- **No process stays alone.** The input of each one is a pipe from the command. The system closes it when the command ends, also after `kill -9`, and then the
+  process stops. The command kills a process that does not stop after 15 seconds.
+
 ### A database on another computer
 
 `ssh://HOST` in the place of a database file starts the `ssh` of the system. HonkDB has no SSH code of its own. The web app of
