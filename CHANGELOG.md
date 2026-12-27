@@ -31,7 +31,8 @@ New in the command and the server:
 - `ssh://HOST` in the place of the database file works with a server on another computer: `honk web-view ssh://HOST` opens its database in your
   browser, and most other commands read and change it, for example `shell`, `query`, `import`, `undo`, `file`, `trigger` and `role`. `ssh` makes the connection, and the token stays in the memory, see
   [Use it from your computer over SSH](docs/server.md#use-it-from-your-computer-over-ssh).
-- `honk web-view shop.honk office.honk` opens several databases with one command. Each has its own page, and the pages list all of them, see
+- `honk web-view shop.honk office.honk` opens several databases with one command. You sign in one time, on a start page that lists them. Each database has its own
+  page and its own process, and a sign-out ends all of them, see
   [Open several databases](docs/web.md#open-several-databases).
 - `honk shell` and the new command `honk write` change records with a line of HonkQuery, such as
   `update orders where id = 7 set status = "paid"`, in a file and with `ssh://HOST`, see

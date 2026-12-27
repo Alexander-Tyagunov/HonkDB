@@ -1,8 +1,9 @@
 import {
-  canSignIn, clocks, cover, elapsed, endAll, isSeen, LONGEST, REPLACED, reset, resume, signIn, signOut, uncover,
-  whoIsIt,
+  canSignIn, clocks, cover, elapsed, endAll, findHome, isSeen, LONGEST, REPLACED, reset, resume, signIn, signInWithCode,
+  signOut, uncover, whoIsIt,
 } from "./session.js";
-import { forgetCitation, takeCitation } from "./citation.js";
+import { citationText, forgetCitation, keepCitation, takeCitation } from "./citation.js";
+import { goHome, takeCode } from "./enter.js";
 import { Scene } from "./scene.js";
 import { HALF_SAVED, make, NO_ANSWER, openExports, unsaved } from "./ui.js";
 import { Workspace } from "./workspace.js";
@@ -13,6 +14,10 @@ let workspace = null;
 let account = "";
 /** The password from the start page of `honk web-view`, until the page used it. */
 let given = "";
+/** The start page of `honk web-view` signs the person in, so this page never asks for a password. */
+let isLed = false;
+/** The code of the start page, until the page used it. */
+let code = null;
 /** The picture of a page without data. */
 let scene = null;
 /** Who was here, and on which screen and collection, when the time of a session was over. It has no text
@@ -236,8 +241,27 @@ function notSaved() {
   return openWork().map(([, text]) => ` ${text}`).join("");
 }
 
+/** The page after the end of a session that came from the start page. */
+function showEnter(message) {
+  const enterAgain = make("button", { id: "enter", className: "main", textContent: "Open the database again" });
+  const error = make("p", { id: "error", role: "alert", textContent: message });
+  enterAgain.addEventListener("click", async () => {
+    enterAgain.disabled = true;
+    try {
+      await goHome(citationText());
+    } catch (failure) {
+      error.textContent = reason(failure);
+      enterAgain.disabled = false;
+    }
+  });
+  const picture = new Scene();
+  putEmpty(gate(picture.element, make("h1", { textContent: "HonkDB" }), error, enterAgain), picture);
+  enterAgain.focus();
+}
+
 function showSignIn(message = "") {
   if (document.querySelector("#lost")) return;
+  if (isLed) return showEnter(message);
   const name = make("input", { id: "name", autocomplete: "username", required: true });
   const password = make("input", {
     id: "password",
@@ -288,7 +312,8 @@ function showSignIn(message = "") {
 
 async function showHome() {
   const person = await whoIsIt();
-  const next = new Workspace(person.name, leave, startAgain);
+  isLed = person.isLed;
+  const next = new Workspace(person.name, leave, startAgain, isLed);
   const isSame = Boolean(earlier && person.account) && earlier.account === person.account && !isOld();
   const place = isSame ? earlier.place : null;
   earlier = null;
@@ -316,7 +341,7 @@ async function leave() {
   putEmpty(gate(make("p", { role: "status", textContent: "Signing out" })));
   try {
     await signOut();
-    showSignIn();
+    showSignIn(isLed ? "You signed out of all databases." : "");
   } catch (failure) {
     const again = make("button", { id: "again", className: "main", textContent: "Try again" });
     again.addEventListener("click", leave);
@@ -364,6 +389,25 @@ async function signInGiven() {
   }
 }
 
+/** A page without a session. With a start page, it goes there and comes back with a code. It goes by itself only
+ * when there is nothing to tell the person, and a code that did not work never leads to a next one. */
+async function startLed(message) {
+  const brought = code;
+  code = null;
+  if (brought) {
+    await signInWithCode(brought);
+    if (brought.note) keepCitation(brought.note);
+    await showHome();
+  } else if (message) {
+    showEnter(message);
+  } else {
+    await goHome(citationText());
+  }
+}
+
+// A code belongs to a tab that waits for it, and such a tab loads the page. Any other one only leaves the address.
+addEventListener("hashchange", () => takeCode());
+
 // Somebody opened the start page again in this tab. A session that runs goes on.
 addEventListener("hashchange", () => {
   const password = takePassword();
@@ -384,7 +428,13 @@ async function start(ended = "", message = ended) {
         make("p", { id: "no-key", textContent: text })), picture);
     } else if (await resume()) {
       given = "";
+      if (code?.note) keepCitation(code.note);
+      code = null;
       await showHome();
+    } else if ((await findHome()).home) {
+      isLed = true;
+      await reset();
+      await startLed(message);
     } else if (given) {
       await signInGiven();
       await showHome();
@@ -406,6 +456,7 @@ async function start(ended = "", message = ended) {
 // A click on a citation in this tab. Without a workspace, it waits for the sign-in.
 addEventListener("hashchange", () => takeCitation() && workspace?.showCitation());
 
+code = takeCode();
 given = takePassword();
 takeCitation();
 await start();

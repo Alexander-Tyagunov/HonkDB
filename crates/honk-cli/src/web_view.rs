@@ -10,10 +10,10 @@
 
 mod many;
 
-use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
+use std::io::{self, BufReader, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::sync::Arc;
+use std::sync::mpsc::sync_channel;
 use std::thread;
 use std::time::Duration;
 
@@ -28,14 +28,17 @@ use crate::key::KeyArgs;
 use crate::remote::client::{Access, Client};
 use crate::remote::{Place, RemoteArgs};
 use crate::token::{hex, random};
+use crate::web::Led;
 use crate::web::accounts::{self, Accounts};
-use crate::web::databases::{Databases, MOST, MOST_LINE};
+use crate::web::databases::MOST;
 use crate::web::identity::Server;
 use crate::{log, serve, web};
 
 /// The name of the account. The history shows it.
 const NAME: &str = "web-view";
 const DAYS: u16 = 365;
+/// The most messages that wait for the start page.
+const MOST_WAITING: usize = 256;
 pub const START_PAGE: &str = "open.html";
 
 #[derive(clap::Args)]
@@ -49,7 +52,7 @@ pub struct Args {
     #[arg(long)]
     app: bool,
     /// `honk web-view` starts itself with this for each of several databases. The standard input then
-    /// has the list for the pages
+    /// has the messages of the start page
     #[arg(long, hide = true, requires = "app", value_parser = clap::value_parser!(u8).range(2..=MOST as i64))]
     among: Option<u8>,
     #[command(flatten)]
@@ -64,6 +67,27 @@ impl Args {
 
     fn among(&self) -> u8 {
         self.among.unwrap_or(1)
+    }
+
+    /// The end of the standard input is the sign to stop. One of several databases reads messages there.
+    fn is_for_program(&self) -> bool {
+        self.app && self.among.is_none()
+    }
+
+    /// The connection to the start page, for one of several databases.
+    fn led(&self, password: &Zeroizing<String>) -> Option<Led> {
+        self.among?;
+        let (out, lines) = sync_channel::<String>(MOST_WAITING);
+        thread::spawn(move || {
+            for line in lines {
+                let mut out = io::stdout().lock();
+                if out.write_all(line.as_bytes()).and_then(|()| out.flush()).is_err() {
+                    break;
+                }
+            }
+        });
+        let input = Box::new(BufReader::new(io::stdin()));
+        Some(Led { name: NAME, password: password.clone(), input, out })
     }
 }
 
@@ -123,26 +147,30 @@ fn serve_both(
         .enable_all()
         .max_blocking_threads(web::BLOCKING_THREADS)
         .build()?;
-    let databases = Arc::<Databases>::default();
     let result = runtime.block_on(async {
         if is_ready.await.is_err() {
             // The thread has the reason.
             return Ok(());
         }
+        // Before the person or a program knows the address, so no early signal leaves the folder there.
+        let (signal, hangup) = (serve::stop_signal(), hangup());
         let show = |address: String| {
+            if args.among.is_some() {
+                return show_parent(is_told, &address);
+            }
             let start = start_page(&folder, &address, &password)?;
             show(args, is_told, &start, &address, &password)
         };
         let stop = async {
             tokio::select! {
-                () = serve::stop_signal() => {}
-                () = hangup() => {}
-                () = other_program(args, &databases), if args.app => {}
+                () = signal => {}
+                () = hangup => {}
+                () = input_end(), if args.is_for_program() => {}
                 _ = is_gone => {}
             }
         };
         let (accounts, server) = (Accounts::of(&accounts), Server::socket(folder.to_path_buf())?);
-        web::run_here(accounts, server, Arc::clone(&databases), args.among(), show, stop).await
+        web::run_here(accounts, server, args.led(&password), args.among(), show, stop).await
     });
     runtime.shutdown_timeout(Duration::from_secs(1));
     // The web app is gone now, so nobody sends the server a new request.
@@ -162,7 +190,10 @@ fn serve_remote(args: &Args, place: Place, is_told: &mut bool) -> Result<()> {
     if args.app && args.among.is_none() && place.token_file.is_none() {
         bail!("--app with ssh:// needs --token-file, because it asks nothing");
     }
-    let mut client = Client::new(Access::open(place)?)?;
+    // Among several, the standard input has the messages of the start page.
+    let access =
+        if args.among.is_some() { Access::open_at_terminal(place)? } else { Access::open(place)? };
+    let mut client = Client::new(access)?;
     client.check_role("A browser")?;
     let host = client.address().name();
     let Access { tunnel, server, token, .. } = client.into_access();
@@ -176,9 +207,13 @@ fn serve_remote(args: &Args, place: Place, is_told: &mut bool) -> Result<()> {
         .build()?;
     let folder = tunnel.folder.to_path_buf();
     let mut is_lost = false;
-    let databases = Arc::<Databases>::default();
     let result = runtime.block_on(async {
+        // Before the person or a program knows the address, so no early signal leaves the folder there.
+        let (signal, hangup) = (serve::stop_signal(), hangup());
         let show = |address: String| {
+            if args.among.is_some() {
+                return show_parent(is_told, &address);
+            }
             let start = start_page(&folder, &address, &password)?;
             if !args.app {
                 writeln!(io::stdout(), "Connected to {host}.")?;
@@ -187,13 +222,13 @@ fn serve_remote(args: &Args, place: Place, is_told: &mut bool) -> Result<()> {
         };
         let stop = async {
             tokio::select! {
-                () = serve::stop_signal() => {}
-                () = hangup() => {}
-                () = other_program(args, &databases), if args.app => {}
+                () = signal => {}
+                () = hangup => {}
+                () = input_end(), if args.is_for_program() => {}
                 () = tunnel.end() => is_lost = true,
             }
         };
-        web::run_here(accounts, server, Arc::clone(&databases), args.among(), show, stop).await
+        web::run_here(accounts, server, args.led(&password), args.among(), show, stop).await
     });
     runtime.shutdown_timeout(Duration::from_secs(1));
     log::flush();
@@ -215,7 +250,13 @@ fn show(
             "ok": true, "start": start, "link": address, "name": NAME, "password": password,
         }));
     }
-    show_browser(start, address, password)
+    show_browser(start, address, password, 1)
+}
+
+/// Tells the process that started this one the address of the page. Only the start page signs people in.
+fn show_parent(is_told: &mut bool, address: &str) -> Result<()> {
+    *is_told = true;
+    tell(&serde_json::json!({ "ok": true, "link": address }))
 }
 
 fn tell(line: &serde_json::Value) -> Result<()> {
@@ -241,25 +282,26 @@ fn start_page(folder: &Path, address: &str, password: &str) -> Result<PathBuf> {
 }
 
 /// Tells the person about the start page, and opens it.
-fn show_browser(start: &Path, address: &str, password: &str) -> Result<()> {
+fn show_browser(start: &Path, address: &str, password: &str, databases: usize) -> Result<()> {
     let mut out = io::stdout().lock();
-    writeln!(
-        out,
-        "The database opens in your browser. If it does not, open this file there:\n  {}",
-        start.display()
-    )?;
+    if databases == 1 {
+        write!(out, "The database opens in your browser.")?;
+    } else {
+        write!(out, "The start page of your {databases} databases opens in your browser.")?;
+    }
+    writeln!(out, " If it does not, open this file there:\n  {}", start.display())?;
     if !cfg!(target_os = "macos") {
         // Some systems let the browser read only a part of the disk.
         writeln!(out, "Or sign in at {address} with the name {NAME} and the password {password}")?;
     }
     writeln!(out, "Stop it with Ctrl-C.")?;
-    open_browser(vec![start.to_owned()]);
+    open_browser(start.to_owned());
     Ok(())
 }
 
 /// Google Chrome comes first, because the app is tested there.
-fn open_browser(pages: Vec<PathBuf>) {
-    let open = |page: &Path| {
+fn open_browser(page: PathBuf) {
+    let open = move || {
         let tries: &[&[&str]] = if cfg!(target_os = "macos") {
             &[&["/usr/bin/open", "-a", "Google Chrome"], &["/usr/bin/open"]]
         } else {
@@ -267,54 +309,26 @@ fn open_browser(pages: Vec<PathBuf>) {
         };
         for command in tries {
             let mut open = Command::new(command[0]);
-            open.args(&command[1..]).arg(page);
+            open.args(&command[1..]).arg(&page);
             open.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
             if open.status().is_ok_and(|status| status.success()) {
                 return;
             }
         }
     };
-    // A browser can take long, and it can run until its window closes. Then the next page waits for it, so
-    // each page has its own thread.
-    for page in pages {
-        thread::spawn(move || open(&page));
-    }
+    // A browser can take long, and it can run until its window closes.
+    thread::spawn(open);
 }
 
 /// The window of the Terminal closed.
-pub async fn hangup() {
+pub fn hangup() -> impl Future<Output = ()> {
     use tokio::signal::unix::{SignalKind, signal};
-    match signal(SignalKind::hangup()) {
-        Ok(mut hangup) => drop(hangup.recv().await),
-        Err(_) => std::future::pending().await,
-    }
-}
-
-/// Ends when the other program is gone. For one of several databases, that program also sends the list.
-async fn other_program(args: &Args, databases: &Arc<Databases>) {
-    if args.among.is_none() {
-        return input_end().await;
-    }
-    let (ended, is_ended) = oneshot::channel::<()>();
-    let databases = Arc::clone(databases);
-    thread::spawn(move || {
-        if let Err(error) = read_lists(BufReader::new(io::stdin()), &databases) {
-            log::error(&format!("the list of the databases is not correct: {error:#}"));
+    let hangup = signal(SignalKind::hangup());
+    async {
+        match hangup {
+            Ok(mut hangup) => drop(hangup.recv().await),
+            Err(_) => std::future::pending().await,
         }
-        drop(ended);
-    });
-    let _ = is_ended.await;
-}
-
-/// Reads one list from each line. After a line that is not correct, nobody can trust the next ones.
-fn read_lists(mut input: impl BufRead, databases: &Databases) -> Result<()> {
-    loop {
-        let mut line = Vec::new();
-        input.by_ref().take(MOST_LINE as u64 + 1).read_until(b'\n', &mut line)?;
-        if line.is_empty() {
-            return Ok(());
-        }
-        databases.set(&line)?;
     }
 }
 

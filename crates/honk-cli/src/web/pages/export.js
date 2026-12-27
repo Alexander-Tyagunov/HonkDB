@@ -1,5 +1,6 @@
 // The window that writes records to a file. The server makes the file, with the rights of the person.
 
+import { allowButton } from "./enter.js";
 import { call, whenConfirmed } from "./session.js";
 import { button, make, makeProblem, openExports, showError } from "./ui.js";
 import { STEPS } from "./steps.js";
@@ -66,6 +67,8 @@ export function askExport(query, name, values = { params: "", zone: "" }) {
   const status = make("p", { className: "note" });
   status.setAttribute("role", "status");
   const problem = makeProblem();
+  const allow = allowButton((error) => showError(problem, error));
+  allow.hidden = true;
   const save = make("button", { className: "main", textContent: "Export" });
   const form = make("form", {},
     make("label", { htmlFor: "export-name", textContent: "Name of the file" }), file,
@@ -74,7 +77,7 @@ export function askExport(query, name, values = { params: "", zone: "" }) {
       make("label", { htmlFor: "export-steps", textContent: "One step in each line. Your records stay as they are." }), steps,
       make("p", { className: "note" }, "For example ", make("code", { textContent: STEPS.drop.example }), " or ",
         make("code", { textContent: STEPS.rename.example }))),
-    confirm, status, problem,
+    confirm, allow, status, problem,
     make("footer", {}, button({ text: "Cancel", look: "quiet" }, () => dialog.close()), save));
   const dialog = make("dialog", { className: "ask form" },
     make("h2", { id: "export-title", textContent: "Export to a file?" }),
@@ -125,6 +128,7 @@ export function askExport(query, name, values = { params: "", zone: "" }) {
         password.required = true;
         password.focus();
       }
+      allow.hidden = error.code !== "home_needed";
     } finally {
       // A dropped file counts as long as its window is open, so the message at an end can still tell about it.
       if (!isDropped || !dialog.open) forget();

@@ -51,7 +51,7 @@ export class Workspace {
   };
 
   /** `leave()` signs out. `renew(message)` asks for a sign-in after a new password. */
-  constructor(name, leave, renew) {
+  constructor(name, leave, renew, isLed = false) {
     this.name = name;
     const go = button({ name: "search", text: "Go to", title: "Finds a collection by its name." },
       () => this.#find());
@@ -80,7 +80,9 @@ export class Workspace {
       make("div", { className: "line" }, make("h2", { textContent: "Collections" }), this.fresh), this.list,
       make("div", { className: "foot" }, this.help, this.zone,
         make("div", { className: "line" }, make("p", { id: "who", textContent: `Signed in as ${name}` }),
-          menu("Your account", button({ text: "Change password" }, () => this.#leave(() => askNewPassword(name, renew))), out))));
+          menu("Your account",
+            // The start page of `honk web-view` has no password that a person can change.
+            ...(isLed ? [] : [button({ text: "Change password" }, () => this.#leave(() => askNewPassword(name, renew)))]), out))));
     this.side.setAttribute("aria-label", "Collections and screens");
     this.title = make("h1", { id: "title" });
     this.tabs = make("div", { className: "tabs", hidden: true });

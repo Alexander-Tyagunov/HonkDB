@@ -2,49 +2,58 @@
 //! has its own address and its own session, and a mistake in one process does not reach the data of another
 //! one. This does not protect against a program that runs in such a process: all have the same user.
 //!
-//! This process opens no database. It starts the others one after the other, tells them the list, and ends
-//! all of them. The standard input of each one is a pipe from here. The system closes it when this process
-//! is gone, also after a crash, and then the other process stops too.
+//! This process opens no database. It starts the others one after the other, has the start page with the one
+//! sign-in, see [`crate::web::home`], and ends all of them. The standard input and output of each one are pipes
+//! from here. The system closes them when this process is gone, also after a crash, and then the other process
+//! stops too.
 
-use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Error, Result, anyhow, bail};
+use rustix::process::Signal;
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::sync::watch;
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
+use zeroize::Zeroizing;
 
-use super::{Args, NAME, hangup, input_end, open_browser, tell};
+use super::{Args, NAME, hangup, input_end, show_browser, start_page, tell};
+use crate::folder::Folder;
 use crate::key::KeyArgs;
-use crate::remote::host::{Host, is_remote};
+use crate::remote::address::{Address, is_remote};
 use crate::serve::stop_signal;
-use crate::term;
-use crate::web;
-use crate::web::databases::{self, List, MOST, MOST_LINE, Shown};
+use crate::token::{hex, random};
+use crate::web::databases::{self, MOST, MOST_LINE, Shown};
+use crate::web::home::message::{self, Down, MOST_UP, Up};
+use crate::web::home::{Home, Side};
+use crate::web::{self, StartPage};
+use crate::{log, term};
 
 /// A server finishes its requests for up to 10 seconds, and then it closes its file.
 const STOP_TIME: Duration = Duration::from_secs(15);
+/// A process whose output closed has this time to end by itself.
+const LAST_TIME: Duration = Duration::from_secs(2);
+const ONLY_SSH: &str = "this command opens files and ssh://HOST. For a server on this computer, \
+                        `honk web` gives people a web page";
 
-/// What a process tells when a browser can open its page, or why it cannot.
+/// What a process tells when a browser can open its page.
 #[derive(Deserialize)]
 struct Told {
-    start: PathBuf,
     link: String,
-    password: String,
 }
 
 /// The process of one database.
 struct Started {
     child: Child,
     input: ChildStdin,
-    /// The process has it until its end, although nobody reads it any more.
     output: BufReader<ChildStdout>,
-    told: Told,
+    address: String,
 }
 
 pub fn run(args: &Args, key: &KeyArgs, is_told: &mut bool) -> Result<()> {
@@ -81,6 +90,11 @@ pub fn run(args: &Args, key: &KeyArgs, is_told: &mut bool) -> Result<()> {
     };
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(async {
+        // Ctrl-Z would stop this process and not the one that asks for a token, and the shell would come
+        // back with a terminal that does not show typed text.
+        let asks = remotes > 0 && !args.remote.has_token();
+        let _pause =
+            asks.then(|| signal(SignalKind::from_raw(Signal::TSTP.as_raw()))).transpose()?;
         let mut all = Vec::new();
         for (db, name) in args.dbs.iter().zip(&names) {
             // One after the other: each can ask in the terminal, and none gets a pipe of another one.
@@ -120,79 +134,59 @@ async fn begin(mut command: Command) -> Result<Started> {
     if !databases::is_address(&told.link) {
         bail!("the process gave no address");
     }
-    Ok(Started { child, input, output, told })
+    Ok(Started { child, input, output, address: told.link })
 }
 
-/// Tells each process the list, also when one of them ends, until a signal or the end of the last one.
+/// Has the start page until a signal or the end of the last database.
 async fn serve(args: &Args, all: Vec<Started>, names: &[String], is_told: &mut bool) -> Result<()> {
-    let mut shown: Vec<_> = all
-        .iter()
-        .zip(names)
-        .map(|(started, name)| Shown {
-            name: name.clone(),
-            address: Some(started.told.link.clone()),
-        })
-        .collect();
-    let (list, _) = watch::channel(shown.clone());
+    let shown = all.iter().zip(names).map(|(started, name)| Shown {
+        name: name.clone(),
+        address: Some(started.address.clone()),
+    });
+    // Before the folder is there and the person knows the address.
+    let (signal, hangup) = (stop_signal(), hangup());
+    let password = Zeroizing::new(hex(&random::<16>()?));
+    let opened = StartPage::open(NAME, &password, shown.collect());
+    let opened = opened.and_then(|opened| Ok((opened, Folder::new(&std::env::temp_dir())?)));
+    let ((page, sides), folder) = match opened {
+        Ok(opened) => opened,
+        Err(error) => {
+            end(all).await;
+            return Err(error);
+        }
+    };
+    let (home, address) = (Arc::clone(&page.home), page.address.clone());
     let (ending, _) = watch::channel(false);
     let mut running = JoinSet::new();
-    let mut told = Vec::new();
-    for (here, started) in all.into_iter().enumerate() {
-        let Started { child, input, output, told: page } = started;
-        told.push(page);
-        // It is an own task, because a process that hangs does not read, and must not stop the others.
-        let mut lists = list.subscribe();
-        lists.mark_changed();
-        let writer = tokio::spawn(send(input, here, lists));
-        let mut ends = ending.subscribe();
-        running.spawn(async move {
-            let _output = output;
-            let mut child = child;
-            let is_gone = tokio::select! {
-                _ = child.wait() => true,
-                _ = ends.wait_for(|ends| *ends) => false,
-            };
-            // This closes the input of the process, which is its sign to stop.
-            writer.abort();
-            let _ = writer.await;
-            if !is_gone {
-                stop(&mut child).await;
-            }
-            here
-        });
+    for (here, (started, side)) in all.into_iter().zip(sides).enumerate() {
+        running.spawn(watch_one(here, started, side, Arc::clone(&home), ending.subscribe()));
     }
-    let is_shown = if args.app {
+    let mut show = || -> Result<()> {
+        let start = start_page(&folder, &address, &password)?;
+        if !args.app {
+            return show_browser(&start, &address, &password, names.len());
+        }
         *is_told = true;
-        tell(&json!({ "ok": true, "account": NAME, "databases": pages(names, &told) }))
-    } else {
-        show(names, &told)
+        tell(&json!({
+            "ok": true, "start": start, "link": address, "name": NAME, "password": *password, "databases": names,
+        }))
     };
-    drop(told);
-    let stop = async {
-        tokio::select! {
-            () = stop_signal() => {}
-            () = hangup() => {}
-            () = input_end(), if args.app => {}
-        }
-    };
-    tokio::pin!(stop);
-    let result = loop {
-        if is_shown.is_err() {
-            break is_shown;
-        }
-        tokio::select! {
-            // Ctrl-C in a terminal goes to all processes, and then their end is no news.
-            biased;
-            () = &mut stop => break Ok(()),
-            Some(gone) = running.join_next() => {
-                let Ok(gone) = gone else { break Err(anyhow!("a task stopped after a defect")) };
-                shown[gone].address = None;
-                eprintln!("{} stopped", term::one_line(&names[gone]));
-                if running.is_empty() {
-                    break Err(anyhow!("all databases stopped"));
+    let result = match show() {
+        Err(error) => Err(error),
+        Ok(()) => {
+            let stop = async {
+                tokio::select! {
+                    // Ctrl-C in a terminal goes to all processes, and then their end is no news.
+                    biased;
+                    () = signal => None,
+                    () = hangup => None,
+                    () = input_end(), if args.app => None,
+                    error = all_gone(&mut running, names) => Some(error),
                 }
-                list.send_replace(shown.clone());
-            }
+            };
+            let mut stopped = None;
+            let served = page.serve(async { stopped = stop.await }).await;
+            served.and(stopped.map_or(Ok(()), Err))
         }
     };
     ending.send_replace(true);
@@ -200,10 +194,76 @@ async fn serve(args: &Args, all: Vec<Started>, names: &[String], is_told: &mut b
     result
 }
 
-/// Sends each new list. When the process is gone, nobody needs it.
-async fn send(mut input: ChildStdin, here: usize, mut lists: watch::Receiver<Vec<Shown>>) {
-    while lists.changed().await.is_ok() {
-        let line = List::line(here, &lists.borrow_and_update());
+/// Tells the person about each database that stops, and ends after the last one.
+async fn all_gone(running: &mut JoinSet<usize>, names: &[String]) -> Error {
+    while let Some(gone) = running.join_next().await {
+        let Ok(gone) = gone else { return anyhow!("a task stopped after a defect") };
+        eprintln!("{} stopped", term::one_line(&names[gone]));
+    }
+    anyhow!("all databases stopped")
+}
+
+/// Has the process of one database until its end.
+async fn watch_one(
+    here: usize,
+    started: Started,
+    side: Side,
+    home: Arc<Home>,
+    mut ends: watch::Receiver<bool>,
+) -> usize {
+    let Started { mut child, input, output, .. } = started;
+    let Side { messages, kill } = side;
+    // It is an own task, because a process that hangs does not read, and must not stop the others.
+    let writer = tokio::spawn(send(input, messages));
+    let must_stop = async {
+        tokio::select! {
+            () = kill.notified() => {}
+            is_wrong = hear(here, output, &home) => if !is_wrong {
+                // It can end by itself now, and has a short time for this.
+                tokio::time::sleep(LAST_TIME).await;
+            }
+        }
+    };
+    let is_ending = tokio::select! {
+        _ = child.wait() => false,
+        () = must_stop => {
+            let _ = child.kill().await;
+            false
+        }
+        () = async { drop(ends.wait_for(|ends| *ends).await) } => true,
+    };
+    // This closes the input of the process, which is its sign to stop.
+    writer.abort();
+    let _ = writer.await;
+    if is_ending {
+        stop(&mut child).await;
+    }
+    home.gone(here);
+    here
+}
+
+/// Reads what a database says until its end, or until a line that is not correct. Then it returns true.
+async fn hear(here: usize, mut output: BufReader<ChildStdout>, home: &Arc<Home>) -> bool {
+    loop {
+        let mut line = Vec::new();
+        let read = (&mut output).take(MOST_UP as u64 + 1).read_until(b'\n', &mut line).await;
+        if read.is_err() || line.is_empty() {
+            return false;
+        }
+        match Up::read(&line) {
+            Ok(message) => home.hear(here, message),
+            Err(error) => {
+                log::error(&format!("the process of a database said something wrong: {error:#}"));
+                return true;
+            }
+        }
+    }
+}
+
+/// Sends each message. When the process is gone, nobody needs it.
+async fn send(mut input: ChildStdin, mut messages: mpsc::Receiver<Down>) {
+    while let Some(message) = messages.recv().await {
+        let Ok(line) = message::line(&message) else { break };
         if input.write_all(line.as_bytes()).await.is_err() {
             break;
         }
@@ -239,9 +299,12 @@ fn names(dbs: &[PathBuf]) -> Result<Vec<String>> {
     }
     let mut short = Vec::new();
     for db in dbs {
-        let host = Host::read(db)?.map(|host| host.name);
-        let file = || db.file_stem().unwrap_or(db.as_os_str()).to_string_lossy().into_owned();
-        short.push(host.unwrap_or_else(file));
+        short.push(match Address::read(db)? {
+            Some(Address::Ssh(host)) => host.name,
+            // Nothing starts then, not even the files before this one.
+            Some(_) => bail!(ONLY_SSH),
+            None => db.file_stem().unwrap_or(db.as_os_str()).to_string_lossy().into_owned(),
+        });
     }
     let is_double = |name: &String| short.iter().filter(|other| *other == name).count() > 1;
     let full = |db: &PathBuf| db.display().to_string();
@@ -249,32 +312,6 @@ fn names(dbs: &[PathBuf]) -> Result<Vec<String>> {
     Ok(all
         .map(|(name, db)| databases::name(&if is_double(name) { full(db) } else { name.clone() }))
         .collect())
-}
-
-fn pages(names: &[String], all: &[Told]) -> Vec<Json> {
-    let page = |(name, told): (&String, &Told)| {
-        let Told { start, link, password } = told;
-        json!({ "name": name, "start": start, "link": link, "password": password })
-    };
-    names.iter().zip(all).map(page).collect()
-}
-
-/// Opens each page, which signs the person in there.
-fn show(names: &[String], all: &[Told]) -> Result<()> {
-    let mut out = io::stdout().lock();
-    writeln!(out, "The databases open in your browser. If one does not, open its file there:")?;
-    for (name, Told { start, link, password }) in names.iter().zip(all) {
-        writeln!(out, "  {}: {}", term::one_line(name), start.display())?;
-        if !cfg!(target_os = "macos") {
-            writeln!(
-                out,
-                "    or sign in at {link} with the name {NAME} and the password {password}"
-            )?;
-        }
-    }
-    writeln!(out, "Stop all of them with Ctrl-C.")?;
-    open_browser(all.iter().map(|told| told.start.clone()).collect());
-    Ok(())
 }
 
 #[cfg(test)]
@@ -292,6 +329,10 @@ mod tests {
             ["a/shop.honk", "b/shop.honk", "x\u{fffd}y"]
         );
         assert!(names(&["shop.honk", "shop.honk"]).is_err());
-        assert!(names(&["shop.honk", "ssh://me:secret@lab"]).is_err());
+        for other in
+            ["ssh://me:secret@lab", "unix:run", "http://127.0.0.1", "https://localhost:7600"]
+        {
+            assert!(names(&["shop.honk", other]).is_err(), "{other}");
+        }
     }
 }

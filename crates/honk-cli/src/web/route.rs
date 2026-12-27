@@ -14,6 +14,10 @@ pub enum Route {
     /// A file of the app, which has no data.
     Page(&'static Page),
     SignIn,
+    /// Gives the code of the start page, and gets a session, see [`super::home`].
+    Enter,
+    /// Where the start page is.
+    Home,
     /// The two steps of a page that loads again, see [`super::proofs`].
     Challenge,
     Resume,
@@ -53,8 +57,10 @@ pub enum Route {
 }
 
 /// All of them need the method `POST`, so no value is in an address and no link can start one.
-pub const API: [(&str, Route); 23] = [
+pub const API: [(&str, Route); 25] = [
     ("/api/sign-in", Route::SignIn),
+    ("/api/enter", Route::Enter),
+    ("/api/home", Route::Home),
     ("/api/challenge", Route::Challenge),
     ("/api/resume", Route::Resume),
     ("/api/sign-out", Route::SignOut),
@@ -93,6 +99,8 @@ impl Route {
         match self {
             Self::Page(_) => "page",
             Self::SignIn => "sign_in",
+            Self::Enter => "enter",
+            Self::Home => "home",
             Self::Challenge => "challenge",
             Self::Resume => "resume",
             Self::SignOut => "sign_out",

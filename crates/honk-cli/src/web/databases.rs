@@ -1,14 +1,13 @@
 //! The list of the databases that one `honk web-view` opened.
 //!
 //! Each database has its own process and its own address, so a session of one page works for one database.
-//! The list has only names and addresses. An address gives no access: each page asks for a sign-in.
+//! The list has only names and addresses. An address gives no access: each page needs a session.
 //!
-//! The process that started this one sends the list at the standard input, one line of JSON for each new
-//! state. A line that is not correct ends this process.
+//! The process that started this one sends the list, see [`super::home`].
 
 use std::sync::{Mutex, PoisonError};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use honk_core::is_invisible;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
@@ -30,7 +29,7 @@ pub struct Shown {
     pub address: Option<String>,
 }
 
-#[derive(Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct List {
     /// The place of the database that this process has.
@@ -43,11 +42,14 @@ pub struct List {
 pub struct Databases(Mutex<List>);
 
 impl Databases {
-    /// Replaces the list with the one of a line.
-    pub fn set(&self, line: &[u8]) -> Result<()> {
-        let list = List::read(line)?;
+    /// Replaces the list.
+    pub fn set(&self, list: List) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = list;
-        Ok(())
+    }
+
+    /// The place of the database that this process has.
+    pub fn here(&self) -> usize {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).here
     }
 
     pub fn json(&self) -> Json {
@@ -56,16 +58,12 @@ impl Databases {
 }
 
 impl List {
-    pub fn read(line: &[u8]) -> Result<Self> {
-        if line.len() > MOST_LINE || !line.ends_with(b"\n") {
-            bail!("the line is too long or has no end");
-        }
-        // The error of the library can repeat a part of the text.
-        let list: Self = serde_json::from_slice(line).ok().context("it has another form")?;
-        if list.databases.len() > MOST || list.here >= list.databases.len() {
+    /// Refuses a list that a page must not get.
+    pub fn check(&self) -> Result<()> {
+        if self.databases.len() > MOST || self.here >= self.databases.len() {
             bail!("the number of databases is not possible");
         }
-        for Shown { name, address } in &list.databases {
+        for Shown { name, address } in &self.databases {
             if name.is_empty() || name.chars().count() > MOST_NAME || name.contains(is_hidden) {
                 bail!("a name is not possible");
             }
@@ -73,12 +71,7 @@ impl List {
                 bail!("an address is not possible");
             }
         }
-        Ok(list)
-    }
-
-    /// The line for the process of the database at `here`.
-    pub fn line(here: usize, databases: &[Shown]) -> String {
-        format!("{}\n", json!({ "here": here, "databases": databases }))
+        Ok(())
     }
 }
 
@@ -110,6 +103,7 @@ mod tests {
 
     use super::*;
     use crate::web::guard::Site;
+    use crate::web::home::message::{self, Down};
 
     const LABEL: &str = "0123456789abcdef0123456789abcdef";
 
@@ -143,41 +137,35 @@ mod tests {
     }
 
     #[test]
-    fn a_line_that_is_not_correct_changes_nothing() {
+    fn a_list_that_is_not_possible_does_not_get_in() {
         let shown = |name: &str| Shown {
             name: name.into(),
             address: Some(format!("http://{LABEL}.localhost:7700/")),
         };
-        let all = [shown("shop"), Shown { address: None, ..shown("Büro <b>\"1\"</b>") }];
-        let databases = Databases::default();
-        assert_eq!(databases.json(), json!({ "here": 0, "databases": [] }));
-        let good = List::line(1, &all);
-        databases.set(good.as_bytes()).unwrap();
-        let expected = json!({ "here": 1, "databases": all });
-        assert_eq!(databases.json(), expected);
-
-        let many = vec![shown("shop"); MOST + 1];
+        let read =
+            |list: &List| Down::read(message::line(&json!({ "list": list })).unwrap().as_bytes());
+        let all = vec![shown("shop"), Shown { address: None, ..shown("Büro <b>\"1\"</b>") }];
+        let good = List { here: 1, databases: all.clone() };
+        assert_eq!(read(&good).unwrap(), Down::List(good.clone()));
+        let list = |here, databases| List { here, databases };
         for bad in [
-            String::new(),
-            "\n".into(),
-            "{}\n".into(),
-            good.trim_end().to_owned(),
-            good.repeat(2),
-            good.replace("7700/", "7700/x"),
-            good.replace("\"here\":1", "\"here\":2"),
-            good.replace("\"here\":1", "\"here\":-1"),
-            good.replace("\"here\":1", "\"here\":1,\"more\":1"),
-            good.replace("\"name\"", "\"password\":\"x\",\"name\""),
-            List::line(0, &[]),
-            List::line(0, &many),
-            List::line(0, &[shown("")]),
-            List::line(0, &[shown("a\u{202e}b")]),
-            List::line(0, &[shown("a\nb")]),
-            List::line(0, &[shown(&"x".repeat(MOST_NAME + 1))]),
-            format!("{}{good}", " ".repeat(MOST_LINE)),
+            list(2, all),
+            list(0, vec![]),
+            list(0, vec![shown("shop"); MOST + 1]),
+            list(0, vec![shown("")]),
+            list(0, vec![shown("a\u{202e}b")]),
+            list(0, vec![shown("a\nb")]),
+            list(0, vec![shown(&"x".repeat(MOST_NAME + 1))]),
+            list(0, vec![Shown { address: Some("http://evil.example/".into()), ..shown("a") }]),
         ] {
-            assert!(databases.set(bad.as_bytes()).is_err(), "{bad}");
-            assert_eq!(databases.json(), expected);
+            assert!(read(&bad).is_err(), "{bad:?}");
+        }
+        let text = message::line(&json!({ "list": good })).unwrap();
+        for (from, to) in
+            [("\"here\":1", "\"here\":-1"), ("\"here\"", "\"more\":1,\"here\""), ("}\n", "}")]
+        {
+            let bad = text.replace(from, to);
+            assert!(bad != text && Down::read(bad.as_bytes()).is_err(), "{bad}");
         }
     }
 
@@ -185,7 +173,7 @@ mod tests {
     fn the_largest_list_fits_and_each_name_is_good() {
         let name = name(&"\"🦞\u{200b}\n".repeat(MOST_NAME));
         let address = Some(format!("http://{LABEL}.localhost:65535/"));
-        let all = vec![Shown { name, address }; MOST];
-        List::read(List::line(MOST - 1, &all).as_bytes()).unwrap();
+        let list = List { here: MOST - 1, databases: vec![Shown { name, address }; MOST] };
+        Down::read(message::line(&Down::List(list)).unwrap().as_bytes()).unwrap();
     }
 }

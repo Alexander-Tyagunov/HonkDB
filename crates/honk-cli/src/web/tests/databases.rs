@@ -36,6 +36,12 @@ async fn a_session_opens_no_other_database() {
                 let answer = office.post(path, &head, &body.to_string()).await;
                 // These need no session, and give no data and no session here.
                 let is_open = ["/api/sign-in", "/api/challenge", "/api/resume"].contains(&path);
+                // This web app has no start page.
+                if ["/api/enter", "/api/home"].contains(&path) {
+                    let expected = if path == "/api/home" { 200 } else { 404 };
+                    assert_eq!(answer.status, expected, "{path} {}", answer.body);
+                    continue;
+                }
                 let is_random = path == "/api/challenge" && answer.status == 200;
                 assert!(
                     answer.status == 401 || is_random || is_open && answer.status == 400,
@@ -67,7 +73,7 @@ async fn each_person_gets_the_list_only_after_the_sign_in() {
         Shown { name: "shop".into(), address: Some(format!("{}/", web.origin())) },
         Shown { name: "office".into(), address: None },
     ];
-    web.app.databases.set(List::line(0, &all).as_bytes()).unwrap();
+    web.app.databases.set(List { here: 0, databases: all.to_vec() });
     assert_eq!(list().await, json!({ "here": 0, "databases": all }));
     let answer = web.post("/api/databases", "", "{}").await;
     assert_eq!(answer.status, 401);

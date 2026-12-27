@@ -2,10 +2,8 @@
 // is only a way to go there. It never has data of another database.
 
 import { button, make, showError, unsaved } from "./ui.js";
-import { call } from "./session.js";
+import { ADDRESS, call } from "./session.js";
 
-/** The only form of an address in the list. The server checks it too. */
-const ADDRESS = /^http:\/\/[0-9a-f]{32}\.localhost:[1-9]\d{0,4}\/$/;
 const TITLE = "HonkDB";
 
 /** The list for the side. It is hidden when there is one database. `leave(go)` asks before an edit gets lost,

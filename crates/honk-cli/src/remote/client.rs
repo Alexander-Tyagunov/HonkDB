@@ -49,7 +49,12 @@ pub struct Access {
 impl Access {
     /// The question for the token comes after the connection, so it names a computer that `ssh` checked.
     pub fn open(place: Place) -> Result<Self> {
-        Self::open_with(place, Questions::Terminal, ask)
+        Self::open_with(place, Questions::Terminal, |place| ask(place, prompt::secret))
+    }
+
+    /// The same when the standard input belongs to another process.
+    pub fn open_at_terminal(place: Place) -> Result<Self> {
+        Self::open_with(place, Questions::Terminal, |place| ask(place, prompt::secret_at_terminal))
     }
 
     pub fn open_with(
@@ -84,7 +89,10 @@ impl Access {
     }
 }
 
-fn ask(place: &Place) -> Result<Zeroizing<String>> {
+fn ask(
+    place: &Place,
+    secret: impl FnOnce(&str, &str) -> Result<Zeroizing<String>>,
+) -> Result<Zeroizing<String>> {
     let Place { address, port, server_cert, .. } = place;
     let (place, proof) = match address {
         Address::Ssh(host) => {
@@ -96,7 +104,7 @@ fn ask(place: &Place) -> Result<Zeroizing<String>> {
     if server_cert.is_none() && !proof.is_empty() {
         eprintln!("The token goes to the program at {place}. {proof}");
     }
-    prompt::secret(&format!("Token for {place}"), "Use --token-file FILE")
+    secret(&format!("Token for {place}"), "Use --token-file FILE")
 }
 
 pub struct Client {

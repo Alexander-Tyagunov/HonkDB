@@ -20,9 +20,11 @@ use super::databases::Databases;
 use super::errors;
 use super::files::LIMITS;
 use super::guard::{Site, is_from, proof};
+use super::home::link::Link;
 use super::lane::Lane;
 use super::listen::Service;
 use super::memory::{Full, Memory, Room};
+use super::pages::Page;
 use super::places::Place;
 use super::route::{Reply, Route, Step};
 use super::sessions::{Sessions, Signed, session_value};
@@ -61,7 +63,7 @@ const CHANGES: [&str; 16] = [
 pub struct App {
     pub site: Site,
     pub accounts: Arc<Accounts>,
-    pub sessions: Sessions,
+    pub sessions: Arc<Sessions>,
     pub upstream: Upstream,
     pub memory: Arc<Memory>,
     pub throttle: Throttle,
@@ -71,6 +73,8 @@ pub struct App {
     pub files: Files,
     pub builds: Arc<Builds>,
     pub databases: Arc<Databases>,
+    /// The start page that signs people in, when the command opened several databases.
+    pub link: Option<Arc<Link>>,
 }
 
 impl App {
@@ -85,7 +89,7 @@ impl App {
         Self {
             site,
             accounts: Arc::new(accounts),
-            sessions: Sessions::new(clock.clone()),
+            sessions: Arc::new(Sessions::new(clock.clone())),
             upstream,
             memory: Arc::new(memory),
             throttle: Throttle::new(clock),
@@ -94,6 +98,7 @@ impl App {
             files,
             builds: Arc::new(Builds::new()),
             databases: Arc::default(),
+            link: None,
         }
     }
 
@@ -225,6 +230,8 @@ impl App {
             // They do not use the account, or have another form, so they never come here.
             Route::Page(_)
             | Route::SignIn
+            | Route::Enter
+            | Route::Home
             | Route::Challenge
             | Route::Resume
             | Route::SignOut
@@ -261,7 +268,14 @@ pub fn needs_password(signed: &Signed, message: &str) -> Step<()> {
     if !signed.needs_password {
         return Ok(());
     }
-    let body = json!({ "error": { "code": "password_needed", "message": message } });
+    let (code, message) = match signed.sign_in {
+        None => ("password_needed", message),
+        // Only the start page can ask the person. A page of a database never asks for a password.
+        Some(_) => {
+            ("home_needed", "Your sign-in is older than 15 minutes. Allow this on the start page.")
+        }
+    };
+    let body = json!({ "error": { "code": code, "message": message } });
     Err(Reply { body: body.to_string().into(), ..Reply::error(StatusCode::FORBIDDEN, message) })
 }
 
@@ -316,7 +330,7 @@ pub fn not_valid() -> Reply {
     Reply::error(StatusCode::BAD_REQUEST, "The request is not JSON of the expected form.")
 }
 
-fn nothing() -> Reply {
+pub fn nothing() -> Reply {
     Reply::error(StatusCode::NOT_FOUND, "There is nothing at this address.")
 }
 
@@ -371,6 +385,11 @@ async fn answer(
         "account": user,
         "bytes": reply.file.as_ref().map_or(reply.body.len() as u64, |file| file.size),
     }));
+    respond(&app.site, reply)
+}
+
+/// Makes the answer for the browser, with the protection for each page.
+pub fn respond(site: &Site, reply: Reply) -> Response<Content> {
     let is_attachment = reply.is_attachment || reply.file.is_some();
     let content = match reply.file {
         Some(file) => Content::file(*file),
@@ -382,7 +401,7 @@ async fn answer(
     let mut response = Response::new(content);
     *response.status_mut() = reply.status;
     let headers = response.headers_mut();
-    app.site.protect(headers);
+    site.protect(headers);
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(reply.kind));
     if is_attachment {
         // WEB-22: a browser never shows it as a page. The app gives the file its name.
@@ -426,6 +445,12 @@ async fn check_and_run(
         // It asks neither the accounts nor the database server: a person can always sign out.
         Route::SignOut => {
             let signed = app.of_page(&parts.headers).ok_or_else(Reply::signed_out)?;
+            if let (Some(link), Some(sign_in)) = (&app.link, &signed.sign_in)
+                && !link.leave(sign_in).await
+            {
+                // The session stays, so that the page can try it again.
+                return Err(broken("the start page did not confirm a sign-out"));
+            }
             app.sessions.end(&signed.id);
             *user = Some(signed.name);
             let mut reply = Reply::json(&json!({ "signed_out": true }));
@@ -433,26 +458,23 @@ async fn check_and_run(
             reply.cookies.extend(app.site.no_session());
             Ok(reply)
         }
-        Route::Page(page) => {
-            if !body.is_end_stream() {
-                return Err(too_large(0));
-            }
-            let tag = page.tag();
-            let is_same = parts.headers.get(header::IF_NONE_MATCH).is_some_and(|old| old == tag);
-            let (status, content) = if is_same {
-                (StatusCode::NOT_MODIFIED, &b""[..])
-            } else {
-                (StatusCode::OK, page.content)
-            };
-            Ok(Reply { tag: Some(tag), ..Reply::new(status, page.kind, content) })
+        Route::Page(page) => send_page(page, &parts.headers, &body),
+        Route::Home => app.home().await,
+        Route::SignIn if app.link.is_some() => {
+            let message = "This page takes no password. Sign in at the start page.";
+            Err(Reply::error(StatusCode::FORBIDDEN, message))
         }
-        Route::SignIn => {
+        Route::Enter if app.link.is_none() => Err(nothing()),
+        Route::SignIn | Route::Enter => {
             let body = read(app, route, body).await?;
             let (app, works) = (Arc::clone(app), place.work());
             // A client that goes away must not stop a check halfway.
             let task = async move {
                 let _works = works;
-                app.sign_in(&parts.headers, &body).await
+                match route {
+                    Route::Enter => app.enter(&body).await,
+                    _ => app.sign_in(&parts.headers, &body).await,
+                }
             };
             tokio::spawn(task).await.unwrap_or_else(|_| Err(broken("a request stopped")))
         }
@@ -523,6 +545,18 @@ async fn check_and_run(
             task.await.unwrap_or_else(|_| Err(broken("a request stopped")))
         }
     }
+}
+
+/// A file of the app, or the message that the copy of the browser is still the current one.
+pub fn send_page(page: &'static Page, headers: &HeaderMap, body: &Incoming) -> Step<Reply> {
+    if !body.is_end_stream() {
+        return Err(too_large(0));
+    }
+    let tag = page.tag();
+    let is_same = headers.get(header::IF_NONE_MATCH).is_some_and(|old| old == tag);
+    let (status, content) =
+        if is_same { (StatusCode::NOT_MODIFIED, &b""[..]) } else { (StatusCode::OK, page.content) };
+    Ok(Reply { tag: Some(tag), ..Reply::new(status, page.kind, content) })
 }
 
 async fn read(app: &App, route: Route, body: Incoming) -> Step<Bytes> {

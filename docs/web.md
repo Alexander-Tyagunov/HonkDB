@@ -34,9 +34,16 @@ Name more than one database, also one on [another computer](#open-a-database-on-
 honk web-view shop.honk office.honk ssh://HOST
 ```
 
-Each database opens in its own page and signs you in there. At the side, each page lists the **Databases** of the command, and a click goes to
-the page of another one. Ctrl-C stops all of them.
+Your browser opens the start page, which lists the databases. You are signed in to all of them. Select a database to open its own page. At the side,
+that page lists the **Databases** of the command, and a click goes to the page of another one. Ctrl-C stops all of them.
 
+- Only the start page signs you in. When the page of a database needs a sign-in, it goes to the start page and comes back. It never asks for a
+  password. If it does, another program made that page: close it.
+- **Sign out** on one page signs you out of all databases, in all tabs of this browser. A database that does not confirm this in 2 seconds is
+  stopped, and its list entry says so.
+- You stay signed in to all of them while you use one. The session ends after 30 minutes without a request on all pages together, and after 12 hours.
+- An export or a live view needs an answer from the last 15 minutes. When it is older, the page has the button **Open the start page**. There, select
+  **Allow for 15 minutes**, which is for this one database, and go back to the first tab.
 - Each page has its own address and its own session, so a page can read and change only its own database.
 - When one database stops, the others go on, and the list says **stopped**.
 - When one database cannot start, the command stops the others and says why.

@@ -1,6 +1,7 @@
 // The form of a live view: a chart as a web page that updates itself, for people without an account. The person
 // first sees each name and the numbers that go out. The server checks all of it again.
 
+import { allowButton } from "./enter.js";
 import { call } from "./session.js";
 import { button, isRefused, make, makeProblem, Save, showError } from "./ui.js";
 
@@ -84,6 +85,8 @@ export function viewForm({ draft, id = null, signal, done }) {
     const agree = make("input", { type: "checkbox" });
     const password = make("input", { type: "password", autocomplete: "current-password" });
     const confirm = make("div", { hidden: true }, field("Your password", password));
+    const allow = allowButton((error) => showError(problem, error));
+    allow.hidden = true;
     const publish = button({ text: id ? "Publish the change" : "Publish", look: "main" }, async () => {
       publish.disabled = true;
       showError(problem, null);
@@ -106,6 +109,7 @@ export function viewForm({ draft, id = null, signal, done }) {
         const isKnown = !isSent || isRefused(error);
         if (!isKnown) problem.append(make("span", { textContent: NOTHING_YET }));
         publish.disabled = !isKnown;
+        allow.hidden = error.code !== "home_needed";
         if (error.code === "password_needed") {
           confirm.hidden = false;
           password.focus();
@@ -121,7 +125,7 @@ export function viewForm({ draft, id = null, signal, done }) {
     summary.replaceChildren(make("h3", { textContent: "Readers see these numbers" }), ...rowsOf(preview),
       make("p", { className: "note", textContent: `${preview.rounding} Groups with fewer than 5 records are not shown.` }), ...names,
       make("p", { className: "warning", textContent: "Everybody who can reach the page can read and copy it, without an account. Your network decides who that is." }),
-      ...(preview.warning ? [make("label", { className: "choice" }, agree, preview.warning)] : []), confirm, publish);
+      ...(preview.warning ? [make("label", { className: "choice" }, agree, preview.warning)] : []), confirm, allow, publish);
     summary.hidden = false;
     publish.scrollIntoView({ block: "nearest" });
   };
