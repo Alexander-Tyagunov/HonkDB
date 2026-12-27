@@ -16,6 +16,7 @@ use crate::cited::{Citation, Cited};
 use crate::data::{Database, Snapshot};
 use crate::grid::{self, record_name, with_separators};
 use crate::history;
+use crate::notes::RecordNotes;
 use crate::schema::type_name;
 use crate::task::{FILE_FAULT, Task, finished};
 use crate::theme::{note, palette, title};
@@ -68,6 +69,8 @@ pub struct RecordPanel {
     /// Shows very long texts complete.
     has_long_texts: bool,
     error: Option<String>,
+    /// The notes of agents about this record.
+    pub notes: RecordNotes,
     /// The change that could not be taken back, and why.
     undo_error: Option<(u64, String)>,
 }
@@ -98,6 +101,7 @@ impl RecordPanel {
             asks_delete: None,
             has_long_texts: false,
             error: None,
+            notes: RecordNotes::default(),
             undo_error: None,
         }
     }
@@ -273,6 +277,11 @@ impl RecordPanel {
                         self.show_fields(ui, snapshot, schema, &values, &mut answer);
                         self.save_file(ui, db, id, &mut answer);
                         self.show_inbound(ui, snapshot, id, &mut answer);
+                        if let Some(file) = snapshot.file() {
+                            let name = record_name(snapshot, &self.collection, id as i64);
+                            let record = (self.collection.as_str(), id, name);
+                            self.notes.show(ui, file, record, &mut answer.actions);
+                        }
                     }
                     Ok(None) => {
                         ui.label("This record does not exist anymore.");

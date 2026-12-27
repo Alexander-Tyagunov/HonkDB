@@ -42,6 +42,9 @@ impl Workspace {
             {
                 self.view = View::Import;
             }
+            if is_file && nav(ui, icon::GRAPH, "Knowledge", "", self.view == View::Knowledge) {
+                self.view = View::Knowledge;
+            }
             let is_history = self.view == View::History;
             if nav(ui, icon::CLOCK_COUNTER_CLOCKWISE, "History", "", is_history) {
                 self.view = View::History;

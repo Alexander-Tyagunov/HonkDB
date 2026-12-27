@@ -40,6 +40,7 @@ mod delete_history;
 mod edits;
 mod faults;
 mod help;
+mod knowledge;
 mod language;
 mod large;
 #[cfg(unix)]
@@ -93,6 +94,7 @@ impl Shop {
                 View::Plot => workspace.plot.as_ref().is_some_and(PlotView::is_ready),
                 View::Query => workspace.query.is_ready(),
                 View::LiveViews => workspace.live.is_ready(),
+                View::Knowledge => workspace.knowledge.is_ready(),
                 View::Import | View::History | View::Help => workspace.import.is_ready(),
             };
             if dialog && view {

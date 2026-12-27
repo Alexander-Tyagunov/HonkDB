@@ -87,6 +87,21 @@ found each note.
 - A new record that gets the id of a deleted one also gets its notes, and a client that can read the new record reads them. Only the owner and a token with the role `write` or `admin` can select an id. Purge the old record before.
 - `describe` shows no note about one record.
 
+## See and correct the notes in the desktop app
+
+The desktop app shows the notes of a database file. It cannot show the ones of a database on another computer yet.
+
+- **A record** has the part **What agents know** with its notes. **Add a note** writes one about this record, and the pencil corrects or deletes one.
+- **A table** has the column `notes` when there is a note about the collection. It shows the number of notes about each record. A click opens them. The column is not a field: no query and no
+  export has it.
+- **Knowledge** in the sidebar has all notes, as a graph and as a list. In the graph, a large sphere is a collection, a white one is a note, and a small blue one is a record that a note is
+  about or cites. Drag to turn it, scroll to go nearer, and drag with Shift to move it. After a click on the graph, the arrow keys, plus and minus do the same.
+- **A question** in the search shows the notes that an agent with the same words gets, in their order and with the reason for each: it has the words, or it is linked to another one. **Show what
+  an agent gets here** starts at a record. Both are the same [recall](#how-a-recall-chooses) that an agent runs. They do not show what a model thinks, and HonkDB keeps no list of the questions.
+- **Who can read it** is on each note. A person who opens the file is its owner, and sees all notes that are not over.
+
+A note that you write or correct is a note of the owner, so an agent cannot change it.
+
 ## How a recall chooses
 
 1. It takes the notes that the client can read, that are not over, and that are for everybody or for the `space` of the question.

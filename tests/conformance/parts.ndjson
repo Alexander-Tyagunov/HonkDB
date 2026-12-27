@@ -27,8 +27,8 @@
 {"kind": "operation", "name": "keep_history", "desktop": "yes", "web": "no: a stolen session must not erase", "mcp": "no: an agent must not erase", "sdk": "raw"}
 {"kind": "operation", "name": "remove_history", "desktop": "yes", "web": "no: a stolen session must not erase", "mcp": "no: an agent must not erase", "sdk": "raw"}
 {"kind": "operation", "name": "create_memory", "desktop": "no: the app only shows the memory", "web": "no: the app only shows the memory", "mcp": "no: the first note makes the memory", "sdk": "raw"}
-{"kind": "operation", "name": "remember", "desktop": "no: the app only shows the memory", "web": "no: the app only shows the memory", "mcp": "no: it has its own tool remember", "sdk": "yes"}
-{"kind": "operation", "name": "forget", "desktop": "no: the app only shows the memory", "web": "no: the app only shows the memory", "mcp": "no: it has its own tool forget", "sdk": "yes"}
+{"kind": "operation", "name": "remember", "desktop": "yes", "web": "no: the app only shows the memory", "mcp": "no: it has its own tool remember", "sdk": "yes"}
+{"kind": "operation", "name": "forget", "desktop": "yes", "web": "no: the app only shows the memory", "mcp": "no: it has its own tool forget", "sdk": "yes"}
 {"kind": "address", "name": "/healthz", "sdk": "yes"}
 {"kind": "address", "name": "/readyz", "sdk": "yes"}
 {"kind": "address", "name": "/metrics", "sdk": "no: for the program that watches the server"}
