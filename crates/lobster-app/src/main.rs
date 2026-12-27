@@ -26,6 +26,7 @@ mod import_tab;
 mod indexes;
 mod insights;
 mod lanes;
+mod live;
 mod markdown;
 mod mascot;
 mod paint;

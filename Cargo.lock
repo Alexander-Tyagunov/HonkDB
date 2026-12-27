@@ -2286,6 +2286,7 @@ checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 name = "lobster-app"
 version = "0.2.0"
 dependencies = [
+ "anyhow",
  "bytemuck",
  "eframe",
  "egui-phosphor",
@@ -2297,9 +2298,11 @@ dependencies = [
  "lobster-import",
  "lobster-plot",
  "lobster-store",
+ "lobster-views",
  "rfd",
  "rust_xlsxwriter",
  "rustix 1.1.7",
+ "serde",
  "serde_json",
  "zeroize",
 ]

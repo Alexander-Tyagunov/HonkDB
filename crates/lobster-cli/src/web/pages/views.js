@@ -114,7 +114,8 @@ export class LiveViews {
       const code = make("details", {}, make("summary", { textContent: "Code for a website" }), draft.website
         ? copyLine(embedding(link, draft.title), "Copy the code")
         : make("p", { className: "note", textContent: "Select Change and write the address of the website first." }));
-      element.append(copyLine(link, "Copy the link"), code);
+      const page = make("a", { href: link, target: "_blank", rel: "noopener noreferrer", textContent: "Open the page" });
+      element.append(copyLine(link, "Copy the link"), make("p", {}, page), code);
     }
     element.dataset.view = id;
     return element;

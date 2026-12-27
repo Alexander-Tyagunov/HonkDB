@@ -13,8 +13,9 @@
 //! 4. It ends when its input ends, also when the app is gone after `kill -9`. When the connection ends,
 //!    it says `{"ended":"…"}` first. It never connects again, and never sends a request a second time.
 //!
-//! The app can only select one of the calls in [`Task`], and with `write` only change records. The
-//! address, the header and the token are not its choice. A frame of another form ends the connection.
+//! The app can only select one of the calls in [`Task`], with `write` only change records, and with
+//! `change_views` only change live views. The address, the header and the token are not its choice. A
+//! frame of another form ends the connection.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -90,6 +91,10 @@ enum Task {
     History,
     /// Changes records, see [`check_write`].
     Write,
+    /// The live views of the server.
+    Views,
+    /// Shows a preview of a live view, or publishes, stops or removes one. The server checks the right.
+    ChangeViews,
     /// The content of a file in a record.
     File {
         collection: String,
@@ -315,6 +320,13 @@ impl Link {
                 check_write(&body)?;
                 Call::Write { is_dry: false }
             }
+            Task::Views => Call::Views,
+            Task::ChangeViews => {
+                // As in a write, a name must be there only one time.
+                names::check(&body)?;
+                let change: Json = serde_json::from_slice(&body)?;
+                Call::ChangeViews { is_dry: change["act"] == "preview" }
+            }
             Task::File { collection, id, field } => {
                 let place = Place { collection, id, field };
                 let work = self.upstream.file(&place, &self.token, &self.memory, &|| true);
@@ -449,6 +461,7 @@ mod tests {
             "\n",
             "{}\n",
             "{\"n\":1,\"call\":\"backup\"}\n",
+            "{\"n\":1,\"call\":{\"change_views\":{\"path\":\"/v1/write\"}}}\n",
             "{\"n\":1,\"call\":\"query\",\"path\":\"/v1/backup\"}\n",
             "{\"n\":1,\"call\":{\"file\":{\"collection\":\"a\",\"id\":\"1\",\"field\":\"b\",\"x\":1}}}\n",
             "{\"n\":1,\"call\":\"GET /metrics\"}\n",

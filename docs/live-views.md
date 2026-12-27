@@ -40,9 +40,17 @@ Use the package for a port that other people reach.
 
 ## Publish a chart
 
-In the [web app](web.md#live-views) of the database, make a chart under **Plot**, and select **Export this chart** and then **Live view**. You see
+In the desktop app or the [web app](web.md#live-views), make a chart under **Plot**, and select **Export this chart** and then **Live view**. You see
 all names and numbers that go out before you publish. **Live views** on the left side has the list of all of them, with their links and
-their state.
+their state. You can change, stop and remove them there.
+
+| Your database | Where you control its live views | Who shows the pages |
+| --- | --- | --- |
+| A file on your computer | The desktop app, or `lobster panel` | The app, after **Show them on this computer**, while it is open. With `lobster panel`, a command in a terminal |
+| On a server | Its web app, or `lobster panel ssh://HOST` | The machine of the database, at its port for live views |
+| On a server, from your computer | The desktop app, after **Connect to a cloud database** | The machine of the database, also when your computer is off |
+
+The desktop app and `ssh://HOST` do not accept an `admin` token. Use a token with the role `read` or `write` that [can publish](#who-can-publish).
 
 ## Who can publish
 

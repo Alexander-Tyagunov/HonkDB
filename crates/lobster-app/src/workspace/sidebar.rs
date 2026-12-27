@@ -14,6 +14,7 @@ use crate::command::Command;
 use crate::data::Snapshot;
 use crate::grid::with_separators;
 use crate::help;
+use crate::live;
 use crate::mascot;
 use crate::theme::{icons, palette, strong};
 use crate::ui::{CONTROL, HOVER, Look, button, caption, icon_button, nav};
@@ -57,6 +58,11 @@ impl Workspace {
             let is_history = self.view == View::History;
             if nav(ui, icon::CLOCK_COUNTER_CLOCKWISE, "History", "", is_history) {
                 self.view = View::History;
+            }
+            if live::can_be(&self.db)
+                && nav(ui, icon::BROADCAST, "Live views", "", self.view == View::LiveViews)
+            {
+                self.open_live();
             }
             // Other programs change this database, and the app does not see it.
             if !is_file && nav(ui, icon::ARROWS_CLOCKWISE, "Refresh", "", false) {

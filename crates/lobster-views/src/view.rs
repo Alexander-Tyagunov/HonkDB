@@ -146,6 +146,29 @@ pub struct Publish {
     pub is_public: bool,
 }
 
+/// What a person does with the views.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "act", rename_all = "snake_case")]
+pub enum Act {
+    /// Reads the numbers that would go out.
+    Preview {
+        /// The settings.
+        draft: Draft,
+    },
+    /// Publishes a view, or changes one.
+    Publish(Publish),
+    /// Takes the page away and keeps the settings.
+    Stop {
+        /// The name of the view.
+        id: Id,
+    },
+    /// Takes the page away and forgets the view.
+    Remove {
+        /// The name of the view.
+        id: Id,
+    },
+}
+
 /// A published view.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]

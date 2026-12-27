@@ -472,6 +472,10 @@ What this does not protect:
 - Who can write records can change the numbers. Who can change the schema can add a choice to a field, and its name can then be on a page.
 - The settings, with the confirmed names, are beside the database in a private file. This file and the pages are not encrypted.
 
+In the desktop app, the owner of a file publishes without a token. The app starts `lobster views serve` only after a click, at an address of this computer, and
+the program ends with the app. For a server, the app can only list, show, publish, stop and remove views through `lobster app-link`, with the right of its token. It
+gives a link to the browser only when the address has the form of a website.
+
 ### The port for live views
 
 `lobster views serve` sends finished pages to readers. It is the only program of LobsterDB whose port can be for everybody, and it runs on the

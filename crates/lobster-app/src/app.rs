@@ -117,7 +117,7 @@ impl App {
                 }
             }
             Screen::Open(workspace) => {
-                for action in workspace.show(ui) {
+                for action in workspace.show(ui, &self.programs) {
                     match action {
                         Action::Close => {
                             self.screen = Screen::Start(Start::default());

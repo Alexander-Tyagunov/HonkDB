@@ -86,13 +86,24 @@ pub struct Args {
     /// The most KiB that all readers together get in a second. A public port can cost traffic
     #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(256..))]
     kib_per_second: u32,
-    /// For another program: print the address as one line of JSON, and stop when the standard input
-    /// ends
+    /// For another program: print the address or an error as one line of JSON, and stop when the
+    /// standard input ends
     #[arg(long, conflicts_with = "socket_from_system")]
     app: bool,
 }
 
 pub fn run(args: &Args) -> Result<()> {
+    let result = serve(args);
+    // The other program shows it to a person.
+    if args.app
+        && let Err(error) = &result
+    {
+        line(format_args!("{}", serde_json::json!({ "error": format!("{error:#}") })))?;
+    }
+    result
+}
+
+fn serve(args: &Args) -> Result<()> {
     // Before all others, so root opens no file and no port.
     user::check_start()?;
     let shelf = Shelf::open(&args.from)?;

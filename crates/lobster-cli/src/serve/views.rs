@@ -7,10 +7,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use lobster_core::Database;
-use lobster_views::{
-    Draft, Event, Id, Listing, Maker, Options, Publish, Running, Shelf, Views, origin,
-};
-use serde::Deserialize;
+use lobster_views::{Act, Event, Listing, Maker, Options, Running, Shelf, Views, origin};
 use serde_json::json;
 
 use super::api::App;
@@ -88,9 +85,11 @@ impl Board {
         can_publish: impl Fn(&str) -> Result<bool> + Send + Sync + 'static,
     ) -> Result<Self> {
         let log = |event: Event<'_>| match event {
-            Event::Stopped(id) => tell("stopped, because its token cannot publish", id, None),
+            Event::Stopped(id) => {
+                tell("stopped, because its token cannot publish", &json!(id), None);
+            }
             // The reason can have a name of the database, so only the list has it.
-            Event::Failed(id) => tell("has no numbers", id, None),
+            Event::Failed(id) => tell("has no numbers", &json!(id), None),
             Event::Problem(text) => log::error(text),
         };
         let options = Options { memory, can_publish: Box::new(can_publish), log: Box::new(log) };
@@ -100,26 +99,8 @@ impl Board {
     }
 }
 
-fn tell(what: &str, id: &Id, token: Option<&str>) {
-    let id = id.to_string();
+fn tell(what: &str, id: &serde_json::Value, token: Option<&str>) {
     log::line(&json!({ "event": "live view", "what": what, "view": id, "token": token }));
-}
-
-/// What a person does with the views.
-#[derive(Deserialize)]
-#[serde(tag = "act", rename_all = "snake_case")]
-enum Act {
-    /// Reads the numbers that would go out.
-    Preview {
-        draft: Draft,
-    },
-    Publish(Publish),
-    Stop {
-        id: Id,
-    },
-    Remove {
-        id: Id,
-    },
 }
 
 impl App {
@@ -184,24 +165,17 @@ impl Board {
     }
 
     fn act(&self, act: Act, token: &str) -> Result<serde_json::Value> {
-        let maker = &self.maker;
-        let (what, id) = match act {
-            Act::Preview { draft } => return Ok(json!(maker.preview(draft)?)),
-            Act::Publish(publish) => {
-                let by = (!self.is_of_owner()).then(|| token.to_owned());
-                ("published", maker.publish(publish, by)?)
-            }
-            Act::Stop { id } => {
-                maker.stop(&id)?;
-                ("stopped", id)
-            }
-            Act::Remove { id } => {
-                maker.remove(&id)?;
-                ("removed", id)
-            }
+        let what = match &act {
+            Act::Preview { .. } => None,
+            Act::Publish(_) => Some("published"),
+            Act::Stop { .. } => Some("stopped"),
+            Act::Remove { .. } => Some("removed"),
         };
-        tell(what, &id, Some(token));
-        Ok(json!({ "id": id }))
+        let answer = self.maker.act(act, (!self.is_of_owner()).then(|| token.to_owned()))?;
+        if let Some(what) = what {
+            tell(what, &answer["id"], Some(token));
+        }
+        Ok(answer)
     }
 }
 

@@ -20,11 +20,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow, bail, ensure};
 use lobster_core::{Catalog, Database, Date, Timestamp};
+use serde_json::{Value as Json, json};
 
 use crate::files::with_suffix;
 use crate::reading::{Fitting, Limits, Trouble};
 use crate::view::{Listed, State};
-use crate::{Draft, Id, Label, Preview, Publish, Shelf, View, Views};
+use crate::{Act, Draft, Id, Label, Preview, Publish, Shelf, View, Views};
 
 /// The time between two looks at the views.
 const LOOK_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 5_000 });
@@ -125,6 +126,11 @@ impl Drop for Running {
 /// The folder for the pages of an owner without a server. It is beside the database.
 pub fn folder(db: &Path) -> PathBuf {
     with_suffix(db, ".pages")
+}
+
+/// Says if somebody published views of this database.
+pub fn has_views(db: &Path) -> bool {
+    with_suffix(db, ".views").exists()
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -338,7 +344,7 @@ impl Maker {
         Label::new(view.draft.website.clone(), end.map_or(late, |end| late.min(end)))
     }
 
-    /// All views and what they do.
+    /// All views and what they do, the newest first.
     pub fn list(&self) -> Result<Vec<Listed>> {
         let views = self.views.all()?;
         let all = locked(&self.known);
@@ -365,7 +371,19 @@ impl Maker {
                 new_names: own.filter(|_| is_on).map_or(0, |own| own.new_names),
             }
         };
-        Ok(views.into_iter().map(listed).collect())
+        Ok(views.into_iter().rev().map(listed).collect())
+    }
+
+    /// Does what a person asked for. The answer is a [`Preview`], or the name of the view as `id`. `by`
+    /// is the name of the token, or `None` for the owner at this computer.
+    pub fn act(&self, act: Act, by: Option<String>) -> Result<Json> {
+        let id = match act {
+            Act::Preview { draft } => return Ok(json!(self.preview(draft)?)),
+            Act::Publish(publish) => self.publish(publish, by)?,
+            Act::Stop { id } => self.stop(&id).map(|()| id)?,
+            Act::Remove { id } => self.remove(&id).map(|()| id)?,
+        };
+        Ok(json!({ "id": id }))
     }
 
     /// Reads the numbers of a draft for its owner. Nothing goes out.

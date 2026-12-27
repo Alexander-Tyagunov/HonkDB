@@ -38,12 +38,12 @@ pub use id::{Id, hex, is_hex, random};
 #[cfg(unix)]
 pub use list::Views;
 #[cfg(unix)]
-pub use maker::{CanPublish, Event, Log, Maker, Options, Running, folder};
+pub use maker::{CanPublish, Event, Log, Maker, Options, Running, folder, has_views};
 pub use settings::Settings;
 #[cfg(unix)]
 pub use shelf::{Label, Shelf};
 pub use view::{
-    Confirmed, Draft, EVERY, Listed, Listing, MAX_VIEWS, Preview, Publish, RECOMMENDED_DAYS, State,
-    View, is_hidden,
+    Act, Confirmed, Draft, EVERY, Listed, Listing, MAX_VIEWS, Preview, Publish, RECOMMENDED_DAYS,
+    State, View, is_hidden,
 };
 pub use website::origin;

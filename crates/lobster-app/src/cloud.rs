@@ -26,9 +26,10 @@ use crate::values::Values;
 
 mod link;
 mod schema;
+mod views;
 
-pub use link::{Connecting, Place, Token};
-use link::{Link, Lost, until};
+pub use link::{Connecting, Lost, Place, Token};
+use link::{Link, until};
 use schema::Schema;
 pub use schema::Written;
 
