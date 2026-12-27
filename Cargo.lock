@@ -1980,6 +1980,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "honk-content"
+version = "0.2.0"
+dependencies = [
+ "honk-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "honk-core"
 version = "0.2.0"
 dependencies = [

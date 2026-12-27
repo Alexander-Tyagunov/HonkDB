@@ -19,7 +19,7 @@ use crate::base64::decode_base64;
 use crate::error::{ErrorCode, InputError};
 use crate::history::{State, is_run};
 use crate::record::Reader;
-use crate::sha256::sha256;
+use crate::sha256::{sha256, text_of};
 use crate::{Collection, Result, Snapshot, Type, Value, Writer};
 
 /// The most bytes of one file.
@@ -159,13 +159,7 @@ impl File {
 
     /// The SHA-256 of the content as 64 hexadecimal digits in small letters.
     pub fn sha256_text(&self) -> String {
-        let mut text = String::with_capacity(SHA256_DIGITS);
-        for byte in self.hash {
-            for digit in [byte >> 4, byte & 15] {
-                text.push(char::from(b"0123456789abcdef"[usize::from(digit)]));
-            }
-        }
-        text
+        text_of(&self.hash)
     }
 
     /// Returns `true` when the text has the form of [`File::sha256_text`]. Each hash has only one text.

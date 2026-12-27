@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
 use crate::computed::MAX_COMPUTED;
+use crate::content::Protection;
 use crate::error::{InputError, cut};
 use crate::history::History;
 use crate::query::{Token, tokenize};
@@ -132,6 +133,9 @@ pub struct Collection {
     /// It has the notes of people and agents, see [`crate::Writer::create_memory`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub memory: bool,
+    /// It has the content of a website, see [`crate::Writer::create_content`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<Protection>,
 }
 
 impl Collection {
@@ -147,6 +151,7 @@ impl Collection {
             triggers: Vec::new(),
             retired: None,
             memory: false,
+            content: None,
         }
     }
 
@@ -269,6 +274,7 @@ impl Catalog {
         self.check_patterns()?;
         self.validate_retired()?;
         self.check_memory()?;
+        self.check_content()?;
         for collection in &self.collections {
             collection.validate()?;
             self.computed(collection)?;
@@ -330,6 +336,7 @@ impl Catalog {
             triggers: Vec::new(),
             retired: self.retired.as_ref().map(|_| Vec::new()),
             memory: false,
+            content: None,
         };
         collection.validate()?;
         if is_one_of(name, &SQL_WORDS) {
