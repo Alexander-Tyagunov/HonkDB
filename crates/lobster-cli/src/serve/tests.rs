@@ -48,12 +48,15 @@ mod people;
 mod pictures;
 mod planned;
 mod queries;
+mod removed;
 mod repeat;
 mod roles;
 mod run;
 #[cfg(unix)]
 mod socket;
+mod steps;
 mod together;
+mod twins;
 mod values;
 #[cfg(unix)]
 mod views;

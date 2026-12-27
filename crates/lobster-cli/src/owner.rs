@@ -105,7 +105,8 @@ pub const BY: &str = "command line";
 /// The person at the command line, who can do everything.
 pub fn author() -> Author {
     let (is_owner, can_set_rules) = (true, true);
-    Author { name: BY.into(), is_owner, can_set_rules, sight: Sight::ALL, stops: Vec::new() }
+    let (name, stops) = (BY.into(), Vec::new());
+    Author { name, is_owner, can_set_rules, sight: Sight::ALL, stops, has_rights: None }
 }
 
 /// The commands of `lobster schema`.

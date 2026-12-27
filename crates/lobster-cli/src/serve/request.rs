@@ -24,7 +24,7 @@ use super::pictures::Gone;
 use super::repeat::Key;
 use super::role_check;
 use super::route::{Memory, Reply, Route, Step};
-use crate::changes::Author;
+use crate::changes::{Author, HasRights};
 use crate::log;
 use crate::mcp::{self, Client, StopOnDrop};
 use crate::users::{Role, Signed};
@@ -279,8 +279,20 @@ async fn check_and_run(
         let role = token.role;
         let stops = vec![Arc::clone(&cancel), Arc::clone(&app.is_stopping)];
         let name = token.name.clone();
-        let author = Author { name, is_owner, can_set_rules: false, sight, stops };
-        let (token, schema_turn) = (Some(Arc::new(token)), user.schema_turn.clone());
+        let (token, schema_turn) = (Arc::new(token), user.schema_turn.clone());
+        let has_rights: HasRights = {
+            let (app, token) = (Arc::clone(app), Arc::clone(&token));
+            Arc::new(move || app.has_rights(&token))
+        };
+        let author = Author {
+            name,
+            is_owner,
+            can_set_rules: false,
+            sight,
+            stops,
+            has_rights: Some(has_rights),
+        };
+        let token = Some(token);
         client = Some(Client { author, role, token, cancel, schema_turn });
     }
     if request_check(&parts.headers).is_err() {

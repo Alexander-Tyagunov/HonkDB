@@ -49,6 +49,7 @@ fn put(server: &Server, id: u64, name: &str, content: &[u8]) {
         can_set_rules: true,
         sight: Sight::ALL,
         stops: Vec::new(),
+        has_rights: None,
     };
     let place = Place { collection: "photos".into(), id, field: "scan".into() };
     place.save(&server.db, lobster_core::File::new(name, None, content).unwrap(), author).unwrap();

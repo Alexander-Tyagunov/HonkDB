@@ -5,13 +5,24 @@ use crate::ring::keys::Keys;
 use crate::users::people::{NewKeys, invite, setup};
 
 /// Sends JSON with a token and more lines in the head.
-async fn ask(server: &Server, token: &str, path: &str, head: &str, body: &str) -> (u16, Json) {
+pub(super) async fn ask(
+    server: &Server,
+    token: &str,
+    path: &str,
+    head: &str,
+    body: &str,
+) -> (u16, Json) {
     let head = format!("Authorization: Bearer {token}\r\n{head}");
     let (status, body) = exchange(server.connect().await, request("POST", path, &head, body)).await;
     (status, serde_json::from_str(&body).unwrap_or(Json::Null))
 }
 
-async fn join(server: &Server, keys: &Keys, password: &str, computer: &str) -> (u16, Json) {
+pub(super) async fn join(
+    server: &Server,
+    keys: &Keys,
+    password: &str,
+    computer: &str,
+) -> (u16, Json) {
     let body = serde_json::to_string(&keys.joining(password, None, computer).unwrap()).unwrap();
     let (status, body) =
         exchange(server.connect().await, request("POST", "/v1/join", "", &body)).await;
@@ -19,7 +30,7 @@ async fn join(server: &Server, keys: &Keys, password: &str, computer: &str) -> (
 }
 
 /// Signs a request with the keys of a person.
-async fn sign(server: &Server, keys: &Keys, path: &str, body: &str) -> String {
+pub(super) async fn sign(server: &Server, keys: &Keys, path: &str, body: &str) -> String {
     let (status, to_sign) = ask(server, &keys.token, "/v1/sign", "", "").await;
     assert_eq!(status, 200, "{to_sign}");
     let to_sign = serde_json::from_value(to_sign).unwrap();

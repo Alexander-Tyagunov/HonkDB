@@ -28,6 +28,7 @@ fn author() -> Author {
         can_set_rules: true,
         sight: Sight::ALL,
         stops: Vec::new(),
+        has_rights: None,
     }
 }
 

@@ -69,6 +69,23 @@ pub struct Author {
     pub sight: Sight,
     /// A long change stops soon after one of these is `true`.
     pub stops: Vec<Arc<AtomicBool>>,
+    /// Says if the author still has the rights from the start of the request, or `None` for the owner
+    /// of the file.
+    pub has_rights: Option<HasRights>,
+}
+
+pub type HasRights = Arc<dyn Fn() -> bool + Send + Sync>;
+
+impl Author {
+    /// Each change does this when it is its turn to write, because it can wait long for others.
+    pub fn check_rights(&self) -> Result<()> {
+        if self.has_rights.as_ref().is_none_or(|has_rights| has_rights()) {
+            return Ok(());
+        }
+        let error =
+            "the rights of this user changed before the write could start; nothing was saved";
+        Err(InputError::new(error).code(ErrorCode::NotAllowed).into())
+    }
 }
 
 #[derive(Deserialize)]
@@ -989,6 +1006,7 @@ impl<'a> Run<'a> {
         reason: Option<&str>,
         form: Form,
     ) -> Result<Self> {
+        author.check_rights()?;
         if form.is_exact {
             writer.refuse_inexact();
         }

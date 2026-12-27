@@ -3,7 +3,7 @@
 use super::*;
 
 /// Enough rows to fill the memory of the system for a connection.
-async fn start() -> Server {
+pub(super) async fn start() -> Server {
     let server = Server::start().await;
     let line = insert(&"x".repeat(1000))["changes"][0].to_string();
     let body = format!("{{}}\n{}", format!("{line}\n").repeat(1750));
@@ -13,7 +13,7 @@ async fn start() -> Server {
     server
 }
 
-fn export(server: &Server, role: Role) -> String {
+pub(super) fn export(server: &Server, role: Role) -> String {
     request("POST", "/v1/export", &server.login(role), r#"{"query": "items"}"#)
 }
 

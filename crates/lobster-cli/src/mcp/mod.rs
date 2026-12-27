@@ -241,6 +241,7 @@ impl Server {
             can_set_rules: false,
             sight,
             stops: vec![Arc::clone(&cancel)],
+            has_rights: None,
         };
         Ok(Client { author, role, token: None, cancel, schema_turn: self.schema_turn.clone() })
     }
