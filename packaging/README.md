@@ -6,7 +6,7 @@ How LobsterDB gets to a computer, and why. [docs/install.md](../docs/install.md)
 | Package | State |
 | --- | --- |
 | `macos/`: a disk image with the app and the command | built, and tested on one Mac |
-| `deb/`: a Debian package with the server, the backup and the key as services | built for arm64 and amd64, tested in containers, and for amd64 on one machine with Debian 12 |
+| `deb/`: a Debian package with the server, the backup and the key as services | built for arm64 and amd64, tested in containers, and on Google Cloud with Debian 12: an earlier build for amd64, and the one of now for arm64 |
 | `Dockerfile`: an image with the server | exists |
 | An image with the web app, for the administration | waits, see below |
 | A package for Amazon Linux and Fedora (`.rpm`) | later, with the same service |
@@ -26,7 +26,8 @@ How LobsterDB gets to a computer, and why. [docs/install.md](../docs/install.md)
 Tests 1 to 17 passed at commit `1bdbf914`, in containers: those with systemd on Ubuntu 24.04 for ARM, and those without it
 on Ubuntu 22.04 for ARM and on Debian 12 for both platforms. Tests 18 to 21 came after that. **On 2026-12-27, the
 package got the services for the backup and the key.** With a build for tests, [deb/test/service.sh](deb/test/service.sh) passed after that in containers
-with Ubuntu 22.04 and 24.04 on Intel, and so did tests 7, 11, 14 and 15 by hand on Ubuntu 24.04. **Not repeated since then:** Debian 12, ARM, another
+with Ubuntu 22.04 and 24.04 on Intel, and so did tests 7, 11, 14 and 15 by hand on Ubuntu 24.04. On Debian 12 for ARM,
+the package ran on a machine of Google Cloud, with a backup, a restore, a restart and a hard reset, but not with these tests. **Not repeated since then:** Debian 12 on Intel, these tests on ARM, another
 system language, and the image with the final build.
 Each test needs a new container or machine, with systemd if the test does not say otherwise, and example data only:
 
