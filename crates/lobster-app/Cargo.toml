@@ -14,12 +14,15 @@ lobster-core.workspace = true
 lobster-import.workspace = true
 lobster-docs.workspace = true
 lobster-plot.workspace = true
+lobster-views.workspace = true
+anyhow.workspace = true
 bytemuck.workspace = true
 eframe.workspace = true
 egui-phosphor.workspace = true
 jiff = { workspace = true, features = ["tz-system", "tzdb-bundle-always"] }
 egui_extras.workspace = true
 rfd.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 zeroize.workspace = true
 

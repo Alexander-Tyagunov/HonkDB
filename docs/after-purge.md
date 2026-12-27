@@ -54,6 +54,17 @@ Stop the server and the app first, because no other program can use the database
    - all backups that you made before step 2, also one from after the purge, in each place where you keep them
    - exports and files that you imported, when they have the data
 
+6. Look at your [live views](live-views.md) when you have some. The file `shop.lobster.views` beside the database is a place of
+   old names: it keeps each name that you confirmed for a view, also of a stopped view, and the title of the view. A page
+   keeps a purged name until its next reading, which can be up to one week later. Start the server or the app. Then, under
+   **Live views**, do one of these for each view that can have the name:
+
+   - Select **Change** or **Publish again**, look at the names and publish the view. It keeps its link, and the file then
+     has only the names that you see.
+   - Remove the view. Its page and its names are gone at once.
+
+   Must the name go away immediately? Then remove the view before step 1.
+
 A server can do step 1 with the operations `purge` and `remove_history` in [`/v1/write`](server.md#history-and-undo). Then
 stop it for the other steps. The commands, the app and the answers of the server name them: "Older bytes can remain in the
 file and in copies. Run lobster upgrade, make a new backup and check it with lobster check, then delete all older copies,

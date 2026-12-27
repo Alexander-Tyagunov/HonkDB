@@ -170,7 +170,7 @@ export class Charts {
     });
     const save = button({ name: "export", title: "Export this chart" }, () => {
       const view = chart.kind === "table" && this.#stage?.works ? () => this.#stage.picture() : null;
-      askChart(chart.title, shownNumbers(chart, this.schema.zone), this.#requests.signal, view, chart.plot ? "" : NO_PLOT);
+      askChart(chart.title, shownNumbers(chart, this.schema.zone), this.#requests.signal, { view, note: chart.plot ? "" : NO_PLOT });
     });
     const plot = chart.plot && button({ name: "pie", title: "Open as a plot" }, () => {
       hideTip();

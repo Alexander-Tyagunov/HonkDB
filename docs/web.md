@@ -138,7 +138,8 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 | Test a pattern | Explains a pattern for texts part by part, tries it on your own examples, and counts the records whose value fits. Open it below a query, or with the button next to a field in **Rules and indexes**. When all values fit, you can make a rule of the pattern. An account that can only read, or that has a role, can test a pattern but not make a rule. Everybody who can read the structure of a collection can read the patterns in its rules |
 | Charts | Draws the numbers of a collection. The 3D view shows the same numbers as the flat chart, seen from the side. **Open as a plot** opens a chart on the Plot page with the same fields. A chart that no kind of plot can show does not have it |
 | Plot | Makes a plot from the fields that you select: bars, lines, areas, a progression, pies, points, a histogram or a table of colors. A query result has it too |
-| Export this chart | Saves a chart as a PNG or SVG picture, as a web page without a script, or as CSV. The 3D view has PNG, CSV and a web page that a reader can turn. The window lists the fields in the file, and says when it has the values of single records. A name has at most 200 characters in a file, and a file has at most 8 MiB. A plot can also become a [live frame](frames.md) in a website on this computer |
+| Export this chart | Saves a chart as a PNG or SVG picture, as a web page without a script, or as CSV. The 3D view has PNG, CSV and a web page that a reader can turn. The window lists the fields in the file, and says when it has the values of single records. A name has at most 200 characters in a file, and a file has at most 8 MiB. A plot can also become a [live view](#live-views) |
+| Live views | Shows all charts that other people can open with a link. You can publish, change and stop them here, see [Live views](#live-views). An account with a role of the database does not get this |
 | Ask a query | Runs a query. It never changes your data. While you type, it suggests names and words. Press Tab to fill in the word with the hint, or select another with the arrow keys. Escape closes the suggestions, and then Tab leaves the editor. **Values and time zone** has the values for the names with a `$`, as JSON, and a time zone for this query. An export uses both, and a plot uses neither |
 | Help | Shows the documents of this version, also without the internet. It opens at the part for the screen on which you are, searches, and opens the [citation](agent-docs.md#citations) that an agent gave you. The triangle in an example runs the query on your data when you have such a collection. The documents are the same for everybody, so the page gives them also without a sign-in |
 | History | Shows each saved change, with who made it and when. **Take back** gives the records their old values |
@@ -229,6 +230,22 @@ server that has less than 512 MiB of memory, this starts at about 1 MiB, and an 
 during the save: when one is wrong, no record is saved, and the new collections stay empty. The same can happen when your
 session ends during the save. The page then says what is saved, and does not send the file again. Look at the new
 collections before you import the file another time.
+
+### Live views
+
+A [live view](live-views.md) is a chart as a web page that updates itself. Other people open it with a link, and need no account.
+
+1. Open a collection, make a chart under **Plot**, and select **Export this chart** and then **Live view**.
+2. Write the title, and select how often the page gets new numbers and when it ends. Select **See what goes out**.
+3. The page shows the numbers and the names that readers will see. Read them, and select **Publish**. When your last password is
+   older than 15 minutes, the page asks for it again.
+
+**Live views** on the left side then has the chart, with its state, its link and the code for a website. **Change** keeps the link.
+**Stop** takes the page away at once, for everybody.
+
+Your account can publish after the owner permits it with [`lobster token publish`](live-views.md#who-can-publish). Without this
+right, you see the list and cannot change it. With `lobster panel` and a file on your computer, you are the owner. The links then
+work only on this computer, while the command that **Live views** shows runs in a terminal. The numbers stay new while the panel is open.
 
 ### Export
 

@@ -6,7 +6,7 @@ view. `lobster frames` is a program of its own for these charts. It is off until
 **Live frames work only on this computer.** The program has no option for another address, so the reader, the website
 and the database are on the same computer. It works on macOS and Linux, and not on Windows. To give a chart to somebody
 else, export it as a web page or as a picture. To keep a chart up to date for other people, use
-[`lobster charts`](charts.md).
+[live views](live-views.md).
 
 **Everybody with a pass from your website can see and copy the numbers of the frame.**
 
@@ -31,7 +31,8 @@ Use a normal user for all commands here. `lobster frames` refuses to run as root
    lobster serve shop.lobster --socket run
    ```
 
-3. In the app or the web app, make a plot, select **Export this chart** and then **Live frame**. Write the address of
+3. In the app or the web app, make a plot, select **Export this chart** and then **Live frame**. The window has it
+   for charts that cannot be a [live view](live-views.md), such as points, and for a heatmap. Write the address of
    the website, for example `https://shop.example` or `http://localhost:3000`. The app writes a file to your folder for
    downloads and shows a command. The file has no numbers, no token and no key. It publishes nothing.
 

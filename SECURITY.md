@@ -55,7 +55,7 @@ export. The app has no web view, does not use the network and never executes the
 
 ## The server
 
-Only `lobster serve`, `lobster web`, `lobster frames` and `lobster charts` use the network. `lobster charts` listens on no port. [docs/server.md](docs/server.md) has all limits.
+Only `lobster serve`, `lobster web`, `lobster frames` and `lobster views` use the network. [docs/server.md](docs/server.md) has all limits.
 
 - It listens on `127.0.0.1`, and takes the same port on `[::1]`, or it does not start. It also does not start when another program answers on that port. Another address needs TLS, or a flag that says what is wrong with it.
 - A port on this computer does not tell a client who answers: when the server does not run, another user of the computer can take
@@ -237,6 +237,9 @@ The desktop app uses the same connection. It has no code for a network, and star
   it, and the check stops before a change goes to the server.
 - **An export asks first, and needs a password from the last 15 minutes.** The file is always a download, and never a page. A
   text that starts like a formula gets a quote before it in a CSV file, and is always a text in Excel.
+- **A live view needs a password from the last 15 minutes** before it is published or changed. A stop does not, so that nothing delays it. The
+  web server passes the names and the numbers on, and the database server checks the right of the person again. The code for a website has
+  the link and the title as text, and the page of the web app never loads a live view.
 - **A file goes to the browser only after one more confirmation of the session.** The page asks after the file arrived,
   also before it shows a preview. Behind a cover, the file of an export waits for at most 5 minutes, and it goes away earlier with
   the data of the page. A cover stops a preview and the download of a file in a record, and the person starts it again.
@@ -446,39 +449,65 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
 - The name `frames.localhost` is tested only in Chrome.
 - A program of the same user can read the token of each frame.
 
-### Charts as files
+### Live views
 
-`lobster charts` writes finished pages into a folder, for a website or a cloud. [docs/charts.md](docs/charts.md) shows how
-to use it. It does not know who opens a page, so it treats each page as public.
+A live view is one chart that people without an account can read, see [the guide](docs/live-views.md). `lobster serve` makes its page with `--views`, and
+[another program](#the-port-for-live-views) shows it.
 
-- **A reader never reaches the database or a token.** The program listens on no port. It asks `lobster serve` with the same three
-  requests as a live frame, and a page has only the text, the drawing and the table of one chart.
-- **It can only read.** The rules for the token, its role, its last day, the fields and the computed fields are the ones of
-  [live frames](#live-frames). The role and the last day must also stay the ones that the owner confirmed.
-- **Only the owner adds a chart**, at a terminal, and types its title. The command shows each name that goes out.
-- **A new name does not go out by itself.** The definition has the names that the owner confirmed. The program counts a group
-  with another name into "Other", or leaves it out, also when it is large. Periods of time, yes and no, and the choices of a field are free. It compares the names
-  before it draws, so a name cannot come back through a total or a legend.
-- **No page has single records.** Points, a histogram, the lowest or highest value, the 3D view of records, a line over plain numbers and a query
-  of a person are refused, and groups with fewer than 5 records are not shown.
-- **Another computer must have exactly the pinned certificate.** Every fault of TLS is a refusal. So is a wrong answer.
-- **A refusal empties the page.** The program checks the token every 30 seconds. Only silence of the server leaves the
-  numbers, for one hour at most. After a new start, it trusts no page of an earlier one. When it cannot write an empty page, it deletes the page.
-- **A page changes in one step.** The program writes a new file and exchanges the old one, and follows no link. It looks at the definition in the
-  same step, so a removed chart never comes back. The folder must belong to its user, and other users cannot change
-  it. It cannot be in the folder with the tokens. One program at a time writes to it.
-- **A page has no script and loads nothing**, and its policy forbids both. All text of the database is escaped. It has at
-  most 256 KiB.
+- **Only a permitted token publishes, changes or stops a view:** an `admin` token, or one that the owner permitted with `lobster token publish` on the
+  computer of the database. A `write` token alone cannot do it, and an agent has no tool for it. A token with a role of the database cannot even see the list.
+- **A view ends with the right of its token.** The server looks each 5 seconds. A removed token, an old one and one without the right stop their views, and
+  the page is gone. When the server cannot read the list of views or the tokens, it takes all
+  pages away, and makes no page until it can read both again.
+- **No page has single records**, and groups with fewer than 5 records are not shown, as in a [live frame](#the-numbers-of-a-live-frame).
+- **Nothing new goes out by itself.** The definition has the names of the groups and the formulas that the publisher saw. Another name goes into "Other", also
+  when its group is large. Another formula, or another field for the name of a linked record, takes the page away. All queries of a page read one state of the database.
+- **Two digits of each number** are the default. All digits with less than one hour between two readings need a second yes of the publisher.
+- **A view cannot stop the database.** One thread reads one view at a time, for at most 10 seconds and with the memory of one query, and then waits for at
+  least 10 times as long as the reading took. There are at most 50 views. A crash of a reading ends only this reading.
+- **Pages end by themselves.** Each file has its last moment. After a new start, the server first takes away all pages of the earlier one.
 
-What it does not protect:
+What this does not protect:
 
-- The owner decides who can open a page. A wrong right in the cloud can show it to everybody.
-- When the program or its machine stops, the pages stay as they are. The example script for the copy deletes old pages
-  while it runs, and only an alert from outside sees a machine that is gone.
-- Copies in caches and with readers stay after a page is gone.
-- Who counts two readings can see what a new record added. The rule of 5 counts records and not people.
-- A choice of a field needs no confirmation, so who can add a choice can put its name on a page.
-- Who takes over the machine of the program has its tokens, and can change the pages.
+- Who compares two pages can see what new records added together. Longer times and two digits make this harder, and do not prevent it.
+- Who can write records can change the numbers. Who can change the schema can add a choice to a field, and its name can then be on a page.
+- The settings, with the confirmed names, are beside the database in a private file. This file and the pages are not encrypted.
+
+In the desktop app, the owner of a file publishes without a token. The app starts `lobster views serve` only after a click, at an address of this computer, and
+the program ends with the app. For a server, the app can only list, show, publish, stop and remove views through `lobster app-link`, with the right of its token. It
+gives a link to the browser only when the address has the form of a website.
+
+### The port for live views
+
+`lobster views serve` sends finished pages to readers. It is the only program of LobsterDB whose port can be for everybody, and it runs on the
+computer of the database. So it has nothing worth taking:
+
+- **It has no way to the data.** It knows no token and no key, opens no connection, and reads only the folder with the pages. `lobster serve`
+  writes this folder and never reads it. A reader never starts a query.
+- **A stranger gets only a page whose name they know.** The name has 128 random bits. All other requests get one equal answer, also those with a
+  parameter or with another method. There is no list. The network decides who reaches the port, and the program does not know its readers.
+- **A page keeps its rules.** The website that can show it and its last moment are in the file of the page. The header forbids scripts, forms and
+  other addresses. A page that is a link, too large or from another user does not go out.
+- **It shows nothing without the server.** When the server gives no sign for one hour, or a sign from the future, all pages are gone.
+- **One reader cannot take all places.** There are 256 connections, and 64 for one network. After 30 seconds, each one ends. All
+  readers together get 1 MiB in a second, because a public port can cost traffic. The program writes no request to its log.
+
+With the Debian package, systemd keeps the program apart from the database. **The port is closed until root enables `lobsterdb-views.socket`**, and then
+it is open only on this computer:
+
+- The program has a user of its own, who cannot open the database, its settings and its backups, and cannot change a page.
+- systemd opens the port. The program has no network of its own.
+- **A connection of a reader still belongs to the network of the machine**, and `connect` can point it at the database server or at the address where a
+  cloud gives the login of the machine. So the calls `connect`, `sendto`, `sendmsg`, `sendmmsg` and `socket` are refused, and those of `io_uring`. The
+  program sends with `write`.
+- **It cannot take the port of the database server** while that one restarts, because `bind` and `listen` are refused too.
+- It has 256 MiB of memory and a small part of the processors. When the memory of the machine is full, it ends before the database.
+
+What this does not protect:
+
+- **Without systemd, nothing keeps the program apart**, for example on macOS or when you start it yourself. It then accepts only an address of this computer.
+- Who takes over the program can see all published pages and send wrong ones, also with a script, until it ends.
+- The processor, the network line and the kernel of the machine are shared. Only a provider can stop a very large flood.
 
 ### Roles
 

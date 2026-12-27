@@ -21,7 +21,6 @@ use crate::term::{line, one_line};
 use crate::web::builds::{Builds, Reading};
 use crate::web::identity::Server;
 use crate::web::memory::Memory;
-use crate::web::plot_data::Viewer;
 use crate::web::plot_form::Of;
 use crate::web::secret::ServerToken;
 
@@ -129,7 +128,6 @@ pub fn tested(folder: &Folder, id: &str) -> Result<Vec<String>> {
         shows: &frame.shows,
         kept: Some(&frame.kept),
         is_rounded: frame.is_rounded,
-        viewer: Viewer::Others,
     };
     let (told, finished, kept) = read(Server::socket(frame.socket.clone())?, token, &wanted)?;
     ensure!(told.rights == own, "the role or the last day of the token changed");
@@ -194,8 +192,7 @@ fn look(prepared: Prepared, from: Origin, ask: Ask<'_>) -> Result<(Definition, Z
     let text = token_text(&token_file)?;
     let token = ServerToken::new(text.clone()).context("the file has no token")?;
     let Prepared { title, shows, website, refresh_minutes, is_rounded } = &prepared;
-    let (is_rounded, viewer) = (*is_rounded, Viewer::Others);
-    let wanted = Wanted { title, shows, kept: None, is_rounded, viewer };
+    let wanted = Wanted { title, shows, kept: None, is_rounded: *is_rounded };
     let (told, finished, kept) = read(Server::socket(socket.clone())?, token, &wanted)?;
     let Told { rights, is_filtered, .. } = told;
     ensure!(rights.last_day >= Date::today().days(), "the token ended");

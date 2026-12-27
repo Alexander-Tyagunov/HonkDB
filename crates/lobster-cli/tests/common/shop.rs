@@ -60,7 +60,7 @@ impl Shop {
         shop
     }
 
-    fn finish(&self, args: &[&str]) -> Vec<u8> {
+    pub fn finish(&self, args: &[&str]) -> Vec<u8> {
         let output = super::lobster().current_dir(&*self.dir).args(args).output().unwrap();
         assert!(output.status.success(), "{output:?}");
         output.stdout

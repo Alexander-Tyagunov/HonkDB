@@ -108,9 +108,9 @@ a database with the first file format. The answer to the repeated write then cou
 
 | Role | Routes |
 | --- | --- |
-| `read` | `GET /v1/info`, `/v1/describe`, `/v1/schema`, `/v1/rules`, `/v1/file`; `POST /v1/query`, `/v1/export`, `/v1/pattern`, `/mcp` |
+| `read` | `GET /v1/info`, `/v1/describe`, `/v1/schema`, `/v1/rules`, `/v1/views`, `/v1/file`; `POST /v1/query`, `/v1/export`, `/v1/pattern`, `/mcp` |
 | `write` | also `POST /v1/write`, `/v1/load`, `/v1/history`; `PUT /v1/file`; queries with `as of` |
-| `admin` | also `POST /v1/backup`, `GET /metrics`, and changes of roles, triggers, schedules and the history |
+| `admin` | also `POST /v1/backup`, `GET /metrics`, changes of roles, triggers, schedules and the history, and `POST /v1/views` |
 
 - A token with a **role of the database** sees and changes only some collections and records. It uses the
   routes of `write`, and the engine refuses what the role does not permit. It cannot read the history or
@@ -192,7 +192,7 @@ program asked for it.
 | 404 | `not_found`: there is no such route. `record_not_found`: there is no such record or file, or the client cannot see it |
 | 405 | `method_not_allowed` |
 | 408 | `request_timeout`: the body did not arrive in time |
-| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `cursor_expired` (not sent yet); `key_reused`; `record_changed` (draft); `note_exists` (draft); `roles_can_use` (draft); `name_retired` (draft); `saved_answer_unavailable` (draft): the write **is saved**, but the client gets no answer to it |
+| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `no_views` (draft); `cursor_expired` (not sent yet); `key_reused`; `record_changed` (draft); `note_exists` (draft); `roles_can_use` (draft); `name_retired` (draft); `saved_answer_unavailable` (draft): the write **is saved**, but the client gets no answer to it |
 | 413 | `request_too_large` |
 | 421 | `wrong_host` |
 | 422 | `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large`; `write_too_large`; `too_many_renames` (draft) |
@@ -730,7 +730,7 @@ After `409 key_reused`, an SDK MUST NOT try again: two calls have the same key, 
 
 ## Schema, load and export
 
-`GET /v1/schema` is fixed. `/v1/load`, `/v1/export` and `/v1/rules` work, and are drafts.
+`GET /v1/schema` is fixed. `/v1/load`, `/v1/export`, `/v1/rules` and `/v1/views` work, and are drafts.
 
 `GET /v1/schema` is the structure as JSON:
 
@@ -767,6 +767,10 @@ After `409 key_reused`, an SDK MUST NOT try again: two calls have the same key, 
 
 - The triggers of a collection are in the order of their runs. `error` tells why the last run failed, or why a role does not work.
 - Only an `admin` gets the member `roles`. A token with a role of the database gets `403 not_allowed`.
+
+`/v1/views` is a draft for the desktop app and the web app, and no SDK has it. `GET` lists the [live views](../live-views.md). `POST` has the member `act`:
+`preview`, `publish`, `stop` or `remove`. It needs an `admin` token, or one that the owner permitted with `lobster token publish`. A token with a role of the
+database gets 403 for both. A server without `--views` gives an empty list, and `409 no_views` for a change.
 
 `POST /v1/load` writes many records in one transaction. The body is NDJSON (`application/x-ndjson`): one JSON value in each line. The first line
 is `{"dry_run": false, "reason": "..."}`, both optional. Each other line is one `insert`, `update` or `delete` as in `/v1/write`.

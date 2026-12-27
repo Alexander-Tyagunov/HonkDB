@@ -143,6 +143,8 @@ the server are encrypted with the same key. The token file is not encrypted.
 | `GET /v1/describe` | read | | collections, fields, links and indexes, as text |
 | `GET /v1/schema` | read | | the same as JSON, for a program |
 | `GET /v1/rules` | read | | the triggers and scheduled actions, and for `admin` the roles |
+| `GET /v1/views` | read | | the [live views](live-views.md). The apps use this |
+| `POST /v1/views` | admin, or [permitted](live-views.md#who-can-publish) | what to do with a live view | its name, or a preview |
 | `POST /v1/query` | read | `{"query": "...", "max_rows": 100, "zone": "Europe/Berlin"}`; only `query` is necessary. `params` has [values](#values-in-a-query) | columns, rows and statistics |
 | `POST /v1/pattern` | read | `{"pattern": "...", "values": ["..."]}`, see [patterns](#try-a-pattern) | what the pattern means, and what fits |
 | `POST /v1/recall` | read | `{"text": "refund"}`, see [the contract](api/README.md#memory) | notes of the [memory](memory.md) |

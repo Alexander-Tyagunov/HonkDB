@@ -35,6 +35,16 @@ export async function showPlot(page, collection) {
   await page.wait(".plotting:not([aria-busy]) .plot");
 }
 
+/** Selects the kind of plot that also has a live frame. */
+export const asTable = async (page) => {
+  await page.run(() => {
+    const box = document.querySelector('[data-control="Kind"]');
+    box.value = "Heatmap";
+    box.dispatchEvent(new Event("change"));
+  });
+  await page.wait(".plotting:not([aria-busy]) .plot");
+};
+
 export const in3d = (page) => page.click(".first .tabs button:last-child");
 /** The picture is complete when its texts are visible. */
 export const isOpen = () => document.querySelector(".labels")?.style.opacity === "1";

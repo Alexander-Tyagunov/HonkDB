@@ -42,6 +42,8 @@ mod help;
 mod language;
 mod large;
 #[cfg(unix)]
+mod live;
+#[cfg(unix)]
 mod panel;
 #[cfg(unix)]
 mod remote;
@@ -89,6 +91,7 @@ impl Shop {
                 View::Charts => workspace.analysis.as_ref().is_some_and(Analysis::is_ready),
                 View::Plot => workspace.plot.as_ref().is_some_and(PlotView::is_ready),
                 View::Query => workspace.query.is_ready(),
+                View::LiveViews => workspace.live.is_ready(),
                 View::Import | View::History | View::Help => workspace.import.is_ready(),
             };
             if dialog && view {

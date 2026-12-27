@@ -266,6 +266,20 @@ the backup. [Before you use a newer version](backup.md#before-you-use-a-newer-ve
 The images of Debian on Google Cloud ([details](https://docs.cloud.google.com/compute/docs/images/os-details)) and of Ubuntu install security updates of the
 system by themselves. A new kernel needs a restart of the machine, and the server starts again by itself.
 
+## Show live views to other people
+
+A [live view](live-views.md) is a chart that people open with a link and without an account. The machine of the database shows it at a port of its own,
+**7720**, so you need no second machine. This port is closed after the installation. Port 7600 does not have to be open for it.
+
+1. Permit the token of the person who publishes, see [Who can publish](live-views.md#who-can-publish).
+2. [Switch the port on](live-views.md#switch-it-on). It is then open only on the machine itself.
+3. Select [how readers reach it](live-views.md#let-other-people-reach-it): a tunnel, a proxy on the machine, or a load balancer of your cloud.
+4. In the firewall of the cloud, open only what this way needs: nothing more for a tunnel, port 443 for a proxy, and port 7720 only for the
+   addresses of the load balancer. Do not open port 7720 for all addresses.
+
+Before you open the port in the firewall, look if the program runs: `curl --noproxy 127.0.0.1 http://127.0.0.1:7720/healthz` must show `ok`. The
+table in [What was tested](#what-was-tested) says on which systems it was tested.
+
 ## How long it takes
 
 A database of 0.9 GB with 6 million records, on an Apple silicon Mac:
@@ -312,6 +326,7 @@ more processors. Many clients share a commit, and need this less. These numbers 
 | Steps 2, 4, 5 and 8, the settings of step 6, `dpkg -i` with the same package, and a restart of the machine | on Ubuntu 24.04 with systemd in a container on 27 December 2026, with a second disk at `/srv/lobster` and a folder in place of the cloud. Without this disk, the server did not start and the package was refused |
 | The services for the backup and the key, each with its own user | in containers with Ubuntu 22.04 and 24.04. The key **did not run** on a machine in a cloud |
 | The package of now with a separate data disk, the backup with its own user and the upload with `gcloud`, a restore from the bucket, a restart and a hard reset | on Google Cloud on 27 December 2026: Debian 12 on ARM, `n4a-standard-2`, the same sample shop. A script did the steps, and not a person with this guide |
+| The port for live views | on Google Cloud on 27 December 2026: Debian 12 on ARM, `n4a-standard-1`, with a second machine as the reader, also with TLS and after a restart. The tests of attacks ran in a container with Debian 12 on this machine, and in one with Ubuntu 24.04 on x86-64. A load balancer **did not run** |
 | A token over SSH in step 3, and an update to a newer build | **Did not run** in this form |
 | TLS and a new certificate | Tests with a certificate made for the test. **Certbot did not run** |
 | Step 8 | The two last parts, which delete the old copies and the key, **did not run**, and no secret store of a cloud was used |

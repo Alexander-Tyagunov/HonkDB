@@ -5,28 +5,25 @@
 //! token has 256 random bits, so nobody can find it from the hash, and a slow hash adds nothing.
 
 use std::collections::HashMap;
-use std::ffi::OsString;
-use std::fs::{self, OpenOptions, TryLockError};
-use std::io::{self, Write};
+use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use aws_lc_rs::digest::{SHA256, digest};
-use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use clap::{Subcommand, ValueEnum};
-use lobster_core::{Access, Database, Date, StoreError, sync_parent};
-use serde::de::DeserializeOwned;
+use lobster_core::{Access, Database, Date, StoreError};
 use serde::{Deserialize, Serialize};
 
 use crate::term;
 
+pub use lobster_views::files::{Stamp, read, replace, replace_with, stamp, with_suffix};
+pub use lobster_views::{hex, random};
+
 /// It lets a person, and a program that looks for leaked secrets, see what a token is.
 const PREFIX: &str = "lob_";
 const MAX_NAME: usize = 64;
-/// How long a command waits for another one that changes the same file.
-const LOCK_TIME: Duration = Duration::from_secs(10);
 
 /// Each role can also do what the earlier ones can.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, ValueEnum)]
@@ -52,6 +49,9 @@ pub struct Token {
     pub sha256: String,
     /// The last day, in UTC and as days after 1970-01-01.
     pub last_day: Option<i32>,
+    /// It can publish live views, which people without a token can read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub publish: bool,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -82,6 +82,18 @@ pub enum Command {
     List {
         #[arg(value_parser = crate::remote::local())]
         db: PathBuf,
+    },
+    /// Let a token publish live views, or take this right away with --off. An admin token always has it
+    ///
+    /// Everybody whom the network lets reach the port of live views can read them, without a token.
+    #[cfg(unix)]
+    Publish {
+        #[arg(value_parser = crate::remote::local())]
+        db: PathBuf,
+        name: String,
+        /// Take the right away. The live views of this token stop
+        #[arg(long)]
+        off: bool,
     },
     /// Remove a token. A server that runs refuses it from the next request
     Remove {
@@ -117,12 +129,24 @@ pub fn run(command: Command) -> Result<()> {
                 };
                 let role = format!("{:?}", token.role).to_lowercase();
                 let role = token.only.unwrap_or(role);
-                writeln!(out, "{}  {role}  {end}", token.name)?;
+                let publish = if token.publish { "  can publish live views" } else { "" };
+                writeln!(out, "{}  {role}  {end}{publish}", token.name)?;
+            }
+        }
+        #[cfg(unix)]
+        Command::Publish { db, name, off } => {
+            permit_publish(&db, &name, !off)?;
+            let can = if off { "cannot" } else { "can" };
+            writeln!(out, "{name} {can} publish live views now")?;
+            if off {
+                say_stop(&db, &name)?;
             }
         }
         Command::Remove { db, name } => {
             remove(&db, &name)?;
             writeln!(out, "removed {name}")?;
+            #[cfg(unix)]
+            say_stop(&db, &name)?;
         }
     }
     Ok(())
@@ -154,6 +178,7 @@ pub fn add(
         only: only.map(str::to_owned),
         sha256: hash(&secret),
         last_day: days.map(|days| Date::today().days() + i32::from(days)),
+        publish: false,
     };
     change(db, |file| {
         if file.tokens.iter().any(|token| token.name == name) {
@@ -163,6 +188,37 @@ pub fn add(
         Ok(())
     })?;
     Ok(secret)
+}
+
+/// A name can have two tokens for a short time, and the right belongs to the name.
+#[cfg(unix)]
+fn permit_publish(db: &Path, name: &str, can: bool) -> Result<()> {
+    change(db, |file| {
+        let mut own = file.tokens.iter_mut().filter(|token| token.name == name).peekable();
+        own.peek().with_context(|| format!("there is no token '{name}'"))?;
+        for token in own {
+            if can && token.only.is_some() {
+                bail!(
+                    "a token with a role of the database sees only some records. It cannot publish"
+                );
+            }
+            token.publish = can;
+        }
+        Ok(())
+    })
+}
+
+/// Tells how many live views end with the right of a token.
+#[cfg(unix)]
+fn say_stop(db: &Path, name: &str) -> Result<()> {
+    let views = lobster_views::Views::of(db).all()?;
+    let is_own =
+        |view: &&lobster_views::View| view.by.as_deref() == Some(name) && view.stopped.is_none();
+    let count = views.iter().filter(is_own).count();
+    if count > 0 {
+        eprintln!("The server stops its live views within some seconds: {count}");
+    }
+    Ok(())
 }
 
 /// What a look into the database tells about a role.
@@ -276,139 +332,12 @@ fn path(db: &Path) -> PathBuf {
     with_suffix(db, ".tokens")
 }
 
-pub fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = OsString::from(path);
-    name.push(suffix);
-    name.into()
-}
-
-/// Reads a small file with JSON. A file that is not there has the default content.
-pub fn read<T: Default + DeserializeOwned>(path: &Path) -> Result<T> {
-    match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .with_context(|| format!("{} has a wrong content", path.display())),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(T::default()),
-        Err(error) => Err(error).with_context(|| format!("cannot read {}", path.display())),
-    }
-}
-
 fn change(db: &Path, change: impl FnOnce(&mut TokenFile) -> Result<()>) -> Result<()> {
     replace(&path(db), change)
 }
 
-/// Replaces a file with JSON in one step, so a server never reads a half of it. Only the owner can
-/// read the new file.
-pub fn replace<T: Default + Serialize + DeserializeOwned>(
-    path: &Path,
-    change: impl FnOnce(&mut T) -> Result<()>,
-) -> Result<()> {
-    replace_with(path, read, change)
-}
-
-/// As [`replace`], with another way to read the old file.
-pub fn replace_with<T: Serialize>(
-    path: &Path,
-    read: impl FnOnce(&Path) -> Result<T>,
-    change: impl FnOnce(&mut T) -> Result<()>,
-) -> Result<()> {
-    // Two commands at the same time would lose one change.
-    let _lock = lock(path)?;
-    let new = with_suffix(path, ".new");
-    // A program that stopped can leave this file. With the lock, nobody uses it now.
-    match fs::remove_file(&new) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            return Err(error).with_context(|| format!("cannot remove {}", new.display()));
-        }
-        _ => {}
-    }
-    let mut out = private().create_new(true).open(&new);
-    let out = out.as_mut().map_err(|error| anyhow!("cannot make {}: {error}", new.display()))?;
-    let result = (|| {
-        let mut file = read(path)?;
-        change(&mut file)?;
-        out.write_all(&serde_json::to_vec_pretty(&file)?)?;
-        out.sync_all()?;
-        fs::rename(&new, path)?;
-        // After a power cut, a removed token must not come back.
-        Ok(sync_parent(path)?)
-    })();
-    if result.is_err() {
-        // This function made the file.
-        let _ = fs::remove_file(&new);
-    }
-    result
-}
-
-/// Options for a file that only the owner can use.
-pub fn private() -> OpenOptions {
-    let mut options = OpenOptions::new();
-    options.write(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options
-}
-
-/// Waits for the lock of a file. The system gives it back when the program ends, also after a crash.
-/// The empty file `.lock` stays: without it, two programs could lock two different files.
-pub fn lock(path: &Path) -> Result<fs::File> {
-    let place = with_suffix(path, ".lock");
-    let file = open_lock(&place)?;
-    let end = Instant::now() + LOCK_TIME;
-    loop {
-        match file.try_lock() {
-            Ok(()) => return Ok(file),
-            Err(TryLockError::WouldBlock) if Instant::now() < end => {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Err(TryLockError::WouldBlock) => {
-                bail!("another command changes {} for a long time", path.display())
-            }
-            Err(TryLockError::Error(error)) => {
-                return Err(error).with_context(|| format!("cannot lock {}", place.display()));
-            }
-        }
-    }
-}
-
-/// Opens the lock file, or makes it. It must be a usual file. The look is at the open file, so nobody
-/// can exchange it after the look.
-fn open_lock(place: &Path) -> Result<fs::File> {
-    let mut options = private();
-    options.create(true).truncate(false);
-    #[cfg(unix)]
-    {
-        use rustix::fs::OFlags;
-        // A link is an error, and a pipe must not make this wait.
-        let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
-        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, flags.bits().cast_signed());
-    }
-    match options.open(place) {
-        Ok(file) if file.metadata()?.is_file() => Ok(file),
-        // The error of the system for a link or a pipe does not tell the reason. This look at the
-        // name is only for the text.
-        Err(error) if fs::symlink_metadata(place).map_or(true, |data| data.is_file()) => {
-            Err(error).with_context(|| format!("cannot open {}", place.display()))
-        }
-        _ => bail!("{} is not a usual file", place.display()),
-    }
-}
-
-/// Bytes that nobody can guess.
-pub fn random<const N: usize>() -> Result<[u8; N]> {
-    let mut bytes = [0; N];
-    SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|_| anyhow!("the system has no random numbers"))?;
-    Ok(bytes)
-}
-
 pub fn hash(secret: &str) -> String {
     hex(digest(&SHA256, secret.as_bytes()).as_ref())
-}
-
-/// Two digits for each byte.
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 impl Token {
@@ -417,24 +346,22 @@ impl Token {
         let role = self.only.clone()?;
         Some(Access { role, user: self.name.clone() })
     }
+
+    /// Whether this client can show numbers of the database to people without a token.
+    #[cfg(unix)]
+    pub fn can_publish(&self) -> bool {
+        self.only.is_none() && (self.publish || self.role == Role::Admin)
+    }
+
+    fn is_valid(&self) -> bool {
+        self.last_day.is_none_or(|day| Date::today().days() <= day)
+    }
 }
 
 /// The tokens of a server that runs. It reads the file again after a change.
 pub struct Tokens {
     path: PathBuf,
     loaded: Mutex<Loaded>,
-}
-
-/// The time, the size and the number of the file. Each change makes a new file, so the number
-/// changes also when the time and the size stay equal.
-pub type Stamp = (SystemTime, u64, u64);
-
-pub fn stamp(file: &fs::Metadata) -> io::Result<Stamp> {
-    #[cfg(unix)]
-    let number = std::os::unix::fs::MetadataExt::ino(file);
-    #[cfg(not(unix))]
-    let number = 0;
-    Ok((file.modified()?, file.len(), number))
 }
 
 #[derive(Default)]
@@ -459,6 +386,19 @@ impl Tokens {
     }
 
     fn find_hash(&self, hash: &str) -> Result<Option<Token>> {
+        let loaded = self.load()?;
+        Ok(loaded.by_hash.get(hash).filter(|token| token.is_valid()).cloned())
+    }
+
+    /// Whether a valid token with this name can publish live views.
+    #[cfg(unix)]
+    pub fn can_publish(&self, name: &str) -> Result<bool> {
+        let is_good = |token: &Token| token.name == name && token.is_valid() && token.can_publish();
+        Ok(self.load()?.by_hash.values().any(is_good))
+    }
+
+    /// Reads the file again after a change.
+    fn load(&self) -> Result<MutexGuard<'_, Loaded>> {
         let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
         let stamp = fs::metadata(&self.path).and_then(|file| stamp(&file)).ok();
         if stamp.is_none() || stamp != loaded.stamp {
@@ -467,9 +407,7 @@ impl Tokens {
             let by_hash = tokens.into_iter().map(|token| (token.sha256.clone(), token)).collect();
             *loaded = Loaded { stamp, by_hash };
         }
-        let today = Date::today().days();
-        let token = loaded.by_hash.get(hash);
-        Ok(token.filter(|token| token.last_day.is_none_or(|day| today <= day)).cloned())
+        Ok(loaded)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -550,6 +488,7 @@ mod tests {
     #[test]
     fn only_a_usual_file_can_be_the_lock_file() {
         use std::os::unix::fs::symlink;
+        use std::time::{Duration, Instant};
 
         let dir = crate::test_dir::TestDir::new("lock");
         let db = dir.join("a.lobster");
@@ -560,7 +499,7 @@ mod tests {
             let error = add(&db, "site", Role::Read, None, None).unwrap_err().to_string();
             assert!(error.contains(".tokens.lock is not a usual file"), "{kind}: {error}");
             // It does not wait for the other end of a pipe, and not for the lock.
-            assert!(start.elapsed() < LOCK_TIME / 2, "{kind}");
+            assert!(start.elapsed() < Duration::from_secs(5), "{kind}");
             assert!(!path(&db).exists(), "{kind}");
         };
 

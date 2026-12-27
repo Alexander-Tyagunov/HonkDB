@@ -1,42 +1,21 @@
 //! A private folder with the definitions of an owner and their tokens. The names of the files are
 //! `ID.END`.
 
-use std::fmt;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use zeroize::Zeroizing;
 
-use super::definition::is_hex;
-use crate::token::{hex, private, random};
-use crate::web::accounts::open_own;
+pub use lobster_views::Id;
+pub use lobster_views::files::remove_if_there;
+use lobster_views::files::{open_own, private};
+
 use crate::web::identity::check_owner;
 
 /// More bytes are not a definition or a token.
 const MOST_BYTES: u64 = 128 << 10;
-
-/// The name of a frame or of a chart: 128 random bits. It has only the digits of a number, so it
-/// can be a part of a file name.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Id(String);
-
-impl Id {
-    pub fn new() -> Result<Self> {
-        Ok(Self(hex(&random::<16>()?)))
-    }
-
-    pub fn read(text: &str) -> Option<Self> {
-        is_hex(text, 32).then(|| Self(text.to_owned()))
-    }
-}
-
-impl fmt::Display for Id {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
 
 /// The folder.
 #[derive(Clone)]
@@ -113,12 +92,4 @@ pub fn write_new(path: &Path, text: &str) -> Result<()> {
     file.write_all(text.as_bytes())?;
     file.write_all(b"\n")?;
     Ok(file.sync_all()?)
-}
-
-pub fn remove_if_there(path: &Path) -> Result<bool> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error).with_context(|| format!("cannot remove {}", path.display())),
-    }
 }

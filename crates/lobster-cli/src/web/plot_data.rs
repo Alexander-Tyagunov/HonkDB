@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use lobster_core::{Catalog, Column, InputError, QueryResult, Stats, Type, Value, Zone};
-use lobster_plot::{Fields, GroupNames, LinkNames, Plot, Shape, Source};
+use lobster_plot::{Fields, LinkNames, Plot, Shape, Source};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -47,15 +47,13 @@ impl<E> From<InputError> for Failed<E> {
 }
 
 /// Who sees the numbers.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(unix), expect(dead_code, reason = "live frames and `charts` need Unix"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(unix), expect(dead_code, reason = "live frames need Unix"))]
 pub enum Viewer {
     /// The person whose rights the query has.
     Own,
     /// Other people. They get no number of a small group.
     Others,
-    /// Everybody. A group has its name only when the owner confirmed it.
-    Everybody(Arc<GroupNames>),
 }
 
 /// The data that a plot can use.
@@ -136,23 +134,19 @@ impl Known {
         loop {
             let query = match viewer {
                 Viewer::Own => lobster_plot::query(plot, &self.fields(), before.as_ref()),
-                Viewer::Others | Viewer::Everybody(_) => {
+                Viewer::Others => {
                     lobster_plot::counted_query(plot, &self.fields(), before.as_ref())
                 }
             }?;
             let answer = self.rows(ask, &query).await?;
             // The rows go away with this work.
             let (own, data, first_rows) = (plot.clone(), Arc::clone(self), before.clone());
-            let viewer = viewer.clone();
             let work = move || {
                 let (fields, first) = (data.fields(), first_rows.as_ref());
                 match viewer {
                     Viewer::Own => lobster_plot::shape(&own, &fields, first, &answer),
                     Viewer::Others => {
                         lobster_plot::shape_of_large_groups(&own, &fields, first, &answer)
-                    }
-                    Viewer::Everybody(names) => {
-                        lobster_plot::shape_of_known_groups(&own, &fields, first, &answer, &names)
                     }
                 }
             };

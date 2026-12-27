@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, test } from "node:test";
 
 import { chrome, end, PASSWORD, shop, sleep, web } from "./chrome.mjs";
-import { catchFiles, expect, in3d, isOpen, saved, showCharts, showPlot } from "./parts/charts.mjs";
+import { asTable, catchFiles, expect, in3d, isOpen, saved, showCharts, showPlot } from "./parts/charts.mjs";
 import { answer, CLOCKS, move, ROWS, until } from "./parts/covers.mjs";
 
 /** It is in most of the records, so the headline of an automatic chart has it. */
@@ -220,7 +220,9 @@ test("the end of a session during the export of a 3D view or a plot names nothin
 
 test("the end of a session before the file of a live frame is out names nothing", async () => {
   const page = await signIn();
-  await page.click(await screens["a plot"](page));
+  const button = await screens["a plot"](page);
+  await asTable(page);
+  await page.click(button);
   await page.wait(READY);
   await page.click('.share [data-name="frame"]');
   await page.wait(".frame-form");

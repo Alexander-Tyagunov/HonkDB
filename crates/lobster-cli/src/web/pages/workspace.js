@@ -8,6 +8,7 @@ import { History } from "./history.js";
 import { Charts } from "./charts.js";
 import { PlotScreen } from "./plot.js";
 import { Import } from "./import.js";
+import { LiveViews } from "./views.js";
 import { askCollection, canMake } from "./collection.js";
 import { askNewPassword } from "./password.js";
 import { Scene } from "./scene.js";
@@ -18,6 +19,7 @@ import { citationIn, waitingCitation } from "./citation.js";
 const HELP = new Map([
   [Records, "web-start#look-at-your-records"], [Query, "query-guide"], [History, "web-start#take-a-change-back"],
   [Charts, "web-start#see-the-numbers-as-charts"], [PlotScreen, "web-start#see-the-numbers-as-charts"], [Import, "web#import-a-file"],
+  [LiveViews, "live-views"],
 ]);
 
 /** The entry of the window that opens a pasted citation. */
@@ -44,6 +46,7 @@ export class Workspace {
     renamed: (collection, id) => this.#renamed(collection, id),
     browse: (collection, filter) => this.#open(collection, filter),
     plot: (of, settings) => this.#leave(() => this.#plot(of, settings)),
+    views: () => this.#leave(() => this.#views()),
   };
 
   /** `leave()` signs out. `renew(message)` asks for a sign-in after a new password. */
@@ -56,6 +59,8 @@ export class Workspace {
       () => this.#leave(() => this.#query()));
     this.past = button({ name: "clock", text: "History", title: "Every saved change, with who made it and when." },
       () => this.#leave(() => this.#history()));
+    this.live = button({ name: "live", text: "Live views", title: "Charts that other people can open with a link.", id: "views" },
+      () => this.#go.views());
     this.bring = button({ name: "import", text: "Import a file", title: "Reads Excel, CSV and JSON. You see everything before it is saved." },
       () => this.#leave(() => this.#import()));
     this.fresh = button({ name: "plus", title: "New collection", id: "new-collection" },
@@ -63,13 +68,13 @@ export class Workspace {
     this.help = button({ name: "help", text: "Help", title: "How to use the app and LobsterQuery.", id: "help" },
       () => this.#leave(() => this.#help(HELP.get(this.#screen?.constructor))));
     // The schema says what this account can do.
-    this.fresh.hidden = this.bring.hidden = true;
+    this.fresh.hidden = this.bring.hidden = this.live.hidden = true;
     this.list = make("ul", {});
     this.zone = make("p", { className: "zone" });
     const out = button({ text: "Sign out", id: "sign-out" }, () => this.#leave(leave));
     this.side = make("nav", { className: "side" },
       make("p", { className: "brand" }, make("img", { src: "/mark.svg", alt: "", width: 28, height: 28 }), "LobsterDB"),
-      go, this.ask, this.past, this.bring,
+      go, this.ask, this.past, this.live, this.bring,
       make("div", { className: "line" }, make("h2", { textContent: "Collections" }), this.fresh), this.list,
       make("div", { className: "foot" }, this.help, this.zone,
         make("div", { className: "line" }, make("p", { id: "who", textContent: `Signed in as ${name}` }),
@@ -159,6 +164,9 @@ export class Workspace {
       await this.#query();
     } else if (screen === "history") {
       await this.#history();
+    } else if (screen === "views") {
+      if (!this.#schema.canSeeViews) return false;
+      await this.#views();
     } else if (screen === "help") {
       await this.#help(address);
     } else if (screen === "import") {
@@ -178,6 +186,7 @@ export class Workspace {
     const current = this.list.querySelector("[aria-current]")?.dataset.collection;
     this.fresh.hidden = !canMake(this.#schema);
     this.bring.hidden = !this.#schema.canImport;
+    this.live.hidden = !this.#schema.canSeeViews;
     this.zone.replaceChildren(icon("globe"), `Time zone: ${this.#schema.zone}`);
     this.list.replaceChildren(...this.#schema.collections.map(({ name, count }) => {
       const entry = button({ text: name }, () => this.#leave(() => this.#open(name)));
@@ -219,6 +228,13 @@ export class Workspace {
     if (!this.#schema) return;
     const screen = new History(this.#schema, this.#go);
     this.#put(screen, "History", this.past);
+    await screen.load();
+  }
+
+  async #views() {
+    if (!this.#schema) return;
+    const screen = new LiveViews(this.#schema, this.#go);
+    this.#put(screen, "Live views", this.live);
     await screen.load();
   }
 

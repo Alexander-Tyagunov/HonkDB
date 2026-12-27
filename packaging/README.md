@@ -19,6 +19,7 @@ How LobsterDB gets to a computer, and why. [docs/install.md](../docs/install.md)
 - The server listens only on this computer. A package never opens it to others, and makes no token.
 - The server does not run as root. Only its user can open the folder with the data.
 - The backup and the key have a user of their own, and are off until their owner writes the settings and switches them on.
+- The port for live views has a user of its own too, and is off until its owner switches it on.
 - A package has no file for the settings, so an update never asks about them or replaces them.
 - An update or a removal never deletes a database.
 - A package has the programs that `scripts/release.sh` made, and builds nothing itself.
@@ -77,6 +78,9 @@ Each test needs a new container or machine, with systemd if the test does not sa
 30. A program of another user has port 7600 and lets connections wait, while systemd starts the server again and again. Ten backups in a row do not
     send the token to it. When the port is free, the server and the backup work again.
 31. An update of a machine whose owner installed an earlier backup by hand: both go on, and the new timer is off.
+32. [deb/test/views.sh](deb/test/views.sh): the port for live views is closed after the installation. When it is open, a program in its place cannot
+    reach port 7600 in four ways and cannot take a free port. Without the filter of the unit, it can. It passed on 2026-12-27 on Ubuntu 24.04 for Intel,
+    with a build for tests, and so did an update, a removal and a new installation with an open port.
 
 [deb/test/service.sh](deb/test/service.sh) has the tests that need systemd, for a new container. It removes
 `/usr/sbin/policy-rc.d` there first, because the image of Ubuntu forbids that packages start services.

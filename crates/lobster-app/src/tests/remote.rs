@@ -18,7 +18,7 @@ mod shop;
 const PLACE: &str = "anna@db.example.com";
 
 /// The program from the same build.
-fn program() -> PathBuf {
+pub fn program() -> PathBuf {
     let tests = env::current_exe().unwrap();
     let program = tests.ancestors().map(|dir| dir.join("lobster")).find(|path| path.is_file());
     program.expect("run `cargo build -p lobster-cli` first, or test the whole workspace")
@@ -30,10 +30,10 @@ fn lobster() -> Command {
     command
 }
 
-struct Remote {
+pub struct Remote {
     /// Its folder has the files that the app writes.
-    shop: Shop,
-    far: shop::Shop,
+    pub shop: Shop,
+    pub far: shop::Shop,
     /// The same data in a file.
     same: Database,
 }
@@ -41,15 +41,20 @@ struct Remote {
 impl Remote {
     /// The start page of an app, and a server with the demo shop.
     fn new(name: &str) -> Self {
-        Self::with(name, |db| {
+        Self::with_options(name, &[])
+    }
+
+    /// The same with more options for the server.
+    pub fn with_options(name: &str, more: &[&str]) -> Self {
+        Self::start(name, more, |db| {
             demo::fill(db).unwrap();
         })
     }
 
-    fn with(name: &str, fill: impl Fn(&Database)) -> Self {
+    fn start(name: &str, more: &[&str], fill: impl Fn(&Database)) -> Self {
         let mut far = shop::Shop::empty(name);
         fill(&Database::create_with_history(far.dir.join("db")).unwrap());
-        far.serve(&[]);
+        far.serve(more);
         let near = far.dir.join("near");
         fs::create_dir(&near).unwrap();
         let same = Database::create(near.join("same")).unwrap();
@@ -120,7 +125,7 @@ impl Remote {
         self.shop.ui.run_steps(30);
     }
 
-    fn wait(&mut self, text: &str) {
+    pub fn wait(&mut self, text: &str) {
         let end = Instant::now() + Duration::from_secs(20);
         while !self.shop.has(text) {
             assert!(Instant::now() < end, "{text}");
@@ -138,7 +143,7 @@ impl Remote {
         self.click("Connect");
     }
 
-    fn connect(&mut self, role: &str) {
+    pub fn connect(&mut self, role: &str) {
         self.ask(&self.token(role));
         self.far.connect();
         self.wait("orders");
@@ -202,7 +207,7 @@ fn a_cloud_database_is_open_like_a_file() {
 
 #[test]
 fn a_query_means_the_same_in_a_cloud_database() {
-    let mut remote = Remote::with("app-language", language::fill);
+    let mut remote = Remote::start("app-language", &[], language::fill);
     language::allow_all_signs(&remote.shop);
     remote.ask(&remote.token("read"));
     remote.far.connect();

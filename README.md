@@ -75,8 +75,8 @@ take changes back. See [docs/web.md](docs/web.md).
 
 `lobster frames` shows a live chart in the page of a website on the same computer. See [docs/frames.md](docs/frames.md).
 
-`lobster charts` keeps a chart up to date as a finished web page in a folder. You copy it to your website or a cloud and decide
-there who can open it, and the database stays in its private network. See [docs/charts.md](docs/charts.md).
+Live views show charts that update themselves to other people, from the machine of the database and at a port that has no way to the data.
+See [docs/live-views.md](docs/live-views.md).
 
 ## Keep your data safe
 

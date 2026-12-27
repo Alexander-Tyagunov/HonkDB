@@ -443,6 +443,10 @@ fn a_live_frame_starts_as_a_file_without_numbers() {
     shop.click("Cancel");
     shop.click("Plot");
     shop.export_chart();
+    assert!(shop.has("Live view") && !shop.has("Live frame"), "a live view does the same");
+    shop.click("Cancel");
+    shop.draw(&Kind::Heatmap);
+    shop.export_chart();
     shop.click("Live frame");
     assert!(shop.has("The one website that can show it"));
     assert!(!shop.has("These fields leave the database"));

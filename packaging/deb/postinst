@@ -1,6 +1,6 @@
 #!/bin/sh
 # Makes the users, an empty database and the service. It never changes a database that exists. The backup and the
-# service for the key stay off until their owner switches them on.
+# services for the key and for live views stay off until their owner switches them on.
 set -e
 data=/var/lib/lobsterdb
 backups=/var/lib/lobsterdb-backup
@@ -8,6 +8,7 @@ backups=/var/lib/lobsterdb-backup
 mark=/var/lib/lobsterdb.enabled
 timer_mark=/var/lib/lobsterdb-backup.enabled
 key_mark=/var/lib/lobsterdb-key.enabled
+views_mark=/var/lib/lobsterdb-views.enabled
 
 case $1 in
 configure) if test -z "$2" || test -e "$mark"; then start=yes; else start=no; fi ;;
@@ -52,6 +53,7 @@ user lobsterdb "$data"
 # Each has a user of its own. So who takes over the server cannot look into the others, and they cannot open the database.
 user lobsterdb-backup /nonexistent
 user lobsterdb-key /nonexistent
+user lobsterdb-views /nonexistent
 folder "$data" lobsterdb:lobsterdb 700
 folder "$backups" root:root 755
 folder "$backups/new" lobsterdb:lobsterdb-backup 2770
@@ -62,10 +64,12 @@ fi
 
 # A container has no systemd.
 if ! test -d /run/systemd/system; then
-    rm -f "$mark" "$timer_mark" "$key_mark"
+    rm -f "$mark" "$timer_mark" "$key_mark" "$views_mark"
     exit 0
 fi
 systemctl daemon-reload
+# The server cannot start without this folder.
+systemd-tmpfiles --create lobsterdb-views.conf
 # An owner can have another ExecStart, and systemd starts a server that failed again after two seconds. So the server must
 # run each time that this looks.
 runs() {
@@ -134,4 +138,15 @@ if test -e "$timer_mark" && ! masked lobsterdb-backup.timer; then
         echo "The backup each hour does not run. The reason: systemctl status lobsterdb-backup.timer" >&2
     fi
 fi
-rm -f "$mark" "$timer_mark" "$key_mark"
+if test -e "$views_mark" && ! masked lobsterdb-views.socket; then
+    systemctl enable lobsterdb-views.socket
+    if ! permitted lobsterdb-views.socket start; then
+        echo "The port for live views opens with the machine, and not now: /usr/sbin/policy-rc.d does not permit it." >&2
+    elif ! systemctl start lobsterdb-views.socket; then
+        echo "The port for live views is not open. The reason: systemctl status lobsterdb-views.socket" >&2
+    fi
+elif permitted lobsterdb-views.service restart; then
+    # After an update, an open port gets the new program.
+    systemctl try-restart lobsterdb-views.service || true
+fi
+rm -f "$mark" "$timer_mark" "$key_mark" "$views_mark"

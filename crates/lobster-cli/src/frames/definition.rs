@@ -12,12 +12,14 @@ use lobster_core::{Date, sync_parent};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use lobster_views::files::lock;
+use lobster_views::{is_hex, origin};
+
 use super::kept::Kept;
 use super::prepared::{Prepared, Shows};
 pub use super::store::Id;
 use super::store::{Store, read_own, remove_if_there, token_text, write_new};
-use super::website;
-use crate::token::{hash, hex, lock, random, replace_with};
+use crate::token::{hash, hex, random, replace_with};
 use crate::web::secret::ServerToken;
 
 const FORMAT: u32 = 1;
@@ -45,10 +47,6 @@ pub fn hash_of(start: &str, text: &str) -> Option<String> {
     is_hex(text.strip_prefix(start)?, 64).then(|| hash(text))
 }
 
-pub fn is_hex(text: &str, length: usize) -> bool {
-    text.len() == length && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 /// What the owner published.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -60,7 +58,7 @@ pub struct Definition {
     pub shows: Shows,
     /// From the schema at the time of the command.
     pub kept: Kept,
-    /// The origin of the website, see [`website::origin`].
+    /// The origin of the website, see [`origin`].
     pub website: String,
     pub refresh_minutes: u32,
     pub is_rounded: bool,
@@ -109,7 +107,7 @@ impl Definition {
 
     fn check(&self) -> Result<()> {
         ensure!(self.format == FORMAT, "it needs another version of this program");
-        ensure!(website::origin(&self.website)? == self.website, "its website has another form");
+        ensure!(origin(&self.website)? == self.website, "its website has another form");
         Ok(())
     }
 }

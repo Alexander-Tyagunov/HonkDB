@@ -4,17 +4,17 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use lobster_plot::cloud::{Layout, ring_axes};
 use lobster_plot::settings::{LAYOUTS, find};
 use lobster_plot::{FRAME_OF_POINTS, Kind, PREPARED_FORMAT, Plot, REFRESH};
+use lobster_views::files::open_usual;
+use lobster_views::{Settings, origin};
 use serde::{Deserialize, Serialize};
 
-use super::website;
 use crate::names;
 use crate::term::is_hidden;
-use crate::web::accounts::open_usual;
-use crate::web::plot_form::{Of, Settings};
+use crate::web::plot_form::Of;
 
 const MOST_BYTES: u64 = 64 << 10;
 const MOST_NAME: usize = 64;
@@ -43,7 +43,7 @@ impl Shows {
     pub fn plot(&self) -> Result<Option<Plot>> {
         let Self::Plot { of, plot, has_blocks } = self else { return Ok(None) };
         let plot = plot.clone().plot(of.clone().into());
-        let plot = plot.map_err(|_| anyhow!("the settings of the plot are not complete"))?;
+        let plot = plot.context("the settings of the plot are not complete")?;
         ensure!(!has_blocks || plot.kind == Kind::Heatmap, "only a heatmap can have blocks");
         Ok(Some(plot))
     }
@@ -118,7 +118,7 @@ impl Prepared {
             "{refresh_minutes} minutes is not one of the times between two readings"
         );
         let prepared =
-            Self { title, shows, website: website::origin(&website)?, refresh_minutes, is_rounded };
+            Self { title, shows, website: origin(&website)?, refresh_minutes, is_rounded };
         prepared.shows.plot()?;
         if let Shows::Records { layout: name, .. } = &prepared.shows {
             layout(name)?;

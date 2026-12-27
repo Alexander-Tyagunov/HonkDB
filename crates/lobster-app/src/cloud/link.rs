@@ -61,6 +61,13 @@ impl Lost {
     }
 }
 
+impl From<&'static str> for Lost {
+    /// After a fault, nobody knows what the server did.
+    fn from(text: &'static str) -> Self {
+        Self { text: text.into(), is_unknown: true }
+    }
+}
+
 pub struct Answer {
     pub status: u64,
     /// The rows of an export.

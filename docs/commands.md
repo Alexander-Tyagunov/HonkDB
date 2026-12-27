@@ -250,6 +250,7 @@ you can read the section and compare. `--json` prints what the agent gets.
 | `lobster token add DB NAME` | makes a token and prints it one time. It can only read, and ends after 90 days |
 | `lobster token list DB` | shows the names, roles and last days, and not the tokens |
 | `lobster token remove DB NAME` | stops a token at the next request |
+| `lobster token publish DB NAME` | permits this token to publish live views. `--off` takes the right away and stops its views |
 | `lobster panel DB` | opens a database in the browser of this computer, without a server and an account. No other program can use the database until you stop it with Ctrl-C |
 | `lobster panel ssh://HOST` | opens the database of a server on [another computer](web.md#open-a-database-on-another-computer) in the browser of this one |
 | `lobster web DB --socket DIR` | gives people a web page for a database that `lobster serve DB --socket DIR` has open. Only for browsers on this computer, on port 7700 |
@@ -259,8 +260,10 @@ you can read the section and compare. `--json` prints what the agent gets.
 | `lobster web-account remove DB NAME` | removes the person and the token of this person |
 | `lobster frames start` | shows the published plots to the pages of a website on this computer |
 | `lobster frames publish NAME` | checks a prepared plot, shows it, asks, and publishes it. [Live frames](frames.md) has the other commands |
-| `lobster charts add NAME` | checks a prepared plot, shows what goes out, asks, and adds it. [Charts](charts.md) has the other commands |
-| `lobster charts write --to DIR` | keeps the pages of all charts up to date in this folder, and opens no port |
+| `lobster views serve --from DIR` | sends the finished pages of live views to readers, on `127.0.0.1:7720`. It has no way to the database |
+| `lobster views list DB` | shows the [live views](live-views.md) of a database |
+| `lobster views stop DB ID` | stops one. Its page is gone within some seconds, also while a server runs |
+| `lobster views remove DB ID` | stops one and forgets it |
 
 With `--allow-writes`, the agent of `lobster mcp` can also add, change and delete records. `--role` and `--user` work as
 in `query`.

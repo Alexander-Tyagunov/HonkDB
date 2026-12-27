@@ -16,7 +16,11 @@ pub const MAX_RECORDS_FILE: usize = 64 << 20;
 
 /// The answer in place of a file with more than `most` bytes.
 pub fn too_large(most: usize) -> InputError {
-    InputError::new(format!("the chart is too large: it needs more than {} MiB", most >> 20))
+    let limit = match most >> 20 {
+        0 => format!("{} KiB", most >> 10),
+        size => format!("{size} MiB"),
+    };
+    InputError::new(format!("the chart is too large: it needs more than {limit}"))
         .hint("show fewer groups, or select a field with shorter names")
 }
 

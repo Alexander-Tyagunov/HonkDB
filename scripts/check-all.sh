@@ -38,6 +38,7 @@ code() {
     cargo fmt --all --check
     cargo fmt --manifest-path fuzz/Cargo.toml --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo check --locked --manifest-path fuzz/Cargo.toml
     cargo test --workspace --locked
     cargo deny check
     ruby scripts/check-names.rb docs/api/openapi.yaml docs/api/README.md tests/conformance/*.json

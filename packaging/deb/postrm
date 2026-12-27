@@ -4,7 +4,8 @@ if test -d /run/systemd/system; then
     systemctl daemon-reload
 fi
 if test "$1" = purge; then
-    rm -f /var/lib/lobsterdb.enabled /var/lib/lobsterdb-backup.enabled /var/lib/lobsterdb-key.enabled
+    rm -f /var/lib/lobsterdb.enabled /var/lib/lobsterdb-backup.enabled /var/lib/lobsterdb-key.enabled \
+        /var/lib/lobsterdb-views.enabled
     # The data is worth more than a clean disk, so also a purge keeps it. The users stay too, or a new user could get
     # the number of one, and with it the files.
     if test -d /var/lib/lobsterdb; then

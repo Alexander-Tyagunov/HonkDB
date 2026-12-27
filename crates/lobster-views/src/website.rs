@@ -1,4 +1,4 @@
-//! The address of the one website that can show a frame.
+//! The address of the one website that can show a live view or a frame.
 //!
 //! The text goes into the policy of the page, where a semicolon or a space starts a new rule. So
 //! this module reads the parts of the address and writes a new text from them. It never passes on

@@ -76,6 +76,8 @@ pub struct App {
     /// Long changes stop when this is `true`.
     pub is_stopping: Arc<AtomicBool>,
     pub(super) clock: Clock,
+    #[cfg(unix)]
+    pub(super) views: Option<super::views::Board>,
 }
 
 impl App {
@@ -137,6 +139,8 @@ impl App {
             is_ready,
             is_stopping: Arc::default(),
             clock: Clock::default(),
+            #[cfg(unix)]
+            views: None,
         }
     }
 
@@ -196,7 +200,7 @@ impl App {
 
     /// Runs a function that waits for the disk or uses a processor for long. `held` is free when
     /// the function ends, also when the client is gone.
-    async fn blocking(
+    pub(super) async fn blocking(
         self: &Arc<Self>,
         held: impl Send + 'static,
         work: impl FnOnce(&Self) -> Step<Reply> + Send + 'static,
@@ -214,6 +218,10 @@ impl App {
         if let (Route::Export, Some(user)) = (route, ready.user.clone()) {
             return self.export(ready, &user).await;
         }
+        #[cfg(unix)]
+        if route == Route::ChangeViews {
+            return self.change_views(ready).await;
+        }
         let Ready { parts, body, held, file, load: lines, user, client, key, gone } = ready;
         match route {
             Route::Health => return Ok(Reply::text("ok\n")),
@@ -229,6 +237,10 @@ impl App {
         let take = async |kind| self.limits.take(&user, kind, 1).await.ok_or_else(Reply::busy);
         let access = client.author.access.clone();
         match route {
+            #[cfg(unix)]
+            Route::Views => self.list_views(&client).await,
+            #[cfg(unix)]
+            Route::ChangeViews => Err(Reply::crashed()),
             Route::Health | Route::Ready | Route::Export => Err(Reply::crashed()),
             Route::Info => Ok(self.info(&client)),
             Route::Metrics => {

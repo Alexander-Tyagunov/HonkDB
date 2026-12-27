@@ -1,4 +1,4 @@
-//! The export of a chart: a picture, a drawing, a web page, its numbers or a live frame.
+//! The export of a chart: a picture, a drawing, a web page, its numbers, a live view or a live frame.
 //!
 //! The dialog lists the fields that leave the database. A file has only what the chart shows.
 
@@ -11,13 +11,15 @@ use eframe::egui::{Context, Id, Label, RichText, Ui};
 use egui_phosphor::regular as icon;
 use lobster_core::{InputError, Value};
 use lobster_plot::{
-    Framed, MAX_FILE, MAX_RECORDS_FILE, NOT_PROTECTED, Numbers, Shape, Table, cloud,
+    Framed, Kind, MAX_FILE, MAX_RECORDS_FILE, NOT_PROTECTED, Numbers, Shape, Source, Table, cloud,
     cloud_embed_code, cloud_page, embed_code, file_name, page, scale, short_name, solid_embed_code,
     solid_page, sort_rows, svg,
 };
 
 use crate::export::save_as;
 use crate::frame::FrameForm;
+use crate::live::LiveViews;
+use crate::live::form::{self, ViewForm};
 use crate::task::{FILE_FAULT, Task, finished};
 use crate::theme::{note, palette, title};
 use crate::ui::{Look, button, caption, dialog, problem, tabs};
@@ -61,6 +63,8 @@ pub enum FileType {
     /// A web page. That of a 3D view has a script, so that a reader can turn it.
     Html,
     Csv,
+    /// Not a file, but a page that updates itself for other people.
+    View,
     /// Not a file with numbers, but the settings for a chart that reads them again.
     Frame,
 }
@@ -72,7 +76,7 @@ impl FileType {
             Self::Svg => "svg",
             Self::Html => "html",
             Self::Csv => "csv",
-            Self::Frame => "json",
+            Self::View | Self::Frame => "json",
         }
     }
 }
@@ -85,6 +89,7 @@ pub struct ShareView {
     fields: Vec<String>,
     pub file: FileType,
     pub numbers: Numbers,
+    pub view: Option<ViewForm>,
     pub frame: Option<FrameForm>,
     saving: Option<Task<Result<String, String>>>,
     error: Option<String>,
@@ -94,6 +99,8 @@ pub struct ShareView {
 pub enum Outcome {
     Open,
     Closed,
+    /// There is a new live view.
+    Published,
     /// The file is there. The text says so.
     Saved(String),
 }
@@ -151,10 +158,17 @@ impl Picture {
 }
 
 impl ShareView {
-    pub fn new(mut picture: Picture) -> Self {
-        // The program for frames does not run on Windows.
-        let shows = picture.shows.take().filter(|_| cfg!(unix));
+    /// `has_views` says if the database can have live views.
+    pub fn new(mut picture: Picture, has_views: bool) -> Self {
+        let shows = picture.shows.take();
+        let view = shows.as_ref().filter(|_| has_views);
+        let view = view.and_then(|shows| view_form(&picture.title, shows));
+        let is_heatmap =
+            matches!(&shows, Some(Framed::Plot { plot, .. }) if plot.kind == Kind::Heatmap);
+        // Only a frame can show blocks in 3D. Its program does not run on Windows.
+        let shows = shows.filter(|_| cfg!(unix) && (view.is_none() || is_heatmap));
         Self {
+            view,
             frame: shows.map(|shows| FrameForm::new(&picture.title, shows)),
             fields: picture.fields(),
             picture: Arc::new(picture),
@@ -167,10 +181,10 @@ impl ShareView {
 
     #[cfg(test)]
     pub fn is_ready(&self) -> bool {
-        self.saving.is_none()
+        self.saving.is_none() && self.view.as_ref().is_none_or(ViewForm::is_ready)
     }
 
-    pub fn show(&mut self, ui: &mut Ui) -> Outcome {
+    pub fn show(&mut self, ui: &mut Ui, live: &mut LiveViews) -> Outcome {
         match finished(&mut self.saving) {
             Some(Ok(message)) => return Outcome::Saved(message),
             Some(Err(error)) => self.error = Some(error),
@@ -178,13 +192,14 @@ impl ShareView {
         }
         let shown = dialog(ui.ctx(), "share").show(ui.ctx(), |ui| {
             ui.set_width(WIDTH.min(ui.ctx().content_rect().width() - 80.0));
-            self.show_content(ui)
+            self.show_content(ui, live)
         });
-        // The dialog must not close while it writes a file.
-        if shown.should_close() && self.saving.is_none() { Outcome::Closed } else { shown.inner }
+        // The dialog must not close while it writes a file or publishes.
+        let is_ready = self.saving.is_none() && self.view.as_ref().is_none_or(ViewForm::is_ready);
+        if shown.should_close() && is_ready { Outcome::Closed } else { shown.inner }
     }
 
-    fn show_content(&mut self, ui: &mut Ui) -> Outcome {
+    fn show_content(&mut self, ui: &mut Ui, live: &mut LiveViews) -> Outcome {
         let p = palette(ui);
         ui.label(title("Export a chart", 22.0));
         ui.label(note(short_name(&self.picture.title), p));
@@ -195,11 +210,17 @@ impl ShareView {
         }
         files.push((FileType::Html, icon::FILE_HTML, "Web page"));
         files.push((FileType::Csv, icon::FILE_CSV, "Numbers"));
+        if self.view.is_some() {
+            files.push((FileType::View, icon::BROADCAST, "Live view"));
+        }
         if self.frame.is_some() {
-            files.push((FileType::Frame, icon::BROADCAST, "Live frame"));
+            files.push((FileType::Frame, icon::FRAME_CORNERS, "Live frame"));
         }
         tabs(ui, "share file", &files, &mut self.file);
         ui.add_space(8.0);
+        if let (FileType::View, Some(view)) = (self.file, &mut self.view) {
+            return show_view(ui, live, view);
+        }
         if let (FileType::Frame, Some(frame)) = (self.file, &mut self.frame) {
             return if frame.show(ui) { Outcome::Closed } else { Outcome::Open };
         }
@@ -301,11 +322,30 @@ impl ShareView {
                 save_as(&path, |file| rows(file).map_err(|error| error.to_string()))?;
                 Ok(saved(&path))
             }),
-            // Its form has a button of its own, which writes the file.
-            FileType::Frame => return Outcome::Open,
+            // Their forms have buttons of their own.
+            FileType::View | FileType::Frame => return Outcome::Open,
         };
         self.saving = Some(task.on_fault(FILE_FAULT));
         Outcome::Open
+    }
+}
+
+/// The form for a live view of this chart, when it can be one.
+fn view_form(title: &str, shows: &Framed) -> Option<ViewForm> {
+    let Framed::Plot { plot, .. } = shows else { return None };
+    let Source::Collection(collection) = &plot.source else { return None };
+    plot.public_error().is_none().then(|| ViewForm::new(title, collection.clone(), plot))
+}
+
+fn show_view(ui: &mut Ui, live: &mut LiveViews, view: &mut ViewForm) -> Outcome {
+    ui.label(
+        "A web page for other people that updates itself. They need its link, and no account.",
+    );
+    ui.add_space(6.0);
+    match live.show_new(ui, view) {
+        form::Outcome::Open => Outcome::Open,
+        form::Outcome::Closed => Outcome::Closed,
+        form::Outcome::Done => Outcome::Published,
     }
 }
 

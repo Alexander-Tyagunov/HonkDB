@@ -21,6 +21,8 @@ use crate::help::{self, Help};
 use crate::history::HistoryView;
 use crate::import::Import;
 use crate::indexes::Indexes;
+use crate::live::{self, LiveViews};
+use crate::panel::Programs;
 use crate::plot::PlotView;
 use crate::query::QueryView;
 use crate::record::RecordPanel;
@@ -52,6 +54,7 @@ pub struct Workspace {
     pub export: Option<ExportView>,
     pub share: Option<ShareView>,
     pub history: HistoryView,
+    pub live: LiveViews,
     /// The first use makes it.
     pub help: Option<Help>,
     record: Option<RecordPanel>,
@@ -72,6 +75,7 @@ pub enum View {
     Query,
     Import,
     History,
+    LiveViews,
     Help,
 }
 
@@ -96,6 +100,7 @@ impl Workspace {
         let view =
             if first.is_some() || db.file().is_none() { View::Records } else { View::Import };
         Self {
+            live: LiveViews::new(&db, path),
             db,
             path: path.to_owned(),
             file_name,
@@ -198,7 +203,9 @@ impl Workspace {
             Action::ExportWith(query, values) => {
                 self.export = Some(ExportView::new(query, values));
             }
-            Action::Share(picture) => self.share = Some(ShareView::new(*picture)),
+            Action::Share(picture) => {
+                self.share = Some(ShareView::new(*picture, live::can_be(&self.db)));
+            }
             Action::Renamed { collection, now } => {
                 if let Some(panel) = &mut self.record {
                     panel.rename(&collection, &now);
@@ -223,7 +230,7 @@ impl Workspace {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui) -> Vec<Action> {
+    pub fn show(&mut self, ui: &mut Ui, programs: &Programs) -> Vec<Action> {
         let snapshot = match self.db.look() {
             Ok(snapshot) => snapshot,
             Err(error) => {
@@ -242,7 +249,7 @@ impl Workspace {
             actions.extend(self.obey(command, &snapshot));
         }
         self.show_sidebar(ui, &snapshot, &mut actions);
-        self.show_sheet(ui, &snapshot, &mut actions);
+        self.show_sheet(ui, &snapshot, programs, &mut actions);
         let file = self.db.file().zip(snapshot.file());
         if let (Some(dialog), Some(db)) = (&mut self.new_collection, self.db.file()) {
             match dialog.show(ui, db, snapshot.catalog()) {
@@ -326,9 +333,13 @@ impl Workspace {
             }
         }
         if let Some(dialog) = &mut self.share {
-            match dialog.show(ui) {
+            match dialog.show(ui, &mut self.live) {
                 share::Outcome::Open => {}
                 share::Outcome::Closed => self.share = None,
+                share::Outcome::Published => {
+                    self.share = None;
+                    self.open_live();
+                }
                 share::Outcome::Saved(message) => {
                     actions.push(Action::Saved(message));
                     self.share = None;
@@ -357,7 +368,13 @@ impl Workspace {
     }
 
     /// The content on one sheet, and the open record on the right side of it.
-    fn show_sheet(&mut self, ui: &mut Ui, snapshot: &Snapshot, actions: &mut Vec<Action>) {
+    fn show_sheet(
+        &mut self,
+        ui: &mut Ui,
+        snapshot: &Snapshot,
+        programs: &Programs,
+        actions: &mut Vec<Action>,
+    ) {
         let p = palette(ui);
         let mut sheet = ui.available_rect_before_wrap();
         sheet.min.y += EDGE;
@@ -384,6 +401,7 @@ impl Workspace {
                         }
                     }
                     View::History => actions.extend(self.history.show(ui, &self.db, snapshot)),
+                    View::LiveViews => actions.extend(self.live.show(ui, snapshot, programs)),
                     View::Help => {
                         let help = self.help.get_or_insert_default();
                         actions.extend(help.show(ui, snapshot.catalog()));
@@ -408,6 +426,7 @@ impl Workspace {
                 self.view = view;
             }
             Command::Go(View::Help) => self.open_help(help::section_for(self.view)),
+            Command::Go(View::LiveViews) => self.open_live(),
             Command::Go(view) => self.view = view,
             Command::Query(text) => return Some(Action::Query(text)),
             Command::Cited(citation) => return Some(Action::Cited(citation)),
@@ -439,6 +458,12 @@ impl Workspace {
             }
             _ => Some(Action::Panel),
         }
+    }
+
+    /// Reads the list again, because another program can change it.
+    fn open_live(&mut self) {
+        self.live.reload();
+        self.view = View::LiveViews;
     }
 
     fn open_help(&mut self, address: &str) {

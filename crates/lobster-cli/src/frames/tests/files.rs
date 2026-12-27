@@ -171,7 +171,6 @@ fn only_the_reader_can_reach_the_database_server() {
         ("results", include_str!("../results.rs")),
         ("trouble", include_str!("../trouble.rs")),
         ("watch", include_str!("../watch.rs")),
-        ("website", include_str!("../website.rs")),
     ];
     for (name, text) in files {
         for word in ["upstream", "Upstream", "Call::", "UnixStream", "TcpStream", "Database::"] {
@@ -190,9 +189,13 @@ fn only_the_reader_can_reach_the_database_server() {
 #[test]
 fn the_web_app_prepares_what_the_command_reads() {
     let page = include_str!("../../web/pages/frame.js").replace('_', "");
-    for (minutes, text) in lobster_plot::REFRESH {
-        assert!(page.contains(&format!("[{minutes}, \"{text}\"]")), "{text}");
+    let times = include_str!("../../web/pages/view.js");
+    for (minutes, text) in lobster_views::EVERY {
+        assert!(times.contains(&format!("[{minutes}, \"{text}\"]")), "{text}");
     }
+    // The page takes the times of a frame out of this list.
+    assert!(lobster_views::EVERY.ends_with(&lobster_plot::REFRESH));
+    assert!(page.contains(&format!("minutes >= {}", lobster_plot::REFRESH[0].0)));
     assert!(page.contains(&format!("FORMAT = {};", lobster_plot::PREPARED_FORMAT)));
     let command = lobster_plot::publish_command("");
     assert!(page.contains(&command) && page.contains("lobster-frame-"));

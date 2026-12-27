@@ -208,6 +208,16 @@ impl App {
                 let call = Call::Write { is_dry: changes["dry_run"] == true };
                 self.call(call, &from, changes.to_string().as_bytes()).await
             }
+            Route::Views => self.call(Call::Views, &from, b"").await,
+            Route::ChangeViews => {
+                let change = object(&body)?;
+                // A view goes out of the database like a file of an export, but nobody sees a download.
+                if change["act"] == "publish" {
+                    needs_password(signed, "Type your password again to publish.")?;
+                }
+                let call = Call::ChangeViews { is_dry: change["act"] == "preview" };
+                self.call(call, &from, change.to_string().as_bytes()).await
+            }
             // They do not use the account, or have another form, so they never come here.
             Route::Page(_)
             | Route::SignIn
@@ -240,6 +250,15 @@ impl Service for App {
 pub struct From {
     pub headers: HeaderMap,
     pub signed: Signed,
+}
+
+/// A stolen session must not take data out of the database.
+pub fn needs_password(signed: &Signed, message: &str) -> Step<()> {
+    if !signed.needs_password {
+        return Ok(());
+    }
+    let body = json!({ "error": { "code": "password_needed", "message": message } });
+    Err(Reply { body: body.to_string().into(), ..Reply::error(StatusCode::FORBIDDEN, message) })
 }
 
 /// The new changes of the structure that the database server knows and a page can send. The rest of

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/lobster-store", "crates/lobster-core", "crates/lobster-import", "crates/lobster-plot", "crates/lobster-docs", "crates/lobster-cli", "crates/lobster-app"]
+members = ["crates/lobster-store", "crates/lobster-core", "crates/lobster-import", "crates/lobster-plot", "crates/lobster-views", "crates/lobster-docs", "crates/lobster-cli", "crates/lobster-app"]
 
 [workspace.package]
 version = "0.2.0"
@@ -16,6 +16,7 @@ lobster-core = { path = "crates/lobster-core" }
 lobster-import = { path = "crates/lobster-import" }
 lobster-docs = { path = "crates/lobster-docs" }
 lobster-plot = { path = "crates/lobster-plot" }
+lobster-views = { path = "crates/lobster-views" }
 anyhow = "1"
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 bytemuck = "1"

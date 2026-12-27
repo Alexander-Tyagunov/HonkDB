@@ -5,12 +5,9 @@
 use std::collections::HashMap;
 
 use lobster_core::{Column, InputError, Type, Value};
-use lobster_plot::settings::{
-    self, BUCKETS, KINDS, ORDERS, POINTS, kind_name, measure_name, name_of,
-};
 use lobster_plot::{
-    Align, Amount, Axis, Bars, Control, Kind, MAX_GROUPS, Mark, Measure, Numbers, Paint, Place,
-    Plot, Shape, Source, Table, picture, scale, short_name,
+    Align, Amount, Axis, Bars, Control, Kind, MAX_GROUPS, Mark, Numbers, Paint, Place, Shape,
+    Source, Table, picture, scale, short_name,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
@@ -39,70 +36,6 @@ impl From<Of> for Source {
             Of::Collection(name) => Self::Collection(name),
             Of::Query(text) => Self::Query(text),
         }
-    }
-}
-
-/// The settings of a plot. Without them, the server suggests some.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Settings {
-    kind: String,
-    x: Option<String>,
-    /// The other number of a scatter plot.
-    y: Option<String>,
-    bucket: Option<String>,
-    split: Option<String>,
-    measure: String,
-    field: Option<String>,
-    order: String,
-    limit: Option<usize>,
-}
-
-fn find<T: Clone>(all: &[(&str, T)], name: &str) -> Step<T> {
-    settings::find(all, name).ok_or_else(not_valid)
-}
-
-impl Settings {
-    pub fn of(plot: &Plot) -> Self {
-        let (kind, y) = kind_name(&plot.kind);
-        Self {
-            kind: kind.to_owned(),
-            x: plot.x.clone(),
-            y: y.map(str::to_owned),
-            bucket: plot.bucket.map(|bucket| name_of(&BUCKETS, &bucket).to_owned()),
-            split: plot.split.clone(),
-            measure: measure_name(&plot.measure).to_owned(),
-            field: plot.measure.field().map(str::to_owned),
-            order: name_of(&ORDERS, &plot.order).to_owned(),
-            limit: plot.limit,
-        }
-    }
-
-    /// Reads the settings. `lobster-plot` checks each name against the schema of the person.
-    pub fn plot(self, source: Source) -> Step<Plot> {
-        let kind = match self.y {
-            Some(y) if self.kind == POINTS => Kind::Scatter { y },
-            None => find(&KINDS, &self.kind)?,
-            Some(_) => return Err(not_valid()),
-        };
-        let measure = match (self.measure.as_str(), self.field) {
-            ("count", None) => Measure::Count,
-            ("sum", Some(field)) => Measure::Sum(field),
-            ("avg", Some(field)) => Measure::Avg(field),
-            ("min", Some(field)) => Measure::Min(field),
-            ("max", Some(field)) => Measure::Max(field),
-            _ => return Err(not_valid()),
-        };
-        Ok(Plot {
-            source,
-            kind,
-            x: self.x,
-            bucket: self.bucket.map(|name| find(&BUCKETS, &name)).transpose()?,
-            split: self.split,
-            measure,
-            order: find(&ORDERS, &self.order)?,
-            limit: self.limit,
-        })
     }
 }
 
@@ -329,33 +262,4 @@ pub fn table(shape: &Shape) -> Json {
         "names": names.all,
         "rows": rows,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
-
-    use lobster_plot::{Bucket, Order};
-
-    use super::*;
-
-    #[test]
-    fn settings_stay_the_same_on_their_way() {
-        let source = || Source::Collection("orders".into());
-        let kinds = KINDS.map(|(_, kind)| kind).into_iter();
-        for kind in kinds.chain([Kind::Scatter { y: "total".into() }]) {
-            let plot = Plot {
-                x: Some("placed".into()),
-                bucket: Some(Bucket::Week),
-                split: Some("status".into()),
-                measure: Measure::Avg("total".into()),
-                order: Order::Smallest,
-                limit: Some(5),
-                ..Plot::new(source(), kind)
-            };
-            let text = serde_json::to_string(&Settings::of(&plot)).unwrap();
-            let settings: Settings = serde_json::from_str(&text).unwrap();
-            assert_eq!(settings.plot(source()).ok(), Some(plot), "{text}");
-        }
-    }
 }

@@ -99,6 +99,9 @@ impl CommandMenu {
         let mut entries = find(catalog, open, &text, is_motion_reduced(ctx));
         entries
             .retain(|entry| has_file || !entry.command.as_ref().is_some_and(Command::needs_file));
+        if has_file && cfg!(windows) {
+            entries.retain(|entry| !matches!(entry.command, Some(Command::Go(View::LiveViews))));
+        }
         self.selected = self.selected.min(entries.len().saturating_sub(1));
         let mut chosen = None;
         ctx.input_mut(|i| {
@@ -264,6 +267,7 @@ fn find(catalog: &Catalog, open: Option<&str>, text: &str, is_reduced: bool) -> 
         entry(icon::TERMINAL_WINDOW, "Write a query".into(), Some(Command::Go(View::Query))),
         entry(icon::DOWNLOAD_SIMPLE, "Import a file".into(), Some(Command::Go(View::Import))),
         entry(icon::CLOCK_COUNTER_CLOCKWISE, "History".into(), Some(Command::Go(View::History))),
+        entry(icon::BROADCAST, "Live views".into(), Some(Command::Go(View::LiveViews))),
         entry(icon::QUESTION, "Help".into(), Some(Command::Go(View::Help))),
         entry(icon::PLUS, "New collection".into(), Some(Command::NewCollection)),
         entry(icon::GLOBE, "Time zone".into(), Some(Command::Zone)),

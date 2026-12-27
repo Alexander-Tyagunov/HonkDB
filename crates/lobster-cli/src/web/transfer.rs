@@ -22,7 +22,9 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::timeout;
 
-use super::api::{App, From, broken, defect, no_answer, no_server, not_valid, object};
+use super::api::{
+    App, From, broken, defect, needs_password, no_answer, no_server, not_valid, object,
+};
 use super::chunks::Chunks;
 use super::content::Download;
 use super::errors;
@@ -371,12 +373,7 @@ impl App {
         let args: Args = serde_json::from_value(object(body)?).map_err(|_| not_valid())?;
         let Args { query, params, zone, kind, name, steps } = args;
         kind.parse::<FileKind>().map_err(|_| not_valid())?;
-        if from.signed.needs_password {
-            let message = "Type your password again to export data.";
-            let body = json!({ "error": { "code": "password_needed", "message": message } });
-            let reply = Reply::error(StatusCode::FORBIDDEN, message);
-            return Err(Reply { body: body.to_string().into(), ..reply });
-        }
+        needs_password(&from.signed, "Type your password again to export data.")?;
         let turn = self.files.enter(&from.signed.name).await?;
         let schema: Schema = self.ask(Call::Schema, from, b"").await?;
         let mut request = json!({ "query": query });

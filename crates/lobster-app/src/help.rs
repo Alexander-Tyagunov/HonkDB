@@ -55,6 +55,7 @@ pub fn section_for(view: View) -> &'static str {
         View::Query => "query-guide",
         View::Import => "import",
         View::History => "server#history-and-undo",
+        View::LiveViews => "live-views",
         View::Records | View::Charts | View::Plot | View::Help => FIRST,
     }
 }
