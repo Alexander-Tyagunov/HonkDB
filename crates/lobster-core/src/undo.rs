@@ -272,8 +272,15 @@ impl Writer<'_> {
         self.refuse_role("remove a record for ever")?;
         let c = self.catalog.position(collection)?;
         // The owner does not have to forget a note before.
-        self.purge_one(c, id, self.is_owner())?;
-        for note in self.notes_about(c, id)? {
+        let was_there = self.purge_one(c, id, self.is_owner())?;
+        // Without a history, a deleted record can be gone while its notes are still there.
+        let notes = self.notes_about(c, id)?;
+        if !was_there && notes.is_empty() {
+            return Err(InputError::new(format!("{collection} has no record {id}"))
+                .code(ErrorCode::RecordNotFound)
+                .into());
+        }
+        for note in notes {
             if let Some(m) = self.catalog.collections.iter().position(|of| of.memory) {
                 self.purge_one(m, note, true)?;
             }
@@ -281,7 +288,8 @@ impl Writer<'_> {
         Ok(())
     }
 
-    fn purge_one(&mut self, c: usize, id: u64, can_delete_note: bool) -> Result<()> {
+    /// The result is `false` when there is no record and no earlier state of it.
+    fn purge_one(&mut self, c: usize, id: u64, can_delete_note: bool) -> Result<bool> {
         let collection = &self.catalog.collections[c].name.clone();
         self.is_purge = true;
         let exists = self.exists(c, id)?;
@@ -305,11 +313,7 @@ impl Writer<'_> {
             self.hold(NUMBER_COST)?;
             numbers.push(parts(entry.key())?.1);
         }
-        if !exists && numbers.is_empty() {
-            return Err(InputError::new(format!("{collection} has no record {id}"))
-                .code(ErrorCode::RecordNotFound)
-                .into());
-        }
+        let was_there = exists || !numbers.is_empty();
         for number in numbers {
             let key = two(number, id);
             if let Some(state) = self.txn.tree(&tree)?.get(&key)? {
@@ -323,7 +327,7 @@ impl Writer<'_> {
         }
         // The end of the change removes the id from the saved answers.
         self.change.purged.insert((self.catalog.collections[c].number, id));
-        Ok(())
+        Ok(was_there)
     }
 
     /// Looks for a record without reading it, because it can be large.

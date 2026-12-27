@@ -191,6 +191,29 @@ fn a_purge_of_a_record_purges_its_notes() {
     test.db.check().unwrap();
 }
 
+/// The history can end before somebody purges a record, and then only its notes are left.
+#[test]
+fn a_purge_finds_the_notes_of_a_record_that_is_gone() {
+    let test = shop("a_purge_finds_the_notes_of_a_record_that_is_gone");
+    orders(&test.db, 2);
+    OWNER.remember(&test.db, of(1, "habit", "zebedee pays late")).unwrap();
+    OWNER.remember(&test.db, of(2, "habit", "pays early")).unwrap();
+    test.db.change(|w| w.set_history(None)).unwrap();
+    test.db.change(|w| w.delete("orders", 1)).unwrap();
+    let has_zebedee = || {
+        let view = test.db.read().unwrap();
+        let mut notes = (1..9).filter_map(|id| view.get("memories", id).unwrap());
+        notes.any(|note| note.value("text").unwrap() == Value::Str("zebedee pays late".into()))
+    };
+    assert!(has_zebedee());
+    test.db.change(|w| w.purge("orders", 1)).unwrap();
+    assert!(!has_zebedee());
+    let again = test.db.change(|w| w.purge("orders", 1));
+    assert_eq!(code(again), ErrorCode::RecordNotFound);
+    assert_eq!(OWNER.topics(&test.db, everything()), ["habit"]);
+    test.db.check().unwrap();
+}
+
 #[test]
 fn the_schema_shows_no_note_about_one_record() {
     let test = shop("the_schema_shows_no_note_about_one_record");

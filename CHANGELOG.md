@@ -161,7 +161,7 @@ New in the commands:
 - `lobster memory` saves, finds and deletes notes.
 - A note can have `links` to other notes, and a recall that finds one of them also finds the others.
 - A note can be about one `record` of a collection, such as one customer, and it can cite the records that show why it is true, such as `orders/17`.
-  Only a client that can read the record gets the note.
+  Only a client that can read the record gets the note. A purge of the record removes them too, also when the record itself is already gone.
 - A recall with a `record` starts there: it finds the notes about the record, about the records that it links to, about its collection and about the database. `ids` reads single
   notes, and `steps` shows how the recall found each note.
 - The memory can have 100,000 notes, and a question over 99,000 took 7 ms in our test. [The mathematics of a recall](docs/memory-search.md) says what is proven about the answer.

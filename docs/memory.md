@@ -84,6 +84,7 @@ found each note.
 - When the record is deleted, nobody gets the note. An undo that brings the record back also brings the note back.
 - `lobster purge` of the record also purges the notes about it. A note that somebody deleted before stays in the history until it is purged itself, and so
   does a note about something else that names the record in its text.
+- A new record that gets the id of a deleted one also gets its notes, and a client that can read the new record reads them. Only the owner and a token with the role `write` or `admin` can select an id. Purge the old record before.
 - `describe` shows no note about one record.
 
 ## How a recall chooses
