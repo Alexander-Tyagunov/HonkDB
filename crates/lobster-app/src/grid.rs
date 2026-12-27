@@ -85,6 +85,16 @@ pub fn record_name(snapshot: &Snapshot, collection: &str, id: i64) -> String {
 
 /// Shows one value. A link shows the name of its record, and a click opens the record.
 pub fn cell(ui: &mut Ui, snapshot: &Snapshot, value: &Value<'_>, ty: &Type) -> Option<Action> {
+    cell_in(ui, snapshot, zone(snapshot), (value, ty))
+}
+
+/// The same with the times in another zone.
+fn cell_in(
+    ui: &mut Ui,
+    snapshot: &Snapshot,
+    zone: Zone,
+    (value, ty): (&Value<'_>, &Type),
+) -> Option<Action> {
     let mut action = None;
     match (ty, value) {
         (Type::Link(target), Value::Int(id)) => {
@@ -100,7 +110,7 @@ pub fn cell(ui: &mut Ui, snapshot: &Snapshot, value: &Value<'_>, ty: &Type) -> O
             plain(ui, name.as_ref());
         }
         (Type::Money(_), Value::Decimal(_)) => plain(ui, with_separators(&value.show(ty))),
-        (_, value) => plain(ui, line(value, zone(snapshot))),
+        (_, value) => plain(ui, line(value, zone)),
     }
     action
 }
@@ -288,8 +298,13 @@ fn show_row(ui: &Ui, line: Rangef, is_selected: bool) {
     }
 }
 
-/// Shows the rows of a query.
-pub fn result(ui: &mut Ui, snapshot: &Snapshot, result: &QueryResult) -> Option<Action> {
+/// Shows the rows of a query. Its times are in `zone`.
+pub fn result(
+    ui: &mut Ui,
+    snapshot: &Snapshot,
+    zone: Zone,
+    result: &QueryResult,
+) -> Option<Action> {
     let mut action = None;
     let grid = Grid {
         name: "result".into(),
@@ -299,7 +314,8 @@ pub fn result(ui: &mut Ui, snapshot: &Snapshot, result: &QueryResult) -> Option<
         sorted: None,
     };
     grid.show(ui, |ui, row, column| {
-        let clicked = cell(ui, snapshot, &result.rows[row][column], &result.columns[column].ty);
+        let clicked =
+            cell_in(ui, snapshot, zone, (&result.rows[row][column], &result.columns[column].ty));
         action = action.take().or(clicked);
     });
     action

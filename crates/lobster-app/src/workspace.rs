@@ -31,6 +31,7 @@ use crate::schema::{Answer, NewCollection};
 use crate::share::{self, ShareView};
 use crate::theme::{note, palette, shadow};
 use crate::ui::{Look, button, heading, icon_button, is_narrow, menu, nav, problem, tabs};
+use crate::values::Values;
 use crate::zones::Zones;
 
 mod sidebar;
@@ -193,7 +194,10 @@ impl Workspace {
                 self.plot = Some(PlotView::with(*plot));
                 self.view = View::Plot;
             }
-            Action::Export(query) => self.export = Some(ExportView::new(query)),
+            Action::Export(query) => self.go(ctx, Action::ExportWith(query, Values::default())),
+            Action::ExportWith(query, values) => {
+                self.export = Some(ExportView::new(query, values));
+            }
             Action::Share(picture) => self.share = Some(ShareView::new(*picture)),
             Action::Renamed { collection, now } => {
                 if let Some(panel) = &mut self.record {

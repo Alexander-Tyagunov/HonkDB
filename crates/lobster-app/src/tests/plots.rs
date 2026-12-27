@@ -6,6 +6,7 @@ use lobster_plot::{Bars, Fields, Kind, Measure, Numbers, Plot, Source, columns, 
 use super::*;
 use crate::share::FileType;
 use crate::shot;
+use crate::values::Values;
 
 impl Shop {
     fn count(&self, label: &str) -> usize {
@@ -368,7 +369,8 @@ fn a_chart_waits_while_something_is_over_it() {
     shop.export_chart();
     let path = shop.save_chart(FileType::Png, "covered.png");
     // Another export opens over the chart.
-    shop.ui.state_mut().workspace().export = Some(ExportView::new("orders".into()));
+    shop.ui.state_mut().workspace().export =
+        Some(ExportView::new("orders".into(), Values::default()));
     shop.ui.run_steps(60);
     assert!(shot::answer(&shop.ui.ctx, || ColorImage::filled([1, 1], Color32::WHITE)).is_none());
     shop.ui.state_mut().workspace().export = None;

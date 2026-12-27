@@ -159,16 +159,17 @@ fn a_cited_query_waits_in_the_editor_until_a_person_runs_it() {
     shop.go_to(&text);
     assert_eq!(shop.ui.state_mut().workspace().view, View::Query);
     assert_eq!(shop.query_text(), query);
-    let values = "Write these values in place of the names with a $: {\"status\":\"paid\"}";
-    assert!(shop.has(values));
+    // Its values are in their own input, and it is open.
+    let values = "{\"status\":\"paid\"}";
+    assert!(shop.has("Values for the names with a $, as JSON") && shop.has_text(values));
     assert!(!shop.has("Read ") && !shop.has("rows in"), "nothing ran");
     // In the editor, only the query stays too, and each sign is visible.
-    shop.ui.get_by_role(Role::MultilineTextInput).focus();
+    shop.ui.query_all_by_role(Role::MultilineTextInput).next().unwrap().focus();
     shop.ui.run_steps(2);
     shop.paste("Query of X:\n```lobsterquery\norders | take 2 # \u{202e}x\n```");
     assert_eq!(shop.query_text(), "orders | take 2 # \u{202e}x");
     assert!(shop.has(r"With their codes, it is: orders | take 2 # \u{202e}x"));
-    assert!(!shop.has(values) && !shop.has("Read "));
+    assert!(!shop.has_text(values) && !shop.has("Read "));
     shop.click("Run query");
     assert!(shop.has("2 rows"));
     // Another text goes in as it is.

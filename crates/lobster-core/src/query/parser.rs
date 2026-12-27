@@ -1,5 +1,6 @@
 //! Builds the syntax tree. It accepts common SQL spellings when their meaning is clear.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use super::ast::{AsOf, BinaryOp, Expr, ExprKind, Item, Name, Query, SortKey, Span, Stage};
@@ -78,6 +79,19 @@ pub fn stages(text: &str) -> Result<Vec<Span>> {
         open_group = stages.len() > 1 && starts_with("group");
     }
     Ok(stages)
+}
+
+/// The names with a `$` in a query, without the `$`. Each value of [`Params`](crate::Params) needs its name there.
+///
+/// # Errors
+///
+/// Returns an error when the text has a part that no query can have, such as a text without its end.
+pub fn param_names(text: &str) -> Result<BTreeSet<String>> {
+    let names = tokenize(text)?.into_iter().filter_map(|(token, _)| match token {
+        Token::Param(name) => Some(name),
+        _ => None,
+    });
+    Ok(names.collect())
 }
 
 pub(super) struct Parser {

@@ -185,7 +185,7 @@ What the person does with it:
 | Citation | How it opens |
 |---|---|
 | A record | Paste it into **Go to** or the search of **Help**, in the web app or the desktop app. With `--web-address`, it is a link, and a click opens it in the web app, see [Citations](agent-docs.md#citations) |
-| A query | Paste it into **Ask a query**. Only the query goes into the editor, and nothing runs. In the desktop app, **Go to** takes it too. Look at it, and then select **Run query**. The names with a `$` need their values from the `params` |
+| A query | Paste it into **Ask a query**. Only the query goes into the editor, and nothing runs. In the desktop app, **Go to** takes it too. Look at it, and then select **Run query**. The values from the `params` go into **Values and time zone** |
 
 Both apps mark the cited fields. For an account that can read the history, they say if they changed since then. A link to another record is compared
 by its id, not by the name of the record. When the time and the number of the change in a citation do not fit together, or the time is still to come,

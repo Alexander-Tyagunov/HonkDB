@@ -45,7 +45,7 @@ pub use lexer::words;
 pub(crate) use lexer::{Token, tokenize};
 pub(crate) use names::{FormulaKind, Place, Resolved};
 pub use params::Params;
-pub use parser::stages;
+pub use parser::{param_names, stages};
 pub use row_formula::{RowFormula, RowRunner};
 pub use source::Source;
 

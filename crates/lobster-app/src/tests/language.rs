@@ -7,7 +7,6 @@ use lobster_core::{Computed, Database};
 use serde_json::Value as Json;
 
 use super::Shop;
-use crate::app::Action;
 
 fn cases() -> Vec<Json> {
     let cases = include_str!("../../../../tests/conformance/language.json");
@@ -44,14 +43,15 @@ pub fn allow_all_signs(shop: &Shop) {
 /// Runs each query in the window.
 pub fn check(shop: &mut Shop) {
     for case in &cases()[1..] {
-        // The editor has only the text of the query.
-        let json = case["json"].as_object().unwrap();
-        if json.len() > 1 {
+        let json = &case["json"];
+        // The app has its own limit.
+        if json.get("max_rows").is_some() {
             continue;
         }
-        let ctx = shop.ui.ctx.clone();
+        let params = json.get("params").map(Json::to_string).unwrap_or_default();
+        let zone = json["zone"].as_str().unwrap_or_default();
         let query = json["query"].as_str().unwrap();
-        shop.ui.state_mut().workspace().go(&ctx, Action::Query(query.into()));
+        shop.start_query(query, &params, zone);
         let start = Instant::now();
         while !shop.ui.state_mut().workspace().query.is_ready() {
             assert!(start.elapsed() < Duration::from_secs(20), "{}", case["name"]);

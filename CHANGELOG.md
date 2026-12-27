@@ -43,6 +43,9 @@ New in the command and the server:
 - `query` of `lobster mcp` and of the server has `cite`: a text for each record of the answer, or one for the query, so that a person can check a statement.
   A citation has no value of a record and gives no access, see [Cite a record or a query](docs/mcp.md#cite-a-record-or-a-query).
 - `--web-address` of `lobster mcp` and `lobster serve` turns these citations into links that open the section in the web app.
+- `lobster undo` with `ssh://HOST` says how many records it took back. The answer of the server has the number in `undone_records`, which is a
+  draft. `lobster write` gives the position of an error in a line with a file too.
+- `lobster schema apply` with `ssh://HOST` also asks before the older `set_triggers` and `set_schedules` for all records.
 
 New installers, see [Install](docs/install.md):
 
@@ -57,7 +60,7 @@ New in the web app:
   A message about a wrong query has a link to the common mistakes.
 - **Go to** and **Help** open the record that an agent cites, mark the cited fields, and say if they changed since then.
 - **Ask a query** shows the codes of signs in a query that nobody can see.
-- **Values and time zone** in **Ask a query** takes the values for the names with a `$`, as JSON, and a time zone for one query. The values of a
+- **Values and time zone** in **Ask a query**, also in the desktop app, takes the values for the names with a `$`, as JSON, and a time zone for one query. The values of a
   citation go there on their own.
 
 New in the desktop app:

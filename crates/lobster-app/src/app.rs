@@ -13,6 +13,7 @@ use crate::shot;
 use crate::start::Start;
 use crate::task::{FILE_FAULT, Task, finished};
 use crate::theme::{palette, shadow};
+use crate::values::Values;
 use crate::workspace::Workspace;
 
 /// How long a message stays, in seconds.
@@ -58,6 +59,8 @@ pub enum Action {
     Plot(Box<Plot>),
     /// Opens the export of a collection or of a query.
     Export(String),
+    /// The same for a query with its values and its time zone.
+    ExportWith(String, Values),
     /// Opens the export of a chart.
     Share(Box<Picture>),
     /// A file with a chart is there. The data is as before.

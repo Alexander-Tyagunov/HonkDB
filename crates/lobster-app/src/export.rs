@@ -10,17 +10,18 @@ use std::time::Duration;
 
 use eframe::egui::{Context, ScrollArea, Ui, UiBuilder, vec2};
 use egui_phosphor::regular as icon;
-use lobster_core::{QueryOptions, Type};
+use lobster_core::{Params, QueryOptions, Type};
 use lobster_import::{Export, FileKind, Source, cell_text};
 
 use crate::app::Action;
 use crate::cloud::Cloud;
 use crate::data::Database;
-use crate::grid::{self, Grid, one_line, plain, with_separators};
+use crate::grid::{Grid, one_line, plain, with_separators};
 use crate::steps::StepList;
 use crate::task::{FILE_FAULT, Task, finished};
 use crate::theme::{note, palette, title};
 use crate::ui::{Look, button, dialog, problem, tabs};
+use crate::values::Values;
 
 const PREVIEW_ROWS: usize = 200;
 const STEPS_WIDTH: f32 = 290.0;
@@ -35,6 +36,7 @@ const KINDS: [(FileKind, &str, &str); 4] = [
 /// The dialog.
 pub struct ExportView {
     export: Export,
+    values: Values,
     steps: StepList,
     preview: Option<Preview>,
     loading: Option<Task<Result<Preview, String>>>,
@@ -67,9 +69,17 @@ pub enum Outcome {
 
 impl ExportView {
     /// `query` is the name of a collection, or a query.
-    pub fn new(query: String) -> Self {
+    pub fn new(query: String, values: Values) -> Self {
+        let kind = FileKind::Excel;
         Self {
-            export: Export { query, steps: Vec::new(), kind: FileKind::Excel },
+            export: Export {
+                query,
+                params: Params::default(),
+                zone: None,
+                steps: Vec::new(),
+                kind,
+            },
+            values,
             steps: StepList::default(),
             preview: None,
             loading: None,
@@ -87,12 +97,12 @@ impl ExportView {
     fn load(&mut self, ctx: &Context, db: &Database) {
         if self.is_stale {
             self.is_stale = false;
-            let (db, export) = (db.clone(), self.export.clone());
+            let (db, export, values) = (db.clone(), self.export.clone(), self.values.clone());
             self.loading = Some(Task::start(ctx, move || {
-                let options = QueryOptions { max_rows: PREVIEW_ROWS, ..Default::default() };
                 let snapshot = db.read().map_err(|e| e.to_string())?;
-                let rows = snapshot.query(&export.query, &options).map_err(|e| e.to_string())?;
-                let zone = grid::zone(&snapshot);
+                let rows = values.query(&snapshot, &export.query, PREVIEW_ROWS);
+                let rows = rows.map_err(|e| e.to_string())?;
+                let zone = values.zone_in(&snapshot);
                 let table = export.preview_of(&rows, zone).map_err(|e| e.to_string())?;
                 let types = table.typed_columns().into_iter().map(|column| column.ty).collect();
                 Ok(Preview { table, types })
@@ -122,6 +132,9 @@ impl ExportView {
         let p = palette(ui);
         ui.label(title("Export", 22.0));
         ui.label(note(self.export.query.replace('\n', " "), p));
+        if !self.values.is_empty() {
+            ui.label(note("With the values and the time zone of the query", p));
+        }
         ui.add_space(6.0);
         let is_running = self.run.is_some();
         ui.add_enabled_ui(!is_running, |ui| {
@@ -232,10 +245,10 @@ impl ExportView {
         let (done, stop) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let task = {
-            let (db, export) = (db.clone(), self.export.clone());
+            let (db, export, values) = (db.clone(), self.export.clone(), self.values.clone());
             let (done, stop) = (Arc::clone(&done), Arc::clone(&stop));
             Task::start(ctx, move || {
-                write(&db, &export, &path, |count| {
+                write(&db, export, &values, &path, |count| {
                     done.store(count, Ordering::Relaxed);
                     !stop.load(Ordering::Relaxed)
                 })
@@ -248,15 +261,19 @@ impl ExportView {
 
 fn write(
     db: &Database,
-    export: &Export,
+    mut export: Export,
+    values: &Values,
     path: &Path,
     progress: impl FnMut(usize) -> bool,
 ) -> Result<usize, String> {
     let db = match db {
         Database::File(db) => db,
-        Database::Cloud(cloud) => return write_remote(cloud, export, path, progress),
+        Database::Cloud(cloud) => return write_remote(cloud, &export, values, path, progress),
     };
     let snapshot = db.read().map_err(|e| e.to_string())?;
+    let options = values.options(&snapshot);
+    QueryOptions { params: export.params, zone: export.zone, .. } =
+        options.map_err(|e| e.to_string())?;
     save_as(path, |file| {
         export.run(&snapshot, BufWriter::new(file), progress).map_err(|e| e.to_string())
     })
@@ -267,12 +284,13 @@ fn write(
 fn write_remote(
     cloud: &Cloud,
     export: &Export,
+    values: &Values,
     path: &Path,
     progress: impl FnMut(usize) -> bool,
 ) -> Result<usize, String> {
     let part = PrivateFolder::new(part_of(path))?;
     let file = part.file();
-    let rows = cloud.export(export, &file, progress).map_err(|e| e.to_string())?;
+    let rows = cloud.export(export, values, &file, progress).map_err(|e| e.to_string())?;
     fs::rename(&file, path).map_err(|e| e.to_string())?;
     Ok(rows)
 }
