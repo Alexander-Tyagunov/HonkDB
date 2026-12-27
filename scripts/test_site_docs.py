@@ -3,6 +3,8 @@
 
 import json
 import re
+import shutil
+import subprocess
 import sys
 import unittest
 
@@ -66,6 +68,29 @@ class Pages(unittest.TestCase):
             if heading:
                 self.assertIn(f'id="{heading}"'.encode(), files[f"docs/{page}"])
         self.assertEqual(site_docs.plain("| a | b |\n| --- | --- |\n| `c` | [d](e) |\n```sh\nf | g\n```"), "a b c d f g")
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_the_search_finds_each_word_with_any_sign(self):
+        """Compares find.js with a slow and simple search, for every different word of the documents."""
+        script = """
+            import { readFileSync } from "node:fs";
+            const { find, prepare } = await import(process.argv[1]);
+            const sections = prepare(JSON.parse(readFileSync(0, "utf8")));
+            const all = sections.map((s) => `${s.inTitle}\\n${s.inText}`), words = new Set(all.join(" ").split(/\\s+/));
+            words.delete("");
+            for (const word of [...words, "\\\\", "[", "(", "read-only", "customer_id", "$^*"]) {
+              const slow = sections.filter((_, i) => all[i].split(word).length > 1).map((s) => s.address).sort();
+              const fast = find(sections, [word]).map(({ section }) => section.address).sort();
+              if (slow.join() !== fast.join()) throw new Error(`${word}: ${slow.length} and ${fast.length}`);
+            }
+            const best = find(sections, ["follow", "link"])[0].section.address;
+            console.log(words.size > 5000, best);
+        """
+        address = (site_docs.ROOT / "site/find.js").as_uri()
+        search = site_docs.pages(START)["docs/search.json"]
+        run = ["node", "--input-type=module", "-e", script, address]
+        found = subprocess.run(run, input=search, capture_output=True, check=False)
+        self.assertEqual(found.stdout.decode(), "true query-guide.html#follow-a-link\n", found.stderr.decode()[-600:])
 
     def test_an_empty_header_is_a_cell(self):
         self.assertIn("<tr><td></td><th>b</th></tr>", self.text("| | b |\n| --- | --- |\n| c | d |"))

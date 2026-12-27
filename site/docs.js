@@ -1,6 +1,7 @@
 // The search in the documents, and the buttons that copy an example. The pages work without it.
 
 import { copyButtons } from "./copy.js";
+import { find, prepare } from "./find.js";
 
 const MOST = 12; // results
 // The folder of the website, also on the page for a wrong address.
@@ -40,9 +41,7 @@ function load() {
   wanted ??= fetch(new URL("docs/search.json", home))
     .then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error(answer.status))))
     .then((rows) => {
-      sections = rows.map(([address, title, text]) => ({
-        address, title, text, inTitle: title.toLowerCase(), inText: text.toLowerCase(),
-      }));
+      sections = prepare(rows);
       show();
     })
     .catch(() => {
@@ -51,29 +50,12 @@ function load() {
     });
 }
 
-/** All words must be there. A word in the title counts more, and at the start of a word more than inside. */
-function find(words) {
-  const start = (text, word) => new RegExp(`(^|[^\\p{L}\\p{N}])${word.replace(/[^\p{L}\p{N}]/gu, "\\$&")}`, "u").test(text);
-  const found = [];
-  for (const section of sections) {
-    let points = 0;
-    const fits = words.every((word) => {
-      const inTitle = section.inTitle.includes(word), at = section.inText.indexOf(word);
-      if (inTitle) points += start(section.inTitle, word) ? 12 : 5;
-      if (at >= 0) points += (start(section.inText, word) ? 3 : 1) + Math.min(section.inText.split(word).length - 1, 5) * 0.4;
-      return inTitle || at >= 0;
-    });
-    if (fits) found.push({ section, points: points - section.title.split(" > ").length * 0.6 });
-  }
-  return found.sort((a, b) => b.points - a.points);
-}
-
 function show() {
   const words = field.value.toLowerCase().split(/\s+/).filter(Boolean);
   list.replaceChildren();
   state.textContent = words.length && !sections ? "Loading" : "";
   if (!words.length || !sections) return;
-  const found = find(words);
+  const found = find(sections, words);
   const count = found.length > MOST ? `The best ${MOST} of ${found.length}` : `${found.length}`;
   state.textContent = found.length ? `${count} ${found.length === 1 ? "section" : "sections"}` : "Nothing has all of these words.";
   for (const { section } of found.slice(0, MOST)) {

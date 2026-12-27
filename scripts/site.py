@@ -61,10 +61,12 @@ HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
     "Cross-Origin-Opener-Policy": "same-origin",
+    "Strict-Transport-Security": "max-age=31536000",
 }
 # A visitor can load these files and no others.
 SERVED = {
-    "index.html", "style.css", "docs.css", "boot.js", "main.js", "scene.js", "lobster.js", "copy.js", "docs.js", "orders.bin",
+    "index.html", "style.css", "docs.css", "boot.js", "main.js", "scene.js", "lobster.js", "copy.js", "docs.js", "find.js",
+    "orders.bin",
     "fonts/LICENSE-Inter.txt", "fonts/LICENSE-JetBrainsMono.txt", "fonts/inter.woff2", "fonts/jetbrains-mono.woff2",
     "img/app-charts-dark.webp", "img/app-charts-light.webp", "img/app-import.webp", "img/icon.svg", "img/icon-180.png",
     "img/lobster.svg", "img/social.jpg",
@@ -85,7 +87,8 @@ HASHES = {
     "boot.js": "63c44fe38b1d45c09f5682e0f3c5f55479790da04378de54851457bd70d6ce02",
     "copy.js": "dcc875bb4d27c52758d3ccb4b9d95810b57cff12d3f42389ebd96f160fa9d8b9",
     "docs.css": "13f1ee6ae993993a502add189ce8b883f4308edebbec98d915eb8d63331c94cb",
-    "docs.js": "8da3d9e67ea484db48a3a2dcf55c85d3b0fecf93f90245694eb6a64e82e5f3d5",
+    "docs.js": "ef8055e2971abd4e877099504d13c987034b059bd138280ae7912d4ac861b584",
+    "find.js": "5d5b42a160ebe89c169fe6d4e9a135d7aa44a00e98cb1f25c23aca1caef8ab33",
     "fonts/LICENSE-Inter.txt": "40dfe0003dcd0bbde5a51ef5df205076e0e2921bd3ba190dae4ef783d74f919b",
     "fonts/LICENSE-JetBrainsMono.txt": "30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad",
     "fonts/inter.woff2": "d3b6f532913682f824f05db7eea6be0124d2d192ccb04c12174a8ded4e2255a8",

@@ -22,8 +22,8 @@ python3 scripts/site.py serve
 - `docs.css` is for the documents. Their pages are not in this folder: `scripts/site_docs.py` makes them from
   `docs/`, with the text and the addresses of the help in the apps. The website also has the HTTP API, the SDKs and
   the list of changes.
-- `docs.js` is the search in the documents. It loads all sections at the first search and looks at every one, so
-  it misses no section that has all of the words. The documents work without it.
+- `docs.js` is the search in the documents. It loads all sections at the first search, and `find.js` looks at every
+  one, so it misses no section that has all of the words. The documents work without them.
 - `pages/` has the text of `tools.html` and `404.html`, and the links at the end of each page.
 
 `python3 scripts/site.py build FOLDER https://example.com` writes the complete website for that address to a new
@@ -42,7 +42,7 @@ text without a link. Empty this line when the repositories are public. Then corr
 ## The host must send the headers
 
 Do not publish the page on a host that cannot send all of the headers in `_headers`. The page has its content policy
-and its referrer policy in `meta` elements too, but a browser ignores `frame-ancestors` there, and the other three
+and its referrer policy in `meta` elements too, but a browser ignores `frame-ancestors` there, and the other
 headers have no `meta` form. Without them, another site can show the page in a frame.
 
 Cloudflare Pages and Netlify read `_headers`. We found no support for it on GitHub Pages. On another host, put the
