@@ -108,6 +108,12 @@ So the first run on AWS, with example data, must show these things:
 4. The server cannot reach the address of the role, also over IPv6, and the updates for security are on.
 5. The commands that the script shows remove everything, in their order, and the database disk stays until its own command.
 
+**The AWS CLI from Debian 12 is old (2.9.19).** We looked for its known faults on 2026-12-27, and found two that can be in it. In
+[CVE-2026-13769](https://aws.amazon.com/security/security-bulletins/2026-049-aws/), other users can read the files for the sign-in that it writes. The
+backup has no such files: it uses the role of the machine, and its script and its folder are closed to others.
+[CVE-2026-18654](https://github.com/advisories/GHSA-hqvf-45jj-mccq) is in the commands for EMR, which the backup does not use. We could not see
+what Debian says about its own package, or the state of the libraries in it, so this list is not complete.
+
 `cloud/setup-machine.sh` needs a new machine or container with systemd and an empty disk, with example data only:
 
 1. The database and the copies are on the disk, the server runs, one copy was uploaded, and the timer is on.

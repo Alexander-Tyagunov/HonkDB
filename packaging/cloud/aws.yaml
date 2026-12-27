@@ -63,7 +63,8 @@ Resources:
     Properties:
       PublicAccessBlockConfiguration:
         { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
-      # Somebody who takes over the machine cannot destroy an old backup by writing over it.
+      # Somebody who takes over the machine can write over a backup. The old version then stays for 7 more days, and after
+      # that it is gone. So the owner has 7 days to notice it.
       VersioningConfiguration: { Status: Enabled }
       LifecycleConfiguration:
         Rules:

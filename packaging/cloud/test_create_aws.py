@@ -27,8 +27,8 @@ case "$*" in
     if [[ -z $stack ]]; then echo "Stack with id shop does not exist" >&2; exit 255; fi
     case "$*" in
     *StackStatus*) printf '%s\n' "$stack" ;;
-    *Machine*) echo i-0aaa ;;
-    *Data*) echo vol-0bbb ;;
+    *Machine*) echo "${ID:-i-0aaa}" ;;
+    *Data*) echo "${DATA:-vol-0bbb}" ;;
     *Backups*) echo shop-backups-xyz ;;
     esac ;;
 *' create-stack '*)
@@ -172,6 +172,14 @@ class CreateAws(unittest.TestCase):
             self.assertIn("error: ", text)
             self.assertEqual(self.calls(" create-stack "), [])
 
+    def test_a_strange_id_never_goes_into_a_command(self):
+        for settings in [{"ID": "i-0a; touch x"}, {"DATA": "vol-0b$(id)"}, {"DATA": "None"}]:
+            self.new()
+            code, text = self.run_it(**settings)
+            self.assertEqual(code, 1, text)
+            self.assertIn("does not name its parts", text)
+            self.assertEqual(self.calls("ssh ") + self.calls("scp "), [])
+
     def test_it_never_uses_a_stack_of_somebody_else(self):
         for stack in ["CREATE_COMPLETE\tNone\n", "CREATE_COMPLETE\tshop2\n", "DELETE_FAILED\tshop\n", "UPDATE_COMPLETE\tshop\n"]:
             for options in [[], ["--continue"]]:
@@ -202,6 +210,7 @@ class CreateAws(unittest.TestCase):
         self.assertEqual(TEMPLATE.count("DeletionPolicy: RetainExceptOnCreate"), 2, "the data disk and the backups")
         self.assertEqual(TEMPLATE.count("Encrypted: true"), 2, "both disks")
         self.assertEqual(TEMPLATE.count("HttpTokens: required"), 1)
+        self.assertIn("VersioningConfiguration: { Status: Enabled }", TEMPLATE)
         for rule in ["BlockPublicAcls", "BlockPublicPolicy", "IgnorePublicAcls", "RestrictPublicBuckets"]:
             self.assertIn(f"{rule}: true", TEMPLATE)
 

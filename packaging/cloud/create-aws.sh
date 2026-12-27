@@ -149,10 +149,11 @@ trap stopped ERR
 # Without this, one wrong command can take away the machine. It comes now, because AWS must be able to remove a stack that failed.
 a cloudformation update-termination-protection --enable-termination-protection --stack-name "$name" >/dev/null
 { id=$(part Machine) && data=$(part Data) && bucket=$(part Backups); } || stopped
-[[ $id == i-* && $data == vol-* && $bucket =~ ^[a-z0-9.-]+$ && $bucket != None ]] ||
+[[ $id =~ ^i-[0-9a-f]+$ && $data =~ ^vol-[0-9a-f]+$ && $bucket =~ ^[a-z0-9.-]+$ && $bucket != None ]] ||
     { echo "error: the stack $name does not name its parts" >&2; stopped; }
 # The endpoint finds the machine by its id, so the first key of the machine is the right one.
-at=(-i "$key" -o IdentitiesOnly=yes -o "ProxyCommand=aws ec2-instance-connect open-tunnel --region $region --instance-id $id" -o StrictHostKeyChecking=accept-new)
+at=(-i "$key" -o IdentitiesOnly=yes -o "ProxyCommand=aws ec2-instance-connect open-tunnel --region $region --instance-id $id" -o StrictHostKeyChecking=accept-new
+    -o ForwardAgent=no)
 echo "Waiting until the machine answers. This can take two minutes." >&2
 for try in $(seq 12); do
     if ssh "${at[@]}" "admin@$id" true 2>"$files/ssh.log"; then break; fi
