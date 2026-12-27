@@ -23,7 +23,7 @@ memory.
 | Size of a request to the server | 4 MiB with 200,000 values. With less than 512 MiB of memory for the server: 1 MiB with 120,000 values. `/v1/info` shows the bytes | `memory.rs` |
 | Work of the changes in one request | 128 MiB of records that they read and write, and 30 seconds. A load can have more | `work.rs` |
 | Memory of a schema change, an undo or a purge in the server | One sixteenth of the server's memory, and at most 128 MiB, see [below](#a-large-undo) | `add_fields.rs`, `history.rs` |
-| Notes in the memory | 10,000, with 4,000 bytes of text each. See [its limits](memory.md#limits) | `memory.rs` |
+| Notes in the memory | 100,000, with 4,000 bytes of text each. See [its limits](memory.md#limits) | `memory.rs` |
 | Triggers that start each other | 8 in a chain | `triggers.rs` |
 | Length of a query | 64 KiB, with 1,000 operators and 64 levels | `limits.rs` |
 | Patterns with `matches` | 1000 bytes, 32 levels and 256 KiB when built. 20 for each query, 20 in all rules of a collection or a role, 20 in all scheduled actions, and 500 in all rules of a database. The rules of one change use at most 40 at once, also in triggers that start each other. That is at most 80 MiB, and each search of a trigger can use 64 MiB more | `patterns.rs` |

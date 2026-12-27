@@ -350,6 +350,11 @@ impl Snapshot {
         std::iter::once(self.catalog.version).chain(last).collect()
     }
 
+    /// A number that is the same as long as the records of a collection are the same.
+    pub(crate) fn last_change_of(&self, collection: u32) -> u64 {
+        self.last_changes.of(collection, self.txn.txid())
+    }
+
     /// The number of records in a collection. It is an error when [`Self::sees_all`] is `false`.
     pub fn count(&self, collection: &Collection) -> Result<u64> {
         if !self.sees_all(collection) {

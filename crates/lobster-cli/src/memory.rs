@@ -54,9 +54,16 @@ pub struct Recall {
     /// Only notes about this collection
     #[arg(long, value_name = "COLLECTION")]
     about: Option<String>,
-    /// Only notes about the record of this collection with this id
+    /// Start at the record of this collection with this id: its notes, the ones of the records that it
+    /// links to, of its collection, and of the complete database
     #[arg(long, value_name = "ID", requires = "about")]
     record: Option<u64>,
+    /// Only the note with this id. Use it up to 50 times
+    #[arg(long = "id", value_name = "ID")]
+    ids: Vec<u64>,
+    /// Also show how the recall found the notes
+    #[arg(long)]
+    steps: bool,
     /// Also the notes of this space, such as user:42
     #[arg(long)]
     space: Option<String>,
@@ -135,6 +142,8 @@ impl Command {
                 topic,
                 about,
                 record,
+                ids,
+                steps,
                 space,
                 pinned,
                 from_others,
@@ -149,6 +158,8 @@ impl Command {
                     topic,
                     about,
                     record,
+                    ids,
+                    steps,
                     space,
                     pinned,
                     from_others,

@@ -20,6 +20,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 - [LobsterQuery reference](query-reference.md): each stage, operator, function, type, error and limit of LobsterQuery.
 - [Fields and rules](fields.md): required, unique and default values, choices, numbers, checks and computed fields.
 - [Memory](memory.md): notes that people and agents keep for the next one, who can read them, and how a recall finds them.
+- [The mathematics of a recall](memory-search.md): how it finds the best notes, what is proven, and what we only measured.
 - [Give an app and its agents a memory](memory-guide.md): the steps from an empty memory to an app that remembers what each user wants.
 - [Commands](commands.md): each command of `lobster` with its options and exit codes.
 - [Import and export](import.md): Excel, CSV and JSON files, and the steps that clean them.

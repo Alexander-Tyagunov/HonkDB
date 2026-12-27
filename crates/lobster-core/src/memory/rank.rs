@@ -18,8 +18,9 @@ const B: f32 = 0.4;
 /// whole numbers, so their sum does not depend on the order of the words.
 const SAME: u32 = 10;
 const SAME_START: u32 = 8;
-/// How much the vectors count, and the words the rest. `docs/memory.md` has the measurement.
-const MEANING: f32 = 0.4;
+/// How many deviations the vector of a note that fits is above the others. `docs/memory.md` has the
+/// measurement.
+const SEPARATION: f64 = 2.0;
 /// The shortest start that two different words can share.
 pub(super) const MIN_START: usize = 4;
 
@@ -187,30 +188,31 @@ pub(super) fn fit(a: &[u8], b: &[u8]) -> u32 {
     if has_same_start && !is_number(a) && !is_number(b) { SAME_START } else { 0 }
 }
 
-/// Combines the scores of the words with the vectors. Both get a scale where the best note has 1, so no
-/// model needs its own setting.
+/// How much the vectors tell that a note fits, on the scale of the words.
 ///
-/// A note without a vector is in the same place as its words. If it counted as far away, it would
-/// always be behind all notes that have one.
-fn combine(scores: &mut [f32], near: &[Option<f32>]) {
-    let known = || near.iter().copied().flatten();
-    let count = known().count();
-    if count == 0 {
-        return;
+/// BM25 is near to a logarithm of odds: how much more often a note that fits has these words than
+/// another one. The meaning gets the same scale, so that the two can be added. Nearly all notes do not
+/// fit, so their mean and their deviation describe a note that does not. With `z`, the distance from
+/// this mean in deviations, and with notes that fit `D` deviations higher, the logarithm of the odds is
+/// `D * z - D * D / 2`. A note without a vector tells nothing, and has 0.
+fn meanings(near: &[Option<f32>]) -> Vec<f32> {
+    let known = || near.iter().flatten().map(|near| f64::from(*near));
+    let count = known().count().max(1) as f64;
+    let mean = known().sum::<f64>() / count;
+    let deviation = (known().map(|near| (near - mean).powi(2)).sum::<f64>() / count).sqrt();
+    // All vectors are as near as the others, so they do not tell which note is better.
+    if deviation < 1e-6 {
+        return vec![0.0; near.len()];
     }
-    let middle = known().sum::<f32>() / count as f32;
-    let distance = known().fold(f32::MIN, f32::max) - middle;
-    let best = scores.iter().copied().fold(0.0, f32::max);
-    for (score, near) in scores.iter_mut().zip(near) {
-        let words = if best > 0.0 { *score / best } else { 0.0 };
-        let meaning = match near {
-            Some(near) if distance > f32::EPSILON => (near - middle) / distance,
-            // All vectors are as near as the best one.
-            Some(_) => 1.0,
-            None => words,
-        };
-        *score = MEANING * meaning + (1.0 - MEANING) * words;
-    }
+    let odds = |near: f32| SEPARATION * ((f64::from(near) - mean) / deviation - SEPARATION / 2.0);
+    near.iter().map(|near| near.map_or(0.0, |near| odds(near) as f32)).collect()
+}
+
+/// The score of a note, as a logarithm of odds.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Score {
+    pub(super) words: f32,
+    pub(super) meaning: f32,
 }
 
 /// Collects notes, and then gives a score to the ones that fit.
@@ -240,16 +242,21 @@ impl<T> Rank<T> {
         }
     }
 
-    pub(super) fn add(&mut self, counted: &Counted, near: Option<f32>, note: T) {
+    /// Adds a note. The result is `false` when it does not fit.
+    ///
+    /// `counts` is empty for a note without a word of the question.
+    pub(super) fn add(&mut self, counts: &[u32], length: u32, near: Option<f32>, note: T) -> bool {
         self.notes += 1;
-        self.length += u64::from(counted.length);
-        let counts = &counted.counts[..self.words];
-        if near.is_some() || counts.iter().any(|count| *count > 0) {
+        self.length += u64::from(length);
+        let fits = near.is_some() || counts.iter().any(|count| *count > 0);
+        if fits {
             self.seen.push(note);
-            self.counts.extend(counts.iter().map(|count| *count as f32 / SAME as f32));
-            self.lengths.push(counted.length as f32);
+            let counts = counts.iter().map(|count| *count as f32 / SAME as f32);
+            self.counts.extend(counts.chain(std::iter::repeat(0.0)).take(self.words));
+            self.lengths.push(length as f32);
             self.near.push(near);
         }
+        fits
     }
 
     /// The number of notes that fit.
@@ -259,7 +266,7 @@ impl<T> Rank<T> {
 
     /// The notes that have a word of the question, or a vector to compare, with their scores. The order
     /// is the one in which they came.
-    pub(super) fn scores(self) -> Vec<(f32, T)> {
+    pub(super) fn scores(self) -> Vec<(Score, T)> {
         let notes = self.notes as f32;
         let average = (self.length as f64 / self.notes.max(1) as f64).max(1.0) as f32;
         let weights: Vec<f32> = (0..self.words)
@@ -274,9 +281,10 @@ impl<T> Rank<T> {
             let counts = &self.counts[i * self.words..][..self.words];
             counts.iter().zip(&weights).map(|(n, weight)| weight * n / (n + limit)).sum()
         };
-        let mut scores: Vec<_> = self.lengths.iter().enumerate().map(score).collect();
-        combine(&mut scores, &self.near);
-        scores.into_iter().zip(self.seen).collect()
+        let words = self.lengths.iter().enumerate().map(score);
+        let scores = words.zip(meanings(&self.near));
+        let scores = scores.map(|(words, meaning)| Score { words, meaning });
+        scores.zip(self.seen).collect()
     }
 }
 
@@ -327,24 +335,37 @@ mod tests {
         for i in 0..20 {
             let text =
                 if i == 7 { "the iban is on file" } else { "customer customer prefers mail" };
-            rank.add(&question.count(&[(text, 1)]), None, i);
+            let counted = question.count(&[(text, 1)]);
+            rank.add(&counted.counts, counted.length, None, i);
         }
-        let best = rank.scores().into_iter().max_by(|a, b| a.0.total_cmp(&b.0));
+        let best = rank.scores().into_iter().max_by(|a, b| a.0.words.total_cmp(&b.0.words));
         assert_eq!(best.unwrap().1, 7);
     }
 
     #[test]
-    fn a_note_without_a_vector_keeps_its_chance() {
-        let mut scores = [4.0, 2.0, 0.0, 0.0];
-        combine(&mut scores, &[None, Some(0.8), Some(0.9), Some(0.7)]);
-        assert_eq!(scores[0], 1.0);
-        assert!(scores[1] > 0.0 && scores[2] > scores[3], "{scores:?}");
+    fn the_meaning_does_not_depend_on_the_scale_of_a_model() {
+        let near = [None, Some(0.8), Some(0.9), Some(0.7), Some(0.7), Some(0.75)];
+        let found = meanings(&near);
+        assert!(found[0] == 0.0 && found[2] > found[1] && found[1] > found[3], "{found:?}");
         // The same numbers with another start and scale, as from another model.
-        let mut other = [4.0, 2.0, 0.0, 0.0];
-        combine(&mut other, &[None, Some(0.1), Some(0.5), Some(-0.3)]);
-        assert!(scores.iter().zip(other).all(|(a, b)| (a - b).abs() < 1e-4));
-        let mut one = [0.0];
-        combine(&mut one, &[Some(0.2)]);
-        assert!(one[0] > 0.0);
+        let other = meanings(&near.map(|near| near.map(|near| near * 0.4 - 0.3)));
+        assert!(found.iter().zip(other).all(|(a, b)| (a - b).abs() < 1e-3));
+        // Nobody can tell which one of these is the better one.
+        assert_eq!(meanings(&[Some(0.2)]), [0.0]);
+        assert_eq!(meanings(&[Some(0.2), Some(0.2), None]), [0.0; 3]);
+        assert!(meanings(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_meaning_is_the_logarithm_of_the_odds() {
+        // Two normal distributions with the deviation 1 and the means 0 and SEPARATION.
+        let density = |x: f64, mean: f64| (-(x - mean).powi(2) / 2.0).exp();
+        let near = [-1.5, -0.5, 0.0, 0.5, 1.5_f32];
+        let deviation = near.iter().map(|x| f64::from(x * x)).sum::<f64>() / 5.0;
+        for (near, odds) in near.iter().zip(meanings(&near.map(Some))) {
+            let z = f64::from(*near) / deviation.sqrt();
+            let exact = (density(z, SEPARATION) / density(z, 0.0)).ln();
+            assert!((exact - f64::from(odds)).abs() < 1e-4);
+        }
     }
 }

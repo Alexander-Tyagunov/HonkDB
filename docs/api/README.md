@@ -653,8 +653,15 @@ which can be in one list with others and in a dry run:
  "more": 0, "from_others": 0}
 ```
 
-- `text` is the question, up to 4,000 bytes. `topic` finds only the note with this topic, `about` only notes about this collection, and `"pinned": true` only pinned ones. `space` adds the notes of
+- `text` is the question, up to 4,000 bytes. `topic` finds only the note with this topic, `about` only notes about this collection, `ids` only the notes with these ids, at most 50, and `"pinned": true` only pinned ones. `space` adds the notes of
   this space to those without one, and an empty one is `400 invalid_value`.
+- `record` is the id of a record of the collection in `about`. The answer then has the notes about this record, about the records that its link fields name, about the collection, and about the
+  complete database, in this order without a question. With one, the best note is first, and the notes about the record that do not fit come last. Without `about`, it is `400 invalid_value`.
+  A record that is gone, or that the client cannot read, is `404 record_not_found`.
+- With `"steps": true`, the answer has `steps`, the way of the recall. The records of the start come first, and then the notes in their order: `{"record": "orders/17", "by": "start"}`,
+  `{"record": "customers/3", "by": "data", "from": 0}`, `{"note": "12", "by": "words", "from": 1, "score": 4.21}`. `from` is the position of the step before. `by` is `start`, `data` for a link field, `about` for
+  a note that is there without a look at the question, `words`, `meaning` for a vector that counts more than the words, or `link` for a link between two notes. Only the difference between two scores of
+  one answer has a meaning. A step can have a note that has no place in `notes`.
 - `limit` is 5 without a value and at most 50. `max_bytes` is 8,000 and at most 32,000. A larger number gives the most, and no error. The best note is always there.
 - A recall has 30 seconds, as a query has. A role with a slow pattern for the notes can need more, and the error is `422 query_timeout`.
 - `also`, `about`, `space`, `source`, `pinned`, `until`, `links`, `record` and `cites` are missing in a note that does not have them. `links` and `cites` have only what the client can get.

@@ -22,12 +22,27 @@ const MAX_START: usize = 200;
 pub fn recall(view: &Snapshot, args: JsonObject) -> Result<String, Failure> {
     let mut found = parse::<notes::Request>(args)?.find(view)?;
     loop {
-        let answer = visible::json(notes::answer(&found, FORM));
+        let answer = visible::json(shorter(&notes::answer(&found, FORM)));
         if answer.len() <= MAX_ANSWER || found.notes.pop().is_none() {
             return Ok(answer);
         }
         found.more += 1;
     }
+}
+
+/// Leaves out what an agent does not need to use a note. It pays for each part of a text.
+fn shorter(answer: &str) -> String {
+    let mut answer: Json = serde_json::from_str(answer).unwrap_or_default();
+    for note in answer["notes"].as_array_mut().into_iter().flatten() {
+        if let Some(note) = note.as_object_mut() {
+            note.remove("created");
+        }
+        if let Json::String(updated) = &mut note["updated"] {
+            // The day tells if a note can be too old.
+            updated.truncate("2026-12-31".len());
+        }
+    }
+    answer.to_string()
 }
 
 /// What the agent sends to `remember` and `forget`, as the change of a write.

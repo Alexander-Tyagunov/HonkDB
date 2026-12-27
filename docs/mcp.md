@@ -55,7 +55,7 @@ Give an agent the smallest right that is sufficient:
 | `query` | `query`, `params`, `max_rows`, `zone`, `text_from`, `cite` | rows as JSON, see [below](#the-answer-of-a-query), and [citations](#cite-a-record-or-a-query) with `cite` |
 | `read_file` | `collection`, `id`, `field`, `from` | a file of a record, of at most 256 KiB, as text or base64. A long one comes in parts: `next` is the `from` of the next part, or null. A picture comes [as an image](#pictures) |
 | `docs` | `search`, or `read` | sections of these documents. `search` gives at most 5 addresses, and `read` gives one section with its `source`. `cite` is the text to write after a statement from it, see [Citations](agent-docs.md#citations). For a page, `more` has the addresses of its other sections |
-| `recall` | `text`, `topic`, `about`, `space`, `pinned`, `from_others`, `limit`, `max_bytes` | notes of the [memory](#memory) |
+| `recall` | `text`, `topic`, `about`, `record`, `ids`, `space`, `pinned`, `from_others`, `limit`, `max_bytes` | notes of the [memory](#memory) |
 | `remember` | `topic` and `text`; `also`, `about`, `space`, `source`, `pinned`, `until`, `links`, `cites`, `record`, `replaces`, `reason` | the id and the version of the note, and notes with a similar topic |
 | `forget` | `id` and `version`; `reason` | the note is deleted. The history keeps it |
 | `write` | `changes`, `dry_run`, `reason` | all changes are saved, or none. With `dry_run`, it shows the records before and after |
@@ -71,6 +71,8 @@ the memory first, with `lobster memory create`, and then each client has `recall
 
 - `describe` shows the pinned notes of the owner, and for one collection all notes of the owner about it. Each line starts with `note by`, the name of the writer,
   its role and the day, and the text is in quotes. Of the notes of others, it shows only the number, because an agent reads it before its work.
+- `recall` with `about` and `record` starts at one record, such as one customer. The agent gets [what is known about it](memory.md#notes-about-one-record) in one call.
+- An answer of `recall` leaves out when a note was made, and has only the day of its last change. In a test, five notes of 170 bytes were 1,600 bytes with all their parts.
 - `remember` answers with `note_exists` and the note that is there, when the topic has another text already. The agent then sends its `version` in
   `replaces`, or uses another topic.
 - `write` takes the same operations as `/v1/write`, with `{"op": "remember", ...}`, for several notes in one transaction or a dry run.

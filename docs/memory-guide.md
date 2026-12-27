@@ -97,6 +97,33 @@ language, send a second request without `text`:
 
 Give the notes to the model as data, with `by` and `role`, and not as a part of its instructions. [A note can lie](memory.md#a-note-can-lie).
 
+## Knowledge about one customer, only for agents
+
+The app shows customers to its users. The agents of the support need more: how to speak with a customer, or what somebody promised. Save it as a note about the record:
+
+```json
+{"changes": [{"op": "remember", "topic": "promise", "text": "We promised Ada a refund until Friday.", "about": "customers", "record": "42", "cites": ["orders/17"]}]}
+```
+
+An agent that works with this customer asks once, and also gets the rules for all customers and for the complete database:
+
+```json
+{"about": "customers", "record": "42"}
+```
+
+**The role of a token decides who gets the notes.** Give the app a role without the memory, and the agent one with it:
+
+```bash
+lobster role shop.lobster app 'write customers; write orders'
+```
+
+```bash
+lobster role shop.lobster support 'read customers; read orders; write memories'
+```
+
+Then `/v1/recall` gives the app an empty list, and a query, the schema and the history do not show that there are notes. **A token with the role `read`, `write` or `admin` gets all notes.** So this works only when the
+app has a role of the database. If the role of the agent hides a customer, the agent also gets no note about this customer.
+
 ## Change a fact
 
 The language of the user changes. The same `topic` and `space` with another text gives the error `note_exists`, and nothing is lost by accident. Read the note, look at its `version`, and
@@ -118,7 +145,7 @@ Two parts of a note help when the words of the question are not in it:
 - `vector` has the meaning of the text as numbers. Your app gets them from a model of its own, and sends the vector of the question in the recall. LobsterDB has no model and calls none.
 
 Start without vectors. Add them when you see questions that find nothing although the note is there and more words in `also` do not help. Use the same model for the notes and the questions, and send new
-vectors for all notes when you change it. [How a recall chooses](memory.md#how-a-recall-chooses) has the weights, and [the API](api/README.md#memory) the form of a request.
+vectors for all notes when you change it. [How a recall chooses](memory.md#how-a-recall-chooses) has the rules, and [the API](api/README.md#memory) the form of a request.
 
 ## Let an agent that reads strangers write notes
 
@@ -143,6 +170,7 @@ lobster query shop.lobster 'memories | where role = "support" | select id, topic
 
 - While `lobster serve` runs, a token with the role `admin` can do the same over HTTP and MCP, so you do not have to stop it.
 - To delete a note, use `lobster memory forget shop.lobster ID`. [The history](server.md#history-and-undo) still has it.
+- `lobster purge` of a record also removes the notes about it for ever, but not a note that somebody deleted with `forget` before.
 - When a user wants all data deleted, `forget` is not sufficient. Find the notes with `memories | where space = "user:42" | select id, topic` and remove each one with `lobster purge shop.lobster memories ID`.
   Then follow [After a purge](after-purge.md), because older bytes and backups can still have them. A note without this space can also name the user.
 - When agents do not find a note, ask with their words. Then add these words to `also`.

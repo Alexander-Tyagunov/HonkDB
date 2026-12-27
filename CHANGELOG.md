@@ -162,8 +162,11 @@ New in the commands:
 - A note can have `links` to other notes, and a recall that finds one of them also finds the others.
 - A note can be about one `record` of a collection, such as one customer, and it can cite the records that show why it is true, such as `orders/17`.
   Only a client that can read the record gets the note.
+- A recall with a `record` starts there: it finds the notes about the record, about the records that it links to, about its collection and about the database. `ids` reads single
+  notes, and `steps` shows how the recall found each note.
+- The memory can have 100,000 notes, and a question over 99,000 took 7 ms in our test. [The mathematics of a recall](docs/memory-search.md) says what is proven about the answer.
 - A program can send a `vector` with a note and with a question, from its own model. A recall then compares meanings too.
-- A server keeps a copy of the notes in memory, so a recall in 10,000 notes takes about 1 ms and not 16 ms.
+- A server keeps a copy of the notes in memory, so a recall in 10,000 notes takes about 1 ms and not 18 ms.
 - `lobster field add` adds a field. `lobster import` asks to add a field for a column that the collection does not have, and a recipe keeps the answer with
   the line `new fields`. The app shows these fields and the roles that can use them, and waits for a yes. It asks again,
   and saves nothing, when all rows of a large file give another type than the first 5,000.

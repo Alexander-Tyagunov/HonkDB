@@ -6,7 +6,9 @@ mod common;
 #[path = "common/notes.rs"]
 mod notes;
 
-use lobster_core::{Database, ErrorCode, NewNote, Recall, RecordRef, Role, Value};
+use lobster_core::{
+    By, Database, ErrorCode, Field, Found, NewNote, Recall, Recalled, RecordRef, Role, Type, Value,
+};
 use notes::*;
 
 fn orders(db: &Database, count: usize) {
@@ -57,11 +59,13 @@ fn each_record_has_its_own_notes() {
     assert_eq!(OWNER.remember(&test.db, other).unwrap().id, first.id);
 
     let found = OWNER.recall(&test.db, of_record(1));
-    assert_eq!((found.notes.len(), found.more), (1, 0));
+    // The note about all orders comes after it.
+    assert_eq!((found.notes.len(), found.more), (2, 0));
+    assert_eq!(found.notes[1].record, None);
     let note = &found.notes[0];
     assert_eq!((note.about.as_deref(), note.record), (Some("orders"), Some(1)));
     assert_eq!(note.text, "pays on time");
-    assert_eq!(OWNER.topics(&test.db, of_record(3)), Vec::<String>::new());
+    assert_eq!(OWNER.recall(&test.db, of_record(3)).notes[0].text, "most pay in May");
     assert_eq!(count(OWNER, &test.db, &[1, 2, 3, 9]), [1, 1, 0, 0]);
     test.db.check().unwrap();
 }
@@ -197,4 +201,114 @@ fn the_schema_shows_no_note_about_one_record() {
     let wanted = Recall { pinned: true, for_schema: true, ..everything() };
     let found = OWNER.recall(&test.db, wanted);
     assert_eq!((found.notes[0].topic.as_str(), found.notes.len(), found.more), ("rule", 1, 1));
+}
+
+/// Two customers, three orders of the first one, and a memory.
+fn customers(name: &str) -> common::TestDb {
+    let test = shop(name);
+    test.db
+        .change(|w| {
+            w.create_collection("customers", vec![Field::new("name", Type::String)])?;
+            let link = Field::new("customer", Type::Link("customers".into()));
+            w.create_collection("bills", vec![link])?;
+            for name in ["Anna", "Bob"] {
+                w.insert("customers", None, &[Value::Str(name.into())])?;
+            }
+            for customer in [1, 1, 2] {
+                w.insert("bills", None, &[Value::Int(customer)])?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let on = |collection: &str, record, topic, text| NewNote {
+        record,
+        ..about(collection, topic, text)
+    };
+    for new in [
+        note("tone", "write short letters"),
+        on("customers", None, "vip", "a customer with a star is a vip"),
+        on("customers", Some(1), "habit", "Anna pays late"),
+        on("customers", Some(2), "habit", "Bob pays late"),
+        on("bills", None, "reminder", "send a reminder after a week"),
+        on("bills", Some(1), "promise", "she wants to pay on Monday"),
+        on("bills", Some(2), "dispute", "the price is wrong"),
+    ] {
+        OWNER.remember(&test.db, new).unwrap();
+    }
+    test
+}
+
+fn of_bill(text: Option<&str>) -> Recall {
+    Recall {
+        text: text.map(str::to_owned),
+        about: Some("bills".into()),
+        record: Some(1),
+        steps: true,
+        ..everything()
+    }
+}
+
+#[test]
+fn a_recall_starts_at_a_record() {
+    let test = customers("a_recall_starts_at_a_record");
+    let found = OWNER.recall(&test.db, of_bill(None));
+    let topics =
+        |found: &Recalled| found.notes.iter().map(|note| note.topic.clone()).collect::<Vec<_>>();
+    // The record, the customer that it links to, its collection, and the database.
+    assert_eq!(topics(&found), ["promise", "habit", "reminder", "tone"]);
+    assert_eq!((found.notes[1].text.as_str(), found.more), ("Anna pays late", 0));
+    let ways: Vec<_> = found.steps.iter().map(|step| (step.from, step.by)).collect();
+    assert_eq!(
+        ways,
+        [
+            (None, By::Start),
+            (Some(0), By::Data),
+            (Some(0), By::About),
+            (Some(1), By::About),
+            (None, By::About),
+            (None, By::About)
+        ]
+    );
+    assert_eq!(found.steps[1].found, Found::Record(cite("customers", 1)));
+    // With a question, the best one is first, and the notes about the record are always there.
+    let found = OWNER.recall(&test.db, of_bill(Some("late")));
+    assert_eq!(topics(&found), ["habit", "promise"]);
+    assert_eq!(found.steps[2].by, By::Words);
+    assert!(found.steps[2].score > 0.0);
+    assert_eq!((found.steps[3].from, found.steps[3].by), (Some(0), By::About));
+    let alone = Recall { about: None, ..of_bill(None) };
+    assert!(test.db.read().unwrap().recall(&alone).is_err());
+}
+
+#[test]
+fn a_recall_goes_through_no_hidden_record() {
+    let test = customers("a_recall_goes_through_no_hidden_record");
+    let rule = "read bills; write memories";
+    let role = Role { name: "sales".into(), rule: rule.into() };
+    test.db.change(move |w| w.set_roles(vec![role.clone()])).unwrap();
+    let found = SHOP.recall(&test.db, of_bill(None));
+    let topics: Vec<_> = found.notes.iter().map(|note| note.topic.as_str()).collect();
+    assert_eq!((topics, found.more), (vec!["promise", "reminder", "tone"], 0));
+    assert!(!format!("{:?}", found.steps).contains("customers"));
+}
+
+#[test]
+fn the_steps_show_a_link_between_notes() {
+    let test = shop("the_steps_show_a_link_between_notes");
+    let vat = OWNER.remember(&test.db, note("vat", "books have 7 percent")).unwrap().id;
+    let rule = NewNote { links: vec![vat], ..note("refund rule", "14 days") };
+    let rule = OWNER.remember(&test.db, rule).unwrap().id;
+    let found = OWNER.recall(&test.db, Recall { steps: true, ..ask("refund") });
+    let steps: Vec<_> =
+        found.steps.iter().map(|step| (step.found.clone(), step.from, step.by)).collect();
+    assert_eq!(
+        steps,
+        [(Found::Note(rule), None, By::Words), (Found::Note(vat), Some(0), By::Link)]
+    );
+    assert!(found.steps[0].score > found.steps[1].score);
+    assert!(OWNER.recall(&test.db, ask("refund")).steps.is_empty());
+    let one = Recall { ids: vec![vat, 99], ..Recall::default() };
+    assert_eq!(OWNER.topics(&test.db, one), ["vat"]);
+    let many = Recall { ids: (0..51).collect(), ..Recall::default() };
+    assert!(test.db.read().unwrap().recall(&many).is_err());
 }

@@ -5,13 +5,15 @@
 //! back. All answers use [`is_open`], so there is only one rule.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::str::FromStr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use lobster_store::{Bytes, Direction};
 
+use super::copy::Copy;
 use super::head::Head;
 use super::note::Place;
 use super::{WRITER, can_see, rank};
@@ -113,11 +115,27 @@ pub(super) struct Reading<'a> {
     now: Timestamp,
     end: Deadline,
     records: RefCell<HashMap<Kept, bool>>,
+    /// For the collections of which the client can read all records: the missing ones of the copy.
+    gone: Vec<(u32, Arc<HashSet<u64>>)>,
 }
 
 impl<'a> Reading<'a> {
     pub(super) fn new(view: &'a Snapshot, memory: &'a Collection, end: Deadline) -> Self {
-        Self { view, memory, now: Timestamp::now(), end, records: RefCell::default() }
+        let records = RefCell::default();
+        Self { view, memory, now: Timestamp::now(), end, records, gone: Vec::new() }
+    }
+
+    /// Learns from the copy which records are gone, so that it need not look for each one. After this,
+    /// it can read only the notes of the copy.
+    pub(super) fn use_copy(&mut self, copy: &Copy) -> Result<()> {
+        for of in copy.collections() {
+            if let Some(of) = self.view.catalog().numbered(of)
+                && self.view.limits.as_ref().is_none_or(|limits| limits.shows_all(of))
+            {
+                self.gone.push((of.number, copy.gone(self.view, of)?));
+            }
+        }
+        Ok(())
     }
 
     /// Returns `true` when the client can read this record.
@@ -140,7 +158,11 @@ impl<'a> Reading<'a> {
     /// already.
     pub(super) fn is_open(&self, head: &Head<'_>) -> Result<bool> {
         let role = self.view.limits.as_ref().map(|limits| limits.role.as_str());
-        let has_record = |of: &Collection, id| self.has_record(of, id);
+        let has_record =
+            |of: &Collection, id| match self.gone.iter().find(|(number, _)| *number == of.number) {
+                Some((_, gone)) => Ok(!gone.contains(&id)),
+                None => self.has_record(of, id),
+            };
         is_open(head, role, self.view.catalog(), Some(self.now), has_record)
     }
 
@@ -158,14 +180,27 @@ impl<'a> Reading<'a> {
         Ok(self.is_open(&Head::read(&bytes)?)?.then_some(bytes))
     }
 
-    /// The ids of all notes about a record, also the ones that the client cannot get.
-    pub(super) fn ids_about(&self, record: Kept) -> Result<Vec<u64>> {
+    /// A record, when the client can read it.
+    pub(super) fn record(&self, of: &Collection, id: u64) -> Result<Option<Bytes>> {
+        self.view.stored_until(of, id, self.end)
+    }
+
+    /// A collection, when the client can see it.
+    pub(super) fn collection(&self, name: &str) -> Option<&Collection> {
+        self.view.catalog().collection(name).ok()
+    }
+
+    /// The ids of all notes about a record, or about none, also the ones that the client cannot get.
+    pub(super) fn ids_about(&self, record: Option<Kept>) -> Result<Vec<u64>> {
         self.end.look()?;
         let tree = self.view.tree(&self.memory.index_tree(Place::Record as usize))?;
         let (start, end) = range_of(record);
         let mut range = tree.range(&start, Some(&end), Direction::Forward)?;
         let mut ids = Vec::new();
         while let Some(entry) = range.next_entry()? {
+            if ids.len().is_multiple_of(1_024) {
+                self.end.look()?;
+            }
             ids.push(keys::id_of(entry.key()).ok_or_else(damaged_schema)?);
         }
         Ok(ids)
@@ -184,9 +219,10 @@ impl<'a> Reading<'a> {
     }
 }
 
-/// The keys of the notes about a record in the index.
-pub(super) fn range_of(record: Kept) -> (Vec<u8>, Vec<u8>) {
-    let value = Value::Str(to_text(&[record]).unwrap_or_default().into());
+/// The keys of the notes about a record in the index, or of the notes about none.
+pub(super) fn range_of(record: Option<Kept>) -> (Vec<u8>, Vec<u8>) {
+    let text = record.and_then(|record| to_text(&[record]));
+    let value = text.map_or(Value::Null, |text| Value::Str(text.into()));
     (keys::index(&value, 0), keys::index(&value, u64::MAX))
 }
 
@@ -210,7 +246,7 @@ impl Snapshot {
         let reading = Reading::new(self, memory, Deadline::within(timeout));
         let count = |id: &u64| {
             let mut count = 0;
-            for note in reading.ids_about((number, *id))? {
+            for note in reading.ids_about(Some((number, *id)))? {
                 reading.end.look()?;
                 if let Some(bytes) = reading.note(note)?
                     && (from_others || reading.is_trusted(&Head::read(&bytes)?))
@@ -266,7 +302,7 @@ impl Writer<'_> {
             return Ok(Vec::new());
         };
         let place = Place::Record as usize;
-        let (start, end) = range_of((self.catalog.collections[c].number, id));
+        let (start, end) = range_of(Some((self.catalog.collections[c].number, id)));
         self.ids_in_index(m, place, &start, &end)
     }
 

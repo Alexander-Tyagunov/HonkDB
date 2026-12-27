@@ -7,25 +7,17 @@
 //! The copy has the notes of everybody. It is no answer: a recall looks at each note in it with the same
 //! rules as at a record, and all numbers for the rank come from the notes that the client can get.
 
-use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::ops::Bound;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use lobster_store::{Direction, Tree};
+use lobster_store::Tree;
 
-use super::about;
-use super::head::{Content, Head};
-use super::rank::{Counted, MIN_START, Question, fit, words};
-use super::vector::Numbers;
-use crate::database::damaged_schema;
-use crate::{Result, Timestamp, keys};
+use super::copy::Copy;
+use crate::Result;
 
 /// The most changed notes that wait for a recall. With more, the next one reads all notes again. It is
 /// also the most that other recalls wait for.
 const MAX_CHANGES: usize = 1_024;
-/// The bytes that a small part needs beside its content.
-const PLACE: usize = 64;
 
 /// The copy of the last recall, and the changes since then.
 #[derive(Default)]
@@ -136,14 +128,13 @@ impl Notes {
                 All::TooLarge(count)
             }
             Some(Kept { commit: before, all: All::Here(mut copy), .. })
-                if !copy.has_many_old_words() =>
+                if !copy.has_many_old_words(MAX_CHANGES) =>
             {
                 match self.changed(before, commit) {
                     Some(changed) => {
-                        if !changed.is_empty() {
-                            Arc::make_mut(&mut copy).read_again(&changed, records)?;
-                        }
-                        self.fitting(copy, records)
+                        let has_all = changed.is_empty()
+                            || Arc::make_mut(&mut copy).read_again(&changed, records)?;
+                        if has_all { self.fitting(copy, records) } else { All::Reading }
                     }
                     None => All::Reading,
                 }
@@ -190,236 +181,6 @@ impl Notes {
 impl All {
     fn copy(&self) -> Option<Arc<Copy>> {
         if let Self::Here(copy) = self { Some(Arc::clone(copy)) } else { None }
-    }
-}
-
-/// All notes, in the order of their ids.
-#[derive(Clone, Default)]
-pub(super) struct Copy {
-    rows: BTreeMap<u64, Arc<Row>>,
-    /// The number of each word. A word stays here when its last note goes away.
-    words: Names,
-    models: Names,
-    /// The bytes of the rows.
-    size: usize,
-    /// The words in the notes, and in the ones that went away.
-    used: usize,
-    old: usize,
-}
-
-/// One note.
-pub(super) struct Row {
-    topic: Box<str>,
-    about: Option<u32>,
-    space: Option<Box<str>>,
-    pinned: bool,
-    until: Option<Timestamp>,
-    role: Box<str>,
-    updated: Timestamp,
-    links: Box<[u64]>,
-    record: Option<u64>,
-    cites: Box<[about::Kept]>,
-    /// The number of each different word, and its weight in the note.
-    words: Box<[(u32, u32)]>,
-    length: u32,
-    /// The number of the model, and the numbers of the vector.
-    vector: Option<(u32, Numbers)>,
-}
-
-/// The words and the model of a question, as the copy has them.
-pub(super) struct Fits {
-    /// For each word of the copy: 0, or one more than its position in `words`.
-    places: Vec<u32>,
-    /// The words that fit, with the positions in the question and how well.
-    words: Vec<Vec<(usize, u32)>>,
-    model: Option<u32>,
-}
-
-/// Gives a number to each word, from 0.
-#[derive(Clone, Default)]
-struct Names {
-    numbers: BTreeMap<Box<[u8]>, u32>,
-    size: usize,
-}
-
-impl Names {
-    fn get(&self, name: &str) -> Option<u32> {
-        self.numbers.get(name.as_bytes()).copied()
-    }
-
-    /// The number of a name. A new one gets the next number.
-    fn add(&mut self, name: &str) -> u32 {
-        if let Some(number) = self.get(name) {
-            return number;
-        }
-        // The memory has no place for so many.
-        let number = u32::try_from(self.numbers.len()).unwrap_or(u32::MAX);
-        self.numbers.insert(name.as_bytes().into(), number);
-        self.size += name.len() + PLACE;
-        number
-    }
-
-    /// The names with the same first bytes, as far as a different word must have them to fit.
-    fn with_start_of(&self, name: &[u8]) -> impl Iterator<Item = (&[u8], u32)> {
-        let start = name[..name.len().min(MIN_START)].to_vec();
-        let from = (Bound::Included(&start[..]), Bound::Unbounded);
-        let names = self.numbers.range::<[u8], _>(from);
-        let names = names.map(|(name, number)| (&**name, *number));
-        names.take_while(move |(name, _)| name.starts_with(&start))
-    }
-}
-
-impl Copy {
-    /// Reads all notes, or as many as have a place.
-    fn read(records: &Tree<'_>, most: usize) -> Result<Self> {
-        let mut copy = Self::default();
-        let mut range = records.range(&[], None, Direction::Forward)?;
-        while copy.size() <= most
-            && let Some(entry) = range.next_entry()?
-        {
-            let id = keys::id_of(entry.key()).ok_or_else(damaged_schema)?;
-            copy.add(id, &entry.value()?)?;
-        }
-        Ok(copy)
-    }
-
-    fn read_again(&mut self, ids: &BTreeSet<u64>, records: &Tree<'_>) -> Result<()> {
-        for id in ids {
-            if let Some(row) = self.rows.remove(id) {
-                self.size -= row.size();
-                self.used -= row.words.len();
-                self.old += row.words.len();
-            }
-            if let Some(bytes) = records.get(&keys::record(*id))? {
-                self.add(*id, &bytes)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// The bytes in memory, nearly.
-    fn size(&self) -> usize {
-        self.size + self.words.size + self.models.size
-    }
-
-    fn has_many_old_words(&self) -> bool {
-        self.old > self.used + MAX_CHANGES
-    }
-
-    fn add(&mut self, id: u64, bytes: &[u8]) -> Result<()> {
-        let head = Head::read(bytes)?;
-        let Content::Record(texts) = &head.content else { return Err(damaged_schema()) };
-        let (mut found, mut length) = (Vec::new(), 0);
-        for (text, weight) in texts.parts() {
-            words(text, |word| {
-                found.push((self.words.add(word), weight));
-                length += weight;
-            });
-        }
-        found.sort_unstable();
-        found.dedup_by(|next, first| {
-            let is_same = next.0 == first.0;
-            first.1 += if is_same { next.1 } else { 0 };
-            is_same
-        });
-        let vector = texts.vector()?.map(|(model, numbers)| (self.models.add(model), numbers));
-        let row = Row {
-            topic: head.topic.into(),
-            about: head.about,
-            space: head.space.map(Box::from),
-            pinned: head.pinned,
-            until: head.until,
-            role: head.role.into(),
-            updated: head.updated,
-            links: head.links.into(),
-            record: head.record,
-            cites: head.cites.into(),
-            words: found.into(),
-            length,
-            vector,
-        };
-        self.size += row.size();
-        self.used += row.words.len();
-        self.rows.insert(id, Arc::new(row));
-        Ok(())
-    }
-
-    /// The notes in the order of their ids.
-    pub(super) fn rows(&self) -> impl Iterator<Item = (u64, Head<'_>)> {
-        self.rows.iter().map(|(id, row)| (*id, row.head()))
-    }
-
-    /// Finds the words of the copy that fit a word of the question.
-    pub(super) fn fits(&self, question: &Question, model: Option<&str>) -> Fits {
-        let mut fits: BTreeMap<u32, Vec<(usize, u32)>> = BTreeMap::new();
-        for (i, asked) in question.words().iter().enumerate() {
-            let asked = asked.as_bytes();
-            // Nothing else fits a short word.
-            let is_short = asked.len() < MIN_START;
-            for (word, number) in self.words.with_start_of(asked) {
-                let how = fit(asked, word);
-                if how > 0 {
-                    fits.entry(number).or_default().push((i, how));
-                }
-                if is_short {
-                    break;
-                }
-            }
-        }
-        let mut places = vec![0; self.words.numbers.len()];
-        for (place, number) in (1..).zip(fits.keys()) {
-            places[*number as usize] = place;
-        }
-        let model = model.and_then(|model| self.models.get(model));
-        Fits { places, words: fits.into_values().collect(), model }
-    }
-}
-
-impl Row {
-    fn head(&self) -> Head<'_> {
-        Head {
-            topic: &self.topic,
-            about: self.about,
-            space: self.space.as_deref(),
-            pinned: self.pinned,
-            until: self.until,
-            role: &self.role,
-            updated: self.updated,
-            links: Cow::Borrowed(&self.links),
-            record: self.record,
-            cites: Cow::Borrowed(&self.cites),
-            content: Content::Kept(self),
-        }
-    }
-
-    /// Looks for the words of a question, with the same result as [`Question::count`].
-    pub(super) fn count(&self, fits: &Fits) -> Counted {
-        let mut counted = Counted { length: self.length, ..Counted::default() };
-        for (number, weight) in &self.words {
-            let place = fits.places[*number as usize];
-            if place > 0 {
-                for (i, how) in &fits.words[place as usize - 1] {
-                    counted.counts[*i] += weight * how;
-                }
-            }
-        }
-        counted
-    }
-
-    /// How near the vector is to the one of the question, when both are of the same model.
-    pub(super) fn near(&self, fits: &Fits, asked: Option<&(String, Numbers)>) -> Option<f32> {
-        let (model, numbers) = self.vector.as_ref()?;
-        let (_, asked) = asked.filter(|_| fits.model == Some(*model))?;
-        asked.cosine(numbers)
-    }
-
-    /// The bytes in memory, nearly.
-    fn size(&self) -> usize {
-        let texts = self.topic.len() + self.space.as_ref().map_or(0, |space| space.len());
-        let vector = self.vector.as_ref().map_or(0, |(_, numbers)| numbers.size());
-        let records = size_of_val(&*self.cites);
-        let lists = size_of_val(&*self.links) + records + size_of_val(&*self.words);
-        size_of::<Self>() + PLACE + texts + self.role.len() + lists + vector
     }
 }
 

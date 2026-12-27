@@ -1,6 +1,6 @@
 //! Reads the memory for `/v1/recall`, for an agent and for the description of the schema.
 
-use lobster_core::{Note, Recall, Recalled, Result, Snapshot, Vector};
+use lobster_core::{By, Found, Note, Recall, Recalled, Result, Snapshot, Step, Vector};
 use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
 
@@ -25,6 +25,9 @@ pub struct Request {
     /// The record of this collection.
     #[serde(default, deserialize_with = "values::id::optional")]
     pub record: Option<u64>,
+    /// The ids of the notes.
+    #[serde(default, deserialize_with = "values::id::list")]
+    pub ids: Vec<u64>,
     pub space: Option<String>,
     #[serde(default)]
     pub pinned: bool,
@@ -32,6 +35,9 @@ pub struct Request {
     pub from_others: bool,
     pub limit: Option<usize>,
     pub max_bytes: Option<usize>,
+    /// Also the way of the recall.
+    #[serde(default)]
+    pub steps: bool,
 }
 
 impl Request {
@@ -40,6 +46,7 @@ impl Request {
     pub fn json(&self) -> String {
         json!({
             "text": self.text, "topic": self.topic, "about": self.about, "record": self.record,
+            "ids": self.ids, "steps": self.steps,
             "space": self.space,
             "pinned": self.pinned, "from_others": self.from_others, "limit": self.limit,
             "max_bytes": self.max_bytes,
@@ -55,11 +62,13 @@ impl Request {
             topic,
             about,
             record,
+            ids,
             space,
             pinned,
             from_others,
             limit,
             max_bytes,
+            steps,
         } = self;
         view.recall(&Recall {
             text,
@@ -72,6 +81,8 @@ impl Request {
             from_others,
             limit,
             max_bytes,
+            ids,
+            steps,
             timeout,
             for_schema: false,
         })
@@ -81,7 +92,37 @@ impl Request {
 /// The answer to a recall.
 pub fn answer(found: &Recalled, form: Form) -> String {
     let notes: Json = found.notes.iter().map(|note| one(note, form)).collect();
-    json!({ "notes": notes, "more": found.more, "from_others": found.from_others }).to_string()
+    let mut answer =
+        json!({ "notes": notes, "more": found.more, "from_others": found.from_others });
+    if !found.steps.is_empty() {
+        answer["steps"] = found.steps.iter().map(|one| step(one, form)).collect();
+    }
+    answer.to_string()
+}
+
+/// One step of a recall. The page of the graph shows them in their order.
+fn step(step: &Step, form: Form) -> Json {
+    let by = match step.by {
+        By::Start => "start",
+        By::Data => "data",
+        By::About => "about",
+        By::Words => "words",
+        By::Meaning => "meaning",
+        By::Link => "link",
+    };
+    let mut json = json!({ "by": by });
+    match &step.found {
+        Found::Note(id) => {
+            json["note"] = form.id(*id);
+            // More digits would only look exact.
+            json["score"] = ((f64::from(step.score) * 100.0).round() / 100.0).into();
+        }
+        Found::Record(record) => json["record"] = record.to_string().into(),
+    }
+    if let Some(from) = step.from {
+        json["from"] = from.into();
+    }
+    json
 }
 
 /// One note. A member without a value is not there, because an agent pays for each word.

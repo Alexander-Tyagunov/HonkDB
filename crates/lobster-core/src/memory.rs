@@ -10,12 +10,14 @@
 
 mod about;
 mod check;
+mod copy;
 mod head;
 mod kept;
 mod links;
 mod note;
 mod rank;
 mod recall;
+mod scope;
 mod secrets;
 mod vector;
 
@@ -32,13 +34,13 @@ pub use about::RecordRef;
 pub(crate) use kept::Notes;
 pub use note::{NewNote, Note, SavedNote};
 use note::{Place, fields};
-pub use recall::{Recall, Recalled};
+pub use recall::{By, Found, Recall, Recalled, Step};
 pub use vector::Vector;
 
 /// The name of a memory that a first note makes.
 const NAME: &str = "memories";
 /// The most notes of a database. A recall reads all of them, so this is also the limit for its time.
-pub(crate) const MAX_NOTES: u64 = 10_000;
+pub(crate) const MAX_NOTES: u64 = 100_000;
 /// The most notes of one client with a role, so that it cannot fill the memory of the others.
 const MAX_NOTES_WITH_ROLE: usize = 1_000;
 /// The roles of clients that can use the complete database. No role of a database can have these names.
@@ -244,7 +246,7 @@ impl Writer<'_> {
     fn same_topic(&mut self, c: usize, new: &Note) -> Result<Option<Note>> {
         let now = new.created;
         // All customers can have a note with the same topic, but one of them has only a few notes.
-        let ids = if let Some(record) = new.number.zip(new.record) {
+        let ids = if let record @ Some(_) = new.number.zip(new.record) {
             let (start, end) = about::range_of(record);
             self.ids_in_index(c, Place::Record as usize, &start, &end)?
         } else {

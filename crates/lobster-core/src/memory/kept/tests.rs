@@ -14,8 +14,8 @@ use disk::Disk;
 
 use super::*;
 use crate::{
-    Access, Database, Field, History, NewNote, Note, Recall, Recalled, RecordRef, Role, Type,
-    Value, Vector,
+    Access, Database, Field, History, NewNote, Note, Recall, Recalled, RecordRef, Role, Timestamp,
+    Type, Value, Vector,
 };
 
 const WORDS: &[&str] = &[
@@ -76,12 +76,17 @@ impl Random {
     }
 
     fn question(&mut self) -> Recall {
+        let about = self.one(&[None, None, None, Some("orders")]);
+        let has_record = about.is_some() && self.below(3) == 0;
+        let ids = if self.below(9) == 0 { 3 } else { 0 };
         Recall {
-            record: None,
+            record: has_record.then(|| 1 + self.below(6) as u64),
+            ids: (0..ids).map(|_| self.below(40) as u64).collect(),
+            steps: self.below(2) == 0,
             text: (self.below(4) > 0).then(|| self.text()),
             vector: self.vector(),
             topic: (self.below(9) == 0).then(|| "refund 3".to_owned()),
-            about: self.one(&[None, None, None, Some("orders")]).map(str::to_owned),
+            about: about.map(str::to_owned),
             space: self.one(&[None, Some("user:1")]).map(str::to_owned),
             pinned: self.below(9) == 0,
             from_others: self.below(2) == 0,
@@ -140,10 +145,17 @@ fn view(db: &Database, role: Option<&str>) -> crate::Snapshot {
     db.read_as(role.map(|role| Access { role: role.into(), user: role.into() }).as_ref()).unwrap()
 }
 
+/// The question can name a record that the client cannot read.
+type Answer = std::result::Result<Recalled, String>;
+
+fn answer(view: &crate::Snapshot, wanted: &Recall) -> Answer {
+    view.recall(wanted).map_err(|error| error.to_string())
+}
+
 /// The answer from the records: a first recall makes no copy.
-fn from_records(view: &mut crate::Snapshot, wanted: &Recall) -> Recalled {
+fn from_records(view: &mut crate::Snapshot, wanted: &Recall) -> Answer {
     let copy = std::mem::take(&mut view.kept);
-    let answer = view.recall(wanted).unwrap();
+    let answer = answer(view, wanted);
     assert!(matches!(
         lock(&view.kept.copy).as_ref().map(|kept| &kept.all),
         Some(All::NotYet) | None
@@ -222,8 +234,9 @@ fn the_copy_gives_the_answers_of_the_records() {
                 }
                 let mut now = view(&db, *role);
                 let expected = from_records(&mut now, &wanted);
-                assert_eq!(now.recall(&wanted).unwrap(), expected, "{round} {step} {wanted:?}");
-                with_notes += usize::from(!expected.notes.is_empty());
+                assert_eq!(answer(&now, &wanted), expected, "{round} {step} {wanted:?}");
+                with_notes +=
+                    usize::from(expected.as_ref().is_ok_and(|found| !found.notes.is_empty()));
                 if random.below(20) == 0 {
                     old.push((now, wanted, expected));
                 }
@@ -233,14 +246,41 @@ fn the_copy_gives_the_answers_of_the_records() {
             }
             // A view from before the last changes still has its own answers.
             for (view, wanted, expected) in &old {
-                assert_eq!(view.recall(wanted).unwrap(), *expected, "{round} {step} {wanted:?}");
+                assert_eq!(answer(view, wanted), *expected, "{round} {step} {wanted:?}");
             }
             old.truncate(4);
         }
         assert!(has_copy(&db));
         db.check().unwrap();
+        hidden_notes_change_nothing(&db, CLIENTS[2 + round % 4].0, &mut random);
     }
     assert!(with_notes > 1_000, "{with_notes}");
+}
+
+/// Removes all that a client cannot read from the file. Its answers must stay the same.
+fn hidden_notes_change_nothing(db: &Database, role: Option<&str>, random: &mut Random) {
+    let before = view(db, role);
+    let questions: Vec<_> = (0..200).map(|_| random.question()).collect();
+    let answers: Vec<_> = questions.iter().map(|wanted| answer(&before, wanted)).collect();
+    let shows = |id| {
+        let spaces = [None, Some("user:1".to_owned())];
+        let of = |space| Recall { ids: vec![id], space, ..Recall::default() };
+        spaces.into_iter().any(|space| !before.recall(&of(space)).unwrap().notes.is_empty())
+    };
+    let owner = db.read().unwrap();
+    for (name, is_hidden) in [
+        ("memories", &(|id| !shows(id)) as &dyn Fn(u64) -> bool),
+        ("orders", &|id| before.get("orders", id).unwrap().is_none()),
+    ] {
+        let exists = |id: &u64| owner.get(name, *id).unwrap().is_some();
+        for id in (1..200).filter(exists).filter(|id| is_hidden(*id)) {
+            change(db, (None, true), move |w| w.purge(name, id)).unwrap();
+        }
+    }
+    let after = view(db, role);
+    for (wanted, expected) in questions.iter().zip(answers) {
+        assert_eq!(answer(&after, wanted), expected, "{role:?} {wanted:?}");
+    }
 }
 
 #[test]
@@ -287,7 +327,7 @@ fn a_purge_leaves_no_word_in_the_copy() {
         let view = db.read().unwrap();
         let kept = lock(&view.kept.copy);
         let Some(Kept { all: All::Here(copy), .. }) = kept.as_ref() else { return false };
-        copy.words.get("zebedee").is_some()
+        copy.has_word("zebedee")
     };
     assert_eq!((ask("zebedee"), ask("zebedee"), has_word()), (1, 1, true));
     let old = db.read().unwrap();

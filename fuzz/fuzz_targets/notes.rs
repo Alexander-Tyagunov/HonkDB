@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 
 use libfuzzer_sys::fuzz_target;
 use lobster_core::{
-    Access, Database, Field, History, NewNote, QueryOptions, Recall, Role, Type, Value,
+    Access, Database, Field, History, NewNote, QueryOptions, Recall, RecordRef, Role, Type, Value,
 };
 use test_dir::TestDir;
 
@@ -29,6 +29,8 @@ const CLIENTS: [Client; 5] = [
     ("guest", Some("guest"), false),
 ];
 
+/// The number of the collection with the orders. The role `guest` can read those with a total below 2.
+const ORDERS: &str = "0/";
 /// The number of a collection that no client with a role can see.
 const HIDDEN: i64 = 1;
 
@@ -62,12 +64,15 @@ fn shop() -> Database {
     for name in ["orders", "salaries"] {
         writer.create_collection(name, vec![Field::new("total", Type::Int)]).unwrap();
     }
+    for total in 0..4 {
+        writer.insert("orders", None, &[Value::Int(total)]).unwrap();
+    }
     writer.create_memory(None).unwrap();
     let role = |name: &str, rule: &str| Role { name: name.into(), rule: rule.into() };
     let roles = vec![
         role("sales", "read orders; write memories"),
         role("other", "read orders; write memories"),
-        role("guest", "read orders, memories"),
+        role("guest", "read orders where total < 2; read memories"),
     ];
     writer.set_roles(roles).unwrap();
     writer.set_history(Some(History { days: None })).unwrap();
@@ -94,6 +99,7 @@ fn step(db: &Database, line: &[u8]) {
             2 if who.2 => writer.undo(id).map(drop),
             3 if who.2 => writer.rename_collection("orders", "goods").map(drop),
             4 if who.2 => writer.rename_collection("goods", "orders").map(drop),
+            5 if who.2 && what >> 6 == 3 => writer.delete("orders", id % 4 + 1),
             _ => writer.remember(&note(&text, what), who.2).map(drop),
         }
     });
@@ -112,6 +118,20 @@ fn note(text: &str, what: u8) -> NewNote {
             1 => Some("salaries".into()),
             _ => None,
         },
+        // The last bytes of the text select the records.
+        record: text
+            .bytes()
+            .last()
+            .filter(|byte| byte % 2 == 1)
+            .map(|byte| u64::from(byte / 2 % 5)),
+        cites: text
+            .bytes()
+            .rev()
+            .skip(1)
+            .take(2)
+            .filter(|byte| byte % 3 == 0)
+            .map(|byte| RecordRef { collection: "orders".into(), id: u64::from(byte / 3 % 5) })
+            .collect(),
         pinned: (what & 32 != 0).then_some(true),
         replaces: (what & 192 != 0).then_some(u64::from(what >> 6)),
         ..NewNote::default()
@@ -131,9 +151,20 @@ fn check(db: &Database, client: Client, question: &str) {
     };
     // The space can be too long.
     let Ok(all) = view.recall(&wanted) else { return };
+    let owner = db.read().unwrap();
     let options = QueryOptions::default();
-    let records = db.query("memories | select id, role, about, space", &options).unwrap().rows;
+    let records =
+        db.query("memories | select id, role, about, space, record", &options).unwrap().rows;
     let space = space.map(str::trim);
+    let has_record = |row: &Vec<Value<'static>>| {
+        let Value::Str(record) = &row[4] else { return true };
+        let id: u64 = record.strip_prefix(ORDERS).unwrap().parse().unwrap();
+        let name = if owner.catalog().collection("orders").is_ok() { "orders" } else { "goods" };
+        let order = owner.get(name, id).unwrap();
+        order.is_some_and(|order| {
+            client.1 != Some("guest") || matches!(order.value("total").unwrap(), Value::Int(..2))
+        })
+    };
     let may_read = |row: &Vec<Value<'static>>| {
         let is_own = client.1.is_none_or(|role| {
             matches!(&row[1], Value::Str(by) if ["admin", "write", role].contains(&&**by))
@@ -143,7 +174,7 @@ fn check(db: &Database, client: Client, question: &str) {
             Value::Str(of) => Some(&**of) == space,
             _ => true,
         };
-        is_own && is_here
+        is_own && is_here && has_record(row)
     };
     let ids: Vec<u64> = records
         .iter()
