@@ -3,7 +3,7 @@
 The memory keeps short notes for the next person or agent: a rule, a decision, a preference, or what a field means. The notes are in the
 database file, beside the records that they explain.
 
-A note is about a collection, or about nothing in the database. An agent finds the notes that fit its question, and gets the pinned ones
+A note is about one record, about a collection, or about the complete database. An agent finds the notes that fit its question, and gets the pinned ones
 together with the schema.
 
 **This part is a draft.** Only the owner makes the memory. This marks the file, and then a LobsterDB version without the memory cannot open
@@ -34,11 +34,13 @@ An agent has the tools `remember`, `recall` and `forget` of [the MCP server](mcp
 | `text` | the note, up to 4,000 bytes. Write one fact that is clear without the conversation, with full names and dates |
 | `also` | other words that somebody could search for, up to 1,000 bytes |
 | `about` | the collection that the note is about |
+| `record` | the id of the record of this collection that the note is about, such as one customer |
 | `space` | for whom or what it is, such as `user:42` or `task:move`, up to 200 bytes. A recall without a space does not find it |
 | `source` | where the writer has it from, up to 400 bytes. Nobody checks it |
 | `pinned` | the note comes first when somebody asks without a question. A pinned note of the owner is also in `describe` |
 | `until` | no recall shows the note after this time. A query, the history and a backup still have it |
 | `links` | the ids of at most 8 other notes that belong to this one |
+| `cites` | at most 8 records that show why the note is true, such as `orders/17`. A recall shows only the ones that the client can read |
 | `vector` | the meaning as numbers, from a model of your program, with the name of the model. Only a program can send it |
 | `by`, `role` | the name of the token and its role. The engine writes them, and nobody can choose them |
 | `version`, `created`, `updated` | the engine writes these too |
@@ -47,7 +49,7 @@ Leave out a part that a note does not have. An empty one is an error, because a 
 
 ## Replace a note
 
-The same `topic`, `about` and `space` are the same note. So the memory has one answer to one question, and not five that contradict each other.
+The same `topic`, `about`, `record` and `space` are the same note. So the memory has one answer to one question, and not five that contradict each other.
 
 1. Another text for a topic that exists is an error, `note_exists`. An agent gets the note that is there.
 2. The writer decides. When the new fact takes the place of the old one, it sends the version that it read in `replaces`. When both are
@@ -61,6 +63,24 @@ own. A note that replaces another one keeps its pin, and needs all other parts a
 [The history](server.md#history-and-undo) has the earlier versions, so an undo can bring one back. `lobster purge shop.lobster
 memories ID` removes a note with all its versions for ever, but it does not change your backups. A note with a link to it keeps the number.
 A vector has the meaning of its text, so it is as private as the text. A query and an export show it.
+
+## Notes about one record
+
+A note with `about` and `record` is about one record. Each customer can have its own note `habit`.
+
+```bash
+lobster memory remember shop.lobster habit 'Pays each invoice after the first reminder.' --about customers --record 42 --cite orders/17
+```
+
+```bash
+lobster memory recall shop.lobster --about customers --record 42
+```
+
+- The note follows its record. A client that cannot read the record gets no sign of the note: not the text, the id, a link or a higher number in `more`.
+- When the record is deleted, nobody gets the note. An undo that brings the record back also brings the note back.
+- `lobster purge` of the record also purges the notes about it. A note that somebody deleted before stays in the history until it is purged itself, and so
+  does a note about something else that names the record in its text.
+- `describe` shows no note about one record.
 
 ## How a recall chooses
 
@@ -95,8 +115,8 @@ ask again with another word. An agent that reads the notes can do both. A link h
 - **An `admin` gets the notes of the `write` tokens without asking.** A `write` token can change all data, so give it only to programs that you trust as much. Each note shows its `role`.
 - A client with a role never gets a note of another role, and not the number of them.
 - `describe` shows only notes of the owner, and the number of the others. An agent reads it before its work, so nobody else can put a text there.
-- A client with a role gets no note about a collection that its role hides. For it, the memory has no name and is not in the schema.
-  The engine looks only at `about`: a note without it can name what the role hides, and the role gets it.
+- A client with a role gets no note about a collection or a record that its role hides. For it, the memory has no name and is not in the schema.
+  The engine looks only at `about` and `record`: a note without it can name what the role hides, and the role gets it.
 - A role that is made again with the same name gets the notes of the earlier one.
 - Only the owner can [rename](fields.md#rename-a-field-or-a-collection) the memory, and nobody can rename its fields. After a rename of any collection, the notes about it have the new name.
 - A client without a role can read all notes with [a query](lobsterquery.md), also those of `from_others`.

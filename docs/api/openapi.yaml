@@ -916,16 +916,18 @@ components:
           required: [op, topic, text]
           properties:
             op: { const: remember }
-            topic: { type: string, description: "At most 120 bytes. The same topic, about and space is the same note" }
+            topic: { type: string, description: "At most 120 bytes. The same topic, about, record and space is the same note" }
             text: { type: string, description: At most 4000 bytes }
             also: { type: [string, "null"], description: "Other words for a search, at most 1000 bytes" }
             about: { type: [string, "null"], description: The name of a collection }
+            record: { oneOf: [{ $ref: "#/components/schemas/Id" }, { type: "null" }], description: The record of this collection that the note is about }
             space: { type: [string, "null"], description: "For whom or what the note is, such as user:42. At most 200 bytes. It protects nothing" }
             source: { type: [string, "null"], description: "Where the writer has it from, at most 400 bytes" }
             pinned: { type: [boolean, "null"], description: "Without it, a note that replaces another one keeps its pin" }
             until: { type: [string, "null"], description: A date or a timestamp }
             vector: { oneOf: [{ $ref: "#/components/schemas/Vector" }, { type: "null" }] }
             links: { type: array, maxItems: 8, items: { $ref: "#/components/schemas/Id" }, description: The ids of other notes that belong to this one }
+            cites: { type: array, maxItems: 8, items: { type: string }, description: "The records that show why the note is true, such as orders/17" }
             replaces: { type: [integer, "null"], description: The version of the note that this one replaces }
         - type: object
           additionalProperties: false
@@ -968,6 +970,7 @@ components:
         vector: { oneOf: [{ $ref: "#/components/schemas/Vector" }, { type: "null" }] }
         topic: { type: [string, "null"] }
         about: { type: [string, "null"], description: The name of a collection }
+        record: { oneOf: [{ $ref: "#/components/schemas/Id" }, { type: "null" }], description: Only the notes about this record of the collection }
         space: { type: [string, "null"], description: Also the notes of this space }
         pinned: { type: boolean, default: false, description: Only pinned notes }
         from_others: { type: boolean, default: false, description: Also notes of clients with a role of the database }
@@ -992,9 +995,11 @@ components:
         text: { type: string }
         also: { type: string }
         about: { type: string }
+        record: { $ref: "#/components/schemas/Id" }
         space: { type: string }
         source: { type: string }
         links: { type: array, items: { $ref: "#/components/schemas/Id" }, description: The linked notes that the client can get }
+        cites: { type: array, items: { type: string }, description: "The records that show why it is true and that the client can read, such as orders/17" }
         pinned: { const: true }
         until: { type: string, format: date-time }
         by: { type: string, description: The name of the token that wrote it }

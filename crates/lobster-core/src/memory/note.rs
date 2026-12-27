@@ -1,5 +1,6 @@
 //! A note, and how it becomes a record.
 
+use super::about::{self, Kept, RecordRef};
 use super::{Vector, links};
 use crate::database::damaged_schema;
 use crate::record::Reader;
@@ -24,7 +25,12 @@ pub(super) enum Place {
     Links,
     Model,
     Vector,
+    Record,
+    Cites,
 }
+
+/// The number of the fields.
+const PLACES: usize = Place::Cites as usize + 1;
 
 /// The fields of the memory, in the order of [`Place`].
 pub(super) fn fields() -> Vec<Field> {
@@ -50,14 +56,17 @@ pub(super) fn fields() -> Vec<Field> {
         // The model of the vector, and its numbers as one character each.
         text("model"),
         text("vector"),
+        // The record that the note is about, and the records that it cites, see `about::to_text`.
+        text("record").indexed(),
+        text("cites"),
     ]
 }
 
 /// What a client sends for a note.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NewNote {
-    /// The short name, such as `refund rule`. A later note with the same topic, collection and space
-    /// takes the place of this one.
+    /// The short name, such as `refund rule`. A later note with the same topic, collection, record
+    /// and space takes the place of this one.
     pub topic: String,
     /// The note itself.
     pub text: String,
@@ -65,6 +74,9 @@ pub struct NewNote {
     pub also: Option<String>,
     /// The collection that the note is about.
     pub about: Option<String>,
+    /// The record of this collection that the note is about. The note exists only for a client that can
+    /// read the record.
+    pub record: Option<u64>,
     /// Whom or what the note is for, such as `user:42`. A recall without a space does not find it.
     pub space: Option<String>,
     /// Where the client has this from. Nobody checks it.
@@ -77,6 +89,8 @@ pub struct NewNote {
     /// The ids of other notes that belong to this one. A recall that finds one of them also finds the
     /// others.
     pub links: Vec<u64>,
+    /// The records that show why the note is true.
+    pub cites: Vec<RecordRef>,
     /// The meaning of the note, from a model of the client.
     pub vector: Option<Vector>,
     /// The version of the note that this one replaces. Without it, a note with other content is an
@@ -108,6 +122,8 @@ pub struct Note {
     pub also: Option<String>,
     /// The collection that it is about.
     pub about: Option<String>,
+    /// The record of this collection that it is about.
+    pub record: Option<u64>,
     /// Whom or what it is for.
     pub space: Option<String>,
     /// Where the writer has it from. Nobody checked it.
@@ -128,6 +144,10 @@ pub struct Note {
     pub updated: Timestamp,
     /// The ids of the linked notes. A recall has only the ones that the client can get.
     pub links: Vec<u64>,
+    /// The records that show why it is true. A recall has only the ones that the client can read.
+    pub cites: Vec<RecordRef>,
+    /// The same records as the note keeps them.
+    pub(super) cited: Vec<Kept>,
     /// The model of the vector, and the vector as the record keeps it.
     pub(super) vector: Option<(String, String)>,
     /// The number of the collection in `about`.
@@ -135,11 +155,11 @@ pub struct Note {
 }
 
 impl Note {
-    /// Reads a note, without the name of its collection.
+    /// Reads a note, without the names of the collections.
     pub(super) fn read(id: u64, bytes: &[u8]) -> Result<Self> {
         let mut reader = Reader::new(bytes, 0);
-        let mut values = Vec::with_capacity(16);
-        for _ in 0..16 {
+        let mut values = Vec::with_capacity(PLACES);
+        for _ in 0..PLACES {
             values.push(reader.value()?);
         }
         Self::of(id, &values)
@@ -159,6 +179,11 @@ impl Note {
             Value::Int(version) => u64::try_from(*version).ok(),
             _ => None,
         };
+        let number = match at(Place::About) {
+            Value::Null => None,
+            Value::Int(number) => Some(u32::try_from(*number).map_err(|_| damaged_schema())?),
+            _ => return Err(damaged_schema()),
+        };
         Ok(Self {
             id,
             topic: text(Place::Topic).ok_or_else(damaged_schema)?,
@@ -176,11 +201,10 @@ impl Note {
             updated: time(Place::Updated).ok_or_else(damaged_schema)?,
             links: links::from_text(text(Place::Links).as_deref())?,
             vector: text(Place::Model).zip(text(Place::Vector)),
-            number: match at(Place::About) {
-                Value::Null => None,
-                Value::Int(number) => Some(u32::try_from(*number).map_err(|_| damaged_schema())?),
-                _ => return Err(damaged_schema()),
-            },
+            record: about::record_from_text(text(Place::Record).as_deref(), number)?,
+            cites: Vec::new(),
+            cited: about::from_text(text(Place::Cites).as_deref())?,
+            number,
         })
     }
 
@@ -188,6 +212,7 @@ impl Note {
         let text = |text: &'_ str| Value::Str(text.to_owned().into());
         let optional = |value: &Option<String>| value.as_deref().map_or(Value::Null, text);
         let vector = self.vector.as_ref();
+        let record: Vec<Kept> = self.number.zip(self.record).into_iter().collect();
         vec![
             text(&self.topic),
             text(&self.text),
@@ -205,6 +230,8 @@ impl Note {
             optional(&links::to_text(&self.links)),
             vector.map_or(Value::Null, |(model, _)| text(model)),
             vector.map_or(Value::Null, |(_, numbers)| text(numbers)),
+            optional(&about::to_text(&record)),
+            optional(&about::to_text(&self.cited)),
         ]
     }
 
@@ -214,8 +241,8 @@ impl Note {
 
     pub(super) fn has_content_of(&self, other: &Self) -> bool {
         let content = |note: &Self| {
-            let Self { text, also, source, pinned, until, links, vector, .. } = note.clone();
-            (text, also, source, pinned, until, links, vector)
+            let Self { text, also, source, pinned, until, links, cited, vector, .. } = note.clone();
+            (text, also, source, pinned, until, links, cited, vector)
         };
         content(self) == content(other)
     }

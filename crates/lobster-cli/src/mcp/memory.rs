@@ -11,7 +11,7 @@ use serde_json::{Value as Json, json};
 use super::answer::{MAX_ANSWER, short};
 use super::{FORM, Failure, parse};
 use crate::changes::{Author, Changes};
-use crate::{error_json, notes, visible};
+use crate::{error_json, notes, values, visible};
 
 /// How many notes with a similar topic an agent sees after it saves one.
 const MAX_SIMILAR: usize = 3;
@@ -47,7 +47,9 @@ pub fn remember(db: &Database, author: &Author, args: &JsonObject) -> Result<Str
     let changes = change("remember", args.clone())?;
     let text = |name: &str| args.get(name).and_then(Json::as_str).map(str::to_owned);
     let near = |request: notes::Request| -> lobster_core::Result<Recalled> {
-        let request = notes::Request { about: text("about"), space: text("space"), ..request };
+        let record = args.get("record").and_then(values::id::of);
+        let request =
+            notes::Request { about: text("about"), record, space: text("space"), ..request };
         request.find(&db.read_as(author.access.as_ref())?)
     };
     let saved = match changes.save_as(db, author.clone(), FORM) {
@@ -94,7 +96,8 @@ fn is_place_of(note: &Note, args: &JsonObject) -> bool {
         let sent = args.get(name).and_then(Json::as_str).map(str::trim);
         sent.filter(|text| !text.is_empty()) == value.as_deref()
     };
-    is_same("about", &note.about) && is_same("space", &note.space)
+    let record = args.get("record").and_then(values::id::of);
+    is_same("about", &note.about) && record == note.record && is_same("space", &note.space)
 }
 
 /// Adds the note that is there to an error, so that the agent needs no other call to see it.

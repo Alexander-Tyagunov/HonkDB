@@ -1,6 +1,6 @@
 //! Notes of the memory in the list of changes.
 
-use lobster_core::{InputError, NewNote, Result, SavedNote, Timestamp, Vector, Writer};
+use lobster_core::{InputError, NewNote, RecordRef, Result, SavedNote, Timestamp, Vector, Writer};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -14,6 +14,9 @@ pub struct Sent {
     text: String,
     also: Option<String>,
     pub about: Option<String>,
+    /// The record of this collection.
+    #[serde(default, deserialize_with = "values::id::optional")]
+    record: Option<u64>,
     pub space: Option<String>,
     source: Option<String>,
     pinned: Option<bool>,
@@ -22,6 +25,9 @@ pub struct Sent {
     /// The ids of other notes.
     #[serde(default, deserialize_with = "values::id::list")]
     links: Vec<u64>,
+    /// Records such as `orders/17`.
+    #[serde(default)]
+    cites: Vec<String>,
     /// The meaning of the note, from a model of the client.
     vector: Option<SentVector>,
     replaces: Option<u64>,
@@ -35,16 +41,19 @@ impl Sent {
                 InputError::new("until is not a date or a time").hint("such as 2027-01-31")
             })
         };
+        let cites = self.cites.iter().map(|text| text.parse::<RecordRef>());
         let new = NewNote {
             topic: self.topic.clone(),
             text: self.text.clone(),
             also: self.also.clone(),
             about: self.about.clone(),
+            record: self.record,
             space: self.space.clone(),
             source: self.source.clone(),
             pinned: self.pinned,
             until: self.until.as_ref().map(read).transpose()?,
             links: self.links.clone(),
+            cites: cites.collect::<std::result::Result<_, _>>()?,
             vector: self.vector.clone().map(Vector::from),
             replaces: self.replaces,
         };

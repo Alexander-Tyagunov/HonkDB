@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
 
 use crate::mcp::TIMEOUT;
-use crate::values::{Form, SentVector};
+use crate::values::{self, Form, SentVector};
 
 /// The most bytes of the notes in the description of the complete schema, and of one collection. An
 /// agent reads them before it knows if it needs them.
@@ -22,6 +22,9 @@ pub struct Request {
     pub vector: Option<SentVector>,
     pub topic: Option<String>,
     pub about: Option<String>,
+    /// The record of this collection.
+    #[serde(default, deserialize_with = "values::id::optional")]
+    pub record: Option<u64>,
     pub space: Option<String>,
     #[serde(default)]
     pub pinned: bool,
@@ -36,7 +39,8 @@ impl Request {
     #[cfg(unix)]
     pub fn json(&self) -> String {
         json!({
-            "text": self.text, "topic": self.topic, "about": self.about, "space": self.space,
+            "text": self.text, "topic": self.topic, "about": self.about, "record": self.record,
+            "space": self.space,
             "pinned": self.pinned, "from_others": self.from_others, "limit": self.limit,
             "max_bytes": self.max_bytes,
         })
@@ -45,20 +49,31 @@ impl Request {
 
     pub fn find(self, view: &Snapshot) -> Result<Recalled> {
         let timeout = Some(TIMEOUT);
-        let Self { text, vector, topic, about, space, pinned, from_others, limit, max_bytes } =
-            self;
+        let Self {
+            text,
+            vector,
+            topic,
+            about,
+            record,
+            space,
+            pinned,
+            from_others,
+            limit,
+            max_bytes,
+        } = self;
         view.recall(&Recall {
             text,
             vector: vector.map(Vector::from),
             topic,
             about,
+            record,
             space,
             pinned,
             from_others,
             limit,
             max_bytes,
             timeout,
-            of_owner: false,
+            for_schema: false,
         })
     }
 }
@@ -82,10 +97,14 @@ pub fn one(note: &Note, form: Form) -> Json {
     add("text", note.text.as_str().into());
     add("also", note.also.as_deref().into());
     add("about", note.about.as_deref().into());
+    add("record", note.record.map(|id| form.id(id)).into());
     add("space", note.space.as_deref().into());
     add("source", note.source.as_deref().into());
     if !note.links.is_empty() {
         add("links", note.links.iter().map(|id| form.id(*id)).collect());
+    }
+    if !note.cites.is_empty() {
+        add("cites", note.cites.iter().map(ToString::to_string).collect());
     }
     if note.pinned {
         add("pinned", true.into());
@@ -107,19 +126,19 @@ pub fn of_schema(view: &Snapshot) -> Result<Recalled> {
         limit: Some(MAX_DESCRIBED),
         max_bytes: Some(IN_SCHEMA),
         timeout: Some(TIMEOUT),
-        of_owner: true,
+        for_schema: true,
         ..Recall::default()
     })
 }
 
-/// The same for all notes about one collection.
+/// The same for all notes about one collection, but not about one record of it.
 pub fn of_collection(view: &Snapshot, name: &str) -> Result<Recalled> {
     view.recall(&Recall {
         about: Some(name.to_owned()),
         limit: Some(MAX_DESCRIBED),
         max_bytes: Some(IN_COLLECTION),
         timeout: Some(TIMEOUT),
-        of_owner: true,
+        for_schema: true,
         ..Recall::default()
     })
 }

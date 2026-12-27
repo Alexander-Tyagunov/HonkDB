@@ -158,6 +158,10 @@ pub fn recall() -> Tool {
             },
             "topic": { "type": "string", "description": "Only the note with exactly this topic" },
             "about": { "type": "string", "description": "Only notes about this collection" },
+            "record": {
+                "type": ["string", "integer"],
+                "description": "Only notes about the record of this collection with this id"
+            },
             "space": {
                 "type": "string",
                 "description": "Such as user:42. Without it, you get only notes for everyone"
@@ -184,7 +188,7 @@ pub fn remember() -> Tool {
         "properties": {
             "topic": {
                 "type": "string", "maxLength": 120,
-                "description": "A short name for the one thing that the note is about, such as refund rule. The same topic, collection and space is the same note"
+                "description": "A short name for the one thing that the note is about, such as refund rule. The same topic, collection, record and space is the same note"
             },
             "text": {
                 "type": "string", "maxLength": 4000,
@@ -195,6 +199,10 @@ pub fn remember() -> Tool {
                 "description": "Other words that somebody could search for: synonyms, short forms, another language"
             },
             "about": { "type": "string", "description": "The collection that the note is about" },
+            "record": {
+                "type": ["string", "integer"],
+                "description": "The id of the record of this collection, when the note is only about this one"
+            },
             "space": {
                 "type": "string", "maxLength": 200,
                 "description": "For one user, team or task, such as user:42. Without it, the note is for everyone"
@@ -211,6 +219,10 @@ pub fn remember() -> Tool {
             "links": {
                 "type": "array", "maxItems": 8, "items": { "type": ["string", "integer"] },
                 "description": "The ids of other notes that somebody needs together with this one, from recall or similar. A recall that finds one also finds the other"
+            },
+            "cites": {
+                "type": "array", "maxItems": 8, "items": { "type": "string" },
+                "description": "The records that show why the note is true, such as orders/17"
             },
             "replaces": {
                 "type": "integer",

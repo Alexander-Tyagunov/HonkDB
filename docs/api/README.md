@@ -619,10 +619,12 @@ which can be in one list with others and in a dry run:
 {"committed": true, "inserted_ids": [], "change": 42, "notes": [{"id": "12", "version": 1, "changed": true}]}
 ```
 
-- `remember` needs `topic` and `text`. `also`, `about`, `space`, `source`, `pinned`, `until`, `links`, `vector` and `replaces` are optional. `until` is a date or a timestamp.
+- `remember` needs `topic` and `text`. `also`, `about`, `space`, `source`, `pinned`, `until`, `links`, `record`, `cites`, `vector` and `replaces` are optional. `until` is a date or a timestamp.
   An empty or blank text in one of them is `400 invalid_value`. Leave it out, or send `null`.
 - `vector` is `{"model": "NAME", "values": [0.12, -0.5, ...]}` with 1 to 4,096 numbers from a model of the client. No answer has it.
 - `links` is a list of at most 8 ids of other notes. A note that is gone, or that the client cannot get, is `404 record_not_found`.
+- `record` is the id of a record of the collection in `about`. The note is then only about this record. `cites` is a list of at most 8 records, such as
+  `"orders/17"`. A record that is gone, or that the client cannot read, is `404 record_not_found`.
 - `notes` has one item for each `remember`, in their order, and is missing without one. `changed` is `false` when the same note was there. In a dry run, the `id` of a
   new note is `null`.
 - `forget` needs `id` and `version`, the version that the client read. With another one now, the error is `409 record_changed`, so nobody deletes a newer text by accident.
@@ -655,7 +657,7 @@ which can be in one list with others and in a dry run:
   this space to those without one, and an empty one is `400 invalid_value`.
 - `limit` is 5 without a value and at most 50. `max_bytes` is 8,000 and at most 32,000. A larger number gives the most, and no error. The best note is always there.
 - A recall has 30 seconds, as a query has. A role with a slow pattern for the notes can need more, and the error is `422 query_timeout`.
-- `also`, `about`, `space`, `source`, `pinned`, `until` and `links` are missing in a note that does not have them. `links` has only the notes that the client can get.
+- `also`, `about`, `space`, `source`, `pinned`, `until`, `links`, `record` and `cites` are missing in a note that does not have them. `links` and `cites` have only what the client can get.
 - `vector` in the request has the same form as in `remember`. It is compared with the notes that have a vector with the same `model` and as many numbers, and each of them fits. Send
   `text` too, because the words and the vectors together find more, and a note without a vector is found only by its words.
 - With `text` or `vector`, a note that has a link to a note that fits can also be in the answer, without a word of the question. The other way round it works only when the writer of the note with

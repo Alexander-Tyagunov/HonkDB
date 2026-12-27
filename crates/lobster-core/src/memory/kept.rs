@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lobster_store::{Direction, Tree};
 
+use super::about;
 use super::head::{Content, Head};
 use super::rank::{Counted, MIN_START, Question, fit, words};
 use super::vector::Numbers;
@@ -216,6 +217,8 @@ pub(super) struct Row {
     role: Box<str>,
     updated: Timestamp,
     links: Box<[u64]>,
+    record: Option<u64>,
+    cites: Box<[about::Kept]>,
     /// The number of each different word, and its weight in the note.
     words: Box<[(u32, u32)]>,
     length: u32,
@@ -329,6 +332,8 @@ impl Copy {
             role: head.role.into(),
             updated: head.updated,
             links: head.links.into(),
+            record: head.record,
+            cites: head.cites.into(),
             words: found.into(),
             length,
             vector,
@@ -381,6 +386,8 @@ impl Row {
             role: &self.role,
             updated: self.updated,
             links: Cow::Borrowed(&self.links),
+            record: self.record,
+            cites: Cow::Borrowed(&self.cites),
             content: Content::Kept(self),
         }
     }
@@ -410,7 +417,8 @@ impl Row {
     fn size(&self) -> usize {
         let texts = self.topic.len() + self.space.as_ref().map_or(0, |space| space.len());
         let vector = self.vector.as_ref().map_or(0, |(_, numbers)| numbers.size());
-        let lists = size_of_val(&*self.links) + size_of_val(&*self.words);
+        let records = size_of_val(&*self.cites);
+        let lists = size_of_val(&*self.links) + records + size_of_val(&*self.words);
         size_of::<Self>() + PLACE + texts + self.role.len() + lists + vector
     }
 }

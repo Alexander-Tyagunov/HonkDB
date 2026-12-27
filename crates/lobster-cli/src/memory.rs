@@ -54,6 +54,9 @@ pub struct Recall {
     /// Only notes about this collection
     #[arg(long, value_name = "COLLECTION")]
     about: Option<String>,
+    /// Only notes about the record of this collection with this id
+    #[arg(long, value_name = "ID", requires = "about")]
+    record: Option<u64>,
     /// Also the notes of this space, such as user:42
     #[arg(long)]
     space: Option<String>,
@@ -82,6 +85,9 @@ pub struct Remember {
     /// The collection that the note is about
     #[arg(long, value_name = "COLLECTION")]
     about: Option<String>,
+    /// The record of this collection that the note is about
+    #[arg(long, value_name = "ID", requires = "about")]
+    record: Option<u64>,
     /// For one user, team or task, such as user:42
     #[arg(long)]
     space: Option<String>,
@@ -97,6 +103,9 @@ pub struct Remember {
     /// The id of a note that belongs to this one. Use it up to 8 times
     #[arg(long = "link", value_name = "ID")]
     links: Vec<u64>,
+    /// A record that shows why the note is true, such as orders/17. Use it up to 8 times
+    #[arg(long = "cite", value_name = "COLLECTION/ID")]
+    cites: Vec<String>,
     /// The version of the note that this one replaces
     #[arg(long, value_name = "VERSION")]
     replaces: Option<u64>,
@@ -125,6 +134,7 @@ impl Command {
                 text,
                 topic,
                 about,
+                record,
                 space,
                 pinned,
                 from_others,
@@ -138,6 +148,7 @@ impl Command {
                     vector: None,
                     topic,
                     about,
+                    record,
                     space,
                     pinned,
                     from_others,
@@ -159,17 +170,19 @@ impl Command {
                 text,
                 also,
                 about,
+                record,
                 space,
                 source,
                 pinned,
                 until,
                 links,
+                cites,
                 replaces,
                 remote,
             }) => {
                 let change = json!({
                     "op": "remember", "topic": topic, "text": text, "also": also, "about": about,
-                    "space": space, "source": source, "pinned": pinned.then_some(true), "until": until,
+                    "record": record, "cites": cites, "space": space, "source": source, "pinned": pinned.then_some(true), "until": until,
                     "links": links, "replaces": replaces,
                 });
                 let saved =

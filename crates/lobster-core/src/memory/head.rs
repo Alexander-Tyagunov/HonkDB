@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use super::about::{self, Kept};
 use super::kept::Row;
 use super::links;
 use super::vector::Numbers;
@@ -24,6 +25,8 @@ pub(super) struct Head<'a> {
     pub(super) role: &'a str,
     pub(super) updated: Timestamp,
     pub(super) links: Cow<'a, [u64]>,
+    pub(super) record: Option<u64>,
+    pub(super) cites: Cow<'a, [Kept]>,
     pub(super) content: Content<'a>,
 }
 
@@ -62,9 +65,23 @@ impl<'a> Head<'a> {
         let updated = time(&mut reader)?.ok_or_else(damaged_schema)?;
         let links = links::from_text(text(&mut reader)?)?;
         let vector = text(&mut reader)?.zip(text(&mut reader)?);
+        let record = about::record_from_text(text(&mut reader)?, about)?;
+        let cites = Cow::Owned(about::from_text(text(&mut reader)?)?);
         let content = Content::Record(Texts { topic, text: content, also, vector });
         let links = Cow::Owned(links);
-        Ok(Self { topic, about, space, pinned, until, role, updated, links, content })
+        Ok(Self {
+            topic,
+            about,
+            space,
+            pinned,
+            until,
+            role,
+            updated,
+            links,
+            record,
+            cites,
+            content,
+        })
     }
 }
 

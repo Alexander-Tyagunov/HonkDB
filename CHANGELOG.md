@@ -160,6 +160,8 @@ New in the commands:
 
 - `lobster memory` saves, finds and deletes notes.
 - A note can have `links` to other notes, and a recall that finds one of them also finds the others.
+- A note can be about one `record` of a collection, such as one customer, and it can cite the records that show why it is true, such as `orders/17`.
+  Only a client that can read the record gets the note.
 - A program can send a `vector` with a note and with a question, from its own model. A recall then compares meanings too.
 - A server keeps a copy of the notes in memory, so a recall in 10,000 notes takes about 1 ms and not 16 ms.
 - `lobster field add` adds a field. `lobster import` asks to add a field for a column that the collection does not have, and a recipe keeps the answer with

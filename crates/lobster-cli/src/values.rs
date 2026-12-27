@@ -136,6 +136,11 @@ pub mod id {
         }
     }
 
+    /// The same for a value that is JSON already.
+    pub fn of(json: &serde_json::Value) -> Option<u64> {
+        deserialize(json).ok()
+    }
+
     /// The same for a list of ids.
     pub fn list<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<u64>, D::Error> {
         #[derive(Deserialize)]

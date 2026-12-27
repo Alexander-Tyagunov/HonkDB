@@ -6,16 +6,19 @@ use std::time::Duration;
 
 use lobster_store::Direction;
 
+use super::about::Reading;
+use super::check::{MAX_SPACE, check_text, topic_of};
 use super::head::{Content, Head};
 use super::kept::Copy;
 use super::links::{Fitting, Newest, follow};
 use super::rank::{Question, Rank};
 use super::vector::{Numbers, Vector};
-use super::{MAX_SPACE, Note, OWNER, WRITER, can_see, check_text, compare, rank, topic_of};
+use super::{Note, OWNER, compare};
 use crate::database::damaged_schema;
 use crate::error::{ErrorCode, InputError};
 use crate::query::Deadline;
-use crate::{Collection, Result, Snapshot, Timestamp, keys};
+use crate::writer::no_record;
+use crate::{Collection, Result, Snapshot, keys};
 
 /// How many notes a client gets when it gives no number. Studies of agents found that more texts
 /// make an answer worse, and that they give an attacker more places.
@@ -39,6 +42,8 @@ pub struct Recall {
     pub topic: Option<String>,
     /// Only notes about this collection.
     pub about: Option<String>,
+    /// Only notes about this record of the collection in `about`.
+    pub record: Option<u64>,
     /// Also the notes of this space. Without it, only notes without a space.
     pub space: Option<String>,
     /// Only pinned notes.
@@ -46,8 +51,9 @@ pub struct Recall {
     /// Also notes of clients with a role of the database. A client with such a role never gets the
     /// notes of another one, and not their number.
     pub from_others: bool,
-    /// Only notes of the owner. [`Recalled::more`] also counts the other ones.
-    pub of_owner: bool,
+    /// Only what the description of a schema shows: the notes of the owner that are not about one record.
+    /// [`Recalled::more`] also counts the other ones.
+    pub for_schema: bool,
     /// The most notes, 5 without a number and at most 50.
     pub limit: Option<usize>,
     /// The most bytes of all notes together, 8,000 without a number and at most 32,000.
@@ -111,29 +117,38 @@ impl Snapshot {
         let space = wanted.space.as_deref().map(str::trim);
         let end = Deadline::within(wanted.timeout);
         space.map(|space| check_text("space", space, MAX_SPACE)).transpose()?;
-        let now = Timestamp::now();
-        let copy = self.copy_of_notes(memory)?;
+        let reading = Reading::new(self, memory, end);
+        let ids = match (wanted.record, about) {
+            (None, _) => None,
+            (Some(_), None) => {
+                let error = InputError::new("a record needs its collection in about");
+                return Err(error.code(ErrorCode::InvalidValue).into());
+            }
+            (Some(id), Some(about)) => {
+                if self.stored_until(about, id, end)?.is_none() {
+                    return Err(no_record(&about.name, id).into());
+                }
+                Some(reading.ids_about((about.number, id))?)
+            }
+        };
+        // The notes of one record come from the index.
+        let copy = if ids.is_none() { self.copy_of_notes(memory)? } else { None };
         let model = asked.as_ref().map(|(model, _)| model.as_str());
         let fits = copy.as_ref().map(|copy| copy.fits(&question, model));
         let mut graph = Graph::default();
         let (mut own, mut others) = (Rank::new(&question), Rank::new(&question));
         let (mut listed, mut listed_others, mut not_shown) = (Vec::new(), 0, 0);
-        self.each_note(memory, end, copy.as_deref(), |id, head| {
+        self.each_note(memory, end, ids.as_deref(), copy.as_deref(), |id, head| {
             let is_wanted = topic.as_ref().is_none_or(|topic| *topic == head.topic)
                 && about.is_none_or(|about| Some(about.number) == head.about)
                 && (head.pinned || !wanted.pinned)
-                && (head.space.is_none() || head.space == space)
-                && head.until.is_none_or(|until| until > now)
-                && head.about.is_none_or(|number| self.catalog().numbered(number).is_some());
-            if !is_wanted {
+                && (head.space.is_none() || head.space == space);
+            if !is_wanted || !reading.is_open(&head)? {
                 return Ok(());
             }
-            if self.limits.as_ref().is_some_and(|limits| !can_see(&limits.role, head.role)) {
-                return Ok(());
-            }
-            let is_trusted =
-                wanted.from_others || self.limits.is_some() || rank(head.role) >= rank(WRITER);
-            if wanted.of_owner && is_trusted && head.role != OWNER {
+            let is_trusted = wanted.from_others || reading.is_trusted(&head);
+            let is_in_schema = head.role == OWNER && head.record.is_none();
+            if wanted.for_schema && is_trusted && !is_in_schema {
                 not_shown += 1;
                 return Ok(());
             }
@@ -184,10 +199,12 @@ impl Snapshot {
             let mut note = Note::read(*id, &bytes)?;
             let about = note.number.and_then(|number| self.catalog().numbered(number));
             note.about = about.map(|collection| collection.name.clone());
-            note.links = self.links_to_show(memory, &note, wanted.from_others, end)?;
+            note.links = links_to_show(&reading, &note, wanted.from_others)?;
+            note.cites = reading.names_of(&note.cited)?;
             let more = [&note.also, &note.about, &note.space, &note.source];
             let more: usize = more.into_iter().flatten().map(String::len).sum();
-            let size = note.topic.len() + note.text.len() + more;
+            let cites: usize = note.cites.iter().map(|record| record.collection.len() + 8).sum();
+            let size = note.topic.len() + note.text.len() + more + cites;
             // The best note always has a place, because an empty answer would be wrong.
             if size > free && !notes.is_empty() {
                 continue;
@@ -196,35 +213,6 @@ impl Snapshot {
             notes.push(note);
         }
         Ok(Recalled { more: fitting - notes.len() + not_shown, notes, from_others })
-    }
-
-    /// The links of a note to the notes that the client can get.
-    fn links_to_show(
-        &self,
-        memory: &Collection,
-        note: &Note,
-        from_others: bool,
-        end: Deadline,
-    ) -> Result<Vec<u64>> {
-        let (now, mut links) = (Timestamp::now(), Vec::new());
-        for id in &note.links {
-            let Some(bytes) = self.records(memory)?.get(&keys::record(*id))? else { continue };
-            let head = Head::read(&bytes)?;
-            let is_shown = match &self.limits {
-                Some(limits) => {
-                    limits.shows(memory, *id, &bytes, end)? && can_see(&limits.role, head.role)
-                }
-                None => from_others || rank(head.role) >= rank(WRITER),
-            };
-            let is_over = head.until.is_some_and(|until| until <= now);
-            if is_shown
-                && !is_over
-                && head.about.is_none_or(|number| self.catalog().numbered(number).is_some())
-            {
-                links.push(*id);
-            }
-        }
-        Ok(links)
     }
 
     /// The copy of the notes in memory, when it can answer for this client. A rule that selects notes
@@ -236,15 +224,26 @@ impl Snapshot {
         self.kept.at(memory.number, self.commit(), &self.records(memory)?)
     }
 
-    /// Reads each note that the role of the client shows, in the order of the ids.
+    /// Reads each note that the role of the client shows, in the order of the ids: all notes, or the
+    /// ones with these ids.
     fn each_note(
         &self,
         memory: &Collection,
         end: Deadline,
+        ids: Option<&[u64]>,
         copy: Option<&Copy>,
         mut read: impl FnMut(u64, Head<'_>) -> Result<()>,
     ) -> Result<()> {
         end.look()?;
+        if let Some(ids) = ids {
+            for id in ids {
+                end.look()?;
+                if let Some(bytes) = self.stored_until(memory, *id, end)? {
+                    read(*id, Head::read(&bytes)?)?;
+                }
+            }
+            return Ok(());
+        }
         if let Some(copy) = copy {
             return copy.rows().try_for_each(|(id, head)| read(id, head));
         }
@@ -273,6 +272,19 @@ impl Snapshot {
         }
         Ok(())
     }
+}
+
+/// The links of a note to the notes that the client can get.
+fn links_to_show(reading: &Reading<'_>, note: &Note, from_others: bool) -> Result<Vec<u64>> {
+    let mut links = Vec::new();
+    for id in &note.links {
+        if let Some(bytes) = reading.note(*id)?
+            && (from_others || reading.is_trusted(&Head::read(&bytes)?))
+        {
+            links.push(*id);
+        }
+    }
+    Ok(links)
 }
 
 /// The best notes in order, as many as an answer can have.

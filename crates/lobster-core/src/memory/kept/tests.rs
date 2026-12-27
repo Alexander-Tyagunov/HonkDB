@@ -14,7 +14,8 @@ use disk::Disk;
 
 use super::*;
 use crate::{
-    Access, Database, Field, History, NewNote, Note, Recall, Recalled, Role, Type, Vector,
+    Access, Database, Field, History, NewNote, Note, Recall, Recalled, RecordRef, Role, Type,
+    Value, Vector,
 };
 
 const WORDS: &[&str] = &[
@@ -56,11 +57,16 @@ impl Random {
 
     fn note(&mut self, last: u64) -> NewNote {
         let links = (0..self.below(4)).map(|_| 1 + self.below(last as usize + 1) as u64).collect();
+        let about = self.one(&[None, None, Some("orders"), Some("salaries")]);
+        let of_orders = about == Some("orders") && self.below(2) == 0;
+        let cite = RecordRef { collection: "orders".into(), id: 1 + self.below(6) as u64 };
         NewNote {
+            record: of_orders.then(|| 1 + self.below(6) as u64),
+            cites: (self.below(4) == 0).then_some(cite).into_iter().collect(),
             topic: format!("{} {}", self.one(&WORDS[..5]), self.below(6)),
             text: self.text(),
             also: self.one(&[None, Some("soup desk")]).map(str::to_owned),
-            about: self.one(&[None, None, Some("orders"), Some("salaries")]).map(str::to_owned),
+            about: about.map(str::to_owned),
             space: self.one(&[None, None, Some("user:1")]).map(str::to_owned),
             pinned: Some(self.below(5) == 0),
             links,
@@ -71,6 +77,7 @@ impl Random {
 
     fn question(&mut self) -> Recall {
         Recall {
+            record: None,
             text: (self.below(4) > 0).then(|| self.text()),
             vector: self.vector(),
             topic: (self.below(9) == 0).then(|| "refund 3".to_owned()),
@@ -78,7 +85,7 @@ impl Random {
             space: self.one(&[None, Some("user:1")]).map(str::to_owned),
             pinned: self.below(9) == 0,
             from_others: self.below(2) == 0,
-            of_owner: self.below(9) == 0,
+            for_schema: self.below(9) == 0,
             limit: self.one(&[None, Some(1), Some(50)]),
             max_bytes: self.one(&[None, Some(100)]),
             timeout: None,
@@ -173,17 +180,24 @@ fn the_copy_gives_the_answers_of_the_records() {
                 let client = random.one(CLIENTS);
                 let id = 1 + random.below(40) as u64;
                 // Many of these are errors, and change nothing.
-                let _ = match random.below(12) {
+                let _ = match random.below(16) {
                     0 | 1 => change(&db, client, move |w| w.forget(id, None, client.1)),
                     2 => change(&db, (None, true), move |w| w.undo(id * 2).map(drop)),
                     3 => change(&db, (None, true), move |w| w.purge("memories", id)),
                     4 => {
-                        let rules =
-                            ["read orders; write memories", "read orders, salaries, memories"];
+                        let rules = [
+                            "read orders; write memories",
+                            "read orders, salaries, memories",
+                            "read orders where total < 3; write memories",
+                        ];
                         set_roles(&db, random.one(&rules));
                         Ok(())
                     }
-                    5 => db.change(|w| w.insert("orders", None, &[crate::Value::Int(1)]).map(drop)),
+                    5 => db.change(|w| {
+                        w.insert("orders", None, &[Value::Int(1)])?;
+                        w.insert("orders", None, &[Value::Int(5)]).map(drop)
+                    }),
+                    6 => db.change(move |w| w.delete("orders", 1 + id % 6)),
                     _ => {
                         let mut new = random.note(step);
                         change(&db, client, move |writer| {

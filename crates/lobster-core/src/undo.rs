@@ -267,18 +267,28 @@ impl Writer<'_> {
     }
 
     /// Deletes a record for ever, with all its states in the history, and its id in the saved
-    /// answers. The log lines stay.
+    /// answers. The log lines stay. The notes about the record go away in the same way.
     pub fn purge(&mut self, collection: &str, id: u64) -> Result<()> {
         self.refuse_role("remove a record for ever")?;
         let c = self.catalog.position(collection)?;
+        // The owner does not have to forget a note before.
+        self.purge_one(c, id, self.is_owner())?;
+        for note in self.notes_about(c, id)? {
+            if let Some(m) = self.catalog.collections.iter().position(|of| of.memory) {
+                self.purge_one(m, note, true)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn purge_one(&mut self, c: usize, id: u64, can_delete_note: bool) -> Result<()> {
+        let collection = &self.catalog.collections[c].name.clone();
         self.is_purge = true;
         let exists = self.exists(c, id)?;
         if exists {
             // A trigger could copy the record that must go away.
             let were_off = std::mem::replace(&mut self.change.triggers.are_off, true);
-            // The owner does not have to forget a note before.
-            let is_owner = self.is_owner();
-            let writes_note = std::mem::replace(&mut self.change.writes_note, is_owner);
+            let writes_note = std::mem::replace(&mut self.change.writes_note, can_delete_note);
             let deleted = self.delete(collection, id);
             self.change.writes_note = writes_note;
             deleted?;
