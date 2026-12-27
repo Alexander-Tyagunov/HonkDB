@@ -48,17 +48,17 @@ pub(crate) mod upstream;
 pub(crate) mod user;
 mod wanted;
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::SyncSender;
-use std::thread;
 use std::time::Duration;
+#[cfg(unix)]
+use std::{io::BufRead, sync::mpsc::SyncSender, thread};
 
 use anyhow::{Result, bail};
-use tokio::sync::oneshot;
-use zeroize::Zeroizing;
+#[cfg(unix)]
+use {tokio::sync::oneshot, zeroize::Zeroizing};
 
 use crate::log;
 use crate::serve::stop_signal;
@@ -67,15 +67,18 @@ use crate::token::{hex, random};
 use accounts::Accounts;
 use api::App;
 use clock::Clock;
-use databases::Shown;
 use guard::Site;
-use home::link::Link;
-use home::{Home, Side};
 use identity::Server;
 use memory::Memory;
 use ports::Ports;
 use upload::Files;
 use upstream::Upstream;
+// For `honk web-view`.
+#[cfg(unix)]
+use {
+    databases::Shown,
+    home::{Home, Side, link::Link},
+};
 
 /// The time between two looks at the certificate files and at old sessions.
 const LOOK_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5000 });
