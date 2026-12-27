@@ -203,8 +203,9 @@ fn start(db: &Path) -> (Server, String) {
         .unwrap();
     let mut server = Server(child);
     let mut log = BufReader::new(server.stderr.take().unwrap());
-    let mut line = String::new();
-    log.read_line(&mut line).unwrap();
+    // A warning can come before the line with the address, for example when the user is root.
+    let line = log.by_ref().lines().map(|line| line.unwrap()).find(|line| line.contains("http://"));
+    let line = line.expect("the server starts");
     let address = line.split("http://").nth(1).unwrap().split('"').next().unwrap().to_owned();
     // Without a reader, the server loses lines of the log.
     thread::spawn(move || std::io::copy(&mut log, &mut std::io::sink()));
