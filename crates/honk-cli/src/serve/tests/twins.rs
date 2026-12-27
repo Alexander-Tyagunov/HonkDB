@@ -168,8 +168,28 @@ fn requests() -> Vec<(&'static str, &'static str, String)> {
         }
     }
     all.push(("POST", "/v1/recall", json!({ "ids": ["1", "2"] }).to_string()));
-    for ask in ["documents", "versions"] {
-        all.push(("POST", "/v1/content", json!({ "ask": ask }).to_string()));
+    for ask in [
+        json!({ "ask": "documents" }),
+        json!({ "ask": "versions" }),
+        json!({ "ask": "types" }),
+        json!({ "ask": "pages" }),
+        json!({ "ask": "find", "words": "giraffe" }),
+        json!({ "ask": "outline", "document": 1 }),
+    ] {
+        all.push(("POST", "/v1/content", ask.to_string()));
+        let call = json!({ "name": "content", "arguments": ask });
+        all.push(("POST", "/mcp", rpc("tools/call", &call)));
+    }
+    for change in [
+        json!({ "op": "add_document", "path": "new", "block": { "type": "page" } }),
+        json!({ "op": "delete_block", "block": 1, "seen": 1 }),
+        json!({ "op": "erase_version", "version": 1 }),
+        json!({ "op": "insert", "collection": "content_media", "record": { "name": "a" } }),
+    ] {
+        for is_dry in [true, false] {
+            let body = json!({ "changes": [change], "dry_run": is_dry });
+            all.push(("POST", "/v1/write", body.to_string()));
+        }
     }
     for body in [
         json!({}),
@@ -293,6 +313,13 @@ async fn a_user_with_a_rule_learns_nothing_about_hidden_data() {
         json!({ "op": "create_collection", "collection": "secret",
             "fields": [{ "name": "total", "type": "int" }] }),
         json!({ "op": "delete", "collection": "orders", "id": 2 }),
+        // Only the second database has a website.
+        json!({ "op": "create_content" }),
+        json!({ "op": "set_type", "name": "page", "definition": { "document": true,
+            "settings": [{ "name": "title", "type": "text" }], "head": { "title": "title", "lang": "en" },
+            "template": [{ "value": "title" }] } }),
+        json!({ "op": "add_document", "path": "index",
+            "block": { "type": "page", "settings": { "title": "A giraffe" } } }),
     ];
     for id in (4..200).step_by(2) {
         differ.push(update("orders", id, &json!({ "status": "secret", "total": 99 })));
