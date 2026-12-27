@@ -16,6 +16,7 @@ use honk_store::{Bytes, Direction, Error as StoreError};
 use serde_json::{Map, Value as Json};
 
 use crate::base64::decode_base64;
+use crate::database::View;
 use crate::error::{ErrorCode, InputError};
 use crate::history::{State, is_run};
 use crate::record::Reader;
@@ -476,8 +477,8 @@ pub(crate) fn check_files(snapshot: &Snapshot) -> Result<()> {
 }
 
 /// Compares the size first, because a prepared database can have a value of 2 GiB here.
-fn read_content(snapshot: &Snapshot, hash: &Hash, size: u64) -> Result<Option<Bytes>> {
-    let contents = snapshot.tree(FILES_TREE)?;
+pub(crate) fn read_content(view: &impl View, hash: &Hash, size: u64) -> Result<Option<Bytes>> {
+    let contents = view.tree(FILES_TREE)?;
     match contents.value_len(hash)? {
         Some(len) if len as u64 != size => Err(damaged("a file has a wrong size")),
         Some(_) => Ok(contents.get(hash)?),

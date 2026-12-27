@@ -10,7 +10,8 @@ pub const FIRST_PAGE: &str = "index";
 /// The folder for pictures and fonts.
 pub const MEDIA: &str = "media";
 
-const MAX_BYTES: usize = 200;
+/// The most bytes of a path.
+pub(crate) const MAX_PATH: usize = 200;
 const MAX_PARTS: usize = 8;
 /// A host can run the files in this folder.
 const FUNCTIONS: &str = "functions";
@@ -25,8 +26,8 @@ pub fn check_path(path: &str) -> Result<(), InputError> {
         let error = InputError::new(format!("'{}' is not a valid path", cut(path)));
         Err(error.code(ErrorCode::InvalidValue).hint(hint))
     };
-    if path.len() > MAX_BYTES || path.split('/').count() > MAX_PARTS {
-        return refuse(&format!("use at most {MAX_BYTES} characters and {MAX_PARTS} parts"));
+    if path.len() > MAX_PATH || path.split('/').count() > MAX_PARTS {
+        return refuse(&format!("use at most {MAX_PATH} characters and {MAX_PARTS} parts"));
     }
     for part in path.split('/') {
         let is_good = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-';
@@ -66,12 +67,12 @@ mod tests {
 
     #[test]
     fn a_path_is_a_safe_name_for_a_file() {
-        let long = "a".repeat(MAX_BYTES);
+        let long = "a".repeat(MAX_PATH);
         for good in ["index", "about", "blog/2026-first", "404", "a/b/c/d/e/f/g/h", "com10", &long]
         {
             check_path(good).unwrap();
         }
-        let longer = "a".repeat(MAX_BYTES + 1);
+        let longer = "a".repeat(MAX_PATH + 1);
         for bad in [
             "",
             "/",

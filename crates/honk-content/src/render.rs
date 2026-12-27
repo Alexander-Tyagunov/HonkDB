@@ -13,9 +13,10 @@ use serde_json::{Map, Value as Json};
 
 use crate::atoms::{escape, url};
 use crate::definition::{BlockType, Kind, Setting, wrong};
-use crate::path::{MEDIA, address};
+use crate::path::{MAX_PATH, MEDIA, address};
 use crate::rich;
 use crate::template::{Attribute, EMPTY_TAGS, Element, Name, Node, Part};
+use crate::values::references;
 
 /// The most bytes of one page.
 pub const MAX_PAGE: usize = 4 << 20;
@@ -115,6 +116,29 @@ impl Document {
     fn kind(&self, block: usize) -> &BlockType {
         // `new` made sure of the key.
         &self.types[&self.blocks[block].kind]
+    }
+
+    /// The most bytes of its HTML, without the documents that it shows. The path of another document can
+    /// change later, so this counts the longest one for each link.
+    pub(crate) fn own_size(&self) -> Result<usize, InputError> {
+        // The address of the site stands in the head two times.
+        const MAX_ORIGIN: usize = 2 * 300;
+        let mut paths = BTreeMap::new();
+        for (i, block) in self.blocks.iter().enumerate() {
+            let settings = &self.kind(i).definition.settings;
+            references(settings, &block.settings, &mut |kind, id| {
+                if kind == Kind::Document {
+                    paths.insert(id, "x".repeat(MAX_PATH));
+                }
+            });
+        }
+        let site = Site { documents: &BTreeMap::new(), paths: &paths, origin: None };
+        let mut html = String::new();
+        if self.root().definition.head.is_some() {
+            return Ok(site.page_of(0, self, false)?.html.len() + MAX_ORIGIN + 2 * MAX_PATH);
+        }
+        site.write(self, &mut html, false)?;
+        Ok(html.len())
     }
 
     /// The documents that this one shows, each as often as it does. The work is the one of a page, but
@@ -234,7 +258,10 @@ pub struct Page {
 impl Site<'_> {
     /// Makes the page of a document with a head.
     pub fn page(&self, id: u64) -> Result<Page, InputError> {
-        let document = self.document(id)?;
+        self.page_of(id, self.document(id)?, true)
+    }
+
+    fn page_of(&self, id: u64, document: &Document, is_complete: bool) -> Result<Page, InputError> {
         let Some(head) = &document.root().definition.head else {
             return Err(wrong("a document without a head is no page"));
         };
@@ -281,7 +308,7 @@ impl Site<'_> {
             tag("<script src=\"", file, "\" defer></script>\n");
         }
         out.push_str("</head>\n<body>\n");
-        let visits = self.write(document, &mut out)?;
+        let visits = self.write(document, &mut out, is_complete)?;
         out.push_str("\n</body>\n</html>\n");
         Ok(Page { html: out, visits })
     }
@@ -289,7 +316,7 @@ impl Site<'_> {
     /// Makes only the part of a document, without a head.
     pub fn part(&self, id: u64) -> Result<Page, InputError> {
         let mut html = String::new();
-        let visits = self.write(self.document(id)?, &mut html)?;
+        let visits = self.write(self.document(id)?, &mut html, true)?;
         Ok(Page { html, visits })
     }
 
@@ -298,7 +325,13 @@ impl Site<'_> {
         document.ok_or_else(|| wrong(format!("document {id} is not in this version")))
     }
 
-    fn write(&self, document: &Document, out: &mut String) -> Result<u64, InputError> {
+    /// Without `is_complete`, it leaves out the other documents.
+    fn write(
+        &self,
+        document: &Document,
+        out: &mut String,
+        is_complete: bool,
+    ) -> Result<u64, InputError> {
         let (mut visits, mut blocks) = (0_u64, 0_usize);
         let mut stack = Vec::new();
         let mut enter = |document, block, stack: &mut Vec<_>| -> Result<(), InputError> {
@@ -321,8 +354,7 @@ impl Site<'_> {
             };
             visits += 1;
             if out.len() > MAX_PAGE {
-                let error = format!("the page has more than {} MB", MAX_PAGE >> 20);
-                return Err(wrong(error).hint("divide it into several pages"));
+                return Err(too_large());
             }
             match node {
                 Node::Text(text) => escape(text, out),
@@ -358,7 +390,8 @@ impl Site<'_> {
                     }
                 }
                 Node::Document(name) => {
-                    if let Some(id) = scope.find(name).and_then(|(_, value)| value.as_u64()) {
+                    let id = scope.find(name).and_then(|(_, value)| value.as_u64());
+                    if let Some(id) = id.filter(|_| is_complete) {
                         enter(self.document(id)?, 0, &mut stack)?;
                     }
                 }
@@ -474,6 +507,11 @@ fn start(document: &Document, block: usize) -> Result<Frame<'_>, InputError> {
     };
     let scope = Scope { document, block, item: None };
     Ok(Frame { nodes: template.nodes.iter(), scope, end: None })
+}
+
+pub(crate) fn too_large() -> InputError {
+    let error = format!("the page has more than {} MB", MAX_PAGE >> 20);
+    wrong(error).hint("divide it into several pages")
 }
 
 pub(crate) fn too_many() -> InputError {

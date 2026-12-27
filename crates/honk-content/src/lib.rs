@@ -5,16 +5,37 @@
 //! tree of blocks with a path. A **version** is what visitors see: finished, and for ever the same.
 
 mod atoms;
+mod change_type;
+mod changes;
 mod definition;
+mod draft;
+mod file;
+// The server looks at pictures with the same code. It is a part of the command, which has no library.
+#[path = "../../honk-cli/src/image.rs"]
+#[allow(dead_code, missing_docs, reason = "this crate uses a part")]
+mod image;
+mod operation;
 mod path;
+mod place;
+mod publish;
 mod render;
+mod restore;
 mod rich;
+mod store;
 mod template;
 mod values;
+mod version;
 
 pub use atoms::json_for_page;
 pub use definition::{BlockType, Definition, Head, Kind, MAX_DEFINITION, Setting, Slot};
+pub use draft::Batch;
+pub use operation::*;
 pub use path::{FIRST_PAGE, MEDIA, address, check_path};
 pub use render::{Document, MAX_BLOCKS, MAX_PAGE, Page, Picture, PublicBlock, Site};
+pub use store::{
+    BLOCKS, DOCUMENTS, FILES, MAX_LEVELS, PUBLIC_FILES, PUBLISHED, SITE, TYPES, VERSIONS, create,
+    create_in,
+};
 pub use template::{MAX_NODES, Template};
 pub use values::MAX_SETTINGS;
+pub use version::{Body, Entry, MAX_DOCUMENTS, PublicTypes, Version};

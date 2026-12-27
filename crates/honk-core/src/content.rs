@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::database::{View, damaged_schema};
 use crate::error::{ErrorCode, InputError};
-use crate::{Collection, Field, Result, Snapshot, Value, Writer, keys};
+use crate::file::read_content;
+use crate::{Collection, Field, File, Result, Snapshot, Value, Writer, keys};
 
 /// What nobody can change in a collection of the content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,6 +124,29 @@ impl Writer<'_> {
     pub fn content_record(&self, collection: &str, id: u64) -> Result<Option<Values>> {
         let c = self.catalog.position(collection)?;
         if self.exists(c, id)? { self.load(c, id).map(Some) } else { Ok(None) }
+    }
+
+    /// The ids of all records. It does not look at the rights of a client.
+    pub fn all_content_ids(&self, collection: &str) -> Result<Vec<u64>> {
+        let collection = self.catalog.collection(collection)?;
+        let tree = self.txn.tree(&collection.records_tree())?;
+        let mut range = tree.range(&[], None, Direction::Forward)?;
+        let mut ids = Vec::new();
+        while let Some(entry) = range.next_entry()? {
+            self.change.work.tick()?;
+            ids.push(keys::id_of(entry.key()).ok_or_else(damaged_schema)?);
+        }
+        Ok(ids)
+    }
+
+    /// The bytes of a file in a record of this transaction.
+    pub fn content_file(&self, file: &File) -> Result<Vec<u8>> {
+        if let Some(content) = file.new_content() {
+            return Ok(content.to_vec());
+        }
+        let found = read_content(self, &file.sha256(), file.size())?;
+        self.change.work.step(found.as_ref().map_or(0, |found| found.len()))?;
+        Ok(found.ok_or_else(damaged_schema)?.to_vec())
     }
 
     /// The ids of the records with this value in a field with an index, in their order. It does not look
