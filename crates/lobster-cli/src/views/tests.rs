@@ -44,7 +44,8 @@ impl Stand {
 
     async fn send(&self, request: &str) -> String {
         let mut stream = TcpStream::connect(self.at).await.unwrap();
-        stream.write_all(request.as_bytes()).await.unwrap();
+        // On macOS, the port can end the connection while a long request is still on its way.
+        let _ = stream.write_all(request.as_bytes()).await;
         let mut answer = Vec::new();
         // The port can end the connection before it read all of a long request.
         let _ = stream.read_to_end(&mut answer).await;
