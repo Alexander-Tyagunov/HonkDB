@@ -8,7 +8,7 @@ mod test_dir;
 use std::sync::LazyLock;
 
 use libfuzzer_sys::fuzz_target;
-use lobster_core::Database;
+use lobster_core::{Database, Params};
 use lobster_import::{Export, FileKind, Recipe, Tab, read_tabs};
 use test_dir::TestDir;
 
@@ -42,7 +42,8 @@ fuzz_target!(|text: &str| {
     db.check().unwrap();
     let snapshot = db.read().unwrap();
     for (tab, kind) in recipe.tabs.iter().zip(FileKind::ALL.into_iter().cycle()) {
-        let export = Export { query: tab.into.clone(), steps: Vec::new(), kind };
+        let (query, params) = (tab.into.clone(), Params::default());
+        let export = Export { query, steps: Vec::new(), kind, params, zone: None };
         export.run(&snapshot, std::io::sink(), |_| true).unwrap();
     }
 });
