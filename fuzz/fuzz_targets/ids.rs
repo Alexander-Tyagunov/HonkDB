@@ -3,8 +3,8 @@
 
 use std::collections::BTreeSet;
 
+use honk_store::{Direction, Feature, Store};
 use libfuzzer_sys::fuzz_target;
-use lobster_store::{Direction, Feature, Store};
 
 #[path = "../memory.rs"]
 mod memory;

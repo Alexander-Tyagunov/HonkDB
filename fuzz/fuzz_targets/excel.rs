@@ -8,15 +8,14 @@ use std::io::{Cursor, Write};
 use std::path::PathBuf;
 use std::sync::{LazyLock, Once};
 
+use honk_core::Database;
+use honk_import::{read_tabs, suggest};
+use honk_store::Store;
 use libfuzzer_sys::fuzz_target;
-use lobster_core::Database;
-use lobster_import::{read_tabs, suggest};
-use lobster_store::Store;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
-static DIR: LazyLock<PathBuf> = LazyLock::new(|| {
-    std::env::temp_dir().join(format!("lobster-fuzz-excel-{}", std::process::id()))
-});
+static DIR: LazyLock<PathBuf> =
+    LazyLock::new(|| std::env::temp_dir().join(format!("honk-fuzz-excel-{}", std::process::id())));
 
 /// The byte between two parts. It is never in UTF-8.
 const END: u8 = 0xff;
@@ -61,7 +60,7 @@ fn import(bytes: &[u8]) {
     let path = DIR.join(name);
     std::fs::write(&path, packed).unwrap();
     let Ok(tabs) = read_tabs(&path) else { return };
-    let database = DIR.join("db.lobster");
+    let database = DIR.join("db.honk");
     let _ = std::fs::remove_file(&database);
     let db = Database::create(&database).unwrap();
     let suggestion = suggest(&tabs, db.read().unwrap().catalog());

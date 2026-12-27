@@ -6,7 +6,7 @@ that you can run again. Status: `done`, `part` (the missing part is in the line)
 
 There are two gates:
 
-- **T, trial**: the owner installs LobsterDB in a cloud account and tries it with real use.
+- **T, trial**: the owner installs HonkDB in a cloud account and tries it with real use.
 - **R, release**: other people can trust it with their data. It needs all T lines too.
 
 The scope is one machine: one process owns one file, and serves many clients. Replication and
@@ -23,9 +23,9 @@ with it. The guides must say this.
 | D4 | T | No space, a read error or a short write gives an error, and the last commit stays readable | fault injection on each call | done |
 | D5 | T | On macOS, a commit uses `F_FULLFSYNC` | source of the pinned Rust version, and a check that a release build does not skip the sync | done: `scripts/check-sync.sh` counts the calls of a release program: 3 for an import, 0 for a query |
 | D6 | T | A damaged page gives an error and never a wrong answer | flipped bits in each of the five page kinds | done |
-| D7 | T | `lobster check` reads the complete file: pages, trees, freelist, records, indexes and links. Writers continue | test with damage in each part | done |
+| D7 | T | `honk check` reads the complete file: pages, trees, freelist, records, indexes and links. Writers continue | test with damage in each part | done |
 | D8 | T | Open reports when one meta page is damaged and it uses the older commit | test | done |
-| D9 | R | The file can become smaller: `lobster compact` writes a compact copy | test | done |
+| D9 | R | The file can become smaller: `honk compact` writes a compact copy | test | done |
 
 **Why D3.** Linux file systems can mark pages as clean after a failed `fsync`, so a second `fsync` can
 succeed without the data. The authors tested ext4, XFS and Btrfs, and PostgreSQL, LMDB, LevelDB,
@@ -51,25 +51,25 @@ one commit with two syncs, which gives most of the speed without this risk.
 
 | # | Gate | Must | Proof | Status |
 |---|---|---|---|---|
-| B1 | T | `lobster backup` copies one complete commit to a local file while clients write, and checks the copy | tests with writers, also through the server | done |
+| B1 | T | `honk backup` copies one complete commit to a local file while clients write, and checks the copy | tests with writers, also through the server | done |
 | B2 | T | A restore never overwrites a database without a flag, and checks the copy first | test | done |
 | B3 | T | The guides give the largest loss and the time to restore, measured for 1 GB | [deploy.md](deploy.md): 0.9 GB, backup 8 s, restore 5 s on a Mac | part: not measured on a cloud disk |
-| B4 | R | The file has a list of the features that it uses. A program that does not know one refuses the file and names the feature | test | done: `lobster-store/tests/format.rs` |
+| B4 | R | The file has a list of the features that it uses. A program that does not know one refuses the file and names the feature | test | done: `honk-store/tests/format.rs` |
 | B5 | R | Files of each released version stay in the tests, and each new version opens them | `tests/old_files.rs` with a file of format 1. `tests/old_features.rs` with a file that has all 15 features, and an encrypted one | done. Each release that adds a feature adds a file |
-| B6 | R | An upgrade of a file keeps the old file until the new one passes `check` | test | done: `lobster-core/tests/old_files.rs`, and a button in the app |
+| B6 | R | An upgrade of a file keeps the old file until the new one passes `check` | test | done: `honk-core/tests/old_files.rs`, and a button in the app |
 
-The upload to object storage uses the tool of the cloud, with the identity of the machine. LobsterDB
+The upload to object storage uses the tool of the cloud, with the identity of the machine. HonkDB
 holds no cloud keys. The metric "age of the last backup" is the time of the newest checked copy.
 
 A snapshot of the one disk that holds the file is like a power cut, so D1 and D2 make it usable. The
-guides still use `lobster backup`, because it is checked before you need it and can go to another
+guides still use `honk backup`, because it is checked before you need it and can go to another
 account.
 
 ## 3. Server
 
 | # | Gate | Must | Proof | Status |
 |---|---|---|---|---|
-| S1 | T | `lobster serve` owns the file. A second process cannot open it | `tests/server.rs` | done |
+| S1 | T | `honk serve` owns the file. A second process cannot open it | `tests/server.rs` | done |
 | S2 | T | 100 clients read and write at the same time for 10 minutes. No error, and `check` passes | `tests/load.rs` with `LOAD_SECONDS=600` in a container with 1 GiB: 6,390 requests for each second | done |
 | S3 | T | A slow or silent client cannot stop the others: limits for time, size, rows, memory, connections and open snapshots | `serve/tests.rs`: slow and large requests, clients that do not read, connections of one address, a query that needs too much memory or time | part: slow clients can stop the pictures of others and delay small answers, see S14 |
 | S4 | T | A stop signal ends the running requests, and then closes the file | `serve/tests.rs` | done |
@@ -169,9 +169,9 @@ The guides have the sources.
 | # | Gate | Must | Status |
 |---|---|---|---|
 | Q1 | T | All checks pass on Linux, macOS and Windows | part: local only, see below. Nothing ran on Windows |
-| Q2 | R | Guides: start, LobsterQuery, file format, server, backup, security, limits | done: [start](start.md), [LobsterQuery](lobsterquery.md), [format](format.md), [server](server.md), [backup](backup.md), [security](../SECURITY.md), [limits](limits.md) |
+| Q2 | R | Guides: start, HonkQuery, file format, server, backup, security, limits | done: [start](start.md), [HonkQuery](honkquery.md), [format](format.md), [server](server.md), [backup](backup.md), [security](../SECURITY.md), [limits](limits.md) |
 | Q3 | R | Each limit has a number and a test (record size, key size, fields, collections, file size, readers) | done: [limits.md](limits.md) names the test of each one |
-| Q4 | R | Examples in the documents run in a test | done: queries, triggers, schedules, the options of each `lobster` command and the requests to the server |
+| Q4 | R | Examples in the documents run in a test | done: queries, triggers, schedules, the options of each `honk` command and the requests to the server |
 | Q5 | R | Version numbers follow semantic versioning, and a change log exists | done: [CHANGELOG.md](../CHANGELOG.md) |
 
 ### Where the checks ran
@@ -205,7 +205,7 @@ An independent critic read the first version, the engine and the tests in Decemb
 | Open uses an older commit without a word | D8. We report it and do not refuse to start; the reason is above |
 | "Read the state from the disk again" is not safe after a failed sync | Correct, and the simulation found the same fault. The first write now repeats the meta page. We do not demand a restart of the machine, because this makes the page dirty again; S11 ends the server |
 | Shared commits need a way to drop one bad request | S9 |
-| No `lobster check` command, and `check` blocks writers | D7 |
+| No `honk check` command, and `check` blocks writers | D7 |
 | Only one page kind has a test with flipped bits | D6 is `part` |
 | Network file systems | S10 |
 | The container rule contradicted the address rule | S5 |

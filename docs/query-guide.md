@@ -1,11 +1,11 @@
-# Learn LobsterQuery
+# Learn HonkQuery
 
 This page goes from the first query to sums over linked records. Each query has its real result below it, and a test
 runs all of them again. [Mistakes in queries](query-mistakes.md) is a page of its own, and
 [the reference](query-reference.md) has each function, type and limit.
 
-You can type a query in the web app under **Ask a query**, in the desktop app, in `lobster shell`, or after
-`lobster query`. A query never changes your data.
+You can type a query in the web app under **Ask a query**, in the desktop app, in `honk shell`, or after
+`honk query`. A query never changes your data.
 
 ## The example shop
 
@@ -55,7 +55,7 @@ An order has one or more items. `order` and `product` are links too.
 | 7 | 5 | 1 | 1 | 40 |
 | 8 | 6 | 2 | 6 | 9.5 |
 
-`lobster demo shop.lobster` makes a larger shop with the same names. The queries work there too, with other numbers.
+`honk demo shop.honk` makes a larger shop with the same names. The queries work there too, with other numbers.
 
 ## Read a query from left to right
 
@@ -157,7 +157,7 @@ customers | where email matches "[a-z]{2,3}@.*" | select name, email
 | Ada Berg | ada@example.com |
 | Bo Costa | bo@example.com |
 
-[Patterns](lobsterquery.md#patterns) has the rules.
+[Patterns](honkquery.md#patterns) has the rules.
 
 ### Find missing values
 
@@ -446,7 +446,7 @@ orders as of today() - 7 | group status | agg count()
 orders as of "2026-12-01" | where id = 1
 ```
 
-[Earlier data](lobsterquery.md#earlier-data) has the details.
+[Earlier data](honkquery.md#earlier-data) has the details.
 
 ## Use a value from outside
 
@@ -454,10 +454,10 @@ When a person or a program gives the value, never put it into the text of the qu
 the value next to the query:
 
 ```bash
-lobster query shop.lobster 'customers | where name = $name' --params '{"name": "Ada Berg"}'
+honk query shop.honk 'customers | where name = $name' --params '{"name": "Ada Berg"}'
 ```
 
-Then the value stays a value, whatever is in it. [Parameters](lobsterquery.md#parameters) has the types.
+Then the value stays a value, whatever is in it. [Parameters](honkquery.md#parameters) has the types.
 
 ## Questions and their queries
 

@@ -7,13 +7,12 @@ use std::path::PathBuf;
 use std::sync::LazyLock;
 use std::time::Duration;
 
+use honk_core::{Database, QueryOptions, Type, Value};
+use honk_store::{Direction, ReadTxn, Store};
 use libfuzzer_sys::fuzz_target;
-use lobster_core::{Database, QueryOptions, Type, Value};
-use lobster_store::{Direction, ReadTxn, Store};
 
-static PATH: LazyLock<PathBuf> = LazyLock::new(|| {
-    std::env::temp_dir().join(format!("lobster-fuzz-file-{}", std::process::id()))
-});
+static PATH: LazyLock<PathBuf> =
+    LazyLock::new(|| std::env::temp_dir().join(format!("honk-fuzz-file-{}", std::process::id())));
 
 fuzz_target!(|bytes: &[u8]| {
     std::fs::write(&*PATH, bytes).unwrap();
@@ -43,7 +42,7 @@ fn use_store() -> Option<()> {
 }
 
 /// Counts keys with the counts of the tree and with a scan. A checked file must give the same.
-fn compare_counts(read: &ReadTxn, name: &str) -> lobster_store::Result<()> {
+fn compare_counts(read: &ReadTxn, name: &str) -> honk_store::Result<()> {
     let tree = read.tree(name)?;
     let mut keys = Vec::new();
     let mut range = tree.range(&[], None, Direction::Forward)?;
@@ -56,7 +55,7 @@ fn compare_counts(read: &ReadTxn, name: &str) -> lobster_store::Result<()> {
         same &= tree.key_at(n as u64)?.as_ref() == Some(key);
         same &= tree.has_key_in(key, None)? && tree.get(key)?.is_some();
     }
-    if same { Ok(()) } else { Err(lobster_store::Error::Corrupt("wrong counts".into())) }
+    if same { Ok(()) } else { Err(honk_store::Error::Corrupt("wrong counts".into())) }
 }
 
 fn use_database() -> Option<()> {

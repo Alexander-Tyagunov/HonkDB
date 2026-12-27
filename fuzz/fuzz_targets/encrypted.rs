@@ -6,8 +6,8 @@ mod test_dir;
 
 use std::sync::LazyLock;
 
+use honk_core::{Database, Field, Secret, Type, Value};
 use libfuzzer_sys::fuzz_target;
-use lobster_core::{Database, Field, Secret, Type, Value};
 use test_dir::TestDir;
 
 const PAGE: usize = 4096;
@@ -19,7 +19,7 @@ struct Base {
 
 static BASE: LazyLock<Base> = LazyLock::new(|| {
     let dir = TestDir::new("fuzz-encrypted");
-    let (path, file) = (dir.join("a.lobster"), dir.join("secret"));
+    let (path, file) = (dir.join("a.honk"), dir.join("secret"));
     Secret::write_new_key(&file).unwrap();
     let secret = Secret::read_key(&file).unwrap();
     let db = Database::create_with_history_as(&path, Some(&secret)).unwrap();
@@ -56,7 +56,7 @@ fuzz_target!(|bytes: &[u8]| {
     }
     // One folder for each input, because a static value never goes away.
     let dir = TestDir::new("fuzz-encrypted");
-    let path = dir.join("a.lobster");
+    let path = dir.join("a.honk");
     std::fs::write(&path, &file).unwrap();
     if let Ok(db) = Database::open_as(&path, Some(&base.secret), 1 << 20)
         && let Ok(snapshot) = db.read()

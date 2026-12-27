@@ -7,11 +7,11 @@ set -u
 umask 022
 systemd-detect-virt --quiet --container || { echo "run this only in a new container" >&2 && exit 1; }
 cd /root || exit 1
-deb=$(ls /root/lobsterdb_*.deb)
-data=/var/lib/lobsterdb
-db=$data/main.lobster
-mark=/var/lib/lobsterdb.enabled
-unit=lobsterdb.service
+deb=$(ls /root/honkdb_*.deb)
+data=/var/lib/honkdb
+db=$data/main.honk
+mark=/var/lib/honkdb.enabled
+unit=honkdb.service
 changes=/etc/systemd/system/$unit.d
 policy=/usr/sbin/policy-rc.d
 at=http://127.0.0.1:7600
@@ -91,7 +91,7 @@ variant() {
 finish() {
     echo
     echo "== what systemd says about limits that it cannot use here"
-    journalctl -b --no-pager -o cat | grep -i -E 'lobsterdb.*(ignoring|not supported|proceeding without)' | sort -u | head
+    journalctl -b --no-pager -o cat | grep -i -E 'honkdb.*(ignoring|not supported|proceeding without)' | sort -u | head
     t "no token in the log" no sh -c "journalctl --no-pager | grep -q -F -f /root/token"
     echo
     if test "$wrong" -eq 0; then
@@ -124,12 +124,12 @@ t "without a token, the answer is 401" is "$(code)" 401
 systemctl stop $unit
 printf 'name,size\nkept,1\n' >/tmp/notes.csv
 chmod 644 /tmp/notes.csv
-t "example data" as lobsterdb lobster import "$db" /tmp/notes.csv --into notes
+t "example data" as honkdb honk import "$db" /tmp/notes.csv --into notes
 systemctl start $unit
 t "the server runs again" runs
-(umask 077 && as lobsterdb lobster token add "$db" test --role read >/root/token)
+(umask 077 && as honkdb honk token add "$db" test --role read >/root/token)
 (umask 077 && printf 'Authorization: Bearer %s\n' "$(cat /root/token)" >/root/header)
-echo 'Authorization: Bearer lob_0' >/root/wrong
+echo 'Authorization: Bearer hnk_0' >/root/wrong
 t "with the token, the answer has the data" data_is_there
 t "with a wrong token, the answer is 401" is "$(code /root/wrong)" 401
 
@@ -141,7 +141,7 @@ t "and on no address of the network" no grep -q -v -x -e '127.0.0.1:7600' -e '\[
 
 echo "== the user and the limits of the running server"
 status=/proc/$(pid)/status
-t "it runs as lobsterdb" is "$(awk '/^Uid/{print $2, $3, $4}' "$status")" "$(id -u lobsterdb) $(id -u lobsterdb) $(id -u lobsterdb)"
+t "it runs as honkdb" is "$(awk '/^Uid/{print $2, $3, $4}' "$status")" "$(id -u honkdb) $(id -u honkdb) $(id -u honkdb)"
 for set in CapInh CapPrm CapEff CapBnd CapAmb; do
     t "no right in $set" is "$(awk "/^$set/{print \$2}" "$status")" 0000000000000000
 done
@@ -158,34 +158,34 @@ systemctl show $unit -p User -p ProtectSystem -p ProtectHome -p PrivateTmp -p Pr
 # only a warning. First without the limits, so that a refusal comes from them and not from the rights of the files.
 mkdir -m 1777 /opt/open
 mkdir -m 755 /home/open
-cat >/usr/local/bin/lobster-probe <<'E'
+cat >/usr/local/bin/honk-probe <<'E'
 #!/bin/sh
 yes_no() { if "$@" >/dev/null 2>&1; then echo yes; else echo no; fi; }
 echo "write outside: $(yes_no touch /opt/open/file)"
 echo "see home: $(yes_no ls /home/open)"
 echo "netlink: $(yes_no ip link)"
-echo "write data: $(yes_no touch /var/lib/lobsterdb/probe)"
+echo "write data: $(yes_no touch /var/lib/honkdb/probe)"
 E
-chmod 755 /usr/local/bin/lobster-probe
-as lobsterdb /usr/local/bin/lobster-probe >/tmp/without
+chmod 755 /usr/local/bin/honk-probe
+as honkdb /usr/local/bin/honk-probe >/tmp/without
 t "without the limits, all is permitted" is "$(grep -c yes /tmp/without)" 4
 rm -f /opt/open/file "$data/probe"
-sed -e 's|^ExecStart=.*|ExecStart=/usr/local/bin/lobster-probe|' -e 's/^Type=.*/Type=oneshot/' -e '/^Restart/d' \
-    -e '/^\[Install\]/,$d' /usr/lib/systemd/system/$unit >/run/systemd/system/lobster-probe.service
+sed -e 's|^ExecStart=.*|ExecStart=/usr/local/bin/honk-probe|' -e 's/^Type=.*/Type=oneshot/' -e '/^Restart/d' \
+    -e '/^\[Install\]/,$d' /usr/lib/systemd/system/$unit >/run/systemd/system/honk-probe.service
 systemctl daemon-reload
-systemctl start lobster-probe.service
+systemctl start honk-probe.service
 journalctl --sync
-journalctl -b --no-pager -o cat -u lobster-probe.service >/tmp/within
+journalctl -b --no-pager -o cat -u honk-probe.service >/tmp/within
 t "with them, it cannot write outside its folder" grep -q 'write outside: no' /tmp/within
 t "it cannot see the homes" grep -q 'see home: no' /tmp/within
 t "it cannot open another kind of socket" grep -q 'netlink: no' /tmp/within
 t "it can write its data" grep -q 'write data: yes' /tmp/within
-rm -f /run/systemd/system/lobster-probe.service /usr/local/bin/lobster-probe "$data/probe"
+rm -f /run/systemd/system/honk-probe.service /usr/local/bin/honk-probe "$data/probe"
 systemctl daemon-reload
 
 echo "== other users"
 t "another user cannot read the database" no as nobody cat "$db"
-t "another user cannot make a token" no sh -c "cd / && runuser -u nobody -- lobster token add '$db' other >/dev/null"
+t "another user cannot make a token" no sh -c "cd / && runuser -u nobody -- honk token add '$db' other >/dev/null"
 
 echo "== a crash"
 old=$(pid)
@@ -206,11 +206,11 @@ systemctl stop $unit
 dpkg -i "$deb" >/tmp/message 2>&1
 t "an update of a stopped server" is "$?" 0
 t "it stays stopped" off enabled
-t "and it gives no warning" no grep -q 'journalctl -u lobsterdb' /tmp/message
+t "and it gives no warning" no grep -q 'journalctl -u honkdb' /tmp/message
 systemctl start $unit
 
 echo "== removal"
-t "a removal" dpkg -r lobsterdb
+t "a removal" dpkg -r honkdb
 t "no server" no curl -q -s --noproxy '*' $at/readyz
 t "the mark is there" test -e $mark
 t "a new installation" dpkg -i "$deb"
@@ -218,13 +218,13 @@ t "the server runs" runs
 t "the mark is gone" test ! -e $mark
 t "the old token opens the old data" data_is_there
 systemctl stop $unit
-dpkg -r lobsterdb >/dev/null 2>&1
+dpkg -r honkdb >/dev/null 2>&1
 t "stopped by hand and removed: a new installation" dpkg -i "$deb"
 t "the server runs, as the guide says" runs
 
 echo "== a removal that fails"
 dpkg -i /root/stuck.deb >/dev/null 2>&1
-t "the removal fails" no dpkg -r lobsterdb
+t "the removal fails" no dpkg -r honkdb
 t "the server runs again" runs
 t "the mark is gone" test ! -e $mark
 t "back to the right package" dpkg -i "$deb"
@@ -233,11 +233,11 @@ echo "== disabled"
 systemctl disable --now $unit >/dev/null 2>&1
 t "an update" dpkg -i /root/newer.deb
 t "it stays off" off disabled
-t "a removal" dpkg -r lobsterdb
+t "a removal" dpkg -r honkdb
 t "no mark" test ! -e $mark
 t "a new installation" dpkg -i "$deb"
 t "it stays off" off disabled
-t "a purge" dpkg --purge lobsterdb
+t "a purge" dpkg --purge honkdb
 t "no mark" test ! -e $mark
 t "a new installation" dpkg -i "$deb"
 t "after a purge it runs, as the guide says" runs
@@ -248,10 +248,10 @@ systemctl disable --now $unit >/dev/null 2>&1
 systemctl mask $unit >/dev/null 2>&1
 t "an update" dpkg -i /root/newer.deb
 t "it stays off" off masked
-t "a removal" dpkg -r lobsterdb
+t "a removal" dpkg -r honkdb
 t "a new installation" dpkg -i "$deb"
 t "it stays off" off masked
-t "a purge" dpkg --purge lobsterdb
+t "a purge" dpkg --purge honkdb
 t "a new installation" dpkg -i "$deb"
 t "it stays off" off masked
 systemctl unmask $unit >/dev/null 2>&1
@@ -259,10 +259,10 @@ systemctl enable --now $unit >/dev/null 2>&1
 t "after unmask and enable, it runs" runs
 
 echo "== changes of the owner"
-change Environment=LOBSTER_TEST=kept
-dpkg --purge lobsterdb >/dev/null 2>&1
+change Environment=HONK_TEST=kept
+dpkg --purge honkdb >/dev/null 2>&1
 t "a new installation after a purge" dpkg -i "$deb"
-t "it still has the change" sh -c "systemctl show -p Environment $unit | grep -q LOBSTER_TEST=kept"
+t "it still has the change" sh -c "systemctl show -p Environment $unit | grep -q HONK_TEST=kept"
 no_change
 systemctl restart $unit
 
@@ -273,14 +273,14 @@ install_with 'policy-rc.d does not permit it' "an update" /root/newer.deb
 warns
 t "the old server still runs" is "$(pid)" "$old"
 t "the package asked for a restart" grep -q -x "$unit restart" /tmp/asked
-t "a removal" dpkg -r lobsterdb
+t "a removal" dpkg -r honkdb
 t "it stops the server" no curl -q -s --noproxy '*' $at/readyz
 install_with 'policy-rc.d does not permit a start' "a new installation" "$deb"
 warns
 t "the server does not run now, but starts with the machine" off enabled
 t "the package asked for a start" grep -q -x "$unit start" /tmp/asked
 for answer in 0 104; do
-    dpkg --purge lobsterdb >/dev/null 2>&1
+    dpkg --purge honkdb >/dev/null 2>&1
     answers $answer
     t "with the answer $answer, a new installation" dpkg -i "$deb"
     t "the server runs" runs
@@ -297,23 +297,23 @@ t "an update" dpkg -i /root/newer.deb
 t "the server runs" runs
 
 echo "== a server that fails"
-dpkg --purge lobsterdb >/dev/null 2>&1
+dpkg --purge honkdb >/dev/null 2>&1
 change ExecStart= "ExecStart=/bin/sh -c 'sleep 3; exit 1'"
-install_with 'lobsterdb does not run yet' "a new installation, and the server fails after 3 seconds" "$deb"
+install_with 'honkdb does not run yet' "a new installation, and the server fails after 3 seconds" "$deb"
 warns
 change ExecStart= ExecStart=/bin/false
 systemctl reset-failed $unit
 systemctl restart $unit
 sleep 1
 t "the server fails again and again" is "$(systemctl is-active $unit)" activating
-install_with 'lobsterdb does not run after the update' "an update" /root/newer.deb
+install_with 'honkdb does not run after the update' "an update" /root/newer.deb
 warns
 change ExecStart= ExecStart=/bin/false Restart=no
 systemctl reset-failed $unit
 systemctl restart $unit
 sleep 1
 t "the server failed and stopped" is "$(systemctl is-active $unit)" failed
-install_with 'lobsterdb failed before the update and is still stopped' "an update" "$deb"
+install_with 'honkdb failed before the update and is still stopped' "an update" "$deb"
 warns
 t "it is still stopped" is "$(systemctl is-active $unit)" failed
 no_change
@@ -323,37 +323,37 @@ t "without the changes, the server runs" runs
 t "the old token opens the old data" data_is_there
 
 echo "== another program has the port"
-dpkg --purge lobsterdb >/dev/null 2>&1
-dpkg-deb --fsys-tarfile "$deb" | tar -x -O ./usr/bin/lobster >/usr/local/bin/other-lobster
-chmod 755 /usr/local/bin/other-lobster
+dpkg --purge honkdb >/dev/null 2>&1
+dpkg-deb --fsys-tarfile "$deb" | tar -x -O ./usr/bin/honk >/usr/local/bin/other-honk
+chmod 755 /usr/local/bin/other-honk
 install -d -o nobody -m 700 /tmp/other
-as nobody /usr/local/bin/other-lobster new /tmp/other/a.lobster >/dev/null
-as nobody /usr/local/bin/other-lobster serve /tmp/other/a.lobster >/dev/null 2>&1 &
+as nobody /usr/local/bin/other-honk new /tmp/other/a.honk >/dev/null
+as nobody /usr/local/bin/other-honk serve /tmp/other/a.honk >/dev/null 2>&1 &
 t "the other program runs" ready
-install_with 'journalctl -u lobsterdb' "a new installation" "$deb"
+install_with 'journalctl -u honkdb' "a new installation" "$deb"
 warns
 journalctl --sync
 t "the log names the reason" sh -c "journalctl -u $unit --no-pager -o cat | grep -q 'another program answers on 127.0.0.1:7600 already'"
-pkill -x other-lobster
+pkill -x other-honk
 sleep 1
 systemctl reset-failed $unit
 systemctl restart $unit
 t "when the port is free, the server runs" runs
 t "the old token opens the old data" data_is_there
-rm -rf /usr/local/bin/other-lobster /tmp/other
+rm -rf /usr/local/bin/other-honk /tmp/other
 
 echo "== the backup and the key are off"
-backups=/var/lib/lobsterdb-backup
-conf=/etc/lobsterdb
+backups=/var/lib/honkdb-backup
+conf=/etc/honkdb
 cloud=/opt/cloud
 other_state() { echo "$(systemctl is-active "$1") $(systemctl is-enabled "$1" 2>/dev/null)"; }
 rights() { stat -c '%U:%G %a' "$1"; }
 both_off() {
-    is "$(other_state lobsterdb-backup.timer)" "inactive disabled" &&
-        is "$(other_state lobsterdb-key.service)" "inactive disabled" &&
-        is "$(systemctl is-active lobsterdb-backup.service)" inactive
+    is "$(other_state honkdb-backup.timer)" "inactive disabled" &&
+        is "$(other_state honkdb-key.service)" "inactive disabled" &&
+        is "$(systemctl is-active honkdb-backup.service)" inactive
 }
-backup() { systemctl start lobsterdb-backup.service; }
+backup() { systemctl start honkdb-backup.service; }
 # in_log UNIT TEXT looks at the last lines of a service.
 in_log() {
     journalctl --sync
@@ -364,28 +364,28 @@ t "after the installation, both are off" both_off
 t "the package made no settings" is "$(ls -A $conf)" ""
 t "only root opens the settings" is "$(rights $conf)" "root:root 700"
 t "the folder of the backups" is "$(rights $backups)" "root:root 755"
-t "the server gives its copies to the group of the backup" is "$(rights $backups/new)" "lobsterdb:lobsterdb-backup 2770"
-t "only the backup opens the finished copies" is "$(rights $backups/copies)" "lobsterdb-backup:lobsterdb-backup 700"
+t "the server gives its copies to the group of the backup" is "$(rights $backups/new)" "honkdb:honkdb-backup 2770"
+t "only the backup opens the finished copies" is "$(rights $backups/copies)" "honkdb-backup:honkdb-backup 700"
 t "without its settings, the backup is an error" no backup
-t "without its settings, the key is an error" no systemctl start lobsterdb-key.service
+t "without its settings, the key is an error" no systemctl start honkdb-key.service
 t "and the server still runs" runs
 
 echo "== a backup"
-install -d -o lobsterdb-backup -m 700 $cloud
-mkdir -p /etc/systemd/system/lobsterdb-backup.service.d
-printf '[Service]\nReadWritePaths=%s\n' $cloud >/etc/systemd/system/lobsterdb-backup.service.d/test.conf
+install -d -o honkdb-backup -m 700 $cloud
+mkdir -p /etc/systemd/system/honkdb-backup.service.d
+printf '[Service]\nReadWritePaths=%s\n' $cloud >/etc/systemd/system/honkdb-backup.service.d/test.conf
 systemctl daemon-reload
-(umask 077 && printf 'Authorization: Bearer %s\n' "$(as lobsterdb lobster token add "$db" backup --role admin --no-end)" >$conf/backup.header)
+(umask 077 && printf 'Authorization: Bearer %s\n' "$(as honkdb honk token add "$db" backup --role admin --no-end)" >$conf/backup.header)
 # These run as the backup, within the limits of its service.
 cat >$conf/backup.conf <<'E'
 yes_no() { if "$@" >/dev/null 2>&1; then echo yes; else echo no; fi; }
 upload() {
-    server=$(pgrep -o -x -u lobsterdb lobster || true)
+    server=$(pgrep -o -x -u honkdb honk || true)
     echo "sees the server: ${server:-no}"
     echo "home: $HOME $(yes_no touch "$HOME/file")"
-    echo "database: $(yes_no cat /var/lib/lobsterdb/main.lobster)"
-    echo "key: $(yes_no ls /run/lobsterdb-key)"
-    echo "settings: $(yes_no ls /etc/lobsterdb)"
+    echo "database: $(yes_no cat /var/lib/honkdb/main.honk)"
+    echo "key: $(yes_no ls /run/honkdb-key)"
+    echo "settings: $(yes_no ls /etc/honkdb)"
     while test -e /opt/cloud/wait; do sleep 0.2; done
     cp "$1" /opt/cloud/
 }
@@ -394,33 +394,33 @@ t "a backup" backup
 copy=$(ls $cloud)
 t "it is in the cloud" test -s "$cloud/$copy"
 t "and on the machine" is "$(ls $backups/copies)" "$copy"
-t "the group can read it, and nobody else" is "$(rights "$backups/copies/$copy")" "lobsterdb:lobsterdb-backup 640"
+t "the group can read it, and nobody else" is "$(rights "$backups/copies/$copy")" "honkdb:honkdb-backup 640"
 t "the server keeps only the time" is "$(ls $backups/new)" main.last-backup
-t "it has the data" sh -c "lobster check '$cloud/$copy' | grep -q 'no damage'"
+t "it has the data" sh -c "honk check '$cloud/$copy' | grep -q 'no damage'"
 for line in "uploaded $copy" "sees the server: no" "home: /tmp yes" "database: no" "key: no" "settings: no"; do
-    t "the backup says: $line" in_log lobsterdb-backup.service "$line"
+    t "the backup says: $line" in_log honkdb-backup.service "$line"
 done
 systemctl restart $unit
 t "the server runs" runs
-(umask 077 && as lobsterdb lobster token add "$db" watch --role admin | sed 's/^/Authorization: Bearer /' >/root/watch)
+(umask 077 && as honkdb honk token add "$db" watch --role admin | sed 's/^/Authorization: Bearer /' >/root/watch)
 t "after a new start, it still knows the time of the backup" sh -c \
-    "curl -q -s --noproxy '*' -H @/root/watch $at/metrics | grep -q '^lobster_last_backup_timestamp_seconds [1-9]'"
+    "curl -q -s --noproxy '*' -H @/root/watch $at/metrics | grep -q '^honk_last_backup_timestamp_seconds [1-9]'"
 
 echo "== a server that somebody took over"
 login=169.254.169.254
 ip address add $login/32 dev lo
-dpkg-deb --fsys-tarfile "$deb" | tar -x -O ./usr/bin/lobster >/usr/local/bin/other-lobster
-chmod 755 /usr/local/bin/other-lobster
+dpkg-deb --fsys-tarfile "$deb" | tar -x -O ./usr/bin/honk >/usr/local/bin/other-honk
+chmod 755 /usr/local/bin/other-honk
 install -d -o nobody -m 700 /tmp/other
-as nobody /usr/local/bin/other-lobster new /tmp/other/a.lobster >/dev/null
-as nobody /usr/local/bin/other-lobster serve /tmp/other/a.lobster --listen $login:7700 --without-tls >/dev/null 2>&1 &
+as nobody /usr/local/bin/other-honk new /tmp/other/a.honk >/dev/null
+as nobody /usr/local/bin/other-honk serve /tmp/other/a.honk --listen $login:7700 --without-tls >/dev/null 2>&1 &
 sleep 1
 touch $cloud/wait
-systemctl start --no-block lobsterdb-backup.service
+systemctl start --no-block honkdb-backup.service
 sleep 3
-at_work=$(systemctl show -p MainPID --value lobsterdb-backup.service)
+at_work=$(systemctl show -p MainPID --value honkdb-backup.service)
 t "a backup is at work" test "$at_work" -gt 1
-cat >/usr/local/bin/lobster-probe <<E
+cat >/usr/local/bin/honk-probe <<E
 #!/bin/sh
 yes_no() { if "\$@" >/dev/null 2>&1; then echo yes; else echo no; fi; }
 echo "environ: \$(yes_no cat /proc/$at_work/environ)"
@@ -430,54 +430,54 @@ echo "status: \$(yes_no cat /proc/$at_work/status)"
 echo "signal: \$(yes_no kill -0 $at_work)"
 echo "copies: \$(yes_no ls $backups/copies)"
 echo "settings: \$(yes_no ls $conf)"
-echo "credentials: \$(yes_no ls /run/credentials/lobsterdb-backup.service)"
+echo "credentials: \$(yes_no ls /run/credentials/honkdb-backup.service)"
 echo "login: \$(yes_no curl -q -s -f --noproxy '*' --max-time 3 http://$login:7700/readyz)"
 echo "itself: \$(yes_no curl -q -s -f --noproxy '*' --max-time 3 $at/readyz)"
 E
-chmod 755 /usr/local/bin/lobster-probe
-/usr/local/bin/lobster-probe >/tmp/without
+chmod 755 /usr/local/bin/honk-probe
+/usr/local/bin/honk-probe >/tmp/without
 t "root can do all of this" is "$(grep -c yes /tmp/without)" 10
-sed -e 's|^ExecStart=.*|ExecStart=/usr/local/bin/lobster-probe|' -e 's/^Type=.*/Type=oneshot/' -e '/^Restart/d' \
-    -e '/^\[Install\]/,$d' /usr/lib/systemd/system/$unit >/run/systemd/system/lobster-probe.service
+sed -e 's|^ExecStart=.*|ExecStart=/usr/local/bin/honk-probe|' -e 's/^Type=.*/Type=oneshot/' -e '/^Restart/d' \
+    -e '/^\[Install\]/,$d' /usr/lib/systemd/system/$unit >/run/systemd/system/honk-probe.service
 systemctl daemon-reload
-systemctl start lobster-probe.service
+systemctl start honk-probe.service
 for line in environ root mem status signal copies settings credentials login; do
-    t "within the limits of the server, no $line" in_log lobster-probe.service "$line: no"
+    t "within the limits of the server, no $line" in_log honk-probe.service "$line: no"
 done
-t "but it reaches this computer" in_log lobster-probe.service "itself: yes"
+t "but it reaches this computer" in_log honk-probe.service "itself: yes"
 rm -f $cloud/wait
 sleep 2
-t "the backup ends well" is "$(systemctl show -p Result --value lobsterdb-backup.service) $(ls $backups/copies | wc -l)" "success 2"
-pkill -x other-lobster
-rm -rf /run/systemd/system/lobster-probe.service /usr/local/bin/lobster-probe /usr/local/bin/other-lobster /tmp/other
+t "the backup ends well" is "$(systemctl show -p Result --value honkdb-backup.service) $(ls $backups/copies | wc -l)" "success 2"
+pkill -x other-honk
+rm -rf /run/systemd/system/honk-probe.service /usr/local/bin/honk-probe /usr/local/bin/other-honk /tmp/other
 ip address del $login/32 dev lo
 systemctl daemon-reload
 
 # The script as its user, with an answer that somebody else chose.
 mkdir -m 755 /tmp/bin /tmp/conf
-fake=main-99990101T000000Z.lobster
+fake=main-99990101T000000Z.honk
 printf '#!/bin/sh\necho '"'"'{"file":"%s"}'"'\n" $fake >/tmp/bin/curl
 chmod 755 /tmp/bin/curl
 echo 'upload() { cp "$1" /opt/cloud/; }' >/tmp/conf/backup.conf
-as_backup() { as lobsterdb-backup env CREDENTIALS_DIRECTORY=/tmp/conf "PATH=/tmp/bin:$PATH" /usr/lib/lobsterdb/backup; }
+as_backup() { as honkdb-backup env CREDENTIALS_DIRECTORY=/tmp/conf "PATH=/tmp/bin:$PATH" /usr/lib/honkdb/backup; }
 before=$(ls $cloud $backups/copies)
 file=$backups/new/$fake
-as lobsterdb ln -s /etc/passwd $file
+as honkdb ln -s /etc/passwd $file
 t "a link is refused" no as_backup
-as lobsterdb mkfifo $file
+as honkdb mkfifo $file
 t "a pipe is refused" no as_backup
-as lobsterdb ln "$db" $file
+as honkdb ln "$db" $file
 t "the database itself is refused" no as_backup
-as lobsterdb rm -f $file
-as lobsterdb mkdir -m 700 $file
+as honkdb rm -f $file
+as honkdb mkdir -m 700 $file
 t "a folder is refused" no as_backup
-as lobsterdb rmdir $file
-as lobsterdb sh -c "umask 0 && mkdir $file $file/a && touch $file/a/b && chmod 700 $file/a"
+as honkdb rmdir $file
+as honkdb sh -c "umask 0 && mkdir $file $file/a && touch $file/a/b && chmod 700 $file/a"
 t "a folder that is open to all is refused" no as_backup
 t "nothing of this is a copy, here or in the cloud" is "$(ls $cloud $backups/copies | grep -v '^run\.')" "$before"
 t "the next backup works" backup
 t "and it does not have the name of the server" no test -e "$backups/copies/$fake"
-as lobsterdb rm -rf $file
+as honkdb rm -rf $file
 find $backups/copies -name 'run.*' -prune -exec rm -rf {} +
 rm -r /tmp/bin /tmp/conf
 
@@ -533,7 +533,7 @@ before=$(ls $cloud)
 systemctl start --no-block $unit
 starts=$(systemctl show -p NRestarts --value $unit)
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-    timeout 4 systemctl start lobsterdb-backup.service >/dev/null 2>&1
+    timeout 4 systemctl start honkdb-backup.service >/dev/null 2>&1
 done
 t "systemd started the server again and again" test "$(systemctl show -p NRestarts --value $unit)" -gt "$((starts + 4))"
 t "the other program got no token from 10 backups" no grep -q -i authorization /tmp/taken
@@ -546,43 +546,43 @@ t "it is in the cloud" no is "$(ls $cloud)" "$before"
 
 echo "== the timer, removal and purge"
 # Units that somebody installed by hand before the package had them.
-printf '[Service]\nExecStart=/bin/true\n' >/etc/systemd/system/lobster-backup.service
-systemctl enable --now lobsterdb-backup.timer >/dev/null 2>&1
-timer() { is "$(other_state lobsterdb-backup.timer)" "$1"; }
+printf '[Service]\nExecStart=/bin/true\n' >/etc/systemd/system/honk-backup.service
+systemctl enable --now honkdb-backup.timer >/dev/null 2>&1
+timer() { is "$(other_state honkdb-backup.timer)" "$1"; }
 t "an update" dpkg -i /root/newer.deb
 t "the timer is on" timer "active enabled"
-t "a removal" dpkg -r lobsterdb
-t "no timer" no systemctl is-active --quiet lobsterdb-backup.timer
+t "a removal" dpkg -r honkdb
+t "no timer" no systemctl is-active --quiet honkdb-backup.timer
 t "the settings are there" test -s $conf/backup.header
 t "a new installation" dpkg -i "$deb"
 t "the timer is on again" timer "active enabled"
 t "the settings are still for root" is "$(rights $conf) $(rights $conf/backup.header)" "root:root 700 root:root 600"
 t "a backup" backup
-systemctl disable --now lobsterdb-backup.timer >/dev/null 2>&1
-dpkg -r lobsterdb >/dev/null 2>&1
+systemctl disable --now honkdb-backup.timer >/dev/null 2>&1
+dpkg -r honkdb >/dev/null 2>&1
 t "switched off and removed: a new installation" dpkg -i "$deb"
 t "the timer stays off" timer "inactive disabled"
-systemctl enable --now lobsterdb-backup.timer >/dev/null 2>&1
-t "a purge" dpkg --purge lobsterdb
+systemctl enable --now honkdb-backup.timer >/dev/null 2>&1
+t "a purge" dpkg --purge honkdb
 t "no marks" is "$(ls /var/lib | grep -c enabled)" 0
 t "it keeps the copies and the settings" test -s $conf/backup.header -a -n "$(ls $backups/copies)"
 t "a new installation" dpkg -i "$deb"
 t "after a purge, the timer is off" timer "inactive disabled"
-systemctl mask lobsterdb-backup.timer >/dev/null 2>&1
-t "with a masked timer, a removal" dpkg -r lobsterdb
+systemctl mask honkdb-backup.timer >/dev/null 2>&1
+t "with a masked timer, a removal" dpkg -r honkdb
 t "and a new installation" dpkg -i "$deb"
 t "it stays masked" timer "inactive masked"
-systemctl unmask lobsterdb-backup.timer >/dev/null 2>&1
-systemctl enable --now lobsterdb-backup.timer >/dev/null 2>&1
-dpkg -r lobsterdb >/dev/null 2>&1
+systemctl unmask honkdb-backup.timer >/dev/null 2>&1
+systemctl enable --now honkdb-backup.timer >/dev/null 2>&1
+dpkg -r honkdb >/dev/null 2>&1
 answers 101
 install_with 'The backup each hour starts with the machine' "a new installation where policy-rc.d forbids a start" "$deb"
 t "the timer starts with the machine" timer "inactive enabled"
 rm $policy
-systemctl disable lobsterdb-backup.timer >/dev/null 2>&1
+systemctl disable honkdb-backup.timer >/dev/null 2>&1
 systemctl start $unit
-t "the unit made by hand is unchanged" grep -q /bin/true /etc/systemd/system/lobster-backup.service
-rm /etc/systemd/system/lobster-backup.service
+t "the unit made by hand is unchanged" grep -q /bin/true /etc/systemd/system/honk-backup.service
+rm /etc/systemd/system/honk-backup.service
 
 echo "== a disk that is not mounted"
 for path in $data $backups; do
@@ -591,43 +591,43 @@ for path in $data $backups; do
     t "$path: the installation refuses" no sh -c "dpkg -i '$deb' >/tmp/message 2>&1"
     t "it says why" grep -q 'but it is not mounted' /tmp/message
     cat /root/fstab >/etc/fstab
-    t "without this line it goes on" dpkg --configure lobsterdb
+    t "without this line it goes on" dpkg --configure honkdb
 done
 t "the server runs" runs
 
 echo "== the key"
-key=/run/lobsterdb-key/key
+key=/run/honkdb-key/key
 systemctl stop $unit
-as lobsterdb cp "$db" "$data/open.lobster"
+as honkdb cp "$db" "$data/open.honk"
 (umask 077 && echo "load() { echo $(openssl rand -hex 32); }" >$conf/key.conf)
-t "the key loads" systemctl enable --now lobsterdb-key.service
-t "only the server can read it" is "$(rights /run/lobsterdb-key) $(rights $key)" "lobsterdb-key:lobsterdb 750 lobsterdb-key:lobsterdb 440"
-t "the server cannot change it" no as lobsterdb sh -c "echo a >$key"
-t "the backup cannot read it" no as lobsterdb-backup cat $key
-t "the database gets the key" as lobsterdb lobster key set "$db" --new-key-file $key
-printf 'LOBSTER_KEY_FILE=%s\nLOBSTERDB_OPTIONS=--listen 127.0.0.1:7600 --host db.example.com\n' $key >$conf/server.conf
+t "the key loads" systemctl enable --now honkdb-key.service
+t "only the server can read it" is "$(rights /run/honkdb-key) $(rights $key)" "honkdb-key:honkdb 750 honkdb-key:honkdb 440"
+t "the server cannot change it" no as honkdb sh -c "echo a >$key"
+t "the backup cannot read it" no as honkdb-backup cat $key
+t "the database gets the key" as honkdb honk key set "$db" --new-key-file $key
+printf 'HONK_KEY_FILE=%s\nHONKDB_OPTIONS=--listen 127.0.0.1:7600 --host db.example.com\n' $key >$conf/server.conf
 systemctl start $unit
 t "the server runs with the key" runs
 t "the old token opens the old data" data_is_there
 t "the server has the options" sh -c "tr '\\0' ' ' </proc/$(pid)/cmdline | grep -q -- '--host db.example.com'"
 t "no warning about the rights of the key" no in_log $unit "other users can read"
 t "a backup" backup
-t "the backup needs the key too" no lobster check "$cloud/$(ls $cloud | tail -1)"
-t "a removal" dpkg -r lobsterdb
-t "it deletes the key from the memory" test ! -e /run/lobsterdb-key
+t "the backup needs the key too" no honk check "$cloud/$(ls $cloud | tail -1)"
+t "a removal" dpkg -r honkdb
+t "it deletes the key from the memory" test ! -e /run/honkdb-key
 t "a new installation" dpkg -i "$deb"
 t "the server runs with the key" runs
 t "the old token opens the old data" data_is_there
 mv $conf/key.conf /root/key.conf
-systemctl stop $unit lobsterdb-key.service
+systemctl stop $unit honkdb-key.service
 t "without the settings of the key, the server does not start" no systemctl start $unit
 mv /root/key.conf $conf/key.conf
 systemctl start $unit
 t "with them, it starts and gets the key" runs
 systemctl stop $unit
-systemctl disable --now lobsterdb-key.service >/dev/null 2>&1
+systemctl disable --now honkdb-key.service >/dev/null 2>&1
 rm $conf/server.conf
-as lobsterdb mv "$data/open.lobster" "$db"
+as honkdb mv "$data/open.honk" "$db"
 systemctl start $unit
 t "without the encryption again, the server runs" runs
 t "the old token opens the old data" data_is_there
@@ -637,14 +637,14 @@ if LC_ALL=de_DE.UTF-8 stat -c %F / | grep -q -x directory; then
     echo "SKIP   this container has no German texts, so these tests would show nothing"
 else
     export LC_ALL=de_DE.UTF-8
-    t "a removal" dpkg -r lobsterdb
+    t "a removal" dpkg -r honkdb
     t "a new installation accepts the old folder" dpkg -i "$deb"
     t "the server runs" runs
-    dpkg --purge lobsterdb >/dev/null 2>&1
+    dpkg --purge honkdb >/dev/null 2>&1
     chown root:root $data
     t "a wrong owner stops it" no dpkg -i "$deb"
-    chown lobsterdb:lobsterdb $data
-    t "after the correction, the installation goes on" dpkg --configure lobsterdb
+    chown honkdb:honkdb $data
+    t "after the correction, the installation goes on" dpkg --configure honkdb
     t "the server runs" runs
     unset LC_ALL
 fi

@@ -1,13 +1,13 @@
 # Packages
 
-How LobsterDB gets to a computer, and why. [docs/install.md](../docs/install.md) is the page for users.
+How HonkDB gets to a computer, and why. [docs/install.md](../docs/install.md) is the page for users.
 `scripts/release.sh build` makes all files, and publishes nothing.
 
 | Package | State |
 | --- | --- |
 | `macos/`: a disk image with the app and the command | built, and tested on one Mac |
 | `deb/`: a Debian package with the server, the backup and the key as services | built for arm64 and amd64, tested in containers, and on Google Cloud with Debian 12: an earlier build for amd64, and the one of now for arm64 |
-| `cloud/`: one command that makes a machine for LobsterDB in Google Cloud, with the Debian package | made one machine on 2026-12-27, with sample data. Since then it hides the errors of a machine that still starts, and works with the Bash of macOS. These two changes ran only in the test without a cloud |
+| `cloud/`: one command that makes a machine for HonkDB in Google Cloud, with the Debian package | made one machine on 2026-12-27, with sample data. Since then it hides the errors of a machine that still starts, and works with the Bash of macOS. These two changes ran only in the test without a cloud |
 | `cloud/create-aws.sh` with `cloud/aws.yaml`: the same for AWS | **never ran on AWS**, only in tests without an account, see below |
 | `Dockerfile`: an image with the server | exists |
 | An image with the web app, for the administration | waits, see below |
@@ -35,9 +35,9 @@ system language, and the image with the final build.
 Each test needs a new container or machine, with systemd if the test does not say otherwise, and example data only:
 
 1. A new installation on Ubuntu 22.04, Ubuntu 24.04 and Debian 12. The program starts, and the package has the licenses.
-2. The rights: the folder is `lobsterdb:lobsterdb 700`, and the database and the tokens file are `600`. Another user
+2. The rights: the folder is `honkdb:honkdb 700`, and the database and the tokens file are `600`. Another user
    can read neither, and cannot make a token.
-3. The service runs as `lobsterdb` without capabilities and under the limits of its unit. It starts with the machine,
+3. The service runs as `honkdb` without capabilities and under the limits of its unit. It starts with the machine,
    and again after a crash.
 4. Port 7600 answers only on `127.0.0.1` and `::1`, and not on the address of the machine. A request without a token or
    with a wrong one gets 401. The log has no token.
@@ -56,8 +56,8 @@ Each test needs a new container or machine, with systemd if the test does not sa
     later update does not start a server that the owner stopped.
 13. A removal that fails after `prerm`: the server that was enabled runs again.
 14. A downgrade works like an update, and keeps the database and the tokens.
-15. A normal account with the name `lobsterdb` exists: the installation stops and says why.
-16. `/var/lib/lobsterdb.enabled` is there only between a removal and the next installation, and not after a purge.
+15. A normal account with the name `honkdb` exists: the installation stops and says why.
+16. `/var/lib/honkdb.enabled` is there only between a removal and the next installation, and not after a purge.
 17. After a purge and a new installation, the old token and the changes from `systemctl edit` work again, as the guide
     says. A service that was disabled before the purge runs, and one that was masked stays off.
 18. The server stops with an error three seconds after its start: the installation says that it does not run.
@@ -133,24 +133,24 @@ Tests 1 to 4 passed on 2026-12-27 in containers with Ubuntu 24.04 on Intel, and 
 Use example data only, and a test folder in place of Applications:
 
 1. The checksum and both signatures are right, and the app has the licenses.
-2. "About LobsterDB" shows the version, the number of the build and the commit. `lobster --version` shows the same commit.
+2. "About HonkDB" shows the version, the number of the build and the commit. `honk --version` shows the same commit.
 3. The new app replaces an older one, and Finder asks before it does. A link to the command still works.
 4. The new version opens a database of the older one with all records.
 5. After a rename of a field, the older version refuses the file and names `changed_schema`. The copy from before opens.
-6. `lobster serve` and `lobster web` run from inside the app. An import of an Excel file works in the web app: for this,
-   `lobster` starts itself a second time.
-7. `lobster` is beside the program of the app in `Contents/MacOS`, because the button "Open Web view" looks there.
+6. `honk serve` and `honk web` run from inside the app. An import of an Excel file works in the web app: for this,
+   `honk` starts itself a second time.
+7. `honk` is beside the program of the app in `Contents/MacOS`, because the button "Open Web view" looks there.
    Both have a signature and come from the same commit.
 8. The button works from Applications, also for a database in Documents: it opens the browser, and the person is signed
    in without typing. The password is not in the address after that, and not in the list of processes (`ps -axww`).
 9. **Stop** ends both servers, removes the temporary account, and the app opens the database again.
-10. After a crash of the app (`kill -KILL`), no `lobster` process of the Web view is left, and the app can open the
+10. After a crash of the app (`kill -KILL`), no `honk` process of the Web view is left, and the app can open the
     database.
 11. The Web view answers only on this computer, and another user cannot open the folder of its socket.
 
 ## The app and a server on one Mac
 
-Only one process can open a file, so the app cannot look into a file that `lobster serve` has. It also cannot connect
+Only one process can open a file, so the app cannot look into a file that `honk serve` has. It also cannot connect
 to a server: it only opens files. With the first disk image, a person uses one of the two at a time.
 
 Two changes can remove this limit, and none is decided:
@@ -161,7 +161,7 @@ Two changes can remove this limit, and none is decided:
 
 ## The image for the administration
 
-`lobster web` listens only on this computer, and refuses each other address until the security rules in its
+`honk web` listens only on this computer, and refuses each other address until the security rules in its
 `check_listen` are complete. In a container, a browser comes from outside, so the image cannot work before that.
 Do not go around this with a proxy in the container.
 

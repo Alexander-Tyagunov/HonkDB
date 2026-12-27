@@ -1,31 +1,31 @@
 <h1>SDKs and tools</h1>
-<p class="lead">Every way into a LobsterDB database, for people, programs and agents. Version 0.2.0 has no release yet, so you build each part from a copy of the source code.</p>
+<p class="lead">Every way into a HonkDB database, for people, programs and agents. Version 0.2.0 has no release yet, so you build each part from a copy of the source code.</p>
 
 <h2 id="sdks">SDKs</h2>
 <p>An SDK talks to <a href="docs/server.html">the server</a>. Each one sends a value of your program apart from the text of the query, checks the certificate of the server, and does not send a write again by itself.</p>
 <div class="wide-table" tabindex="0" role="region" aria-label="SDKs"><table>
 <thead><tr><th>Language</th><th>Needs</th><th>Package</th><th>Source code</th></tr></thead>
 <tbody>
-<tr><td><a href="docs/sdk-python.html">Python</a></td><td>Python 3.11 or later, no other package</td><td>not on PyPI yet</td><td><a href="https://github.com/Alexander-Tyagunov/lobsterdb-python" rel="noopener noreferrer">lobsterdb-python</a></td></tr>
-<tr><td><a href="docs/sdk-javascript.html">JavaScript and TypeScript</a></td><td>Node.js 22.24, 24.24 or 26.15.1, or a later patch of these. Not for a browser</td><td>not on npm yet</td><td><a href="https://github.com/Alexander-Tyagunov/lobsterdb-js" rel="noopener noreferrer">lobsterdb-js</a></td></tr>
-<tr><td><a href="docs/sdk-go.html">Go</a></td><td>Go 1.26.12 or a later 1.26, or 1.27.5 or later</td><td>no version yet</td><td><a href="https://github.com/Alexander-Tyagunov/lobsterdb-go" rel="noopener noreferrer">lobsterdb-go</a></td></tr>
-<tr><td><a href="docs/sdk-java.html">Java</a></td><td>Java 17 or later</td><td>not on Maven Central yet</td><td><a href="https://github.com/Alexander-Tyagunov/lobsterdb-java" rel="noopener noreferrer">lobsterdb-java</a></td></tr>
-<tr><td><a href="docs/sdk-rust.html">Rust</a></td><td>Rust 1.85 or later, and a C compiler</td><td>not on crates.io yet</td><td><a href="https://github.com/Alexander-Tyagunov/lobsterdb-rust" rel="noopener noreferrer">lobsterdb-rust</a></td></tr>
+<tr><td><a href="docs/sdk-python.html">Python</a></td><td>Python 3.11 or later, no other package</td><td>not on PyPI yet</td><td><a href="https://github.com/Alexander-Tyagunov/honkdb-python" rel="noopener noreferrer">honkdb-python</a></td></tr>
+<tr><td><a href="docs/sdk-javascript.html">JavaScript and TypeScript</a></td><td>Node.js 22.24, 24.24 or 26.15.1, or a later patch of these. Not for a browser</td><td>not on npm yet</td><td><a href="https://github.com/Alexander-Tyagunov/honkdb-js" rel="noopener noreferrer">honkdb-js</a></td></tr>
+<tr><td><a href="docs/sdk-go.html">Go</a></td><td>Go 1.26.12 or a later 1.26, or 1.27.5 or later</td><td>no version yet</td><td><a href="https://github.com/Alexander-Tyagunov/honkdb-go" rel="noopener noreferrer">honkdb-go</a></td></tr>
+<tr><td><a href="docs/sdk-java.html">Java</a></td><td>Java 17 or later</td><td>not on Maven Central yet</td><td><a href="https://github.com/Alexander-Tyagunov/honkdb-java" rel="noopener noreferrer">honkdb-java</a></td></tr>
+<tr><td><a href="docs/sdk-rust.html">Rust</a></td><td>Rust 1.85 or later, and a C compiler</td><td>not on crates.io yet</td><td><a href="https://github.com/Alexander-Tyagunov/honkdb-rust" rel="noopener noreferrer">honkdb-rust</a></td></tr>
 </tbody></table></div>
 <p>The repositories are private until the first release.</p>
 <p>For another language, use <a href="docs/api.html">the HTTP API</a>. Its description for programs is <a href="docs/openapi.yaml">openapi.yaml</a>.</p>
 
 <h2 id="mcp">The MCP server</h2>
 <p>An agent works with a database through the <a href="https://modelcontextprotocol.io" rel="noopener noreferrer">Model Context Protocol</a>. For an agent on the same computer, no server and no port are necessary. For Claude Code:</p>
-<pre class="code" tabindex="0"><code>claude mcp add shop -- lobster mcp /path/to/shop.lobster</code></pre>
+<pre class="code" tabindex="0"><code>claude mcp add shop -- honk mcp /path/to/shop.honk</code></pre>
 <p>Many other clients read a file with this form:</p>
-<pre class="code" tabindex="0"><code>{"mcpServers": {"shop": {"command": "lobster", "args": ["mcp", "/path/to/shop.lobster"]}}}</code></pre>
-<p>The agent can only read. To let it write, add <code>--allow-writes</code> before the path. <code>lobster serve</code> has the same tools at <code>/mcp</code> for agents on other computers, with a token.</p>
+<pre class="code" tabindex="0"><code>{"mcpServers": {"shop": {"command": "honk", "args": ["mcp", "/path/to/shop.honk"]}}}</code></pre>
+<p>The agent can only read. To let it write, add <code>--allow-writes</code> before the path. <code>honk serve</code> has the same tools at <code>/mcp</code> for agents on other computers, with a token.</p>
 <div class="wide-table" tabindex="0" role="region" aria-label="Tools of the MCP server"><table>
 <thead><tr><th>Tool</th><th>What an agent does with it</th></tr></thead>
 <tbody>
 <tr><td><code>describe</code></td><td>sees the collections, fields, links, rules and counts</td></tr>
-<tr><td><code>query</code></td><td>asks a question in LobsterQuery, and gets citations with <code>cite</code></td></tr>
+<tr><td><code>query</code></td><td>asks a question in HonkQuery, and gets citations with <code>cite</code></td></tr>
 <tr><td><code>read_file</code></td><td>reads a file or a picture of a record</td></tr>
 <tr><td><code>docs</code></td><td>searches in these documents and quotes a section</td></tr>
 <tr><td><code>recall</code></td><td>finds the notes that people and agents saved</td></tr>
@@ -43,8 +43,8 @@
 <li>Each page exists as Markdown: write <code>.md</code> in place of <code>.html</code>, as in <a href="docs/query-guide.md">query-guide.md</a>.</li>
 <li><a href="docs/docs.json">docs.json</a> has each section with a fixed address, for a program that searches and quotes.</li>
 </ul>
-<p>With LobsterDB on the computer, an agent needs no website. The tool <code>docs</code> and this command have the documents of the version that runs:</p>
-<pre class="code" tabindex="0"><code>lobster docs query-guide#follow-a-link</code></pre>
+<p>With HonkDB on the computer, an agent needs no website. The tool <code>docs</code> and this command have the documents of the version that runs:</p>
+<pre class="code" tabindex="0"><code>honk docs query-guide#follow-a-link</code></pre>
 
 <h2 id="apps">Apps for people</h2>
 <ul>
@@ -54,7 +54,7 @@
 </ul>
 
 <h2 id="command">The command</h2>
-<p><code>lobster</code> does all of it in a terminal: import, query, backup, tokens and the server. <code>lobster shell</code> is the place to try queries. See <a href="docs/commands.html">Commands</a>.</p>
+<p><code>honk</code> does all of it in a terminal: import, query, backup, tokens and the server. <code>honk shell</code> is the place to try queries. See <a href="docs/commands.html">Commands</a>.</p>
 
 <h2 id="cloud">In a cloud</h2>
 <ul>

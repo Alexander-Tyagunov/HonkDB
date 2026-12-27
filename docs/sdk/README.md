@@ -11,7 +11,7 @@ that they always fit its version. The short pages are [Go](go.md), [Java](java.m
 It says only what stays true when the SDK changes:
 
 - what the client does, and that it needs a server with version 1 of the [API](../api/README.md) that sends the header
-  `Lobster-Request-Check` back, as LobsterDB 0.2.0 does;
+  `Honk-Request-Check` back, as HonkDB 0.2.0 does;
 - which versions of the language work;
 - if there is a release, and where the detailed documents are;
 - how a program keeps its token safe and uses TLS.
@@ -31,9 +31,9 @@ The [API contract](../api/README.md) says what an SDK must do, and the SDK rules
    the check of the certificate off. Show how to trust a private certificate authority.
 5. **Plain `http`.** Give this advice: use it only on the same computer, and start the server before the client. On a
    computer that other people use, don't leave a client running while the server is stopped.
-6. **Text from a person.** It goes into a [parameter](../lobsterquery.md#parameters) and never into the text of the
+6. **Text from a person.** It goes into a [parameter](../honkquery.md#parameters) and never into the text of the
    query. An SDK has no function that escapes text for a query, so its documents do not show one.
-7. **Exact numbers.** Give the type of the language for each [type of LobsterDB](../api/README.md#values). Say which
+7. **Exact numbers.** Give the type of the language for each [type of HonkDB](../api/README.md#values). Say which
    type keeps a `decimal` and an `int` of 64 bits exact, and what happens with a normal number of the language.
 8. **A write.** Insert, update and delete in one call, which saves all of it or nothing. Also show a test run, which
    saves nothing. Put a warning before an example that changes or deletes records.
@@ -50,7 +50,7 @@ The [API contract](../api/README.md) says what an SDK must do, and the SDK rules
 13. **Limits.** The times, the number of connections, the largest request, answer and file, and what the SDK repeats
     by itself.
 14. **Examples.** A test runs each example, or the page gives the reason why not. The examples use the demo shop from
-    `lobster demo`, so the answers of all SDKs can be compared. Copy the text of an answer or an error from a run. An
+    `honk demo`, so the answers of all SDKs can be compared. Copy the text of an answer or an error from a run. An
     example handles its error, also when this makes it longer.
 
 Before a release, read the documents together with the [writing guide](../writing-guide.md).
@@ -64,7 +64,7 @@ Before a release, read the documents together with the [writing guide](../writin
 | JavaScript | that it runs in Node.js and not in a browser, and that a `number` is exact only up to 2^53 - 1 |
 | TypeScript | the same package as JavaScript: how to give the rows a type, and that nothing checks this type at run time |
 | Go | the context that stops a call, comparing errors, and closing the client |
-| Rust | the difference between the SDK for a server and the crate `lobster-core`, which opens the file itself |
+| Rust | the difference between the SDK for a server and the crate `honk-core`, which opens the file itself |
 
 JavaScript and TypeScript have one package and one set of documents, which also say:
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes the file of the model in crates/lobster-meaning from the public one.
+"""Makes the file of the model in crates/honk-meaning from the public one.
 
     scripts/meaning-model.py FOLDER
 
@@ -79,7 +79,7 @@ def main(folder):
         norm(f"{layer}.attention.output.LayerNorm")
         norm(f"{layer}.output.LayerNorm")
     out.extend(files["vocab.txt"])
-    target = pathlib.Path(__file__).parent.parent / "crates/lobster-meaning/src/model.bin"
+    target = pathlib.Path(__file__).parent.parent / "crates/honk-meaning/src/model.bin"
     target.write_bytes(out)
     print(f"wrote {target.name}, {len(out)} bytes, SHA-256 {hashlib.sha256(out).hexdigest()}")
 

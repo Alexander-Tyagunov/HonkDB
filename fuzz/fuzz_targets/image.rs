@@ -4,7 +4,7 @@
 use libfuzzer_sys::fuzz_target;
 
 // The command has no library, and this file needs only `std`.
-#[path = "../../crates/lobster-cli/src/image.rs"]
+#[path = "../../crates/honk-cli/src/image.rs"]
 mod image;
 
 use image::Image;

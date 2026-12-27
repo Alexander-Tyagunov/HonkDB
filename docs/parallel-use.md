@@ -10,7 +10,7 @@ A database is one file, and one program has it open. For many programs, that one
 read or write until it runs again. A lost disk loses everything since the last [backup](backup.md).
 
 The CAP theorem is about a database on several computers. When their network breaks, such a database must refuse some
-requests or give answers that can be old. LobsterDB has one computer, so it never has to choose between two copies.
+requests or give answers that can be old. HonkDB has one computer, so it never has to choose between two copies.
 
 ## What a reader sees during a write
 
@@ -84,7 +84,7 @@ that only wants to read. While the server runs, use the server, and not the app 
 
 ## When a write is safe
 
-The server answers a write with the status 200 after the data is on the disk. On macOS, LobsterDB asks the disk to empty
+The server answers a write with the status 200 after the data is on the disk. On macOS, HonkDB asks the disk to empty
 its own memory too (`F_FULLFSYNC`). The settings have no faster and less safe mode.
 
 After a crash or a power cut, the file has the last write or the one before it, always complete. A write that got its
@@ -98,7 +98,7 @@ When the connection breaks before the answer, the write can be saved or not. The
 
 - **With a key.** Send the write with the header `Idempotency-Key` and a new random value. When no answer comes, send
   the same bytes with the same key and the same token again. The server saves the write only once, also when it started
-  again in between. A repeated answer has the header `Lobster-Replayed: yes`.
+  again in between. A repeated answer has the header `Honk-Replayed: yes`.
 - **Without a key.** Look at the data before you send the write again.
 
 A key works for `/v1/write` and `/v1/load`, and not for `/mcp` or `/v1/file`. `GET /v1/info` has the time that a
@@ -110,7 +110,7 @@ about 7 days or more in total, before or after that start.
 An error of the second try tells only about the second try: the first one can be saved. A database that you restored
 from a backup does not have the later keys, so a repeated write can be saved a second time there.
 
-**After the first write with a key, LobsterDB 0.1.0 cannot open the database any more.** See
+**After the first write with a key, HonkDB 0.1.0 cannot open the database any more.** See
 [Before you use a newer version](backup.md#before-you-use-a-newer-version). The contract has
 [all rules for the key](api/README.md#the-key-for-a-safe-write), and the server page has
 [the meaning of each status](server.md#writes).
@@ -119,11 +119,11 @@ from a backup does not have the later keys, so a repeated write can be saved a s
 
 A write puts changed data in a new place in the file. The old place is free again when no query needs it. So a very long
 query, or an export to a slow client, keeps old data, and the file can grow during that time. Later writes use the free
-places again, but the file does not become smaller. While no program has it open, `lobster upgrade` writes the database
+places again, but the file does not become smaller. While no program has it open, `honk upgrade` writes the database
 again without the free places, see [Commands](commands.md#keep-it-safe). The earlier file stays beside it.
 
 The server stops long queries and exports, see [its limits](server.md#limits). For your own alarm,
-[the metric](server.md#watch-it) `lobster_oldest_snapshot_commits` shows how old the oldest snapshot is.
+[the metric](server.md#watch-it) `honk_oldest_snapshot_commits` shows how old the oldest snapshot is.
 
 ## Where to put the file
 
@@ -131,5 +131,5 @@ The server stops long queries and exports, see [its limits](server.md#limits). F
   sync can fail there without an error.
 - Don't put it in a folder that another program copies while the database is open, such as a folder of iCloud or
   Dropbox. Such a copy can have one half of a change.
-- Make copies with [`lobster backup`](backup.md#make-a-copy), or with [the server](server.md#backups) while it runs.
+- Make copies with [`honk backup`](backup.md#make-a-copy), or with [the server](server.md#backups) while it runs.
   Then move the finished copy to another place.

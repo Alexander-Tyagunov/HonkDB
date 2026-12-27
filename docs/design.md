@@ -2,7 +2,7 @@
 
 The app is quiet, so that a person sees the data and not the app. The window is a warm gray, and the content is on one
 sheet in it. There are no gradients, no glow and no frames around controls. **Red is the answer.** The title of a chart
-says something, and the one mark that it talks about is the red of the lobster. Outside the data, red is only on the
+says something, and the one mark that it talks about is the red of the mascot. Outside the data, red is only on the
 main button. The place where you are has a gray plate.
 
 ## The first chart
@@ -34,9 +34,9 @@ hot block on its neighbors.
 A collection needs one date or number for stacks, two for a plane and three for a space. A layout
 without enough fields is not offered.
 
-## The lobster
+## The mascot
 
-`assets/mascot` has the drawings. The lobster is on the start screen and on empty pages. It is never
+`assets/mascot` has the drawings. The mascot is on the start screen and on empty pages. It is never
 on a page with data of the user.
 
 ## Type
@@ -72,7 +72,7 @@ picture. Digits have one width (`tnum`), so numbers in a column line up.
 
 The web app has the same colors, in `app.css`.
 
-- **Errors are not lobster red.** They are amber, and a sign or a text is always with them. So nobody must see the
+- **Errors are not the red of the mascot.** They are amber, and a sign or a text is always with them. So nobody must see the
   difference between two reds.
 - **Contrast** (WCAG 2.2, AA): text needs 4.5 to 1. `mark` is below the 3 to 1 for marks on purpose, so that the
   answer is what a person sees first. For this reason a chart never needs its gray bars alone: the numbers are at the
@@ -107,7 +107,7 @@ The web app has the same colors, in `app.css`.
 ## Speed
 
 Measured on an Apple silicon Mac with 31,500 orders in a picture of 2560 by 1640 pixels. Run it
-again with `cargo test --release -p lobster-app measure_frames -- --ignored --nocapture`.
+again with `cargo test --release -p honk-app measure_frames -- --ignored --nocapture`.
 
 | View | Layout | Frame, with a copy to memory |
 |---|---|---|
@@ -147,7 +147,7 @@ A window does not need the copy, so these times are an upper limit. 60 frames fo
   records with the same name, for a record without a name, and when the person cannot read the linked collection. The
   name of the axis says which of them the plot shows.
 - A plot that does not fit is not drawn. The page says why, and what to change.
-- `lobster-plot` has the rules, the places of all marks and the round numbers. The window and an SVG
+- `honk-plot` has the rules, the places of all marks and the round numbers. The window and an SVG
   file use the same places, so they cannot show different things.
 - Bars and areas start at zero. There is never a second scale. At most 8 series and 6 slices: the
   rest becomes "Other", and only for a sum or a count.
@@ -168,7 +168,7 @@ A window does not need the copy, so these times are an upper limit. 60 frames fo
 - A PNG file is the chart in the window, with the angle of a 3D view. During the picture, the chart
   has no buttons and no hint. The app waits until its light is clean and nothing is over it. A chart
   that is larger than the window has no picture, and the dialog says so before the choice of a name.
-- The web app gets its plots and its chart files from the web server, which uses `lobster-plot` too. The
+- The web app gets its plots and its chart files from the web server, which uses `honk-plot` too. The
   browser only paints, and a PNG file comes from the same places on a canvas. The page downloads a
   file and never opens one.
 - The Charts page of the web app reads a chart when it comes near the view, and draws it when its
@@ -186,8 +186,8 @@ A window does not need the copy, so these times are an upper limit. 60 frames fo
   have no account. It uses the same layout and the same drawing, so a chart looks the same in all places.
 - An app prepares a live frame and cannot publish it. The owner sees the real numbers at the terminal
   before anybody else does.
-- The server has no mark for a token that can only read. `lobster frames` decides it from
+- The server has no mark for a token that can only read. `honk frames` decides it from
   `/v1/info` and `/v1/schema`, and takes each answer that is not clear as a right to write.
-- `lobster frames` needs the socket of `lobster serve`, so it does not run on Windows.
+- `honk frames` needs the socket of `honk serve`, so it does not run on Windows.
 - A live view never has a new name of a group by itself, because the program cannot know who opens the page. The program
   knows the names only for a plot of a collection, so a query of a person cannot become such a page.

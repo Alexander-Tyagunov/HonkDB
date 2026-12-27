@@ -7,9 +7,9 @@ mod test_dir;
 
 use std::sync::LazyLock;
 
+use honk_core::{Database, Params};
+use honk_import::{Export, FileKind, Recipe, Tab, read_tabs};
 use libfuzzer_sys::fuzz_target;
-use lobster_core::{Database, Params};
-use lobster_import::{Export, FileKind, Recipe, Tab, read_tabs};
 use test_dir::TestDir;
 
 const TABLE: &str = "id,name,total,placed,note\n\
@@ -32,7 +32,7 @@ fuzz_target!(|text: &str| {
 
     // One folder for each input, because a static value never goes away.
     let dir = TestDir::new("fuzz-recipe");
-    let db = Database::create(dir.join("db.lobster")).unwrap();
+    let db = Database::create(dir.join("db.honk")).unwrap();
     let zone = db.read().unwrap().catalog().zone().unwrap();
     let Ok(tables) = recipe.tables(&TABS, zone) else { return };
     if recipe.run(&db, tables, |_| true).is_err() {

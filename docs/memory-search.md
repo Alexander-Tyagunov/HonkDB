@@ -1,7 +1,7 @@
 # The mathematics of a recall
 
 This page says what a recall of [the memory](memory.md) calculates, what is proven about it, and what we only measured. The code is in
-`crates/lobster-core/src/memory/`.
+`crates/honk-core/src/memory/`.
 
 ## The problem
 
@@ -38,7 +38,7 @@ A note without a vector tells nothing about its meaning. It has the factor 1, so
 `D` is 2. This is a measured number: the mean `z` of the right notes was 1.9 and 2.1 in our two sets with conversations, and 3.8 to 5.7 in three sets with texts from
 Wikipedia, with the model all-MiniLM-L6-v2. We took the lower one, because a memory is more like a conversation.
 
-**A few notes say little about what is usual.** The best one of three notes is always far above their mean, also when no note fits. So for the model that LobsterDB has, the mean and the deviation start with what we
+**A few notes say little about what is usual.** The best one of three notes is always far above their mean, also when no note fits. So for the model that HonkDB has, the mean and the deviation start with what we
 know of it: the mean 0.2 and the deviation 0.13, as if 30 other notes had them. This is how a normal distribution with a known start is estimated: with `n` notes, the known numbers have the weight `30 / (30 + n)`, and
 with many notes only the notes count. A note without a word of the question fits when its `meaning` is more than 0. For questions without a right note, this was the number of wrong notes in an answer from 10 notes, in our five sets:
 
@@ -130,7 +130,7 @@ The model needs about 12 ms more to make the vector of the question. The first t
 | `D * z - D * D / 2` is the logarithm of the odds | proven for two normal distributions. That the cosines have them is an assumption |
 | Words and meaning can be added | true when they are independent. They are not fully independent, so this is an approximation |
 | k1, b, `D`, `p`, the known mean and deviation with their weight 30, and the weight 2 of the topic | measured or taken from other studies, not proven |
-| A note that the recall finds is true, or helps the agent | not known. LobsterDB cannot check it |
+| A note that the recall finds is true, or helps the agent | not known. HonkDB cannot check it |
 
 The form with logarithms is not better than the one that it replaced, a fixed mix of 40% meaning and 60% words. With links, both had the right texts in the first 5 for 73.1% of the questions. We took it because
 each part has a reason, and it stays nearly the same for `D` from 1.5 to 3. When only a half of the notes has a vector, the old mix was better, 63.2% and not 62.2%. So give a vector to all notes or to none.
