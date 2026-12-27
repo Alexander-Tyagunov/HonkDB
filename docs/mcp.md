@@ -4,8 +4,8 @@ An agent uses a database through the [Model Context Protocol](https://modelconte
 
 | Way | For | Who decides about the rights |
 |---|---|---|
-| `lobster mcp FILE` | an agent on the same computer. It starts the program and talks over standard input and output. No port is open | the person who writes the command |
-| `/mcp` of `lobster serve` | agents on other computers, or many clients | the token, see [Connect an agent](server.md#connect-an-agent) |
+| `honk mcp FILE` | an agent on the same computer. It starts the program and talks over standard input and output. No port is open | the person who writes the command |
+| `/mcp` of `honk serve` | agents on other computers, or many clients | the token, see [Connect an agent](server.md#connect-an-agent) |
 
 Both have the same tools. They speak the versions 2024-11-05 to 2025-11-25 of the protocol, with `initialize`, and
 2026-07-28, which has no `initialize`. There are no sessions, resources or prompts.
@@ -15,18 +15,18 @@ Both have the same tools. They speak the versions 2024-11-05 to 2025-11-25 of th
 For Claude Code, with the complete path of your file:
 
 ```bash
-claude mcp add shop -- lobster mcp /home/me/shop.lobster
+claude mcp add shop -- honk mcp /home/me/shop.honk
 ```
 
 Other clients have a file with their MCP servers. Many of them use this form:
 
 ```json
-{"mcpServers": {"shop": {"command": "lobster", "args": ["mcp", "/home/me/shop.lobster"]}}}
+{"mcpServers": {"shop": {"command": "honk", "args": ["mcp", "/home/me/shop.honk"]}}}
 ```
 
 Use the settings of your user and not a file that a project shares. Another person could change the command there.
 
-One program can have a file open. While `lobster mcp` runs, the app and other commands get an error. Use
+One program can have a file open. While `honk mcp` runs, the app and other commands get an error. Use
 [the server](server.md) for more programs.
 
 ## Rights
@@ -67,7 +67,7 @@ rules.
 ### Memory
 
 An agent keeps what it learned as [notes](memory.md) in the database, for its next conversation and for other agents. The owner makes
-the memory first, with `lobster memory create`, and then each client has `recall`. `remember` and `forget` also need the right to write.
+the memory first, with `honk memory create`, and then each client has `recall`. `remember` and `forget` also need the right to write.
 
 - `describe` shows the pinned notes of the owner, and for one collection all notes of the owner about it. Each line starts with `note by`, the name of the writer,
   its role and the day, and the text is in quotes. Of the notes of others, it shows only the number, because an agent reads it before its work.
@@ -95,7 +95,7 @@ A note is a text that somebody wrote, as each value is. [A note can lie](memory.
    with the role `admin`. Ask the person before you send it.
 
 The error `owner_only` means that the rename changes a role, a trigger or a scheduled action. Give the command to the owner:
-`lobster field rename` or `lobster collection rename`.
+`honk field rename` or `honk collection rename`.
 
 ### Change a record only when it is still the same
 
@@ -226,14 +226,14 @@ needs, see [Text in a record can lie](#text-in-a-record-can-lie).
 | An answer | 40,000 bytes. Some clients put a longer one into a file or cut it |
 | Time of a query | 30 s |
 | Time of a write | no limit for the complete write. A chain of triggers has 1 s |
-| Memory of a query | 256 MiB, or the part that `lobster serve` gives to a query |
+| Memory of a query | 256 MiB, or the part that `honk serve` gives to a query |
 | Work of one `write` | 128 MiB of records that its changes read and write, and 30 s. Then the error has the code `write_too_large`, and nothing is saved. Send fewer changes in one call |
 | Calls of one client | 10 in a second, with bursts of up to 60 |
-| Running calls of one client | `lobster serve` gives each token a part of its places. A call without a place waits for 10 s and then gets `503`. Locally 4 run and 28 wait |
+| Running calls of one client | `honk serve` gives each token a part of its places. A call without a place waits for 10 s and then gets `503`. Locally 4 run and 28 wait |
 | A message | 1 MiB and 50,000 values in its JSON. Without the arguments of its call, 64 KiB over HTTP |
 | A file for `read_file` | 256 KiB. A larger one gives an error. Each part fits into an answer of 40,000 bytes |
 | A picture for `read_file` | 3,500,000 bytes and 8000 x 8000 pixels. Only this answer can have more than 40,000 bytes: up to 4.7 MB in base64 |
-| Pictures at the same time | `lobster serve` prepares one for each token, and a token can have two, until the client has almost all of the answer. Others wait for up to 10 s for their turn and up to 10 s for memory, and then get an error. Locally 4, with those that the client did not read yet. A fifth one waits for up to 10 s and then gets an error |
+| Pictures at the same time | `honk serve` prepares one for each token, and a token can have two, until the client has almost all of the answer. Others wait for up to 10 s for their turn and up to 10 s for memory, and then get an error. Locally 4, with those that the client did not read yet. A fifth one waits for up to 10 s and then gets an error |
 
 Over a limit of calls, the answer is an error that says so, and nothing runs.
 
@@ -249,13 +249,13 @@ Over a limit of calls, the answer is an error that says so, and nothing runs.
 ### When the disk fails
 
 When the disk fails at the end of a write, nobody knows if the write was saved. The answer says that the outcome is unknown,
-and then `lobster mcp` and `lobster serve` stop. Start LobsterDB again, look at the data, and only then decide if you send
+and then `honk mcp` and `honk serve` stop. Start HonkDB again, look at the data, and only then decide if you send
 the write again. Before the new start, nobody can read the data.
 
 ### Files and many records
 
 A file in a `write` is base64, which is a third longer, so it can have about 750 KB. A larger file goes through `/v1/file`
-of the server, or `lobster file put` for a local database. A program that writes many records uses `/v1/write`, where a
+of the server, or `honk file put` for a local database. A program that writes many records uses `/v1/write`, where a
 request can have 4 MiB, or 1 MiB when the server has less than 512 MiB of memory. `request_bytes` in `/v1/info` has the number.
 
 ## Text in a record can lie

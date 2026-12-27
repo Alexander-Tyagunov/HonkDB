@@ -14,29 +14,29 @@ it when you do not need it:
 ```
 
 ```bash
-lobster new shop.lobster --password-file ~/password.txt
+honk new shop.honk --password-file ~/password.txt
 ```
 
 With a key file, for a server:
 
 ```bash
-lobster key new lobster.key
+honk key new honk.key
 ```
 
 ```bash
-lobster new shop.lobster --key-file lobster.key
+honk new shop.honk --key-file honk.key
 ```
 
 Each command takes `--key-file FILE` or `--password-file FILE`. `-` reads the password from the standard
 input. There is no option for the password itself, because other users can see the options of a program.
-The variable `LOBSTER_KEY_FILE` can name the key file. The app asks for the password.
+The variable `HONK_KEY_FILE` can name the key file. The app asks for the password.
 
 | To do | Command |
 |---|---|
-| Encrypt a database that exists | `lobster key set DB --new-key-file FILE` |
+| Encrypt a database that exists | `honk key set DB --new-key-file FILE` |
 | Change the password or key | the same, with the old one as `--key-file` or `--password-file` |
 | Also encrypt all data with a new data key | the same, with `--rewrite` |
-| Remove the encryption | `lobster key remove DB --key-file FILE` |
+| Remove the encryption | `honk key remove DB --key-file FILE` |
 
 When you encrypt a database, the earlier file stays as `DB.before-upgrade`, **and it is not encrypted**.
 Delete it when the new one works, and also your earlier backups. An SSD can keep deleted data for some
@@ -53,7 +53,7 @@ the file.
 The program warns when other users of the computer can read the password file or the key file. On Windows,
 a new key file has the rights of its folder.
 
-After a power cut in `lobster key remove`, a file with the ending `.upgrade` or `.upgrade.partial` can stay.
+After a power cut in `honk key remove`, a file with the ending `.upgrade` or `.upgrade.partial` can stay.
 It is not encrypted. Run the command again, or delete it.
 
 ## What it protects
@@ -113,7 +113,7 @@ place without a review.
 
 Measured on an Apple silicon Mac with 100,000 records, 1,000 commits for each file in turns, while other
 work ran on the computer. Run it again with
-`cargo run --release -p lobster-core --example commits -- <an empty folder>`.
+`cargo run --release -p honk-core --example commits -- <an empty folder>`.
 
 | Work | Plain, median | Encrypted, median |
 |---|---|---|

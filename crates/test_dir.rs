@@ -1,6 +1,6 @@
 //! A folder for one test. It goes away at the end of the test, also when the test fails.
 //!
-//! The tests of several crates include this file. It uses only `std`, as `lobster-store` does.
+//! The tests of several crates include this file. It uses only `std`, as `honk-store` does.
 
 #![allow(dead_code, reason = "each test uses a part")]
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
@@ -27,7 +27,7 @@ impl TestDir {
         if next == 0 {
             remove_old(&temp);
         }
-        Self::at(temp.join(format!("lobster-{name}-{}-{next}", std::process::id())))
+        Self::at(temp.join(format!("honk-{name}-{}-{next}", std::process::id())))
     }
 
     /// An empty folder at this place. It replaces an earlier one.
@@ -86,12 +86,12 @@ pub fn remove_old(temp: &Path) {
     }
 }
 
-/// `lobster-NAME-PROCESS-NUMBER`. Other programs of this project have other names.
+/// `honk-NAME-PROCESS-NUMBER`. Other programs of this project have other names.
 fn is_name(name: &str) -> bool {
     let is_number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
     let mut parts = name.rsplitn(3, '-');
     parts.by_ref().take(2).filter(|part| is_number(part)).count() == 2
-        && parts.next().is_some_and(|start| start.starts_with("lobster-"))
+        && parts.next().is_some_and(|start| start.starts_with("honk-"))
 }
 
 /// The time of the last change of the folder or of a file in it.

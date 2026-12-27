@@ -1,7 +1,7 @@
 # Documents
 
-LobsterDB is a small database in one file, for people, small businesses and agents. The command `lobster` and the
-desktop app use the file directly, and `lobster serve` gives it to other programs over HTTP and MCP.
+HonkDB is a small database in one file, for people, small businesses and agents. The command `honk` and the
+desktop app use the file directly, and `honk serve` gives it to other programs over HTTP and MCP.
 
 An agent reads the same pages through [llms.txt](llms.txt).
 
@@ -14,14 +14,14 @@ An agent reads the same pages through [llms.txt](llms.txt).
 ## Use
 
 - [Tasks](tasks.md): make a report, change many records, look back, undo, and move to another computer.
-- [Learn LobsterQuery](query-guide.md): from the first query to sums over linked records, with the result of each query.
+- [Learn HonkQuery](query-guide.md): from the first query to sums over linked records, with the result of each query.
 - [Mistakes in queries](query-mistakes.md): the errors with their corrections, and queries that give a wrong answer without an error.
-- [LobsterQuery](lobsterquery.md): the query language with its rules, triggers and scheduled actions.
-- [LobsterQuery reference](query-reference.md): each stage, operator, function, type, error and limit of LobsterQuery.
+- [HonkQuery](honkquery.md): the query language with its rules, triggers and scheduled actions.
+- [HonkQuery reference](query-reference.md): each stage, operator, function, type, error and limit of HonkQuery.
 - [Fields and rules](fields.md): required, unique and default values, choices, numbers, checks and computed fields.
 - [Memory](memory.md): notes that people and agents keep for the next one, who can read them, and how a recall finds them.
 - [Give an app and its agents a memory](memory-guide.md): the steps from an empty memory to an app that remembers what each user wants.
-- [Commands](commands.md): each command of `lobster` with its options and exit codes.
+- [Commands](commands.md): each command of `honk` with its options and exit codes.
 - [Import and export](import.md): Excel, CSV and JSON files, and the steps that clean them.
 - [Configuration](configuration.md): the settings in the database, the options of the server and the files beside it.
 - [Parallel use and crashes](parallel-use.md): what readers and writers see at the same time, and when a write is safe.
@@ -29,8 +29,8 @@ An agent reads the same pages through [llms.txt](llms.txt).
 
 ## Serve
 
-- [The server](server.md): requests, tokens, roles, files, history and limits of `lobster serve`.
-- [The web app](web.md): start `lobster web`, add people, and look at and change records in a browser on the same computer.
+- [The server](server.md): requests, tokens, roles, files, history and limits of `honk serve`.
+- [The web app](web.md): start `honk web`, add people, and look at and change records in a browser on the same computer.
 - [Live views](live-views.md): show charts that update themselves to other people, at a port that has no way to the data.
 - [Live frames](frames.md): show a plot with its newest numbers in a website on the same computer.
 - [The MCP server](mcp.md): connect an agent, the tools, the rights and the limits for agents.
@@ -53,7 +53,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 
 - [Writing guide](writing-guide.md): the rules for documents, web pages and examples.
 - [Documents for agents](agent-docs.md): the format of `llms.txt` and `agent/docs.json`.
-- [API contract](api/README.md): what `lobster serve` must do, for the authors of SDKs. The server does not do all of it yet.
+- [API contract](api/README.md): what `honk serve` must do, for the authors of SDKs. The server does not do all of it yet.
 - [Pages for the SDKs](sdk/README.md): what the documents of each SDK must cover. None has a release yet.
 - [Go](sdk/go.md): what the client for Go does, its Go versions, and how to keep the token safe. It has no release yet.
 - [Java](sdk/java.md): what the client for Java does, its Java versions, and how to keep the token safe. It has no release yet.
@@ -64,7 +64,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 - [Release-ready](release-ready.md): the definition of a release, with proofs.
 - [Business features](business-features.md): the plan of the features, with sources. Some do not exist yet.
 - [Design of the app](design.md): colors, type and charts.
-- [Security design of the web app](web-design.md): the published design behind each part of `lobster web`, for a review.
+- [Security design of the web app](web-design.md): the published design behind each part of `honk web`, for a review.
 - [A version for the browser](web-version.md): a test build and its result.
 - [Review of the server](reviews/server.md): what an independent reader found.
 - [Review of the roles](reviews/roles.md): what an independent reader found.

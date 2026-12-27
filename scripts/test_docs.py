@@ -9,7 +9,7 @@ import docs
 
 CERTIFICATE = "it turns off the check of the certificate"
 ARGUMENT = "the token is in the arguments of a program. Use -H @FILE"
-TOKEN = "this looks like a real token. Write lob_..."
+TOKEN = "this looks like a real token. Write hnk_..."
 SECRET = "a secret is in the arguments of a program"
 ADDRESS = "a secret is in an address"
 KEY = "this looks like a real key"
@@ -34,8 +34,8 @@ UNSAFE = [
     (ARGUMENT, "curl https://db.example.com -H 'authorization: Bearer X'"),
     (ARGUMENT, 'curl https://db.example.com --header="Authorization: Bearer $TOKEN"'),
     (ARGUMENT, "curl https://db.example.com \\\n  -H \\\n  'Authorization: Bearer X'"),
-    (TOKEN, "lob_00000000"),
-    (TOKEN, "LOB_ABCDEF00"),
+    (TOKEN, "hnk_00000000"),
+    (TOKEN, "HNK_ABCDEF00"),
     (SECRET, "tool --token X"),
     (SECRET, "tool --PASSWORD=X"),
     (ADDRESS, "https://db.example.com/v1/describe?token=X"),
@@ -100,8 +100,8 @@ PLACES = {
 }
 
 SAFE = [
-    'curl -q --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/describe -H @"$HOME/.lobster/shop.header"',
-    "curl -q 'https://db.example.com/v1/file?id=7&field=scan' -H 'Lobster-File-Name: a.pdf' -H @token.header",
+    'curl -q --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/describe -H @"$HOME/.honk/shop.header"',
+    "curl -q 'https://db.example.com/v1/file?id=7&field=scan' -H 'Honk-File-Name: a.pdf' -H @token.header",
     "curl https://db.example.com/readyz && curl -q https://db.example.com/v1/describe -H @token.header",
     'curl --noproxy 127.0.0.1 "http://127.0.0.1:$PORT/v1/describe"',
     "curl --noproxy '*' http://127.0.0.1:7600/readyz",
@@ -113,12 +113,12 @@ SAFE = [
     "curl https://example.com/list.txt | shasum",
     "printf 'Authorization: Bearer %s\\n' \"$token\" > \"$f\"",
     "printf '{\"Authorization\": \"Bearer %s\"}\\n' \"$token\" > \"$f\"",
-    "Each client sends a token: `Authorization: Bearer lob_...`",
+    "Each client sends a token: `Authorization: Bearer hnk_...`",
     "The server listens on http://127.0.0.1:7600.",
     "Use `http://` only for this computer.",
     'export NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}"',
     "| `a \\| b` | text |",
-    "lobster mcp shop.lobster --web-address https://localhost:7700",
+    "honk mcp shop.honk --web-address https://localhost:7700",
     "Open http://frames.localhost:7710/frame/ID or http://localhost:3000 on this computer.",
 ]
 

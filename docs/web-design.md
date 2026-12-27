@@ -1,6 +1,6 @@
 # The security design of the web app
 
-This page is for a review. `lobster web` uses only standard algorithms, from `aws-lc-rs` and from WebCrypto in the browser. It
+This page is for a review. `honk web` uses only standard algorithms, from `aws-lc-rs` and from WebCrypto in the browser. It
 follows published designs. This page names them, and gives each difference with its reason.
 
 ## The accounts file
@@ -28,7 +28,7 @@ Each account stores its algorithm, memory, passes and lanes. The program refuses
 
 Measured with a debug build on a Mac with other work running, where `argon2` itself was optimized:
 
-| Sign-ins at the same time | Median time | Slowest | Memory of `lobster web` |
+| Sign-ins at the same time | Median time | Slowest | Memory of `honk web` |
 | --- | --- | --- | --- |
 | 1 | 0.11 s | 0.12 s | 79 MiB |
 | 8 from new browsers | 0.32 s | 0.43 s | 144 MiB |
@@ -59,20 +59,20 @@ The session is a random cookie as in the OWASP Session Management Cheat Sheet. T
 1. At the sign-in, the browser makes a key pair for ECDSA P-256 with SHA-256. No script can export the private key. The public
    key goes with the password.
 2. The answer has the cookie (`HttpOnly`, `SameSite=Strict`) and a *proof* of 256 random bits. The page keeps the proof in
-   its memory and sends it in the header `X-Lobster-Proof`. The server stores only the SHA-256 of both.
+   its memory and sends it in the header `X-Honk-Proof`. The server stores only the SHA-256 of both.
 3. After a reload, the memory is empty. The page gets a challenge of 256 random bits, signs it, and gets a new proof.
 
 All tabs share one place for the key, so each page also keeps the key of its session in memory. It renews the session
 with this key, and stores it again after each yes of the server. The key leaves the memory with the session. A page that
 starts without a session removes no key, because another tab can be in the middle of a sign-in.
 
-The signed text is `lobster web: continue a session`, the origin, and the challenge, each on its own line. A challenge works one
+The signed text is `honk web: continue a session`, the origin, and the challenge, each on its own line. A challenge works one
 time, for 30 seconds, in one session.
 
 **A request names the session that its page belongs to.** All tabs of a browser send the same cookie, so another person can
 sign in at one tab while a second one still has the data of the last person. The answers of `/api/sign-in`, `/api/challenge`
-and `/api/resume` have the value `session`: the SHA-256 of `lobster web session id v1`, a zero byte and the stored SHA-256
-of the cookie. It is not a secret and gives no access. The page sends it back in the header `X-Lobster-Session`.
+and `/api/resume` have the value `session`: the SHA-256 of `honk web session id v1`, a zero byte and the stored SHA-256
+of the cookie. It is not a secret and gives no access. The page sends it back in the header `X-Honk-Session`.
 
 - The server answers 401 to a request for data, a write or a sign-out without this header, or with the value of another
   session, also when the cookie and the proof are good. The session of the cookie goes on.
@@ -147,7 +147,7 @@ token, and gives the same answer for each reason. The question does not count as
 
 After the end by time, the page keeps the place of the person for the next sign-in: only the name of the screen and the
 collection. The text of a filter or query is gone. No page shows the place. It is for one account, and not for one name. `/api/me` gives
-the SHA-256 of `lobster web account id v1`, a zero byte and the version of the account. The version is random, it is not the
+the SHA-256 of `honk web account id v1`, a zero byte and the version of the account. The version is random, it is not the
 salt, and it is new for each account and each password. The page deletes the place after 12 hours.
 
 ## The end of a session
@@ -166,17 +166,17 @@ server ends it, because its browser cannot use it any more. The answer has the c
 ## When the server is gone
 
 After the first request without an answer, or with 421, the page sends nothing more, because another program can have the port. It
-says that LobsterDB stopped, counts the edits that are not saved, and never asks for a password. The data leaves the page when
+says that HonkDB stopped, counts the edits that are not saved, and never asks for a password. The data leaves the page when
 the person leaves the tab or the time of the session is over. It leaves at once when another program answers, or when the
 connection breaks after more than one second. A browser does not tell a page why a connection failed, so the page takes a
 failure within one second as a port without a program.
 
 Requests can still go to another program that took the port. They have the cookie and the proof of a session that ended with
-`lobster web`, and their content, for example what a person types:
+`honk web`, and their content, for example what a person types:
 
 - When the program gives no answer, 421 or a redirect, it gets one request.
 - When it answers 200 to all requests, it gets them until the next check of the session, which is up to about 70 seconds.
-- **The check stops a program that is there by accident, and not one that imitates LobsterDB.** Such a program can answer
+- **The check stops a program that is there by accident, and not one that imitates HonkDB.** Such a program can answer
   the check too. Only TLS shows a browser which program answers.
 
 ## The database server
@@ -185,14 +185,14 @@ Requests can still go to another program that took the port. They have the cooki
 - TLS 1.3 with one exact certificate. This is the pinning of RFC 7858, section 4.2, with the complete certificate in
   place of the hash of its key. `rustls` checks the signature of the handshake. There is no trust on first use.
 
-Each request has a new random value in `Lobster-Request-Check`, and the server repeats it in its answer. When the value is
-missing or different, `lobster web` closes the connection and does not use the answer. So a connection with one answer too many
+Each request has a new random value in `Honk-Request-Check`, and the server repeats it in its answer. When the value is
+missing or different, `honk web` closes the connection and does not use the answer. So a connection with one answer too many
 cannot show a person the data of another one. A read on a connection that was open before goes out one more time on a new
 connection. A write never does, and its result is then unknown.
 
 ## Files
 
-A process of its own reads each uploaded file and writes each exported one. `lobster web` starts its own program for this, with
+A process of its own reads each uploaded file and writes each exported one. `honk web` starts its own program for this, with
 an empty environment, and sets the limits before the program reads a byte. The parent does not trust the result: it accepts
 only changes to the collections of the recipe, and only to insert and update records, and to make a collection or an index.
 

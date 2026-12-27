@@ -1,7 +1,7 @@
-# LobsterQuery reference
+# HonkQuery reference
 
-Each stage, operator, function, type and limit of LobsterQuery. For the first steps, read
-[LobsterQuery](lobsterquery.md). The examples use the shop that `lobster demo shop.lobster` makes. A test runs
+Each stage, operator, function, type and limit of HonkQuery. For the first steps, read
+[HonkQuery](honkquery.md). The examples use the shop that `honk demo shop.honk` makes. A test runs
 each query that has its own block. We checked the short examples in the tables by hand.
 
 ## Stages
@@ -73,7 +73,7 @@ From the weakest to the strongest. Operators in one row have the same strength, 
 - `json` and `file` compare only with null.
 - `x = null` and `x != null` test for a missing value.
 - `matches` is true when the complete text fits the pattern, a regular expression. Null fits no pattern, so the result is
-  false. [Patterns](lobsterquery.md#patterns) has the details.
+  false. [Patterns](honkquery.md#patterns) has the details.
 - `.*` stops at the end of a line. To find a part of a text, use `contains`, or `[\s\S]*` in place of `.*`.
 
 ```
@@ -136,7 +136,7 @@ customers | where has(orders) and year(since) >= 2020 | agg count()
 | `date` | `"2025-01-31"` |
 | `timestamp` | `"2025-01-31T10:30"` as a local time, or with `Z` or an offset |
 | `appointment` | `"2027-05-03T09:00[Europe/Paris]"` |
-| parameter | `$name`, see [Parameters](lobsterquery.md#parameters) |
+| parameter | `$name`, see [Parameters](honkquery.md#parameters) |
 
 A `#` starts a comment, which ends with the line.
 
@@ -146,7 +146,7 @@ A `#` starts a comment, which ends with the line.
 | --- | --- |
 | `string` | text in UTF-8 |
 | `int` | a whole number of 64 bits |
-| `float` | a number of 64 bits. LobsterDB keeps it exactly, but no such number is exactly 0.1. For money and other exact values, use `money` or `decimal` |
+| `float` | a number of 64 bits. HonkDB keeps it exactly, but no such number is exactly 0.1. For money and other exact values, use `money` or `decimal` |
 | `decimal` | an exact number with nine digits after the point |
 | `money EUR` | an exact amount of one currency |
 | `bool` | `true` or `false` |

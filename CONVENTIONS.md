@@ -1,4 +1,4 @@
-# LobsterDB conventions
+# HonkDB conventions
 
 These rules apply to people and to agents. The base is
 [rust-skills](https://github.com/leonardomso/rust-skills). When two rules conflict,
@@ -9,7 +9,7 @@ use its priority order: ownership, errors, memory and unsafe code come first.
 - Keep the database small, simple and fast. Reject a feature that makes simple use harder.
 - One file holds one database. There is no server to install and nothing to configure.
 - An agent is a user. Errors tell the reader how to correct the input.
-- A new operation, address or word of LobsterQuery needs its line in
+- A new operation, address or word of HonkQuery needs its line in
   [parts.ndjson](tests/conformance/README.md#the-list-of-the-parts), which names the parts that have it.
 
 ## Code
@@ -22,7 +22,7 @@ use its priority order: ownership, errors, memory and unsafe code come first.
 - Borrow before you clone. Accept `&str`, `&[u8]` and `&Path` in functions.
 - Use checked arithmetic on data that comes from a user or from disk.
 - `unsafe` is forbidden in the workspace.
-- `lobster-store` uses only `std`. Get approval before you add a dependency to another crate.
+- `honk-store` uses only `std`. Get approval before you add a dependency to another crate.
 
 ## Concurrency
 
@@ -39,7 +39,7 @@ use its priority order: ownership, errors, memory and unsafe code come first.
 - Do not reuse a page that an active reader or the previous commit can reach.
 - After a failed sync or meta write, stop all writes until the file is opened again.
 - `tests/power.rs` simulates power cuts and disk faults. When you change the commit, the open or the
-  page reuse, run it with `LOBSTER_MORE=20` in a release build. Then break the rule that you changed
+  page reuse, run it with `HONK_MORE=20` in a release build. Then break the rule that you changed
   and see that the test fails.
 
 ## Security
@@ -55,7 +55,7 @@ use its priority order: ownership, errors, memory and unsafe code come first.
 - When you change the file format, the parser, an import, the memory or the reader of pictures, run its fuzz target for 10
   minutes: `cargo +nightly fuzz run file -- -max_total_time=600`, `query`, `import`, `notes` or `image`. Then run
   `cargo +nightly fuzz cmin <target>`, which keeps only the inputs that add coverage. `file` needs real files to
-  start with, or it tests nothing: copy `crates/lobster-core/tests/files/*.lobster` to `fuzz/corpus/file/` first.
+  start with, or it tests nothing: copy `crates/honk-core/tests/files/*.honk` to `fuzz/corpus/file/` first.
 - Run `cargo deny check` when you change a dependency.
 - Write each change that a person can notice in `CHANGELOG.md`, after the first release.
 - Run `scripts/check-all.sh all` before a push. GitHub runs no checks for this project now.
@@ -67,7 +67,7 @@ use its priority order: ownership, errors, memory and unsafe code come first.
 - Use ASD-STE100 style where it helps: short sentences, active voice, one word for one meaning.
 - Follow the [writing guide](docs/writing-guide.md) in documents, web pages and texts of the app. An example
   shows the safe way.
-- Update `docs/format.md` and `docs/lobsterquery.md` in the commit that changes the behavior.
+- Update `docs/format.md` and `docs/honkquery.md` in the commit that changes the behavior.
 
 ## Tests
 

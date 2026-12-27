@@ -17,7 +17,7 @@ all steps in one terminal, because they use these names. The name of a storage a
 of Azure and has 3 to 24 small letters and digits, so choose your own:
 
 ```bash
-export RG=lobster LOCATION=eastus ACCOUNT=mylobster4711
+export RG=honk LOCATION=eastus ACCOUNT=myhonk4711
 ```
 
 The firewall needs the IPv4 address of your internet connection. This asks for it, and accepts only one IPv4 address:
@@ -42,11 +42,11 @@ internet ([overview](https://learn.microsoft.com/en-us/azure/virtual-network/net
 [rule](https://learn.microsoft.com/en-us/cli/azure/network/nsg/rule)):
 
 ```bash
-az network nsg create --resource-group $RG --name lobster
+az network nsg create --resource-group $RG --name honk
 ```
 
 ```bash
-az network nsg rule create --resource-group $RG --nsg-name lobster --name ssh --priority 100 --source-address-prefixes "${MY_IP:?}/32" --destination-port-ranges 22 --protocol Tcp --access Allow
+az network nsg rule create --resource-group $RG --nsg-name honk --name ssh --priority 100 --source-address-prefixes "${MY_IP:?}/32" --destination-port-ranges 22 --protocol Tcp --access Allow
 ```
 
 ## 2. The machine
@@ -66,7 +66,7 @@ data loss, if the VM crashes"
 ([Microsoft](https://learn.microsoft.com/en-us/azure/virtual-machines/premium-storage-performance)).
 
 ```bash
-az vm create --resource-group $RG --name lobster --location $LOCATION --image Canonical:ubuntu-24_04-lts:server:latest --size Standard_B2als_v2 --admin-username ubuntu --generate-ssh-keys --nsg lobster --public-ip-sku Standard --assign-identity '[system]' --security-type TrustedLaunch --enable-secure-boot true --enable-vtpm true --storage-sku Premium_LRS --data-disk-sizes-gb 32 --data-disk-caching None --data-disk-delete-option Detach
+az vm create --resource-group $RG --name honk --location $LOCATION --image Canonical:ubuntu-24_04-lts:server:latest --size Standard_B2als_v2 --admin-username ubuntu --generate-ssh-keys --nsg honk --public-ip-sku Standard --assign-identity '[system]' --security-type TrustedLaunch --enable-secure-boot true --enable-vtpm true --storage-sku Premium_LRS --data-disk-sizes-gb 32 --data-disk-caching None --data-disk-delete-option Detach
 ```
 
 ([vm create](https://learn.microsoft.com/en-us/cli/azure/vm)). The answer has `publicIpAddress`. The SSH name is
@@ -75,7 +75,7 @@ az vm create --resource-group $RG --name lobster --location $LOCATION --image Ca
 **A limit of this guide:** each program on the machine can use the
 [identity of the machine](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service).
 So someone who takes over such a program can read and replace the backups, and read the key of step 8. The package closes the address of the
-identity for the server of LobsterDB, and the [second address](https://learn.microsoft.com/en-us/azure/virtual-network/what-is-ip-address-168-63-129-16) of
+identity for the server of HonkDB, and the [second address](https://learn.microsoft.com/en-us/azure/virtual-network/what-is-ip-address-168-63-129-16) of
 Azure for the agent of the machine. The health checks of a load balancer come from there too, see
 [Ubuntu and Debian](install.md#ubuntu-and-debian). Run no other programs on
 this machine.
@@ -93,11 +93,11 @@ DISK=$(readlink -f /dev/disk/azure/scsi1/lun0); lsblk -o NAME,SIZE,FSTYPE,MOUNTP
 **`mkfs` deletes all data on a disk:**
 
 ```bash
-sudo mkfs.ext4 $DISK && sudo mkdir -p /srv/lobster
+sudo mkfs.ext4 $DISK && sudo mkdir -p /srv/honk
 ```
 
 ```bash
-echo "UUID=$(sudo blkid -s UUID -o value $DISK) /srv/lobster ext4 defaults,nofail 0 2" | sudo tee -a /etc/fstab && sudo systemctl daemon-reload && sudo mount -a
+echo "UUID=$(sudo blkid -s UUID -o value $DISK) /srv/honk ext4 defaults,nofail 0 2" | sudo tee -a /etc/fstab && sudo systemctl daemon-reload && sudo mount -a
 ```
 
 Now do steps 1 to 3 of [deploy.md](deploy.md). Build with `ONLY="linux-amd64"`, and write `amd64` for `arm64` in the command that copies the package.
@@ -136,7 +136,7 @@ az storage container create --account-name $ACCOUNT --name backups --auth-mode l
 The machine gets the role only for this container:
 
 ```bash
-az role assignment create --role "Storage Blob Data Contributor" --assignee-object-id $(az vm show --resource-group $RG --name lobster --query identity.principalId --output tsv) --assignee-principal-type ServicePrincipal --scope $SCOPE/blobServices/default/containers/backups
+az role assignment create --role "Storage Blob Data Contributor" --assignee-object-id $(az vm show --resource-group $RG --name honk --query identity.principalId --output tsv) --assignee-principal-type ServicePrincipal --scope $SCOPE/blobServices/default/containers/backups
 ```
 
 Delete backups after 30 days
@@ -193,12 +193,12 @@ sudo apt-get update && sudo apt-get install -y azure-cli
 `noble` is Ubuntu 24.04. With `Signed-By`, `apt` accepts from this source only lists that this key signed, and it compares
 each package with the checksum in the list. This does not protect you from a wrong key, so compare the fingerprint.
 
-Write `/etc/lobsterdb/backup.conf` as root, for example with `sudo nano`, and with the name of your account:
+Write `/etc/honkdb/backup.conf` as root, for example with `sudo nano`, and with the name of your account:
 
 ```sh
 upload() {
     az login --identity --output none
-    az storage blob upload --account-name mylobster4711 --container-name backups \
+    az storage blob upload --account-name myhonk4711 --container-name backups \
         --name "${1##*/}" --file "$1" --auth-mode login --only-show-errors --output none
 }
 ```
@@ -220,14 +220,14 @@ Port 80 is open to all addresses, but only for the certificate. Port 7600 is ope
 computers, write their addresses after it, with a space between them. Do not open port 7600 with `'*'`:
 
 ```bash
-az network nsg rule create --resource-group $RG --nsg-name lobster --name certificate --priority 110 --source-address-prefixes '*' --destination-port-ranges 80 --protocol Tcp --access Allow
+az network nsg rule create --resource-group $RG --nsg-name honk --name certificate --priority 110 --source-address-prefixes '*' --destination-port-ranges 80 --protocol Tcp --access Allow
 ```
 
 Your address can have changed since the start of this page, so run the step that asks for it again just before you open
 port 7600.
 
 ```bash
-az network nsg rule create --resource-group $RG --nsg-name lobster --name tls --priority 120 --source-address-prefixes "${MY_IP:?}/32" --destination-port-ranges 7600 --protocol Tcp --access Allow
+az network nsg rule create --resource-group $RG --nsg-name honk --name tls --priority 120 --source-address-prefixes "${MY_IP:?}/32" --destination-port-ranges 7600 --protocol Tcp --access Allow
 ```
 
 ## Encrypt the database
@@ -252,22 +252,22 @@ az role assignment create --role "Key Vault Secrets Officer" --assignee-object-i
 ```
 
 ```bash
-az keyvault secret set --vault-name $ACCOUNT-key --name lobster-key --file lobster.key --output none
+az keyvault secret set --vault-name $ACCOUNT-key --name honk-key --file honk.key --output none
 ```
 
 The machine can only read:
 
 ```bash
-az role assignment create --role "Key Vault Secrets User" --assignee-object-id $(az vm show --resource-group $RG --name lobster --query identity.principalId --output tsv) --assignee-principal-type ServicePrincipal --scope $VAULT
+az role assignment create --role "Key Vault Secrets User" --assignee-object-id $(az vm show --resource-group $RG --name honk --query identity.principalId --output tsv) --assignee-principal-type ServicePrincipal --scope $VAULT
 ```
 
-On the machine, write `/etc/lobsterdb/key.conf` as root, with the name of your vault
+On the machine, write `/etc/honkdb/key.conf` as root, with the name of your vault
 ([secret](https://learn.microsoft.com/en-us/cli/azure/keyvault/secret)). The Azure CLI is from step 5:
 
 ```sh
 load() {
     az login --identity --output none &&
-        az keyvault secret show --vault-name mylobster4711-key --name lobster-key --query value --output tsv
+        az keyvault secret show --vault-name myhonk4711-key --name honk-key --query value --output tsv
 }
 ```
 

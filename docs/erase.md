@@ -1,18 +1,18 @@
 # Erase a record from a damaged file
 
-A damaged file can refuse `lobster purge`. Then nothing was purged, and the newest data can be only in this file.
+A damaged file can refuse `honk purge`. Then nothing was purged, and the newest data can be only in this file.
 
 **If you can, keep the damaged file until somebody has checked the new database for some days.** Keep it locked away, on
 an encrypted disk. When you must erase the data at once, follow all steps in their order. Delete no database and no
 backup before step 11.
 
-**Run `lobster upgrade` after the last purge, and make the backup only after it.** Do the same after
-`lobster history --keep none`, and after you remove or replace an attached file. Step 9 has the commands.
+**Run `honk upgrade` after the last purge, and make the backup only after it.** Do the same after
+`honk history --keep none`, and after you remove or replace an attached file. Step 9 has the commands.
 
-`lobster check shop.lobster` says if the file is damaged. If it finds no damage, and you did not restore a backup in
+`honk check shop.honk` says if the file is damaged. If it finds no damage, and you did not restore a backup in
 place of a damaged file, follow [After a purge or a deleted history](after-purge.md) instead.
 
-If you used `lobster restore --replace`, the damaged file is now `shop.lobster.before-restore`, and it can be the only
+If you used `honk restore --replace`, the damaged file is now `shop.honk.before-restore`, and it can be the only
 place of newer data. Do not delete it. The steps below are for a damaged file that still has its first name.
 [After a restore in place of the damaged file](#after-a-restore-in-place-of-the-damaged-file) says what to do first.
 
@@ -20,10 +20,10 @@ The examples use these names, and the record is number 7 of `customers`:
 
 | File | Name | After step 10 |
 | --- | --- | --- |
-| The damaged file | `shop.lobster` | `shop-damaged.lobster` |
-| The last good backup | `shop-copy.lobster` | the same |
-| The new database | `restored.lobster` | `shop.lobster` |
-| The backup of the new database | `shop-new.lobster`, from step 9 | the same |
+| The damaged file | `shop.honk` | `shop-damaged.honk` |
+| The last good backup | `shop-copy.honk` | the same |
+| The new database | `restored.honk` | `shop.honk` |
+| The backup of the new database | `shop-new.honk`, from step 9 | the same |
 
 When a database is encrypted, each command also needs its `--key-file` or `--password-file`.
 
@@ -31,57 +31,57 @@ Some steps say what a trial covered. The trials ran with invented data and with 
 
 ## After a restore in place of the damaged file
 
-Leave this part out if you did not use `lobster restore --replace`. First stop all writes, as in step 1.
+Leave this part out if you did not use `honk restore --replace`. First stop all writes, as in step 1.
 
 **Did a person or a program write to the database after the restore,** or did a scheduled action run? A purge,
-`lobster history --keep none`, `lobster upgrade` and a backup do not count. If yes, both files can have newer data. The
+`honk history --keep none`, `honk upgrade` and a backup do not count. If yes, both files can have newer data. The
 steps below cannot join them: a new record in one file can have the same id as another record in the other file, and
 the import of step 6 would replace it. Do not delete either file, and do not go on. Do the same when you are not sure.
 
 If nothing wrote to it, the restored file is the new database of these steps. Give it that name first:
 
 ```bash
-mv -n shop.lobster restored.lobster
+mv -n shop.honk restored.honk
 ```
 
 When the new name is in use, `mv -n` changes nothing and can end without an error. So check that the old name is gone.
 If the old name is still there: Stop, and choose another new name. Use that name in all steps in place of
-`restored.lobster`. Only when the old name is gone, give the damaged file its first name:
+`restored.honk`. Only when the old name is gone, give the damaged file its first name:
 
 ```bash
-mv -n shop.lobster.before-restore shop.lobster
+mv -n shop.honk.before-restore shop.honk
 ```
 
-Check again that the old name is gone. If it is still there, stop: another file has the name `shop.lobster`. Then check
+Check again that the old name is gone. If it is still there, stop: another file has the name `shop.honk`. Then check
 which file is which. The first command must find the damage, and the second one must say `no damage`:
 
 ```bash
-lobster check shop.lobster
+honk check shop.honk
 ```
 
 ```bash
-lobster check restored.lobster
+honk check restored.honk
 ```
 
 If not, stop and delete nothing. If yes, do all steps below, but leave out step 3, because you have the new database
 already. If you purged the record before, do step 5 again: a second purge gives no error. Only when the history was
-removed after the first purge, LobsterDB says that there is no such record. Then go on with step 6. A trial ran this way
+removed after the first purge, HonkDB says that there is no such record. Then go on with step 6. A trial ran this way
 with a record that was purged before, and with its history still there.
 
 ## 1. Stop all writes
 
-Stop the server, the app, the agents and all programs that use `shop.lobster`. From now on, nobody may write to it: you
+Stop the server, the app, the agents and all programs that use `shop.honk`. From now on, nobody may write to it: you
 delete this file at the end, and a later change would be lost with it. Also turn off what starts them again, for example
 a service of the computer.
 
-Until step 10, use the new database only for these steps. Do not start `lobster serve` with it.
+Until step 10, use the new database only for these steps. Do not start `honk serve` with it.
 
 ## 2. Save the newer data
 
 Export each collection from the damaged file, without the record:
 
 ```bash
-lobster export shop.lobster 'customers | where id != 7' --output customers.jsonl
+honk export shop.honk 'customers | where id != 7' --output customers.jsonl
 ```
 
 When the command cannot read a part, it stops with an error and leaves no file. Then try the records before and after
@@ -90,29 +90,29 @@ the damage, for example with `where id < 5000 and id != 7`. Write down which ids
 **If a collection cannot be exported at all, its newer data is only in the damaged file.** Then do not delete that file,
 unless you accept the loss. The same is true when the file does not open.
 
-An export does not have the content of attached files, and `lobster check` cannot tell you later that one is missing.
+An export does not have the content of attached files, and `honk check` cannot tell you later that one is missing.
 Find the records that have a file, and save each file that is new or changed since the last good backup. If you do not
 know which ones changed, or have no good backup, save all:
 
 ```bash
-lobster query shop.lobster 'bills | where scan != null | select id, scan'
+honk query shop.honk 'bills | where scan != null | select id, scan'
 ```
 
 Keep the answer of this query for each file field. Step 7 needs it.
 
 ```bash
-lobster file get shop.lobster bills 12 scan bill-12.pdf
+honk file get shop.honk bills 12 scan bill-12.pdf
 ```
 
 An export also has no history, rules, triggers, scheduled actions and roles. Save the text that these commands print.
 The first one shows the fields with their types, and the rules:
 
 ```bash
-lobster describe shop.lobster
+honk describe shop.honk
 ```
 
 ```bash
-lobster role shop.lobster
+honk role shop.honk
 ```
 
 The exports and the saved files are not encrypted, also when the database is.
@@ -122,14 +122,14 @@ The exports and the saved files are not encrypted, also when the database is.
 **With a good backup**, restore it under a new name. The new database has the encryption of the backup:
 
 ```bash
-lobster restore shop-copy.lobster restored.lobster
+honk restore shop-copy.honk restored.honk
 ```
 
 **Without a good backup**, make an empty database. It is not encrypted, unless you give it a key file or a password, see
 [Encryption](encryption.md#use-it):
 
 ```bash
-lobster new restored.lobster --key-file lobster.key
+honk new restored.honk --key-file honk.key
 ```
 
 Then make each collection in the app, with the fields and types from the text that you saved. Make an automatic number
@@ -144,29 +144,29 @@ If neither is possible, stop here and delete nothing.
 triggers, and save this text:
 
 ```bash
-lobster trigger restored.lobster
+honk trigger restored.honk
 ```
 
 Each line has the collection, the name, a colon and the rule. Remove each trigger:
 
 ```bash
-lobster trigger restored.lobster orders pay --remove
+honk trigger restored.honk orders pay --remove
 ```
 
 **Scheduled actions.** The new database does not know which actions ran after the backup was made. At its first start,
 the server would run a missed one again. Show and save them, and remove each one:
 
 ```bash
-lobster schedule restored.lobster
+honk schedule restored.honk
 ```
 
 ```bash
-lobster schedule restored.lobster late --remove
+honk schedule restored.honk late --remove
 ```
 
 **Automatic numbers.** Open the database in the app. For each field with automatic numbers, look under **Rules**,
 **Fields**, and write down the text in **Numbers look like**. Then change the type from **Automatic number** to
-**Text**, save the rules, and close the app. An agent with `lobster mcp restored.lobster --allow-writes` can do the same
+**Text**, save the rules, and close the app. An agent with `honk mcp restored.honk --allow-writes` can do the same
 with the tool `write`:
 
 ```json
@@ -177,10 +177,10 @@ Nobody has run the steps in the app, or the server with a missed action, in a tr
 
 ## 5. Purge the record
 
-LobsterDB refuses this while another record links to it. Change these links first.
+HonkDB refuses this while another record links to it. Change these links first.
 
 ```bash
-lobster purge restored.lobster customers 7
+honk purge restored.honk customers 7
 ```
 
 Until the upgrade of step 9, use the new database only for these steps, and make no copy and no backup of it.
@@ -190,7 +190,7 @@ Until the upgrade of step 9, use the new database only for these steps, and make
 **First compare the collections.** Show those of the new database, and compare them with the text from step 2:
 
 ```bash
-lobster describe restored.lobster
+honk describe restored.honk
 ```
 
 - **A collection is missing**, because somebody made it after the last good backup. Make it now in the app, with the
@@ -204,12 +204,12 @@ lobster describe restored.lobster
   any other field with a command, with the same type and rules:
 
   ```bash
-  lobster field add restored.lobster customers phone string
+  honk field add restored.honk customers phone string
   ```
 
   The records that are there get null in the new field, and the import brings the values from the export. Put a type
   with a space between quotes, such as `'money EUR'`. Add `--unique`, `--indexed` or `--default VALUE` when the line has
-  this rule. LobsterDB refuses `--required` here, because the records have no value yet: set this rule in step 8. Add an
+  this rule. HonkDB refuses `--required` here, because the records have no value yet: set this rule in step 8. Add an
   automatic number as `string`. When a role can use the collection, the command asks first. Step 8 compares the roles.
 
   A default can also be an expression, such as `= issued + 14` in the line `due: date = issued + 14`. `--default` cannot
@@ -225,7 +225,7 @@ or a missing computed field in a trial.
 Then import one collection at a time. Begin with the collections that others link to:
 
 ```bash
-lobster import restored.lobster customers.jsonl --into customers --update-by id
+honk import restored.honk customers.jsonl --into customers --update-by id
 ```
 
 Each record keeps its id, so links stay correct. For this, the export must have its column `id`.
@@ -234,11 +234,11 @@ Each record keeps its id, so links stay correct. For this, the export must have 
   computed fields either. The database calculates them again. With `--update-by`, an empty cell for a record that has a
   file also stops the import. So leave the file fields and the computed fields out of the export with
   `--step 'drop NAME'`.
-- LobsterDB refuses an import with a link to a record that does not exist, and saves nothing of it. This can be the
+- HonkDB refuses an import with a link to a record that does not exist, and saves nothing of it. This can be the
   purged record or a lost one. Empty such links in the export first.
 - **If the import asks to add a field, answer `n`.** It then saves nothing. First add the field with its correct type,
   as above, and import again. Never answer `y` for a computed field: it would become a stored field.
-- LobsterDB refuses a `json` value with more than 64 lists or objects in each other, which an earlier version could
+- HonkDB refuses a `json` value with more than 64 lists or objects in each other, which an earlier version could
   save. It then saves nothing of the import. The error has the column, and the number of the record in the export.
   Export the collection again to another file without this record, for example with `where id != 7 and id != 12`. Write
   down its id. The newer data of this record is then only in the damaged file and in the first export, and step 11
@@ -250,11 +250,11 @@ from both databases without `--step`. In both commands, leave out the erased rec
 cannot read, as in step 2:
 
 ```bash
-lobster export shop.lobster 'notes | select id, data | sort id' --output notes-old.jsonl
+honk export shop.honk 'notes | select id, data | sort id' --output notes-old.jsonl
 ```
 
 ```bash
-lobster export restored.lobster 'notes | select id, data | sort id' --output notes-new.jsonl
+honk export restored.honk 'notes | select id, data | sort id' --output notes-new.jsonl
 ```
 
 ```bash
@@ -269,7 +269,7 @@ the digits from `notes-old.jsonl`. Save the change in a file, for example `notes
 ```
 
 ```bash
-lobster schema apply restored.lobster --file notes.json
+honk schema apply restored.honk --file notes.json
 ```
 
 This command keeps all digits. The tool `write` does too, but an agent can make a mistake when it copies a number. Both
@@ -291,7 +291,7 @@ Then put each saved file back, before the triggers run again. The database uses 
 the file had another one:
 
 ```bash
-lobster file put restored.lobster bills 12 scan bill-12.pdf
+honk file put restored.honk bills 12 scan bill-12.pdf
 ```
 
 ## 7. Remove what came back, and copies of the value
@@ -300,11 +300,11 @@ lobster file put restored.lobster bills 12 scan bill-12.pdf
 database with the ids in the exports:
 
 ```bash
-lobster export restored.lobster 'customers | select id | sort id' --output new-ids.csv
+honk export restored.honk 'customers | select id | sort id' --output new-ids.csv
 ```
 
 An id that only the new database has is a deleted record, or one that the damage made unreadable. Compare it with the
-ids that you wrote down in step 2. Delete each deleted record again. **If you had erased it with `lobster purge`, purge
+ids that you wrote down in step 2. Delete each deleted record again. **If you had erased it with `honk purge`, purge
 it again now.** Otherwise it is also in the new backup.
 
 An unreadable record can also be one that you had deleted or erased, and the damaged file cannot tell you. So check each
@@ -314,7 +314,7 @@ of these ids by hand, for example with your notes or with the person that the re
 new database, for each file field, and compare the two answers:
 
 ```bash
-lobster query restored.lobster 'bills | where scan != null | select id, scan'
+honk query restored.honk 'bills | where scan != null | select id, scan'
 ```
 
 A file that only the new database has was removed, or its record is one of the unreadable ones. Remove it again in the
@@ -328,9 +328,9 @@ The history still has the removed file, and also the old version of a file that 
 must be erased, there are two ways:
 
 - Remove the complete history, as at the end of this step.
-- First save each other file of this record from the new database with `lobster file get`. Then export the record
+- First save each other file of this record from the new database with `honk file get`. Then export the record
   without its file fields, purge it, and import it as in step 6. Put its other files back, and compare them with the
-  saved ones. LobsterDB refuses the purge while another record links to it. A trial did this with a record that had two
+  saved ones. HonkDB refuses the purge while another record links to it. A trial did this with a record that had two
   files.
 
 The content goes only when no record and no history uses it, so also look for the same file in other records.
@@ -341,7 +341,7 @@ the old version of a replaced file, or with the same file in two records.
 of each collection:
 
 ```bash
-lobster query restored.lobster 'orders | where note contains "Ada Miller"'
+honk query restored.honk 'orders | where note contains "Ada Miller"'
 ```
 
 Purge each record that has it. An update is not enough, because the history keeps the old value. Also look for other
@@ -353,26 +353,26 @@ ways to write the value.
 - **The names of attached files,** such as `ada-miller.pdf`. The query for the file fields above shows them. Remove such
   a file, or save it again with another `--name`. The history still has the old name.
 - **The history of other records.** A record can have had the value earlier, and then only its history shows it, for
-  example `lobster history restored.lobster orders 12`.
+  example `honk history restored.honk orders 12`.
 - **The reasons of changes.** A purge keeps the lines of the log, with who made a change and why. This command shows
   the last 1000 lines at most, so an older reason can be there without being shown:
 
   ```bash
-  lobster history restored.lobster --limit 1000
+  honk history restored.honk --limit 1000
   ```
 
 - **The rules:** roles, triggers, scheduled actions, checks, default values, computed fields and lists of choices.
-  Search the text of `lobster describe`, `lobster role`, `lobster trigger` and `lobster schedule`. Also search the
+  Search the text of `honk describe`, `honk role`, `honk trigger` and `honk schedule`. Also search the
   texts that you saved in steps 2 and 4, because step 8 uses them again.
 
 **Only `--keep none` makes sure that no earlier value is left** in the history and in the reasons. It removes the
 complete history, and nobody can undo an earlier change after it. Do this as the last part of this step:
 
 ```bash
-lobster history restored.lobster --keep none
+honk history restored.honk --keep none
 ```
 
-`lobster history restored.lobster --keep 90` starts a new history. In a trial, `--keep none` and the upgrade of
+`honk history restored.honk --keep 90` starts a new history. In a trial, `--keep none` and the upgrade of
 step 9 erased a value from the reason of a change and from the name of a removed file. Nobody has tried a file that is
 saved again with another name, or a value in a rule.
 
@@ -395,38 +395,38 @@ This reads all records of the collection. One request of the tool can read at mo
 this command, which does not have these limits:
 
 ```bash
-lobster schema apply restored.lobster --file numbers.json
+honk schema apply restored.honk --file numbers.json
 ```
 
 **Triggers.** Add them in the order of the saved text. Put the rule, without the part before it, between single quotes.
 If the rule itself has a single quote, write `'\''` in its place:
 
 ```bash
-lobster trigger restored.lobster orders pay 'on update when status = "paid" do insert payments { order: id }'
+honk trigger restored.honk orders pay 'on update when status = "paid" do insert payments { order: id }'
 ```
 
 **Scheduled actions.** Add them in the same way. An action then waits for its next planned time:
 
 ```bash
-lobster schedule restored.lobster late 'every day at 09:00 do delete drafts where done'
+honk schedule restored.honk late 'every day at 09:00 do delete drafts where done'
 ```
 
 **Roles.** Compare each role with the text from step 2 before you give anyone access. An older role can permit more, and
 a role that you removed is there again. Set a role again, or remove it:
 
 ```bash
-lobster role restored.lobster sales 'read orders'
+honk role restored.honk sales 'read orders'
 ```
 
 ```bash
-lobster role restored.lobster guest --remove
+honk role restored.honk guest --remove
 ```
 
-**Other rules** that you changed after the last good backup are old too. Compare `lobster describe restored.lobster`
+**Other rules** that you changed after the last good backup are old too. Compare `honk describe restored.honk`
 with the text from step 2.
 
 Set a default that is an expression in the app, under **Rules**, with `=` before it. Or save this JSON in a file, and
-use `lobster schema apply` as above. It replaces all rules of the field. When the field is required or unique, also write
+use `honk schema apply` as above. It replaces all rules of the field. When the field is required or unique, also write
 `"required": true` or `"unique": true`:
 
 ```json
@@ -437,15 +437,15 @@ Nobody has set such a default, or run the steps in the app, in a trial.
 
 ## 9. Write the file again and check it
 
-After a purge, parts of removed values can remain in the file until `lobster upgrade` writes a new one. Run it when
+After a purge, parts of removed values can remain in the file until `honk upgrade` writes a new one. Run it when
 steps 5 to 8 are complete:
 
 ```bash
-lobster upgrade restored.lobster
+honk upgrade restored.honk
 ```
 
 ```bash
-lobster check restored.lobster
+honk check restored.honk
 ```
 
 The check reads the complete file, but it cannot know what is missing. So look at the data yourself:
@@ -458,7 +458,7 @@ The check reads the complete file, but it cannot know what is missing. So look a
 
 **If you still find the value,** make no backup yet:
 
-1. Remove the triggers and stop the automatic numbers, as in step 4. LobsterDB does not purge a record with a running
+1. Remove the triggers and stop the automatic numbers, as in step 4. HonkDB does not purge a record with a running
    number, and a trigger would act on the changes that follow.
 2. Remove the value as in step 7: purge each record that has it, and look at the other places too.
 3. If you purged the record with the highest number, add the "void" record of step 8 now.
@@ -466,7 +466,7 @@ The check reads the complete file, but it cannot know what is missing. So look a
 5. Give the file of the first upgrade another name. The next upgrade needs this name and stops when it is in use:
 
    ```bash
-   mv -n restored.lobster.before-upgrade restored-1.lobster.before-upgrade
+   mv -n restored.honk.before-upgrade restored-1.honk.before-upgrade
    ```
 
    When the new name is in use, `mv -n` changes nothing and can end without an error. So check that the old name is
@@ -479,96 +479,96 @@ A trial ran this second upgrade for a value in a bill with an automatic number, 
 When all is good, make a new backup:
 
 ```bash
-lobster backup restored.lobster shop-new.lobster
+honk backup restored.honk shop-new.honk
 ```
 
-**If you purge, remove or replace something after this backup,** also after step 10 or 11, run `lobster upgrade` again,
+**If you purge, remove or replace something after this backup,** also after step 10 or 11, run `honk upgrade` again,
 and make a new backup only after it:
 
 1. Stop all programs that use the database.
-2. Give the earlier backup another name. `lobster backup` does not replace a file:
+2. Give the earlier backup another name. `honk backup` does not replace a file:
 
    ```bash
-   mv -n shop-new.lobster shop-new-1.lobster
+   mv -n shop-new.honk shop-new-1.honk
    ```
 
    Check that the old name is gone. If the old name is still there: Stop, and choose another new name.
 
 3. Do the six points above, with the name that the database has now. If it has no file `.before-upgrade`, leave out
-   point 5. The last point also makes the new backup `shop-new.lobster`.
+   point 5. The last point also makes the new backup `shop-new.honk`.
 4. Step 11 deletes the earlier backup and all files `.before-upgrade`. If you did step 11 before, do it again for them.
 
 Nobody has tried this after step 10 in a trial.
 
 ## 10. Give people access again
 
-**First give the damaged file another name.** If you give the new database the name `shop.lobster` before this, it can
+**First give the damaged file another name.** If you give the new database the name `shop.honk` before this, it can
 replace the damaged file, and step 11 would then delete the new database. The option `-n` never replaces a file.
 When the new name is in use, `mv -n` changes nothing and can end without an error. So check after each `mv` that the old
 name is gone. If the old name is still there: Stop, and choose another new name.
 
 ```bash
-mv -n shop.lobster shop-damaged.lobster
+mv -n shop.honk shop-damaged.honk
 ```
 
-Files such as `shop.lobster.before-upgrade` belong to the damaged file. Rename them too, for example to
-`shop-damaged.lobster.before-upgrade`. Then the new database can get the old name:
+Files such as `shop.honk.before-upgrade` belong to the damaged file. Rename them too, for example to
+`shop-damaged.honk.before-upgrade`. Then the new database can get the old name:
 
 ```bash
-mv -n restored.lobster shop.lobster
+mv -n restored.honk shop.honk
 ```
 
 Check which file is which. The first command must find the damage, and the second one must say `no damage`:
 
 ```bash
-lobster check shop-damaged.lobster
+honk check shop-damaged.honk
 ```
 
 ```bash
-lobster check shop.lobster
+honk check shop.honk
 ```
 
-The server, `lobster mcp` and your scripts open the file by the name that you gave them. With the old name, they need no
+The server, `honk mcp` and your scripts open the file by the name that you gave them. With the old name, they need no
 change. With another name, change it in the service, in the settings of each agent and in each script.
 
 Look at the scheduled actions before the first start of the server. An action whose planned time passed since step 8
 runs at this start:
 
 ```bash
-lobster schedule shop.lobster
+honk schedule shop.honk
 ```
 
-If you change or remove one, run `lobster upgrade` and make a new backup again, as at the end of step 9.
+If you change or remove one, run `honk upgrade` and make a new backup again, as at the end of step 9.
 
 The tokens of the server are not in the database, but in a file beside it. Under another name, no old token works.
-**When the new file has the old name, the tokens in `shop.lobster.tokens` work again.** So delete that file before you
+**When the new file has the old name, the tokens in `shop.honk.tokens` work again.** So delete that file before you
 start the server and make new [tokens](server.md#tokens), or look at the old ones and remove each one that nobody may
 use:
 
 ```bash
-lobster token list shop.lobster
+honk token list shop.honk
 ```
 
 ```bash
-lobster token remove shop.lobster website
+honk token remove shop.honk website
 ```
 
-**The accounts of the web app work again in the same way.** They are in the file `shop.lobster.web-accounts`, and each
-one has a token with the same name in `shop.lobster.tokens`. So `lobster token list` also shows the role and the last
+**The accounts of the web app work again in the same way.** They are in the file `shop.honk.web-accounts`, and each
+one has a token with the same name in `shop.honk.tokens`. So `honk token list` also shows the role and the last
 day of each account. Look at the accounts, and remove each one that nobody may use. This also removes its token:
 
 ```bash
-lobster web-account list shop.lobster
+honk web-account list shop.honk
 ```
 
 ```bash
-lobster web-account remove shop.lobster anna
+honk web-account remove shop.honk anna
 ```
 
 If you deleted the file with the tokens, nobody can sign in with an old account. Remove all old accounts, and make new
 ones for the people who need them, see [Accounts](web.md#accounts).
 
-If `lobster web` still runs, stop it before you start the server. It keeps the open sessions only in its memory, so they
+If `honk web` still runs, stop it before you start the server. It keeps the open sessions only in its memory, so they
 end when it stops. When only the server stopped, they can continue.
 
 A trial ran the new names and the checks after them, and listed and removed an old token and old accounts. It also
@@ -578,11 +578,11 @@ sign in, to send a request with a token, or to start the server for the first ti
 ## 11. Delete the old files
 
 **Do this only when all of the steps before are good. Nobody can undo it.** First check again which file is which:
-`lobster check` must find the damage in `shop-damaged.lobster`, and no damage in the database that you use now. The new
+`honk check` must find the damage in `shop-damaged.honk`, and no damage in the database that you use now. The new
 backup must have no damage too:
 
 ```bash
-lobster check shop-new.lobster
+honk check shop-new.honk
 ```
 
 If not, delete nothing.
@@ -590,21 +590,21 @@ If not, delete nothing.
 **If a collection or some records could not be exported or imported, their newer data is not in the new database.**
 Delete the damaged file only if you accept that loss.
 
-**Keep these two:** the new database, which is now `shop.lobster`, and its new backup `shop-new.lobster`. You must
-have made this backup after the last `lobster upgrade`, and purged, removed or replaced nothing since. If not, first do
+**Keep these two:** the new database, which is now `shop.honk`, and its new backup `shop-new.honk`. You must
+have made this backup after the last `honk upgrade`, and purged, removed or replaced nothing since. If not, first do
 the end of step 9 again.
 
 Then delete these in each place where you keep them:
 
-- the damaged file `shop-damaged.lobster` and each copy of it, also copies that you made for this work
-- all old backups that have the record, also `shop-copy.lobster`, the backup that you restored from
-- each backup of the new database from before its last upgrade, such as `shop-new-1.lobster`
+- the damaged file `shop-damaged.honk` and each copy of it, also copies that you made for this work
+- all old backups that have the record, also `shop-copy.honk`, the backup that you restored from
+- each backup of the new database from before its last upgrade, such as `shop-new-1.honk`
 - the exports, also the ones that you changed, the saved attached files, and the texts from steps 2 and 4
 - the files of the comparison in step 6, `notes.json`, `numbers.json` and `new-ids.csv`
 - the attached files that you took out of the new database in steps 7 and 9
 - the files `.before-upgrade`, `.before-restore` and `.before-repair` beside the old and the new database, also those
-  with a new name from step 9 or 10. The file of the new database is still `restored.lobster.before-upgrade`.
-  An upgrade after step 10 makes `shop.lobster.before-upgrade`.
+  with a new name from step 9 or 10. The file of the new database is still `restored.honk.before-upgrade`.
+  An upgrade after step 10 makes `shop.honk.before-upgrade`.
   [Saved answers](format.md#saved-answers) has the complete list of such files
 - files that somebody made with a spreadsheet program from an export, and exports that other people made
 - Time Machine and other snapshots of the disk

@@ -18,7 +18,7 @@ out=target/release-$version
 image=rust:1.100.1-slim-bookworm
 arm64=$image@sha256:032561515e852b73703d9195de6fcbfb134a29048eaa822950c67df83c1453a3
 amd64=$image@sha256:58a798b00ab7ecb28e321b8ecab332730417120762c88fcaf145b7fe9ccf9abc
-signer=lobsterdb-release
+signer=honkdb-release
 
 fail() {
     echo "error: $1" >&2
@@ -27,7 +27,7 @@ fail() {
 
 # pack NAME PROGRAM... makes an archive with the programs and the documents.
 pack() {
-    name=lobsterdb-$version-$1
+    name=honkdb-$version-$1
     shift
     folder=$out/$name
     mkdir -p "$folder"
@@ -40,11 +40,11 @@ pack() {
 # Mac that builds. See packaging/README.md for other Macs.
 dmg() {
     folder=$out/dmg
-    contents=$folder/LobsterDB.app/Contents
+    contents=$folder/HonkDB.app/Contents
     mkdir -p "$contents/MacOS" "$contents/Resources"
-    cp "$1" "$contents/MacOS/lobster"
-    cp "$2" "$contents/MacOS/LobsterDB"
-    cp assets/mascot/LobsterDB.icns LICENSE "$out/THIRD-PARTY.txt" "$contents/Resources"
+    cp "$1" "$contents/MacOS/honk"
+    cp "$2" "$contents/MacOS/HonkDB"
+    cp assets/mascot/HonkDB.icns LICENSE "$out/THIRD-PARTY.txt" "$contents/Resources"
     # Two builds can have one version, so the number of commits is the number of the build. "About" shows both.
     sed -e "s/@VERSION@/$version/" -e "s/@BUILD@/$(git rev-list --count "$commit")/" packaging/macos/Info.plist \
         >"$contents/Info.plist"
@@ -52,16 +52,16 @@ dmg() {
     sed "s/@COMMIT@/$short/" packaging/macos/Credits.rtf >"$contents/Resources/Credits.rtf"
     plutil -lint "$contents/Info.plist"
     # "Open Web view" in the app starts the program beside it, so both must come from one commit.
-    "$contents/MacOS/lobster" --version | grep -qF "$commit" || fail "lobster is not from this commit"
+    "$contents/MacOS/honk" --version | grep -qF "$commit" || fail "honk is not from this commit"
     # The inner program first: the signature of the bundle covers it.
-    codesign --force --sign - "$contents/MacOS/lobster"
-    codesign --force --sign - "$folder/LobsterDB.app"
-    codesign --verify --deep --strict "$folder/LobsterDB.app"
+    codesign --force --sign - "$contents/MacOS/honk"
+    codesign --force --sign - "$folder/HonkDB.app"
+    codesign --verify --deep --strict "$folder/HonkDB.app"
     # A signature changes a program, so its checksum is not the one of the archive.
-    (cd "$folder" && shasum -a 256 LobsterDB.app/Contents/MacOS/*) >"$out/signed"
+    (cd "$folder" && shasum -a 256 HonkDB.app/Contents/MacOS/*) >"$out/signed"
     ln -s /Applications "$folder/Applications"
-    hdiutil create -quiet -volname "LobsterDB $version $short" -srcfolder "$folder" -format UDZO \
-        "$out/lobsterdb-$version-$short-macos-arm64.dmg"
+    hdiutil create -quiet -volname "HonkDB $version $short" -srcfolder "$folder" -format UDZO \
+        "$out/honkdb-$version-$short-macos-arm64.dmg"
     rm -r "$folder"
 }
 
@@ -70,12 +70,12 @@ macos() {
     home=$(cd ~ && pwd -P)
     flags="--remap-path-prefix=$home=/home --remap-path-prefix=$(pwd -P)=/src"
     CFLAGS="-ffile-prefix-map=$home=/home -ffile-prefix-map=$(pwd -P)=/src" RUSTFLAGS=$flags \
-        cargo build --release --locked -p lobster-cli -p lobster-app --target-dir target/publish
-    if grep -qaF "$home" target/publish/release/lobster target/publish/release/lobster-app; then
+        cargo build --release --locked -p honk-cli -p honk-app --target-dir target/publish
+    if grep -qaF "$home" target/publish/release/honk target/publish/release/honk-app; then
         fail "a program has the path of the home folder"
     fi
-    pack macos-arm64 target/publish/release/lobster target/publish/release/lobster-app
-    dmg target/publish/release/lobster target/publish/release/lobster-app
+    pack macos-arm64 target/publish/release/honk target/publish/release/honk-app
+    dmg target/publish/release/honk target/publish/release/honk-app
 }
 
 linux() {
@@ -84,12 +84,12 @@ linux() {
     cp "$out/THIRD-PARTY.txt" "$out/$1"
     git archive "$commit" | docker run --rm -i --platform "linux/$1" -v "$PWD/$out/$1:/out" \
         -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" -e RUSTUP_TOOLCHAIN=1.100.1 \
-        -e LOBSTER_COMMIT="$commit" "$from" \
+        -e HONK_COMMIT="$commit" "$from" \
         sh -euc 'mkdir /src && cd /src && tar -x
-            cargo build --release --locked -p lobster-cli && cp target/release/lobster /out/
-            packaging/deb/build.sh /out/lobster /out/THIRD-PARTY.txt '"$version $1"' /out'
-    pack "linux-$1" "$out/$1/lobster"
-    mv "$out/$1/lobsterdb_${version}_$1.deb" "$out"
+            cargo build --release --locked -p honk-cli && cp target/release/honk /out/
+            packaging/deb/build.sh /out/honk /out/THIRD-PARTY.txt '"$version $1"' /out'
+    pack "linux-$1" "$out/$1/honk"
+    mv "$out/$1/honkdb_${version}_$1.deb" "$out"
     rm -r "${out:?}/$1"
 }
 
@@ -98,8 +98,8 @@ build() {
     test -z "$(git status --porcelain)" || fail "commit your changes first"
     rm -rf "$out"
     mkdir -p "$out"
-    scripts/parts-list.py lobster-cli lobster-app >"$out/lobsterdb-$version-parts.cdx.json"
-    scripts/parts-list.py --licenses lobster-cli lobster-app >"$out/THIRD-PARTY.txt"
+    scripts/parts-list.py honk-cli honk-app >"$out/honkdb-$version-parts.cdx.json"
+    scripts/parts-list.py --licenses honk-cli honk-app >"$out/THIRD-PARTY.txt"
     # All at one time. "wait" with a number gives the error of that build.
     builds=
     for part in ${ONLY:-macos linux-arm64 linux-amd64}; do
@@ -130,7 +130,7 @@ build() {
         echo "compiler for macOS: $(rustc --version), macOS $(sw_vers -productVersion)"
         echo "sha256 of each program:"
         for archive in "$out"/*.tar.gz; do
-            for file in $(tar -tzf "$archive" | grep -E '/lobster(-app)?$'); do
+            for file in $(tar -tzf "$archive" | grep -E '/honk(-app)?$'); do
                 echo "  $(tar -xzOf "$archive" "$file" | shasum -a 256 | cut -d' ' -f1)  $file"
             done
         done

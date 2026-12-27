@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: A machine for LobsterDB with its disk, network and backups. create-aws.sh uses this file.
+Description: A machine for HonkDB with its disk, network and backups. create-aws.sh uses this file.
 
 Parameters:
   Image: { Type: AWS::EC2::Image::Id }

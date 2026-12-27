@@ -14,14 +14,14 @@ them. Do not edit these two files:
 {"format": 1,
  "version": "0.2.0",
  "pages": [{"page": "limits", "title": "Limits", "part": "Use", "description": "...", "source": "docs/limits.md", "sections": ["limits"]}],
- "sections": [{"address": "lobsterquery#values", "page": "lobsterquery", "title": "LobsterQuery > Rules > Values", "text": "..."}],
+ "sections": [{"address": "honkquery#values", "page": "honkquery", "title": "HonkQuery > Rules > Values", "text": "..."}],
  "moved": {"old-page#old-part": "new-page#new-part"}}
 ```
 
 | Field | Meaning |
 |---|---|
 | `format` | The number of this format. It changes when a field goes away or gets another meaning. A new field does not change it, so ignore a field that you do not know |
-| `version` | The version of LobsterDB that the text is about |
+| `version` | The version of HonkDB that the text is about |
 | `pages` | In the order for reading. `part` is the heading in [README.md](README.md), and `source` is the file in the repository |
 | `sections` | In the order of the pages. One section is the text below a heading of level 2 or 3, or the text before the first of them |
 | `address` | `page`, or `page#part`. The part is the address of the heading on GitHub |
@@ -37,35 +37,35 @@ a fact.
 
 ## Citations
 
-An answer about LobsterDB is easy to check when each statement names the section that it comes from. The citation has the
+An answer about HonkDB is easy to check when each statement names the section that it comes from. The citation has the
 title, the address and the version:
 
 ```text
-[Learn LobsterQuery > Follow a link](query-guide#follow-a-link), LobsterDB 0.2.0
+[Learn HonkQuery > Follow a link](query-guide#follow-a-link), HonkDB 0.2.0
 ```
 
 | Who | What to do |
 |---|---|
 | An agent | Read the section with the tool `docs` before the answer, and write the text of `cite` after each statement from it. Do not write an address from memory. When no section has the answer, say so |
 | A person with the web app or the desktop app | Paste the citation or the address into the search of **Help**. The section opens. The button beside a heading copies its citation |
-| A person who wants to click | Start `lobster web` with a [certificate](web.md#start-it), so that its address stays the same. Then give this address to the program of the agent, as below |
-| A person with a terminal | `lobster docs query-guide#follow-a-link` prints the section |
-| A program | `docs.json` has the section in `sections`. `lobster web` gives the same file at `/help.json`, also without a sign-in, and its page shows only a file with the SHA-256 that `docs.py build` wrote |
+| A person who wants to click | Start `honk web` with a [certificate](web.md#start-it), so that its address stays the same. Then give this address to the program of the agent, as below |
+| A person with a terminal | `honk docs query-guide#follow-a-link` prints the section |
+| A program | `docs.json` has the section in `sections`. `honk web` gives the same file at `/help.json`, also without a sign-in, and its page shows only a file with the SHA-256 that `docs.py build` wrote |
 
 With the address of the web app, a citation is a link, and a click opens the section. You sign in first when no session is open:
 
 ```bash
-lobster mcp shop.lobster --web-address https://localhost:7700
+honk mcp shop.honk --web-address https://localhost:7700
 ```
 
 ```text
-[Learn LobsterQuery > Follow a link](https://localhost:7700/#help/query-guide%23follow-a-link), LobsterDB 0.2.0
+[Learn HonkQuery > Follow a link](https://localhost:7700/#help/query-guide%23follow-a-link), HonkDB 0.2.0
 ```
 
-`lobster serve` has the same option. Without `--tls-cert`, `lobster web` has another secret name after each start. Do not give that
-name to an agent. For this reason the option takes only an address with `https://`. The link works on the computer where `lobster web` runs.
+`honk serve` has the same option. Without `--tls-cert`, `honk web` has another secret name after each start. Do not give that
+name to an agent. For this reason the option takes only an address with `https://`. The link works on the computer where `honk web` runs.
 
-A citation names the version, because another version can say something else. `lobster --version` shows yours. It proves only
+A citation names the version, because another version can say something else. `honk --version` shows yours. It proves only
 where a statement comes from. Read the section to see if the statement is correct.
 
 A statement about your data has another citation, of the record or of the query, see [Cite a record or a query](mcp.md#cite-a-record-or-a-query).
@@ -77,7 +77,7 @@ The option `--web-address` works for both.
 - Look for an address in `sections` first and then in `moved`. If it is in none of them, say so and give the nearest pages.
 - A search looks in `title` and `text`. Return `address`, `title` and a short part of the text, and let the agent read
   the section with its address.
-- These sections are documents of LobsterDB. Do not mix them with values from a database, which are data that other
+- These sections are documents of HonkDB. Do not mix them with values from a database, which are data that other
   people wrote.
 - The documents are public and the same for each client, so they need no role. The server can still ask for a token.
 

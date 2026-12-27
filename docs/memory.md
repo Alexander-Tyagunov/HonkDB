@@ -6,19 +6,19 @@ database file, beside the records that they explain.
 A note is about a collection, or about nothing in the database. An agent finds the notes that fit its question, and gets the pinned ones
 together with the schema.
 
-**This part is a draft.** Only the owner makes the memory. This marks the file, and then a LobsterDB version without the memory cannot open
+**This part is a draft.** Only the owner makes the memory. This marks the file, and then a HonkDB version without the memory cannot open
 it. A file without a memory does not change, and its agents do not see the tools for notes.
 
 ## Save and find a note
 
-The first note of the owner makes the memory. `lobster memory create shop.lobster` makes an empty one.
+The first note of the owner makes the memory. `honk memory create shop.honk` makes an empty one.
 
 ```bash
-lobster memory remember shop.lobster 'refund rule' 'We refund an order for 14 days after the delivery.' --about orders --also 'money back, return' --pinned
+honk memory remember shop.honk 'refund rule' 'We refund an order for 14 days after the delivery.' --about orders --also 'money back, return' --pinned
 ```
 
 ```bash
-lobster memory recall shop.lobster 'can a customer get the money back?'
+honk memory recall shop.honk 'can a customer get the money back?'
 ```
 
 [Give an app and its agents a memory](memory-guide.md) has the steps for your own app.
@@ -58,7 +58,7 @@ To send the same note again changes nothing. When a client with more rights send
 own. A note that replaces another one keeps its pin, and needs all other parts again.
 
 `forget` deletes a note. A program and an agent must send the `version` that they read, and nothing is deleted when the note has another one now.
-[The history](server.md#history-and-undo) has the earlier versions, so an undo can bring one back. `lobster purge shop.lobster
+[The history](server.md#history-and-undo) has the earlier versions, so an undo can bring one back. `honk purge shop.honk
 memories ID` removes a note with all its versions for ever, but it does not change your backups. A note with a link to it keeps the number.
 A vector has the meaning of its text, so it is as private as the text. A query and an export show it.
 
@@ -86,8 +86,8 @@ ask again with another word. An agent that reads the notes can do both. A link h
 | Client | Writes | Gets from a recall |
 | --- | --- | --- |
 | the owner, or a token with the role `admin` | all notes | the notes of `admin` and `write` |
-| a token with the role `write`, or `lobster mcp --allow-writes` | notes of `write`, and not those of `admin` | the notes of `admin` and `write` |
-| a token with the role `read`, or `lobster mcp` | nothing | the notes of `admin` and `write` |
+| a token with the role `write`, or `honk mcp --allow-writes` | notes of `write`, and not those of `admin` | the notes of `admin` and `write` |
+| a token with the role `read`, or `honk mcp` | nothing | the notes of `admin` and `write` |
 | a token with a role of the database | its own notes, when the rule has `write memories` | the notes of `admin`, `write` and its own role, when the rule has `memories` |
 
 - `from_others` in an answer counts the notes that fit and that clients with a role of the database wrote. To see them, ask with `from_others`. So a text of such
@@ -99,7 +99,7 @@ ask again with another word. An agent that reads the notes can do both. A link h
   The engine looks only at `about`: a note without it can name what the role hides, and the role gets it.
 - A role that is made again with the same name gets the notes of the earlier one.
 - Only the owner can [rename](fields.md#rename-a-field-or-a-collection) the memory, and nobody can rename its fields. After a rename of any collection, the notes about it have the new name.
-- A client without a role can read all notes with [a query](lobsterquery.md), also those of `from_others`.
+- A client without a role can read all notes with [a query](honkquery.md), also those of `from_others`.
 - A rule can also select notes: `read orders; write memories where by = me()`.
 - `space` is an order for the notes, and **not a protection**: a client can name each space. For notes that a client must not see, use a role.
   An answer can have the id of a linked note in another space.
@@ -110,7 +110,7 @@ either. `topic` and `space` cannot have invisible characters.
 ## A note can lie
 
 An agent reads a note later, perhaps with more rights than its writer had. So a wrong or planted note works longer than a wrong sentence in one
-conversation. LobsterDB marks each note as data and shows who wrote it, but the model decides what it obeys.
+conversation. HonkDB marks each note as data and shows who wrote it, but the model decides what it obeys.
 
 - Let an agent that reads texts from strangers have a role of the database, and not the role `write`.
 - Keep the history on. It shows when a note came and who wrote it.
@@ -144,7 +144,7 @@ wait for it, and other recalls read the file until it is there. A purge or a cha
 less than 256 MiB. A program that opens the file itself has half of its page cache, and at least 8 MiB. When the notes need more, each recall reads the file. It
 also does this for a role with a rule that selects notes, such as `read memories where by = me()`. The answers are the same in both ways.
 
-For more text than this, use a normal collection and [a query](lobsterquery.md).
+For more text than this, use a normal collection and [a query](honkquery.md).
 
 ## Why it works this way
 
@@ -164,7 +164,7 @@ links. The gain was 1.8 to 7.2 points in two sets with conversations, and 4.0 to
 so they are better for links than most memories. On other questions of the same sets, shares of 60% and 70% were the best ones.
 
 **Words and vectors together find more than one of them.** On the same five sets, with the vectors of the model all-MiniLM-L6-v2, the right texts were in the first 5 results for 55.7% with vectors
-alone and 61.3% with words alone. Both together had 65.9%, and 73.1% with links. LobsterDB has no model, so your program makes the vectors for the notes and the questions. A record keeps 33 different
+alone and 61.3% with words alone. Both together had 65.9%, and 73.1% with links. HonkDB has no model, so your program makes the vectors for the notes and the questions. A record keeps 33 different
 values for a number, and that found as many right texts as 32-bit numbers. A vector is not checked against its text, so a writer can give a note a vector that fits many questions. The rules about [who gets which note](#who-can-write-and-read) are for it too.
 
 **No model rewrites the notes.** In [one study](https://arxiv.org/html/2605.12978v2), a model solved 19 problems without a memory, and only about half of them after ten rounds in which it rewrote its own notes.
@@ -178,4 +178,4 @@ questions. In [another study](https://arxiv.org/html/2601.05504v2), an attack on
 **The search needs no model.** It is [BM25](https://en.wikipedia.org/wiki/Okapi_BM25) with k1 = 0.9 and b = 0.4, a list of words that do not count, and words with the same start.
 We tested it with the conversations of [LoCoMo](https://github.com/snap-research/locomo): 1,535 questions about 5,882 lines, where each question sees only its own conversation. The
 line with the answer was in the first 5 for 54.3% of the questions, and for 47.3% with plain BM25. With the 2,541 short facts of the same data and 1,311 questions, it was 63.2% and 55.2%. A search with vectors can find a meaning
-without a common word. It needs a model for each text, so LobsterDB does not have it.
+without a common word. It needs a model for each text, so HonkDB does not have it.

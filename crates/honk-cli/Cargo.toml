@@ -1,0 +1,57 @@
+[package]
+name = "honk-cli"
+description = "The honk command: shell, import, export and MCP server for HonkDB"
+version.workspace = true
+edition.workspace = true
+# The line editor of the shell needs a newer compiler than the engine.
+rust-version = "1.95"
+license.workspace = true
+publish = false
+repository.workspace = true
+
+[[bin]]
+name = "honk"
+path = "src/main.rs"
+
+[dependencies]
+honk-core.workspace = true
+honk-import.workspace = true
+honk-docs.workspace = true
+honk-plot.workspace = true
+honk-views.workspace = true
+anyhow.workspace = true
+argon2.workspace = true
+clap.workspace = true
+aws-lc-rs.workspace = true
+zeroize.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+rmcp.workspace = true
+rustls.workspace = true
+rustyline.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# `honk web` reads uploaded files in a process of their own.
+tokio = { workspace = true, features = ["process"] }
+tokio-rustls.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# `honk web` needs a clock that counts the sleep of the computer.
+rustix = { workspace = true, features = ["time"] }
+
+[dev-dependencies]
+# A test writes a schema that no version saves.
+honk-store.workspace = true
+# A test can stop the clock.
+tokio = { workspace = true, features = ["test-util"] }
+rcgen.workspace = true
+# A test makes Excel files that attack the reader.
+zip.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+# A test types a password at a terminal.
+rustix = { workspace = true, features = ["pty"] }
+
+[lints]
+workspace = true

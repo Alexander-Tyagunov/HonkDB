@@ -373,6 +373,55 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
+name = "honk-core"
+version = "0.2.0"
+dependencies = [
+ "argon2",
+ "aws-lc-rs",
+ "honk-store",
+ "jiff",
+ "jiff-tzdb",
+ "regex-automata",
+ "regex-syntax",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
+name = "honk-fuzz"
+version = "0.0.0"
+dependencies = [
+ "cfb",
+ "honk-core",
+ "honk-import",
+ "honk-store",
+ "libfuzzer-sys",
+ "serde",
+ "serde_json",
+ "zip",
+]
+
+[[package]]
+name = "honk-import"
+version = "0.2.0"
+dependencies = [
+ "calamine",
+ "csv",
+ "encoding_rs",
+ "honk-core",
+ "rust_xlsxwriter",
+ "serde_json",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
+name = "honk-store"
+version = "0.2.0"
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -474,55 +523,6 @@ dependencies = [
  "arbitrary",
  "cc",
 ]
-
-[[package]]
-name = "lobster-core"
-version = "0.2.0"
-dependencies = [
- "argon2",
- "aws-lc-rs",
- "jiff",
- "jiff-tzdb",
- "lobster-store",
- "regex-automata",
- "regex-syntax",
- "serde",
- "serde_json",
- "thiserror",
- "zeroize",
-]
-
-[[package]]
-name = "lobster-fuzz"
-version = "0.0.0"
-dependencies = [
- "cfb",
- "libfuzzer-sys",
- "lobster-core",
- "lobster-import",
- "lobster-store",
- "serde",
- "serde_json",
- "zip",
-]
-
-[[package]]
-name = "lobster-import"
-version = "0.2.0"
-dependencies = [
- "calamine",
- "csv",
- "encoding_rs",
- "lobster-core",
- "rust_xlsxwriter",
- "serde_json",
- "thiserror",
- "zip",
-]
-
-[[package]]
-name = "lobster-store"
-version = "0.2.0"
 
 [[package]]
 name = "log"

@@ -1,14 +1,14 @@
 # Import and export
 
-LobsterDB reads Excel files (`.xlsx`, `.xlsm` and `.xls`), `.csv`, `.tsv`, `.json` and `.jsonl`. It writes
-Excel, CSV, JSON and JSON lines. The app and the `lobster` command do the same.
+HonkDB reads Excel files (`.xlsx`, `.xlsm` and `.xls`), `.csv`, `.tsv`, `.json` and `.jsonl`. It writes
+Excel, CSV, JSON and JSON lines. The app and the `honk` command do the same.
 
 ## Import a file
 
 Look at the file first. This changes nothing:
 
 ```text
-lobster import my.lobster shop.xlsx
+honk import my.honk shop.xlsx
 ```
 
 The answer is a recipe. It says for each tab of the file how to clean it, what it links to, and to which
@@ -27,7 +27,7 @@ link customer to customers by email
 into orders_2026
 ```
 
-LobsterDB finds this by itself:
+HonkDB finds this by itself:
 
 - the tabs with data. Hidden sheets are left out;
 - the row with the names, when a title is above the table;
@@ -41,14 +41,14 @@ When a date such as `1/2/2026` can have two meanings, the recipe has a remark. C
 Import with the recipe as it is:
 
 ```text
-lobster import my.lobster shop.xlsx --yes
+honk import my.honk shop.xlsx --yes
 ```
 
 Or save it, change it, and use it again for the file of the next month:
 
 ```text
-lobster import my.lobster shop.xlsx > shop.recipe
-lobster import my.lobster shop.xlsx --recipe shop.recipe
+honk import my.honk shop.xlsx > shop.recipe
+honk import my.honk shop.xlsx --recipe shop.recipe
 ```
 
 A program that adds many records through the server uses
@@ -119,7 +119,7 @@ The steps run in their order:
 | `set net = round(total / 1.19, 2)` | Calculates a column |
 | `dedupe by email` | Keeps the first of the rows with the same email |
 
-`where` and `set` use the expressions of [LobsterQuery](lobsterquery.md). `date`, `number`, `cast` and
+`where` and `set` use the expressions of [HonkQuery](honkquery.md). `date`, `number`, `cast` and
 `link` stop at a value that they cannot read. With `or empty` at the end, the value becomes empty.
 
 A column with two currencies is an error, because $5 and €5 are not the same. Import each one alone.
@@ -127,9 +127,9 @@ A column with two currencies is an error, because $5 and €5 are not the same. 
 ## Export
 
 ```text
-lobster export my.lobster customers --output customers.xlsx
-lobster export my.lobster 'orders | where status = "paid" | select id, customer.name, total' --output paid.csv
-lobster export my.lobster orders --output orders.xlsx --step 'drop notes' --step 'set year = year(placed)'
+honk export my.honk customers --output customers.xlsx
+honk export my.honk 'orders | where status = "paid" | select id, customer.name, total' --output paid.csv
+honk export my.honk orders --output orders.xlsx --step 'drop notes' --step 'set year = year(placed)'
 ```
 
 In the app, **Export** is next to the filter of a collection and next to the result of a query.

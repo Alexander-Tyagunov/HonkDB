@@ -9,7 +9,7 @@ port 7600, private                              port 7720, for readers
 the database server  -- finished pages -->  the program for live views  -->  your network  -->  readers
 ```
 
-**Your network decides who can open a live view.** LobsterDB does not know its readers. Everybody who reaches the port
+**Your network decides who can open a live view.** HonkDB does not know its readers. Everybody who reaches the port
 and has the link can read, copy and keep the numbers.
 
 It works on Linux and macOS, and not on Windows.
@@ -19,7 +19,7 @@ It works on Linux and macOS, and not on Windows.
 With the [Debian package](install.md), the database server makes the pages already, and the port is closed. Open it:
 
 ```bash
-sudo systemctl enable --now lobsterdb-views.socket
+sudo systemctl enable --now honkdb-views.socket
 ```
 
 It is now open at `127.0.0.1:7720`, only for programs on this machine. To close it, use `disable` in the place of `enable`.
@@ -28,11 +28,11 @@ All links then stop at once.
 Without the package, start both programs yourself. The folder must exist, and only the user of the server may change it:
 
 ```bash
-mkdir -p pages && chmod 700 pages && lobster serve shop.lobster --views pages
+mkdir -p pages && chmod 700 pages && honk serve shop.honk --views pages
 ```
 
 ```bash
-lobster views serve --from pages
+honk views serve --from pages
 ```
 
 **Without systemd, nothing keeps the second program apart from the database.** It then accepts only an address of this computer.
@@ -46,8 +46,8 @@ their state. You can change, stop and remove them there.
 
 | Your database | Where you control its live views | Who shows the pages |
 | --- | --- | --- |
-| A file on your computer | The desktop app, or `lobster web-view` | The app, after **Show them on this computer**, while it is open. With `lobster web-view`, a command in a terminal |
-| On a server | Its web app, or `lobster web-view ssh://HOST` | The machine of the database, at its port for live views |
+| A file on your computer | The desktop app, or `honk web-view` | The app, after **Show them on this computer**, while it is open. With `honk web-view`, a command in a terminal |
+| On a server | Its web app, or `honk web-view ssh://HOST` | The machine of the database, at its port for live views |
 | On a server, from your computer | The desktop app, after **Connect to a cloud database** | The machine of the database, also when your computer is off |
 
 The desktop app and `ssh://HOST` do not accept an `admin` token. Use a token with the role `read` or `write` that [can publish](#who-can-publish).
@@ -57,13 +57,13 @@ The desktop app and `ssh://HOST` do not accept an `admin` token. Use a token wit
 An `admin` token can always publish. For each other token, and for each person of the web app, the owner decides on the machine of the database:
 
 ```bash
-lobster token publish shop.lobster anna
+honk token publish shop.honk anna
 ```
 
-With the package, the database is `/var/lib/lobsterdb/main.lobster`, and its user runs the command:
+With the package, the database is `/var/lib/honkdb/main.honk`, and its user runs the command:
 
 ```bash
-sudo -u lobsterdb lobster token publish /var/lib/lobsterdb/main.lobster anna
+sudo -u honkdb honk token publish /var/lib/honkdb/main.honk anna
 ```
 
 With `--off`, the token loses this right, and its live views stop within some seconds. They also stop when you remove the token or its last day
@@ -129,7 +129,7 @@ opens only the port of the proxy. A rule of the proxy can ask readers to sign in
 Use an address of the machine in its private network, and never the one of the internet:
 
 ```bash
-sudo systemctl edit lobsterdb-views.socket
+sudo systemctl edit honkdb-views.socket
 ```
 
 ```text
@@ -142,22 +142,22 @@ The program refuses such a port without a certificate. Use **another certificate
 key of the database server. systemd gives the files to the program:
 
 ```bash
-sudo systemctl edit lobsterdb-views.service
+sudo systemctl edit honkdb-views.service
 ```
 
 ```text
 [Service]
-LoadCredential=cert:/etc/lobsterdb-views/cert
-LoadCredential=key:/etc/lobsterdb-views/key
+LoadCredential=cert:/etc/honkdb-views/cert
+LoadCredential=key:/etc/honkdb-views/key
 ```
 
-Then write this line into `/etc/lobsterdb/views.conf`, and restart `lobsterdb-views.socket`:
+Then write this line into `/etc/honkdb/views.conf`, and restart `honkdb-views.socket`:
 
 ```sh
-VIEWS_OPTIONS=--tls-cert /run/credentials/lobsterdb-views.service/cert --tls-key /run/credentials/lobsterdb-views.service/key
+VIEWS_OPTIONS=--tls-cert /run/credentials/honkdb-views.service/cert --tls-key /run/credentials/honkdb-views.service/key
 ```
 
-After a new certificate, restart `lobsterdb-views.service`.
+After a new certificate, restart `honkdb-views.service`.
 
 When the load balancer adds TLS and nobody else reaches the private network, the line is `VIEWS_OPTIONS=--without-tls`, and no certificate is necessary.
 
@@ -168,11 +168,11 @@ When the load balancer adds TLS and nobody else reaches the private network, the
 
 ### Tell the apps the address
 
-The apps show a complete link when the database server knows the address of the readers. Write it into `/etc/lobsterdb/server.conf`, and
+The apps show a complete link when the database server knows the address of the readers. Write it into `/etc/honkdb/server.conf`, and
 restart the server:
 
 ```sh
-LOBSTERDB_OPTIONS=--views-address https://views.example.com
+HONKDB_OPTIONS=--views-address https://views.example.com
 ```
 
 Use a name that no other app has. A page then never gets the cookies of another app.
@@ -192,7 +192,7 @@ The page has no script. A browser lets a page load itself again only with `allow
 
 - The link has 128 random bits, but do not use it as a secret: it is in the code of each website that shows the page, and people pass it on.
 - With the package, the finished pages are in a folder in the memory of the machine, and not encrypted. They have only what readers see.
-- The settings of the views and the names that you confirmed are in `shop.lobster.views` beside the database. This file is not encrypted, and
+- The settings of the views and the names that you confirmed are in `shop.honk.views` beside the database. This file is not encrypted, and
   not in a backup. It keeps the name of a record that you purge, see [after a purge](after-purge.md).
 - All readers together get at most 1 MiB in a second, because public traffic can cost money. `--kib-per-second` changes this.
   One network gets at most a quarter of it, after a start of 512 KiB. Each address of a load balancer counts as one network, so give a larger number

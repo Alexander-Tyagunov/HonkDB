@@ -19,7 +19,7 @@ wrote to the wrong place. The engine checks each page when it reads it from the 
 
 ## Meta pages (pages 0 and 1)
 
-After the header: magic `LOBSTER\0`, version u32, catalog root u64, freelist head u64,
+After the header: magic `HONKDB\0\0`, version u32, catalog root u64, freelist head u64,
 page count u64, and the two lists of features. Commit `t` writes meta page `t % 2`. On open, the valid
 meta page with the higher commit number is the current one.
 
@@ -67,7 +67,7 @@ would lose the last commit.
 | 2 | the lists of features, and trees with counts |
 
 A program that knows version 2 also reads and writes version 1, and a version 1 file stays version 1. A
-feature needs version 2. `lobster upgrade` never changes a file: it writes each key again into a new
+feature needs version 2. `honk upgrade` never changes a file: it writes each key again into a new
 file, checks all of it, and gives the earlier file the name `.before-upgrade`.
 
 ## Encrypted files
@@ -90,12 +90,12 @@ is page `t % 2`. The higher number is the newer one. At byte 1024 of the body ar
 | 46..58 | nonce |
 | 58..106 | the data key with AES-256-GCM-SIV, then its tag of 16 bytes |
 
-The tag also protects bytes 0..46, after the 16 bytes `LobsterDB key  1`. The key is the content of the
+The tag also protects bytes 0..46, after the 16 bytes `HonkDB key 00001`. The key is the content of the
 key file, or the result of Argon2id (version 0x13, 32 bytes) for the password.
 
 The engine keeps the last 28 bytes of each page free: its largest payload is 28 bytes smaller, and byte
 20 of the header of a tree page has this number. Bytes 0..4068 are encrypted with the header, then come
-the tag (16 bytes) and the nonce (12 bytes). The tag also protects `LobsterDB page 1`, the id of the file
+the tag (16 bytes) and the nonce (12 bytes). The tag also protects `HonkDB page 0001`, the id of the file
 and the page number as u64. A page with only zeros is read as zeros, because
 nobody wrote it. The checksum of the engine refuses such a page when a tree uses it.
 
@@ -127,7 +127,7 @@ earlier version can have other bytes there, and `garbage` counts the ones betwee
   value length is set, the value is a u64 page number of an overflow chain.
 - Branch cell: key length u16, child page u64, number of keys below the child u48, key. The key
   is the lower limit of the child. The first key of a branch is not used. A lower limit can be a part of a value that no
-  record has any more, until `lobster upgrade` writes each key into a new file. A backup copies it.
+  record has any more, until `honk upgrade` writes each key into a new file. A backup copies it.
 
 All pages of one tree have the same layout. In layout 0, which version 1 uses, a branch cell does not
 have the number of keys.
@@ -191,11 +191,11 @@ one of these statements is not true:
 - The schema has valid names, and each link goes to a collection that exists.
 
 The number of keys in the other parts of a tree is not compared when a page is read. A prepared file can
-thus give a wrong number in a query, but no wrong memory access. `lobster check` compares all counts.
+thus give a wrong number in a query, but no wrong memory access. `honk check` compares all counts.
 
 ## Database layer
 
-`lobster-core` keeps these trees in the store:
+`honk-core` keeps these trees in the store:
 
 | Tree                       | Key                          | Value                        |
 |----------------------------|------------------------------|------------------------------|
@@ -219,11 +219,11 @@ thus give a wrong number in a query, but no wrong memory access. `lobster check`
 `<collection>` and `<field>` are positions in the schema, starting at 0.
 
 A field in the schema has a name, a type and `indexed`. It can also have `required`, `unique`,
-`default`, `default_expression` (LobsterQuery, in place of `default`) and `auto`, the template of automatic numbers. The period of a number is `2026`, `2026-12` or
+`default`, `default_expression` (HonkQuery, in place of `default`) and `auto`, the template of automatic numbers. The period of a number is `2026`, `2026-12` or
 empty, from the parts `{year}` and `{month}` of the template. The text `today()` is the default of a date for the current day, and `now()` the one of a
 timestamp for the current time. A field with an unknown word is not valid.
 
-`triggers` of a collection is a list with a `name` and a `rule`, which is LobsterQuery. It needs the
+`triggers` of a collection is a list with a `name` and a `rule`, which is HonkQuery. It needs the
 feature `triggers`. A file with a rule that is not valid does not open.
 
 `schedules` of the schema is a list with a `name` and a `rule`. It needs the feature `schedules`. The key
@@ -236,7 +236,7 @@ microseconds.
 would show all records. A file with a rule that is not valid opens, and the clients of this role can do nothing.
 
 A saved rule or expression can have a number with an exponent, such as `1.5e-7`. It needs the feature
-`query_exponents`, because LobsterDB 0.1.0 cannot read it. The feature stays when the rule is gone.
+`query_exponents`, because HonkDB 0.1.0 cannot read it. The feature stays when the rule is gone.
 
 `zone` in the schema has the `name` of the time zone, such as `Europe/Berlin`, and `rules`, the version of
 the IANA rules in the program that set it. Without `zone`, it is UTC. A timestamp is always in UTC, so
@@ -262,7 +262,7 @@ A rename back to an old name removes the entry with this name, because the name 
 only the owner can permit it again. A collection has at most 100 entries, and a file 1,000 in total. A missing list in a file with the feature is damage, and so
 is a list in a file without it.
 
-`lobster repair --remove` keeps the lists, and adds the names of the computed fields that it removes. In a file without the feature, the first of these names sets
+`honk repair --remove` keeps the lists, and adds the names of the computed fields that it removes. In a file without the feature, the first of these names sets
 it, so an older program cannot open the repaired file. The copy `.before-repair` stays as it was. When a list is full, the repair still removes the
 field. It then tells that the name is not in the list, so that nobody gives the name to another field.
 
@@ -276,7 +276,7 @@ A record is one tagged value for each field, in schema order. Tags: 0 null, 1 fa
 3 int, 4 float, 5 decimal, 6 date, 7 timestamp, 8 string, 9 json, 11 appointment, 12 file. Int, decimal, date and timestamp are
 zigzag varints. A float has 8 bytes. Text has a varint length and UTF-8 bytes. A record that
 ends early has null in the remaining fields. So a new field at the end of the schema changes no record. A record with
-more values than the collection has fields is damage: `lobster check` reports it, and a new field that needs to read
+more values than the collection has fields is damage: `honk check` reports it, and a new field that needs to read
 the records is refused.
 
 - decimal: a count of 10^-9 units. date: days from 1970-01-01.
@@ -339,7 +339,7 @@ time and in their order. So the rights for a repeated answer do not depend on a 
 program then finds the collection through the old names. When two collections had the name, it gives no answer to a client with a role. The member in a file
 without the feature is damage.
 
-An entry lives for 70 minutes, and `lobster serve` promises 60 to its clients. The 70 minutes must be over by two clocks: the one of the computer, and
+An entry lives for 70 minutes, and `honk serve` promises 60 to its clients. The 70 minutes must be over by two clocks: the one of the computer, and
 one of the program that cannot jump. The second one counts from the write, or from the start of the program for an entry that was in the file then. It is not in the
 file. An entry from before the start of the program also ends when it is older than 7 days by the clock of the computer, because a program can always run for less than
 70 minutes. So a clock that jumps forward ends an entry early only when the program started again after the write, and the entry then looks older than 7 days. Each new entry removes at most 8 that are too old. One
@@ -352,9 +352,9 @@ id of the record. A write with the same key fails too, because it could run a se
   or in a later one when more than 8 entries are old. Then the purge works again.
 - The time is wrong too, or the entry in the other tree is missing: nothing removes the answer, and purges fail in this file for ever.
 
-A page with a wrong checksum is another case: each read of it fails, and no write repairs it. `lobster check` finds all of these.
+A page with a wrong checksum is another case: each read of it fails, and no write repairs it. `honk check` finds all of these.
 
-While an answer is damaged, queries, `lobster export` and writes without a key work. `lobster backup` and `lobster upgrade` do not: they check the new copy
+While an answer is damaged, queries, `honk export` and writes without a key work. `honk backup` and `honk upgrade` do not: they check the new copy
 and refuse it. There are two ways out:
 
 - Restore a good copy, and purge in it.
@@ -370,10 +370,10 @@ records can hold copies of the value. Check all three before you delete a file. 
 [After a purge or a deleted history](after-purge.md) with the new database, up to the check of the new backup. After a
 later purge, begin again with the upgrade.
 
-Go on only when `lobster check` finds no damage in the new database and in its new backup, and somebody has checked the
+Go on only when `honk check` finds no damage in the new database and in its new backup, and somebody has checked the
 data. Then delete:
 
-- the damaged file and each copy of it, also the one that `lobster restore --replace` keeps as `.before-restore`
+- the damaged file and each copy of it, also the one that `honk restore --replace` keeps as `.before-restore`
 - the files `.before-upgrade` and `.before-repair` beside the damaged file and beside the new database. A second repair adds a number: `.before-repair-2`
 - files that end in `.partial`, `.upgrade` or `.restore`, which a command leaves when the computer stops during its work
 - all backups that have the record, in each place where you keep them, also the backup that you restored from, and the exported files.

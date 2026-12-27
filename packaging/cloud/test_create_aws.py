@@ -40,7 +40,7 @@ case "$*" in
     if [[ -n $NO_ANSWER ]]; then exit 255; fi
     printf 'CREATE_COMPLETE\tshop\n' >"$STATE/stack" ;;
 *' describe-stack-events '*) printf 'Machine\tInsufficient capacity\n' ;;
-*' list-objects-v2 '*) if [[ -n $NO_BACKUP ]]; then echo None; else echo backups/main-20260101T000000Z.lobster; fi ;;
+*' list-objects-v2 '*) if [[ -n $NO_BACKUP ]]; then echo None; else echo backups/main-20260101T000000Z.honk; fi ;;
 *' update-termination-protection '*) ;;
 *) echo "the test does not know: $*" >&2; exit 1 ;;
 esac
@@ -66,7 +66,7 @@ class CreateAws(unittest.TestCase):
         for name, text in {"aws": FALSE_AWS, "ssh": FALSE_SSH, "scp": FALSE_SSH}.items():
             (programs / name).write_text(text)
             (programs / name).chmod(0o755)
-        self.package = self.folder / "lobsterdb_1.0.0_arm64.deb"
+        self.package = self.folder / "honkdb_1.0.0_arm64.deb"
         self.key = self.folder / "my key"
         for file in [self.package, self.key]:
             file.touch()
@@ -95,13 +95,13 @@ class CreateAws(unittest.TestCase):
         code, text = self.run_it("--size", "medium", "--disk", "050")
         self.assertEqual(code, 0, text)
         (create,) = self.calls(" create-stack ")
-        for part in ["Key=lobsterdb-setup,Value=shop", "--on-failure DELETE", "ParameterValue=m7g.large", "ParameterValue=us-east-1b",
+        for part in ["Key=honkdb-setup,Value=shop", "--on-failure DELETE", "ParameterValue=m7g.large", "ParameterValue=us-east-1b",
                      "ParameterKey=DiskSize,ParameterValue=50 ", "ParameterValue=ssh-ed25519 AAAAC3Nza+/= "]:
             self.assertIn(part, create)
         self.assertNotIn("somebody", create, "the comment of the key can have the name of a person")
         self.assertEqual(len(self.calls(" --enable-termination-protection ")), 1)
         text = (self.folder / "calls").read_text()
-        self.assertIn("nvme-Amazon_Elastic_Block_Store_vol0bbb lobster-setup/lobsterdb_1.0.0_arm64.deb lobster-setup/upload.conf", text)
+        self.assertIn("nvme-Amazon_Elastic_Block_Store_vol0bbb honk-setup/honkdb_1.0.0_arm64.deb honk-setup/upload.conf", text)
         self.assertFalse(re.search("delete-|terminate-", text))
 
     def test_without_a_yes_it_makes_nothing(self):
@@ -114,7 +114,7 @@ class CreateAws(unittest.TestCase):
             self.assertEqual(self.calls(" create-stack "), [])
 
     def test_wrong_input_calls_nothing(self):
-        bad, intel = self.folder / "x_$(id)_arm64.deb", self.folder / "lobsterdb_1.0.0_amd64.deb"
+        bad, intel = self.folder / "x_$(id)_arm64.deb", self.folder / "honkdb_1.0.0_amd64.deb"
         bad.touch()
         intel.touch()
         for package, options in [(bad, []), (intel, []), (self.folder / "none_arm64.deb", []), (None, ["--disk", "5"]),

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Writes the list of all libraries in the programs, as CycloneDX 1.5 JSON.
 
-    scripts/parts-list.py lobster-cli lobster-app > parts.json
-    scripts/parts-list.py --licenses lobster-cli > THIRD-PARTY.txt
+    scripts/parts-list.py honk-cli honk-app > parts.json
+    scripts/parts-list.py --licenses honk-cli > THIRD-PARTY.txt
 
 It has only what goes in the programs or builds them, and not what only the tests use. With --licenses, it writes the license texts of the libraries.
 """

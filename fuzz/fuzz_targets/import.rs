@@ -4,14 +4,13 @@
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
+use honk_core::{Catalog, Database, Type};
+use honk_import::{Plan, Source, Target};
+use honk_store::Store;
 use libfuzzer_sys::fuzz_target;
-use lobster_core::{Catalog, Database, Type};
-use lobster_import::{Plan, Source, Target};
-use lobster_store::Store;
 
-static DIR: LazyLock<PathBuf> = LazyLock::new(|| {
-    std::env::temp_dir().join(format!("lobster-fuzz-import-{}", std::process::id()))
-});
+static DIR: LazyLock<PathBuf> =
+    LazyLock::new(|| std::env::temp_dir().join(format!("honk-fuzz-import-{}", std::process::id())));
 
 fuzz_target!(|bytes: &[u8]| {
     std::fs::create_dir_all(&*DIR).unwrap();
@@ -24,7 +23,7 @@ fn import(bytes: &[u8]) {
     let path = DIR.join(["file.csv", "file.json", "file.jsonl"][usize::from(format % 3)]);
     std::fs::write(&path, content).unwrap();
     let Ok(source) = Source::read(&path) else { return };
-    let database = DIR.join("db.lobster");
+    let database = DIR.join("db.honk");
     let _ = std::fs::remove_file(&database);
     let db = Database::create(&database).unwrap();
     let mut plan = Plan::new(&source, "rows", &Catalog::default());

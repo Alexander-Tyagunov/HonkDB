@@ -41,7 +41,7 @@ PARTS = re.compile(
 )
 ITEM = re.compile(r"(-|\d+\.) +")
 FENCE = re.compile(r"(`{3,})(\S*)$")
-LANGUAGES = {"bash", "html", "http", "js", "json", "lobsterquery", "sh", "text", "toml", "wrong"}
+LANGUAGES = {"bash", "html", "http", "js", "json", "honkquery", "sh", "text", "toml", "wrong"}
 # The elements of a page, and the attributes that each of them may have.
 ELEMENTS = {
     "aside": {"class"}, "a": {"aria-current", "class", "href", "rel"}, "div": {"class", "tabindex", "role", "aria-label"},
@@ -184,7 +184,7 @@ def frame(start, title, description, body, root="../", markdown=None):
         f'<link rel="stylesheet" href="{root}style.css">\n<link rel="stylesheet" href="{root}docs.css">\n'
         f'<script src="{root}docs.js" type="module"></script>\n</head>\n<body>\n'
         '<a class="skip" href="#content">Skip to the text</a>\n<header class="bar">'
-        f'<a class="name" href="{root}index.html"><img src="{root}img/icon.svg" width="32" height="32" alt="">LobsterDB</a>'
+        f'<a class="name" href="{root}index.html"><img src="{root}img/icon.svg" width="32" height="32" alt="">HonkDB</a>'
         f'<nav aria-label="Main"><a href="{root}docs/index.html">Documents</a>'
         f'<a href="{root}tools.html">SDKs and tools</a></nav></header>\n'
         f"{body}\n{footer(root)}\n</body>\n</html>\n"
@@ -308,7 +308,7 @@ def pages(start, origin=""):
             f'<p class="as-text">For agents: <a href="{as_text}">this page as Markdown</a></p></main>'
         )
         body = f'<div class="docs">{side(parts, page)}{text}{beside}</div>'
-        title = f"{page['title']} | LobsterDB"
+        title = f"{page['title']} | HonkDB"
         files[name] = frame(start, title, sentence(page["description"]), body, markdown=as_text)
         texts[page["page"]] = markdown(page, sections, lambda other: file_of(other).replace(".html", ".md"))
     lists = "".join(
@@ -325,8 +325,8 @@ def pages(start, origin=""):
         "which has no release yet. The apps have most of them too, under Help."
     )
     body = f'<div class="docs all"><main id="content"><h1>Documents</h1><p>{text}</p>{lists}</main></div>'
-    about = "How to use LobsterDB and its query language, LobsterQuery."
-    files["index.html"] = frame(start, "Documents | LobsterDB", about, body)
+    about = "How to use HonkDB and its query language, HonkQuery."
+    files["index.html"] = frame(start, "Documents | HonkDB", about, body)
     check(files)
 
     found = {f"docs/{name}": text.encode() for name, text in files.items()}
@@ -350,11 +350,11 @@ def pages(start, origin=""):
     tools = (FRAGMENTS / "tools.html").read_text("utf-8").replace("@FULL@", size)
     tools = re.sub(rf'<a href="{re.escape(PRIVATE)}[^"]*"[^>]*>(.*?)</a>', r"\1", tools) if PRIVATE else tools
     body = f'<div class="docs one"><main id="content"><article>{tools}</article></main></div>'
-    about = "The SDKs, the MCP server, the documents for agents, the apps and the cloud guides of LobsterDB."
-    found["tools.html"] = frame(start, "SDKs and tools | LobsterDB", about, body, root="").encode()
+    about = "The SDKs, the MCP server, the documents for agents, the apps and the cloud guides of HonkDB."
+    found["tools.html"] = frame(start, "SDKs and tools | HonkDB", about, body, root="").encode()
     # The host shows this page for each wrong address, so its own addresses start at the root.
     body = f'<div class="docs one"><main id="content"><article>{(FRAGMENTS / "404.html").read_text("utf-8")}</article></main></div>'
-    found["404.html"] = frame(start, "Not found | LobsterDB", "This page does not exist.", body, root="/").encode()
+    found["404.html"] = frame(start, "Not found | HonkDB", "This page does not exist.", body, root="/").encode()
     return found
 
 

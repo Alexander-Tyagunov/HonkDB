@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Makes and checks the data of the website in site/. It needs only Python and the `lobster` command.
+"""Makes and checks the data of the website in site/. It needs only Python and the `honk` command.
 
-    scripts/site.py make LOBSTER     write site/orders.bin from the demo shop
-    scripts/site.py check LOBSTER    compare the page with the demo shop, and site/ with the lists in this script
+    scripts/site.py make HONK     write site/orders.bin from the demo shop
+    scripts/site.py check HONK    compare the page with the demo shop, and site/ with the lists in this script
     scripts/site.py links            open each address of another site, and list the ones that do not answer
     scripts/site.py serve [PORT]     show the website on this computer, with the headers of site/_headers
     scripts/site.py build FOLDER [ORIGIN]
@@ -65,11 +65,11 @@ HEADERS = {
 }
 # A visitor can load these files and no others.
 SERVED = {
-    "index.html", "style.css", "docs.css", "boot.js", "main.js", "scene.js", "lobster.js", "copy.js", "docs.js", "find.js",
+    "index.html", "style.css", "docs.css", "boot.js", "main.js", "scene.js", "mascot.js", "copy.js", "docs.js", "find.js",
     "orders.bin",
     "fonts/LICENSE-Inter.txt", "fonts/LICENSE-JetBrainsMono.txt", "fonts/inter.woff2", "fonts/jetbrains-mono.woff2",
     "img/app-charts-dark.webp", "img/app-charts-light.webp", "img/app-import.webp", "img/icon.svg", "img/icon-180.png",
-    "img/lobster.svg", "img/social.jpg",
+    "img/mascot.svg", "img/social.jpg",
     *(f"img/step-{step}-{scheme}.webp" for step in range(5) for scheme in ("dark", "light")),
 }  # fmt: skip
 # Parts of the pages that site_docs.py makes.
@@ -97,8 +97,8 @@ HASHES = {
     "img/app-charts-light.webp": "8e86b2397d879b65db3bcd5c3afcbf590e8e4cb43a33a7ea02ac87e09a94fd74",
     "img/app-import.webp": "0f3ab701e30b1475117101a1498def949316a42a6a0730c205dd5f6c1767dfaa",
     "img/icon-180.png": "8d4ecff5e1a7e3c56fd7ae3a26f0020a9e6dda306adb726d4e1eff5a606d6c53",
-    "img/icon.svg": "ca01981038ff533141d0b683d757590b0663142f874da9a3f137edfaf1061195",
-    "img/lobster.svg": "38f3d4a327245c25e6a90fe491b5e1d655ecd306a52f06fd7ab43c29b80a8e35",
+    "img/icon.svg": "1f71ded3d223afd9e4e03a972de83431cb3307f1542bf0655bbc74515570a5b8",
+    "img/mascot.svg": "e167c4c1a2bc0c4968da6ea2245ba9fc7b558f986b449fdf811a710cde93238a",
     "img/social.jpg": "7e698f02923c9f708558e88ef8e32ff7a802ac65cbc6be973e889f3f9f0c2ad7",
     "img/step-0-dark.webp": "050e515de712f7bbe609f2ef68067f3b22a798af7f227553597e0310b8d78ff3",
     "img/step-0-light.webp": "547efd949d840d857a2daa6dda2e3ee464649886f18001c3b9d48fc7a299f47b",
@@ -110,13 +110,13 @@ HASHES = {
     "img/step-3-light.webp": "04ebbd885a5bd08f0f457c5ae7782eaa1d870ba3220f5266b0992a3fad7b294a",
     "img/step-4-dark.webp": "42d2cf6de6c20e2e51ae854155f957e7fb5a5eac4479c5427b59f0a3640915dc",
     "img/step-4-light.webp": "a55f44af6a76bd54faf3e222422d0ab4dc6a0201e0f28b96d6f0dba3b35be25a",
-    "index.html": "e793b7b27d8f60b6399bc998371b8d29f74c6b578cdfdf56680e098c5066d1fd",
-    "lobster.js": "0d46e93cdc7813e657022fbfac445867f9deadef474a29292072fe7e67e0d39e",
+    "index.html": "a6c2bfa5c305e2ed42acc9faa24d4d85cd60b53d0539e48e32935fe8542f05ac",
+    "mascot.js": "690fc898dfc7b47a20e5773ea4cfc8b8b88db047b6f1374ce087b2d5b33f4c76",
     "main.js": "177118beea8a2307db3862ad0733568051a34dc6047baad6d23d2427f66b8ac8",
-    "pages/404.html": "f94918606ff0433892c72c5aa61044ed2865b68a92b67630782b921f79f6cf1c",
-    "pages/footer.html": "0ecf431babd13e245ae6b5d7762a4be6a59f138a4cafde28e82b921808786c96",
-    "pages/tools.html": "69e4a0eae308dc457f0fd402f2822aafda5281b0515515a6d75719ea63270a26",
-    "scene.js": "096375ceb8f39c572115c83fc163dfe24a2b6a2d891109ae6922763738e87ae0",
+    "pages/404.html": "e0c9cbc191f6c5484f78dcff301acbe7ec5c11bc1b971150bca9c75d5ae22659",
+    "pages/footer.html": "7d8a33f278463ba461c2dd25a32874a11011820a351790fd8be6b9cb6554b2d2",
+    "pages/tools.html": "ce41ced6fdf32f65308cf967051f24692194573cdb70c999d7b8567255858ed8",
+    "scene.js": "d1c6d1a8bb43d4d4cf9f5eea6ced545887b76a3fd325204a11d84dd8d252b34f",
     "style.css": "c3fdce34a2e5d467ed4d9ccf9e40cd9e9ec14beab7db4f3a229516bbde906799",
 }
 # The elements of the page after START, and the attributes that each of them may have.
@@ -135,7 +135,7 @@ ELEMENTS = {
 METAS = {"color-scheme", "description", "theme-color", "viewport"}
 # Tokens, keys, home folders, and code that can run text or keep data about a visitor.
 FORBIDDEN = [
-    "lob_", "PRIVATE KEY", "/Users/", "/home/", "document.cookie", "document.write", "innerHTML", "outerHTML",
+    "hnk_", "PRIVATE KEY", "/Users/", "/home/", "document.cookie", "document.write", "innerHTML", "outerHTML",
     "insertAdjacentHTML", "eval(", "new Function", "sendBeacon", "localStorage", "sessionStorage",
     "indexedDB", "@import", "window.open", "location.href", "location.assign", "location.replace",
 ]  # fmt: skip
@@ -145,16 +145,16 @@ PIPED = re.compile(rb"\b(curl|wget)\b[^\n]*(\||&#124;|&vert;)\s*(sudo\s+)?\w*sh\
 STORED = [b'localStorage.getItem("motion")', b'localStorage.setItem("motion"']
 
 
-def ask(lobster, db, query):
-    run = [lobster, "query", db, query, "--max-rows", "100000"]
+def ask(honk, db, query):
+    run = [honk, "query", db, query, "--max-rows", "100000"]
     return json.loads(subprocess.run(run, check=True, capture_output=True, text=True).stdout)
 
 
-def with_shop(lobster, use):
+def with_shop(honk, use):
     with tempfile.TemporaryDirectory() as folder:
-        db = f"{folder}/shop.lobster"
-        subprocess.run([lobster, "demo", db], check=True, capture_output=True)
-        return use(functools.partial(ask, lobster, db))
+        db = f"{folder}/shop.honk"
+        subprocess.run([honk, "demo", db], check=True, capture_output=True)
+        return use(functools.partial(ask, honk, db))
 
 
 def orders(query):
@@ -287,7 +287,7 @@ def check(query):
     own, others = (foot.search(text)[0] for text in ((SITE / "index.html").read_text("utf-8"), site_docs.footer("")))
     assert own == others, "the links at the end of index.html differ from pages/footer.html"
 
-    first = ["index.html", "style.css", "boot.js", "main.js", "copy.js", "scene.js", "lobster.js", "orders.bin"]
+    first = ["index.html", "style.css", "boot.js", "main.js", "copy.js", "scene.js", "mascot.js", "orders.bin"]
     size = sum(len(gzip.compress((SITE / name).read_bytes())) for name in first)
     size += sum(font.stat().st_size for font in SITE.glob("fonts/*.woff2"))
     assert size < BUDGET, f"the first view needs {size:,} bytes"
@@ -321,7 +321,7 @@ def with_address(files, origin):
         addresses.append(address)
         title = re.search("<title>(.*?)</title>", text)[1]
         about = re.search('<meta name="description" content="(.*?)">', text)[1]
-        properties = {"type": "website", "site_name": "LobsterDB", "title": title, "description": about, "url": address,
+        properties = {"type": "website", "site_name": "HonkDB", "title": title, "description": about, "url": address,
                       "image": f"{origin}/img/social.jpg", "image:width": 1200, "image:height": 630}  # fmt: skip
         lines = [f'<link rel="canonical" href="{address}">', '<meta name="twitter:card" content="summary_large_image">']
         lines += [f'<meta property="og:{key}" content="{value}">' for key, value in properties.items()]
@@ -399,10 +399,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 def main():
     match sys.argv[1:]:
-        case ["make", lobster]:
-            (SITE / "orders.bin").write_bytes(with_shop(lobster, orders))
-        case ["check", lobster]:
-            with_shop(lobster, check)
+        case ["make", honk]:
+            (SITE / "orders.bin").write_bytes(with_shop(honk, orders))
+        case ["check", honk]:
+            with_shop(honk, check)
         case ["build", folder, *origin] if len(origin) < 2:
             build(folder, *origin)
         case ["links"]:

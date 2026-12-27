@@ -1,6 +1,6 @@
 # The website
 
-One page that explains LobsterDB, a page with the SDKs and tools, and the documents. It is plain HTML, CSS and JavaScript, with no library.
+One page that explains HonkDB, a page with the SDKs and tools, and the documents. It is plain HTML, CSS and JavaScript, with no library.
 Nothing publishes it.
 
 ```bash
@@ -12,9 +12,9 @@ python3 scripts/site.py serve
   people who ask their system for less motion, and for computers with little memory, few cores or no WebGL 2.
 - `main.js` moves the scene with the scroll. It draws only when something changes. After 40 slow frames it lowers
   the quality, and after three times it shows the pictures.
-- `scene.js` draws the dots. `lobster.js` makes the lobster of dots from the shapes of
+- `scene.js` draws the dots. `mascot.js` makes the mascot of dots from the shapes of
   `assets/mascot/night-rider.svg`.
-- `orders.bin` has the total, the status and the country of the 31,500 orders of `lobster demo`. So each dot is a
+- `orders.bin` has the total, the status and the country of the 31,500 orders of `honk demo`. So each dot is a
   real order of the demo shop. Its height in the mountains is its total: the orders and the places are both sorted,
   so the largest order gets the highest place. The height of a column is the revenue of the country.
 - `copy.js` adds the buttons that copy an example.
@@ -55,7 +55,7 @@ curl -sI https://YOUR-HOST/
 `README.md` and `_headers` are for the people who work on the page. The host does not need to serve them.
 
 Publish from a clean checkout of the reviewed commit. The check reads the files on the disk and not the commit, so it
-cannot see that they differ. These commands must print nothing before you build `lobster` and run the check:
+cannot see that they differ. These commands must print nothing before you build `honk` and run the check:
 
 ```bash
 git status --porcelain --ignored
@@ -70,7 +70,7 @@ The check also refuses files in the root of the repository that a host can read,
 Before a commit that changes the page, the demo shop or a query of the page:
 
 ```bash
-python3 scripts/site.py check target/release/lobster
+python3 scripts/site.py check target/release/honk
 ```
 
 Before each release, `python3 scripts/site.py links` opens the addresses of other sites and lists the dead ones.
@@ -102,13 +102,13 @@ name. The licence text is next to each font.
 
 | File | Font and version | Source | Project |
 | --- | --- | --- | --- |
-| `fonts/inter.woff2` | Inter 4.001 | `crates/lobster-app/assets/InterVariable.ttf` | <https://github.com/rsms/inter> |
-| `fonts/jetbrains-mono.woff2` | JetBrains Mono 2.304 | `crates/lobster-app/assets/JetBrainsMonoVariable.ttf` | <https://github.com/JetBrains/JetBrainsMono> |
+| `fonts/inter.woff2` | Inter 4.001 | `crates/honk-app/assets/InterVariable.ttf` | <https://github.com/rsms/inter> |
+| `fonts/jetbrains-mono.woff2` | JetBrains Mono 2.304 | `crates/honk-app/assets/JetBrainsMonoVariable.ttf` | <https://github.com/JetBrains/JetBrainsMono> |
 
 They have only the characters and the weights that the page needs. We made them with fonttools 4.69.1 and brotli 1.2.1:
 
 ```bash
-A=crates/lobster-app/assets
+A=crates/honk-app/assets
 fonttools varLib.instancer $A/InterVariable.ttf wght=400:700 -o inter.ttf
 fonttools varLib.instancer $A/JetBrainsMonoVariable.ttf wght=450 -o mono.ttf
 pyftsubset inter.ttf --flavor=woff2 --output-file=site/fonts/inter.woff2 \
