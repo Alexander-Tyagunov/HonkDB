@@ -33,6 +33,18 @@ for (let i = 0; i < 100 && [...programs].some((pid) => send(pid, 0)); i++) {
   if (i === 40) for (const pid of programs) send(pid, "SIGKILL");
   await new Promise((done) => setTimeout(done, 50));
 }
-// Chrome has more processes, which can write to its profile for a moment.
-const options = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 };
-for (const dir of dirs) fs.rmSync(dir, options);
+
+/** Chrome has more processes, which can write to its profile for a moment. `maxRetries` of Node only
+ *  tries to remove the folder again, and never the new file in it, so this starts from the beginning. */
+async function remove(dir) {
+  for (let left = 50; ; left--) {
+    try {
+      return fs.rmSync(dir, { recursive: true, force: true });
+    } catch (error) {
+      if (!left) throw error;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+  }
+}
+
+for (const dir of dirs) await remove(dir);
