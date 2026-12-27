@@ -11,6 +11,7 @@ mod check;
 mod definition;
 mod draft;
 mod file;
+mod find;
 // The server looks at pictures with the same code. It is a part of the command, which has no library.
 #[path = "../../honk-cli/src/image.rs"]
 #[allow(dead_code, missing_docs, reason = "this crate uses a part")]
@@ -20,6 +21,7 @@ mod path;
 mod place;
 mod preview;
 mod public;
+mod public_read;
 mod publish;
 mod read;
 mod render;

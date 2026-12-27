@@ -344,8 +344,8 @@ impl Test {
             let list = ask(&self.db, json!({ "ask": "version", "version": id })).unwrap();
             assert_eq!(list["count"], version.len());
             for public in version.values() {
-                let page = json!({ "ask": "page", "version": id, "path": public.path });
-                let page = ask(&self.db, page).unwrap();
+                let page = json!({ "ask": "pages", "version": id, "path": public.path });
+                let page = ask(&self.db, page).unwrap()["pages"][0].clone();
                 assert_eq!(flat(&page["blocks"]), public.blocks);
                 let body = (&public.blocks, &public.types, &public.files);
                 if !bodies.contains(&body) {

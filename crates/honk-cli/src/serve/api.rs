@@ -314,6 +314,26 @@ impl App {
                 };
                 self.limits.pool.run(recall).await.unwrap_or_else(|| Err(Reply::crashed()))
             }
+            Route::Content => {
+                let place = take(Kind::Queries).await?;
+                let app = Arc::clone(&self);
+                let read = move || {
+                    let _held = (held, place);
+                    let ask: honk_content::Ask = parse(&body)?;
+                    let options = QueryOptions {
+                        cancel: Some(Arc::clone(&client.cancel)),
+                        max_memory: app.limits.query_memory,
+                        timeout: Some(app.limits.query_time),
+                        ..QueryOptions::default()
+                    };
+                    let found = app
+                        .db
+                        .read_as(access.as_ref())
+                        .and_then(|view| honk_content::answer(&view, &ask, MAX_RESPONSE, &options));
+                    Ok(Reply::json(found.map_err(|error| app.failed(error))?.to_string()))
+                };
+                self.limits.pool.run(read).await.unwrap_or_else(|| Err(Reply::crashed()))
+            }
             Route::Write => {
                 let place = take(Kind::Writes).await?;
                 self.blocking(place, move |app| {

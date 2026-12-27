@@ -2,6 +2,7 @@
 
 mod backup;
 mod changes;
+mod content;
 mod describe;
 #[cfg(test)]
 mod documents;
@@ -177,6 +178,9 @@ enum Command {
     /// Find, save and delete notes that people and agents keep in the database
     #[command(subcommand)]
     Memory(memory::Command),
+    /// Keep the content of a website in the database, and write the site to a folder
+    #[command(subcommand)]
+    Content(content::Command),
     /// Show who changed what and when, as JSON
     History(owner::HistoryArgs),
     /// Take back a change. Its number is in the history
@@ -290,6 +294,7 @@ impl Command {
             Self::Field(command) => is_remote(command.db()),
             Self::Collection(command) => is_remote(command.db()),
             Self::Memory(command) => is_remote(command.db()),
+            Self::Content(command) => is_remote(command.db()),
             Self::File(command) => is_remote(command.db()),
             Self::Schema(owner::SchemaCommand::Apply { db, .. }) => is_remote(db),
             Self::History(args) => is_remote(&args.db),
@@ -397,6 +402,7 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Collection(command) => command.run(open)?,
         Command::Schema(command) => command.run(open)?,
         Command::Memory(command) => command.run(open)?,
+        Command::Content(command) => command.run(open)?,
         Command::History(command) => command.run(open)?,
         Command::Undo { db, change, remote } => {
             owner::undo(&mut Target::open(&db, &remote, open)?, change)?;
@@ -504,7 +510,15 @@ fn check(path: &Path) -> Result<()> {
         report.free_pages,
         start.elapsed().as_secs_f64()
     ))?;
-    let broken = db.read()?.catalog().broken_roles();
+    let view = db.read()?;
+    if view.catalog().has_content() {
+        let content = honk_content::check(&view)?;
+        term::line(format_args!(
+            "the website content is right: {} documents with {} blocks, and {} versions",
+            content.documents, content.blocks, content.versions
+        ))?;
+    }
+    let broken = view.catalog().broken_roles();
     for role in &broken {
         term::line(format_args!("does not work: {}", role.reason))?;
     }

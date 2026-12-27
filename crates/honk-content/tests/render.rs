@@ -1,5 +1,7 @@
 //! The renderer: hostile values, the limit of the work, and what a template cannot do.
 
+#![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
 mod common {
     pub mod hostile;
 }

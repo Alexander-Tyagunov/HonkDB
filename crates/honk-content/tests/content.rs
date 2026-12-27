@@ -2,6 +2,7 @@
 //! agent reads.
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+#![allow(clippy::needless_pass_by_value, reason = "json! makes a value")]
 
 use honk_content::{
     Ask, BLOCKS, Batch, DOCUMENTS, FILES, MAX_BLOCKS, MAX_LEVELS, Operation, answer, check,
@@ -61,6 +62,11 @@ fn ask_as(db: &Database, access: Option<&Access>, ask: Json) -> Result<Json> {
 
 fn ask(db: &Database, question: Json) -> Result<Json> {
     ask_as(db, None, question)
+}
+
+/// The only page of an answer.
+fn live_page(db: &Database, path: &str) -> Json {
+    ask(db, json!({ "ask": "pages", "path": path })).unwrap()["pages"][0].clone()
 }
 
 /// Publishes documents as a person does: first a dry run.
@@ -228,7 +234,7 @@ fn a_preview_is_what_the_publish_makes() {
     let preview = ask(&db, json!({ "ask": "preview", "document": page })).unwrap();
     fails(publish(&db, None, &[page]), "is not on the site");
     publish(&db, None, &[page, footer]).unwrap();
-    let live = ask(&db, json!({ "ask": "page", "path": "index" })).unwrap();
+    let live = live_page(&db, "index");
     assert_eq!(live["html"], preview["html"]);
     let html = live["html"].as_str().unwrap();
     assert!(
@@ -245,7 +251,7 @@ fn a_preview_is_what_the_publish_makes() {
     let change =
         json!({ "op": "set_block", "block": ids[1], "seen": 9, "settings": { "text": "new" } });
     write(&db, change).unwrap();
-    assert_eq!(ask(&db, json!({ "ask": "page", "path": "index" })).unwrap()["html"], live["html"]);
+    assert_eq!(live_page(&db, "index")["html"], live["html"]);
     let changes = ask(&db, json!({ "ask": "changes", "document": page })).unwrap();
     assert_eq!(changes["changed"], json!([ids[1]]));
     let id = ids[1].to_string();
@@ -333,7 +339,7 @@ fn each_role_can_do_only_its_part() {
     let new_type = json!({ "op": "set_type", "name": "new", "definition": {} });
     let edit = |text: &str| json!({ "op": "set_block", "block": ids[1], "seen": 99, "settings": { "text": text } });
     let outline = json!({ "ask": "outline", "document": page });
-    let live = json!({ "ask": "page", "path": "index" });
+    let live = json!({ "ask": "pages", "path": "index" });
     let can = |role: &str| {
         let access = access(role);
         let publish = publish(&db, Some(&access), &[page]).is_ok();
@@ -357,7 +363,7 @@ fn a_power_cut_leaves_the_old_or_the_new_version() {
     let live = |db: &Database| {
         let site = db.read().unwrap();
         check(&site).unwrap();
-        let page = ask(db, json!({ "ask": "page", "path": "index" })).unwrap();
+        let page = live_page(db, "index");
         page["html"].as_str().unwrap().contains("new")
     };
     journal::crash(

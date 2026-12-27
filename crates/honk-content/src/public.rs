@@ -47,9 +47,10 @@ pub(crate) fn make(types: &mut Types, from: &mut impl Source, draft: &Draft) -> 
         values::check(settings, &checked, &mut |_, _| Ok(())).map_err(context)?;
         let settings_out = public(settings, &checked);
         let mut pictures = Vec::new();
-        values::references(settings, &settings_out, &mut |kind, id| match kind {
-            Kind::Media => pictures.push(id),
-            _ => {}
+        values::references(settings, &settings_out, &mut |kind, id| {
+            if kind == Kind::Media {
+                pictures.push(id);
+            }
         });
         for id in pictures {
             if let Place::Vacant(place) = media.entry(id) {

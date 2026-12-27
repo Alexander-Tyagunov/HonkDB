@@ -13,6 +13,7 @@ cargo-fuzz = true
 [dependencies]
 cfb = "0.17"
 libfuzzer-sys = "0.4"
+honk-content = { path = "../crates/honk-content" }
 honk-core = { path = "../crates/honk-core" }
 honk-import = { path = "../crates/honk-import" }
 honk-store = { path = "../crates/honk-store" }

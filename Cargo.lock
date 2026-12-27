@@ -1957,6 +1957,7 @@ dependencies = [
  "argon2",
  "aws-lc-rs",
  "clap",
+ "honk-content",
  "honk-core",
  "honk-docs",
  "honk-import",

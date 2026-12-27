@@ -11,19 +11,18 @@ use serde_json::{Map, Value as Json, json};
 
 use crate::changes;
 use crate::definition::wrong;
-use crate::path::address;
+use crate::find::find;
 use crate::preview::preview;
-use crate::render::{PublicBlock, Site};
+use crate::public_read::{find_version, line_of, pages, versions};
+use crate::render::PublicBlock;
 use crate::schema::schema;
-use crate::store::{BLOCKS, Block, DOCUMENTS, Draft, Source, TYPES, Types, VERSIONS, missing};
-use crate::version::{PublicTypes, Version, body, live};
+use crate::store::{Block, DOCUMENTS, Draft, Source, TYPES, Types, missing};
+use crate::version::{body, live};
 
 /// The most lines of a list.
 const MAX_LINES: usize = 200;
 /// The most characters of the first words of a block.
 const MAX_WORDS: usize = 60;
-/// The most words of one search.
-const MAX_SEARCH: usize = 10;
 
 /// A question about the content.
 #[derive(Clone, Debug, Deserialize)]
@@ -112,13 +111,22 @@ pub enum Ask {
         #[serde(default)]
         after: Option<String>,
     },
-    /// A published document as JSON, and as HTML when its type has a template.
-    Page {
-        /// The path of the document.
-        path: String,
+    /// Published documents as JSON, and as HTML when they have a head, in the order of their paths. An
+    /// answer has as many as fit into it.
+    Pages {
+        /// Only the document with this path.
+        #[serde(default)]
+        path: Option<String>,
+        /// Only paths after this one, for the next part of a long list.
+        #[serde(default)]
+        after: Option<String>,
         /// The id of the version, or nothing for the one that visitors see.
         #[serde(default)]
         version: Option<u64>,
+        /// The address of the site, such as `https://example.com`. A link to a page then shows its
+        /// picture on other sites.
+        #[serde(default)]
+        origin: Option<String>,
     },
 }
 
@@ -172,9 +180,16 @@ pub fn answer(snapshot: &Snapshot, ask: &Ask, room: usize, options: &QueryOption
             fill(&mut out, "documents", all, room, "after", "path");
             Ok(out)
         }
-        Ask::Page { path, version } => {
+        Ask::Pages { path, after, version, origin } => {
             let found = find_version(from, *version)?;
-            page(snapshot, &found, path)
+            let only = path.as_deref().map(|path| (path, true));
+            pages(
+                snapshot,
+                &found,
+                only.or(after.as_deref().map(|p| (p, false))),
+                origin.as_deref(),
+                room,
+            )
         }
     }?;
     let size = out.to_string().len();
@@ -230,7 +245,7 @@ fn documents(
     Ok(out)
 }
 
-fn number(value: &Value<'_>) -> Option<u64> {
+pub(crate) fn number(value: &Value<'_>) -> Option<u64> {
     crate::store::number_of(value)
 }
 
@@ -318,7 +333,7 @@ fn outline(
     Ok(answer)
 }
 
-fn first_words(text: &str) -> Option<String> {
+pub(crate) fn first_words(text: &str) -> Option<String> {
     let mut words = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if words.is_empty() {
         return None;
@@ -335,7 +350,7 @@ fn name(types: &mut Types, from: &mut impl Source, block: &Block) -> Result<Stri
     Ok(format!("{} {}", block.id, types.get(from, block.kind)?.block.name))
 }
 
-fn way(types: &mut Types, from: &mut impl Source, block: &Block) -> Result<Vec<String>> {
+pub(crate) fn way(types: &mut Types, from: &mut impl Source, block: &Block) -> Result<Vec<String>> {
     let mut way = Vec::new();
     for outer in block.path(from)?.iter().rev() {
         way.push(name(types, from, outer)?);
@@ -419,66 +434,6 @@ fn public_blocks(
     Ok(out)
 }
 
-fn find(types: &mut Types, snapshot: &Snapshot, ask: &Ask, options: &QueryOptions) -> Result<Json> {
-    /// The most blocks of an answer.
-    const MAX_FOUND: usize = 20;
-    let Ask::Find { words, kind, document, after } = ask else {
-        return Err(wrong("this is no search").into());
-    };
-    let mut from = snapshot;
-    let mut options = options.clone();
-    let mut text = format!("{BLOCKS} | where id > $after");
-    options.params.set("after", Value::Int(after.unwrap_or(0).cast_signed()));
-    if let Some(document) = document {
-        text.push_str(" and document = $document");
-        options.params.set("document", Value::Int(document.cast_signed()));
-    }
-    if let Some(kind) = kind {
-        text.push_str(" and type = $type");
-        let kind = types.named(&mut from, kind)?;
-        options.params.set("type", Value::Int(kind.id.cast_signed()));
-    }
-    let words: Vec<_> = words.split_whitespace().collect();
-    if words.len() > MAX_SEARCH {
-        return Err(wrong(format!("a search has at most {MAX_SEARCH} words")).into());
-    }
-    for (i, word) in words.iter().enumerate() {
-        text.push_str(&format!(" and lower(text) contains $w{i}"));
-        options.params.set(format!("w{i}"), Value::Str(word.to_lowercase().into()));
-    }
-    text.push_str(&format!(" | sort id | select id | take {}", MAX_FOUND + 1));
-    let found = snapshot.query(&text, &options)?;
-    let mut lines = Vec::new();
-    let ids: Vec<u64> = found.rows.iter().filter_map(|row| number(&row[0])).collect();
-    for id in ids.iter().take(MAX_FOUND) {
-        let block = Block::get(&mut from, *id)?;
-        let draft = Draft::get(&mut from, block.document)?;
-        let kind = types.get(&mut from, block.kind)?.block;
-        let mut text = String::new();
-        crate::values::words(&kind.definition.settings, &block.settings, &mut text);
-        lines.push(json!({
-            "block": id, "type": kind.name, "document": draft.id, "path": draft.path,
-            "revision": draft.revision, "inside": way(types, &mut from, &block)?,
-            "text": around(&text, words.first().copied()),
-        }));
-    }
-    let mut out = json!({ "blocks": lines });
-    if ids.len() > MAX_FOUND {
-        out["next"] = json!({ "after": ids[MAX_FOUND - 1] });
-    }
-    Ok(out)
-}
-
-/// The words around the first place of a word.
-fn around(text: &str, word: Option<&str>) -> Option<String> {
-    let word = word.unwrap_or_default().to_lowercase();
-    let all: Vec<&str> = text.split_whitespace().collect();
-    let at = all.iter().position(|other| other.to_lowercase().contains(&word)).unwrap_or(0);
-    first_words(
-        &all[at.saturating_sub(3)..].iter().take(MAX_WORDS).copied().collect::<Vec<_>>().join(" "),
-    )
-}
-
 fn read_types(
     types: &mut Types,
     from: &mut impl Source,
@@ -512,62 +467,4 @@ fn read_types(
         list.push(line);
     }
     Ok(json!({ "types": list }))
-}
-
-fn find_version(from: &mut impl Source, id: Option<u64>) -> Result<Version> {
-    match id {
-        Some(id) => Version::get(from, id),
-        None => {
-            let id = live(from)?;
-            Version::get(from, id.ok_or_else(|| missing("nothing is published yet"))?)
-        }
-    }
-}
-
-fn line_of(version: &Version, live: Option<u64>) -> Json {
-    let mut line = json!({ "version": version.id, "created": version.created, "by": version.by,
-        "sha256": version.sha256, "count": version.documents.len() });
-    if let Some(label) = &version.label {
-        line["label"] = label.as_str().into();
-    }
-    if live == Some(version.id) {
-        line["live"] = true.into();
-    }
-    line
-}
-
-fn versions(from: &mut impl Source, before: Option<u64>) -> Result<Json> {
-    /// The most versions of an answer. Each has the list of all its documents.
-    const MAX_VERSIONS: usize = 20;
-    let live = live(from)?;
-    let mut ids = from.all(VERSIONS)?;
-    ids.retain(|id| before.is_none_or(|before| *id < before));
-    let mut lines = Vec::new();
-    for id in ids.iter().rev().take(MAX_VERSIONS) {
-        lines.push(line_of(&Version::get(from, *id)?, live));
-    }
-    let mut out = json!({ "live": live, "versions": lines });
-    if ids.len() > MAX_VERSIONS {
-        out["next"] = json!({ "before": ids[ids.len() - MAX_VERSIONS] });
-    }
-    Ok(out)
-}
-
-fn page(snapshot: &Snapshot, version: &Version, path: &str) -> Result<Json> {
-    let entry = version.documents.iter().find(|entry| entry.path == path);
-    let entry = entry.ok_or_else(|| missing(format!("this version has no '{}'", cut(path))))?;
-    let paths = version.documents.iter().map(|entry| (entry.id, entry.path.clone())).collect();
-    let mut types = PublicTypes::default();
-    let documents = types.with_shown(snapshot, &version.documents, entry.id)?;
-    let main = &documents[&entry.id];
-    let site = Site { documents: &documents, paths: &paths, origin: None };
-    let mut out = json!({
-        "version": version.id, "document": entry.id, "path": entry.path,
-        "address": address(&entry.path), "sha256": entry.sha256, "blocks": main.blocks(),
-        "media": main.media(),
-    });
-    if main.root().definition.head.is_some() {
-        out["html"] = site.page(entry.id)?.html.into();
-    }
-    Ok(out)
 }

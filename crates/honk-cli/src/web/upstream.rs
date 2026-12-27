@@ -62,6 +62,9 @@ pub enum Call {
     /// Finds notes of the memory.
     #[cfg(unix)]
     Recall,
+    /// Reads the website content.
+    #[cfg(unix)]
+    Content,
     /// The limits of the server, and the rights of the token.
     Info,
     Schema,
@@ -125,6 +128,8 @@ impl Call {
             Self::History => ("POST", "/v1/history"),
             #[cfg(unix)]
             Self::Recall => ("POST", "/v1/recall"),
+            #[cfg(unix)]
+            Self::Content => ("POST", "/v1/content"),
             Self::Info => ("GET", "/v1/info"),
             Self::Schema => ("GET", "/v1/schema"),
             #[cfg(unix)]

@@ -5,6 +5,7 @@
 
 mod answer;
 mod cite;
+mod content;
 pub mod docs;
 mod memory;
 mod picture;
@@ -249,7 +250,15 @@ impl Server {
         if can_remember {
             list.extend([tools::remember(), tools::forget()]);
         }
-        if is_writer && (access.is_none() || view.is_some_and(Snapshot::can_write)) {
+        let can_write = is_writer && (access.is_none() || view.is_some_and(Snapshot::can_write));
+        // Most databases have no website, so their agents do not read about it.
+        if view.is_some_and(content::is_there) {
+            list.push(content::read_tool());
+            if can_write {
+                list.push(content::edit_tool());
+            }
+        }
+        if can_write {
             list.push(tools::write());
         }
         if is_writer && access.is_none() {
@@ -318,6 +327,15 @@ impl Server {
                 ))
             }
             "recall" => memory::recall(&view()?, args),
+            "content" => {
+                let options = QueryOptions {
+                    max_memory: self.max_memory,
+                    timeout: Some(self.max_time),
+                    cancel: Some(client.cancel),
+                    ..QueryOptions::default()
+                };
+                content::read(&view()?, args, &options)
+            }
             "remember" | "forget" => {
                 let author = author.ok_or(Failure::UnknownTool)?;
                 if name == "forget" {
@@ -329,7 +347,7 @@ impl Server {
                 }
                 memory::remember(&self.db, &author, &args)
             }
-            "write" => match author {
+            "write" | "edit_content" => match author {
                 Some(author) => {
                     let changes = parse::<Changes>(args)?.with_text(text);
                     let changes = changes.with_memory(self.schema_memory);

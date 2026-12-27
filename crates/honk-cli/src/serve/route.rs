@@ -22,6 +22,7 @@ pub enum Route {
     Rules,
     Query,
     Recall,
+    Content,
     Export,
     Pattern,
     Write,
@@ -51,6 +52,7 @@ impl Route {
             "/v1/rules" => Self::Rules,
             "/v1/query" => Self::Query,
             "/v1/recall" => Self::Recall,
+            "/v1/content" => Self::Content,
             "/v1/export" => Self::Export,
             "/v1/pattern" => Self::Pattern,
             "/v1/write" => Self::Write,
@@ -80,6 +82,7 @@ impl Route {
             Self::Rules => ("rules", Method::GET, Some(Role::Read)),
             Self::Query => ("query", Method::POST, Some(Role::Read)),
             Self::Recall => ("recall", Method::POST, Some(Role::Read)),
+            Self::Content => ("content", Method::POST, Some(Role::Read)),
             Self::Export => ("export", Method::POST, Some(Role::Read)),
             Self::Pattern => ("pattern", Method::POST, Some(Role::Read)),
             Self::Write => ("write", Method::POST, Some(Role::Write)),
@@ -108,6 +111,7 @@ impl Route {
             self,
             Self::Query
                 | Self::Recall
+                | Self::Content
                 | Self::Export
                 | Self::Pattern
                 | Self::Write

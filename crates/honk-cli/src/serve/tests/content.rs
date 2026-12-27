@@ -1,0 +1,206 @@
+//! Website content over HTTP and MCP: the answers, the rights, and a repeated request.
+
+use super::notes::{call, write};
+use super::*;
+
+async fn read(server: &Server, role: Role, ask: Json) -> (u16, Json) {
+    let (status, body) = server.send(role, "POST", "/v1/content", &ask.to_string()).await;
+    (status, serde_json::from_str(&body).unwrap())
+}
+
+/// Sends a request with the secret of a token.
+async fn send(server: &Server, secret: &str, path: &str, body: Json) -> (u16, Json) {
+    let head = format!("Authorization: Bearer {secret}\r\n");
+    let request = request("POST", path, &head, &body.to_string());
+    let (status, body) = exchange(server.connect().await, request).await;
+    (status, serde_json::from_str(&body).unwrap())
+}
+
+/// A server with two types, one page with one text, and nothing published.
+async fn site() -> Server {
+    let server = Server::start().await;
+    let create = json!([{ "op": "create_content" }]);
+    let (status, error) = write(&server, Role::Write, create.clone()).await;
+    assert_eq!((status, &error["error"]["code"]), (403, &json!("not_allowed")), "{error}");
+    let missing = read(&server, Role::Read, json!({ "ask": "documents" })).await;
+    assert_eq!(missing.0, 400, "{}", missing.1);
+    assert_eq!(write(&server, Role::Admin, create).await.0, 200);
+    let types = json!([
+        { "op": "set_type", "name": "page", "definition": {
+            "document": true, "slots": [{ "name": "main" }],
+            "settings": [{ "name": "title", "type": "text" }],
+            "head": { "title": "title", "lang": "en" }, "template": [{ "slot": "main" }] } },
+        { "op": "set_type", "name": "text", "definition": {
+            "settings": [{ "name": "text", "type": "text" }],
+            "template": [{ "tag": "p", "children": [{ "value": "text" }] }] } },
+    ]);
+    // How all pages look needs a right of its own.
+    let (status, error) = write(&server, Role::Write, types.clone()).await;
+    assert_eq!((status, &error["error"]["code"]), (403, &json!("not_allowed")), "{error}");
+    assert_eq!(write(&server, Role::Admin, types).await.0, 200);
+    let page = json!([{ "op": "add_document", "path": "index", "block": {
+        "type": "page", "settings": { "title": "Home" },
+        "slots": { "main": [{ "type": "text", "settings": { "text": "Hello" } }] } } }]);
+    let (status, done) = write(&server, Role::Write, page).await;
+    assert_eq!((status, &done["committed"]), (200, &json!(true)), "{done}");
+    assert_eq!(done["content"][0]["document"], 1, "{done}");
+    server
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_edits_a_draft_and_the_admin_publishes_it() {
+    let server = site().await;
+    let (_, outline) =
+        read(&server, Role::Read, json!({ "ask": "outline", "path": "index" })).await;
+    let (revision, lines) = (&outline["revision"], outline["outline"].as_str().unwrap());
+    assert!(lines.contains(" main: text \"Hello\""), "{lines}");
+    let block: u64 =
+        lines.lines().nth(1).unwrap().split_whitespace().next().unwrap().parse().unwrap();
+    let set = |seen: &Json, text: &str| json!([{ "op": "set_block", "block": block, "seen": seen, "settings": { "text": text } }]);
+    let body = json!({ "changes": set(revision, "Hi"), "dry_run": true }).to_string();
+    let (status, dry) = server.send(Role::Write, "POST", "/v1/write", &body).await;
+    let dry: Json = serde_json::from_str(&dry).unwrap();
+    assert_eq!((status, &dry["committed"]), (200, &json!(false)), "{dry}");
+    assert!(dry["content"][0].is_object(), "{dry}");
+    assert_eq!(write(&server, Role::Write, set(revision, "Hi")).await.0, 200);
+    let (status, error) = write(&server, Role::Write, set(revision, "Hey")).await;
+    assert_eq!((status, &error["error"]["code"]), (409, &json!("record_changed")), "{error}");
+    assert_eq!(read(&server, Role::Read, json!({ "ask": "pages" })).await.0, 404);
+
+    let publish = json!({ "op": "publish", "documents": [1], "expected": null });
+    let body = json!({ "changes": [publish], "dry_run": true }).to_string();
+    let (status, dry) = server.send(Role::Write, "POST", "/v1/write", &body).await;
+    assert_eq!(status, 200, "{dry}");
+    let dry: Json = serde_json::from_str(&dry).unwrap();
+    let mut publish = publish;
+    publish["sha256"] = dry["content"][0]["sha256"].clone();
+    let (status, error) = write(&server, Role::Write, json!([publish])).await;
+    assert_eq!((status, &error["error"]["code"]), (403, &json!("not_allowed")), "{error}");
+    let (status, done) = write(&server, Role::Admin, json!([publish])).await;
+    assert_eq!(status, 200, "{done}");
+    let (_, pages) = read(&server, Role::Read, json!({ "ask": "pages" })).await;
+    let html = pages["pages"][0]["html"].as_str().unwrap();
+    assert!(html.contains("<p>Hi</p>"), "{html}");
+
+    // No other way changes a block, and a program sees this in the schema.
+    let direct = json!([{ "op": "update", "collection": "content_blocks", "id": block,
+        "record": { "text": "x" } }]);
+    for role in [Role::Write, Role::Admin] {
+        let (status, error) = write(&server, role, direct.clone()).await;
+        assert!(status >= 400, "{error}");
+    }
+    let (_, schema) = server.send(Role::Write, "GET", "/v1/schema", "").await;
+    let schema: Json = serde_json::from_str(&schema).unwrap();
+    for collection in schema["collections"].as_array().unwrap() {
+        let name = collection["name"].as_str().unwrap();
+        if name.starts_with("content_") {
+            let access = if name == "content_media" { "write" } else { "read" };
+            assert_eq!(collection["access"], access, "{name}");
+        }
+    }
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_request_adds_no_second_document() {
+    let server = site().await;
+    let page = json!({ "changes": [{ "op": "add_document", "path": "about",
+        "block": { "type": "page" } }] })
+    .to_string();
+    let head =
+        format!("{}Idempotency-Key: 0123456789abcdef01234567\r\n", server.login(Role::Write));
+    for _ in 0..2 {
+        let request = request("POST", "/v1/write", &head, &page);
+        let (status, body) = exchange(server.connect().await, request).await;
+        assert_eq!(status, 200, "{body}");
+    }
+    let (_, all) = read(&server, Role::Read, json!({ "ask": "documents" })).await;
+    assert_eq!(all["documents"].as_array().unwrap().len(), 2, "{all}");
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_role_gives_each_client_only_its_part() {
+    let server = site().await;
+    let editor = "read content_types, content_versions, content_published, content_facts, \
+                  content_public_media, content_site; write content_documents, content_blocks, \
+                  content_media";
+    let program = "read content_versions, content_published, content_facts, content_public_media, \
+                   content_site";
+    let roles = json!([{ "op": "set_roles", "roles": [
+        { "name": "editor", "rule": editor }, { "name": "program", "rule": program },
+        { "name": "other", "rule": "write items" } ] }]);
+    let (status, body) = write(&server, Role::Admin, roles).await;
+    assert_eq!(status, 200, "{body}");
+    let path = server.dir.join("shop.honk");
+    let token = |name: &str| token::add(&path, name, Role::Write, Some(name), Some(1)).unwrap();
+    let [editor, program, other] = ["editor", "program", "other"].map(token);
+
+    let add = json!({ "changes": [{ "op": "add_document", "path": "new",
+        "block": { "type": "page" } }] });
+    assert_eq!(send(&server, &editor, "/v1/write", add.clone()).await.0, 200);
+    let (status, error) = send(&server, &program, "/v1/write", add.clone()).await;
+    assert!(status == 403 || status == 404 || status == 400, "{error}");
+    let publish = json!({ "changes": [{ "op": "publish", "documents": [1], "expected": null }],
+        "dry_run": true });
+    let mut real = publish.clone();
+    let (status, dry) = send(&server, &editor, "/v1/write", publish).await;
+    if status == 200 {
+        real["changes"][0]["sha256"] = dry["content"][0]["sha256"].clone();
+    }
+    real["dry_run"] = false.into();
+    assert!(send(&server, &editor, "/v1/write", real).await.0 >= 400);
+    let versions = json!({ "ask": "versions" });
+    let drafts = json!({ "ask": "documents" });
+    assert_eq!(send(&server, &program, "/v1/content", versions.clone()).await.0, 200);
+    assert!(send(&server, &program, "/v1/content", drafts.clone()).await.0 >= 400);
+
+    // This client does not hear that there is a website.
+    let (_, seen) = send(&server, &other, "/v1/content", drafts).await;
+    assert_eq!(seen["error"]["message"], "the database has no website content");
+    let list = rpc("tools/list", &json!({}));
+    let head = format!("Authorization: Bearer {other}\r\n");
+    let (_, tools) = exchange(server.connect().await, request("POST", "/mcp", &head, &list)).await;
+    assert!(
+        tools.contains("\"write\"") && !tools.contains("content_") && !tools.contains("website")
+    );
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_has_two_tools_for_the_website_and_cannot_erase() {
+    let server = Server::start().await;
+    let list = rpc("tools/list", &json!({}));
+    let (_, tools) = server.send(Role::Write, "POST", "/mcp", &list).await;
+    assert!(!tools.contains("\"edit_content\""), "{tools}");
+    server.stop().await;
+
+    let server = site().await;
+    let (_, tools) = server.send(Role::Read, "POST", "/mcp", &list).await;
+    assert!(tools.contains("\"content\"") && !tools.contains("\"edit_content\""), "{tools}");
+    let (_, tools) = server.send(Role::Write, "POST", "/mcp", &list).await;
+    assert!(tools.contains("\"edit_content\""), "{tools}");
+    let secret = &server.tokens[1];
+    let (text, _) = call(&server, secret, "describe", &json!({})).await;
+    let text = text.as_str().unwrap();
+    assert!(
+        text.contains("the content of a website (") && text.contains("content_media"),
+        "{text}"
+    );
+    assert!(!text.contains("\ncontent_blocks ("), "{text}");
+
+    let (found, is_error) =
+        call(&server, secret, "content", &json!({ "ask": "find", "words": "hello" })).await;
+    assert!(!is_error, "{found}");
+    let found = &found["blocks"][0];
+    let change = json!({ "changes": [{ "op": "set_block", "block": found["block"],
+        "seen": found["revision"], "settings": { "text": "Hi" } }], "reason": "shorter" });
+    let (done, is_error) = call(&server, secret, "edit_content", &change).await;
+    assert!(!is_error && done["content"][0].is_object(), "{done}");
+    let (old, is_error) = call(&server, secret, "edit_content", &change).await;
+    assert!(is_error && old["error"]["code"] == "record_changed", "{old}");
+    let erase = json!({ "changes": [{ "op": "erase_version", "version": 1 }] });
+    let (error, is_error) = call(&server, secret, "edit_content", &erase).await;
+    assert!(is_error && error.to_string().contains("not for agents"), "{error}");
+    server.stop().await;
+}

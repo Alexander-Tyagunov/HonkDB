@@ -14,6 +14,7 @@ name = "honk"
 path = "src/main.rs"
 
 [dependencies]
+honk-content.workspace = true
 honk-core.workspace = true
 honk-import.workspace = true
 honk-docs.workspace = true

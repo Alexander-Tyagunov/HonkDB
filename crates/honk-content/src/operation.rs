@@ -188,6 +188,33 @@ pub struct EraseVersion {
     pub version: u64,
 }
 
+/// Makes an [`Operation`] of its parts, so that the list of changes of a server can have them.
+macro_rules! from_parts {
+    ($($name:ident),*) => {$(
+        impl From<$name> for Operation {
+            fn from(part: $name) -> Self {
+                Self::$name(part)
+            }
+        }
+    )*};
+}
+
+from_parts!(
+    SetType,
+    DeleteType,
+    AddDocument,
+    MoveDocument,
+    DeleteDocument,
+    AddBlocks,
+    SetBlock,
+    MoveBlock,
+    DeleteBlock,
+    RestoreDocument,
+    Publish,
+    GoBack,
+    EraseVersion
+);
+
 /// One change of the content.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -227,6 +254,16 @@ impl Operation {
             | Self::DeleteBlock(_)
             | Self::RestoreDocument(_) => false,
         }
+    }
+
+    /// Returns `true` when the work grows with the documents of the site or the blocks of a type, and not
+    /// with the request.
+    pub fn is_long(&self) -> bool {
+        self.is_for_the_site()
+            || matches!(
+                self,
+                Self::RestoreDocument(_) | Self::DeleteDocument(_) | Self::DeleteBlock(_)
+            )
     }
 
     /// The collections that a client must be able to read. A check of all blocks also tells something

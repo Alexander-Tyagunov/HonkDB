@@ -2,6 +2,8 @@
 
 #[path = "changes/added.rs"]
 mod added;
+#[path = "changes/content.rs"]
+mod content;
 #[path = "changes/exact.rs"]
 pub mod exact;
 #[path = "changes/notes.rs"]
@@ -20,6 +22,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
+use honk_content::{Batch, Operation};
 use honk_core::{
     AFTER_PURGE, Access, Catalog, Check, Computed, Database, Error, ErrorCode, Field, FullRecord,
     History, InputError, JsonTexts, Replace, Result, Role, Rules, SavedAnswer, SavedNote, Schedule,
@@ -282,6 +285,36 @@ pub enum Change {
     Remember(notes::Sent),
     /// Deletes a note of the memory.
     Forget(notes::Forgotten),
+    /// Makes the collections for the content of a website.
+    CreateContent {},
+    // The website content, see [`Operation`].
+    SetType(#[serde(deserialize_with = "content::read::<_, honk_content::SetType>")] Operation),
+    DeleteType(
+        #[serde(deserialize_with = "content::read::<_, honk_content::DeleteType>")] Operation,
+    ),
+    AddDocument(
+        #[serde(deserialize_with = "content::read::<_, honk_content::AddDocument>")] Operation,
+    ),
+    MoveDocument(
+        #[serde(deserialize_with = "content::read::<_, honk_content::MoveDocument>")] Operation,
+    ),
+    DeleteDocument(
+        #[serde(deserialize_with = "content::read::<_, honk_content::DeleteDocument>")] Operation,
+    ),
+    AddBlocks(#[serde(deserialize_with = "content::read::<_, honk_content::AddBlocks>")] Operation),
+    SetBlock(#[serde(deserialize_with = "content::read::<_, honk_content::SetBlock>")] Operation),
+    MoveBlock(#[serde(deserialize_with = "content::read::<_, honk_content::MoveBlock>")] Operation),
+    DeleteBlock(
+        #[serde(deserialize_with = "content::read::<_, honk_content::DeleteBlock>")] Operation,
+    ),
+    RestoreDocument(
+        #[serde(deserialize_with = "content::read::<_, honk_content::RestoreDocument>")] Operation,
+    ),
+    Publish(#[serde(deserialize_with = "content::read::<_, honk_content::Publish>")] Operation),
+    GoBack(#[serde(deserialize_with = "content::read::<_, honk_content::GoBack>")] Operation),
+    EraseVersion(
+        #[serde(deserialize_with = "content::read::<_, honk_content::EraseVersion>")] Operation,
+    ),
 }
 
 /// Reads `expected` when it is there. A client that sends `null` by mistake wants a comparison, so the
@@ -336,6 +369,8 @@ pub struct Saved {
     undone_records: Option<usize>,
     /// What each change with a note did.
     notes: Vec<SavedNote>,
+    /// What each change of the website content did.
+    content: Vec<Json>,
 }
 
 /// The member of the answer to an undo when new fields and other changes of the schema stay.
@@ -480,6 +515,7 @@ impl Saved {
             json.push_str(&format!(r#","undone_records":{count}"#));
         }
         json.push_str(&notes::member(&self.notes, form, false));
+        json.push_str(&content::member(&self.content));
         json.push('}');
         json
     }
@@ -543,6 +579,26 @@ impl Change {
         }
     }
 
+    /// The operation, when it is one of the website content.
+    fn content(&self) -> Option<&Operation> {
+        match self {
+            Self::SetType(operation)
+            | Self::DeleteType(operation)
+            | Self::AddDocument(operation)
+            | Self::MoveDocument(operation)
+            | Self::DeleteDocument(operation)
+            | Self::AddBlocks(operation)
+            | Self::SetBlock(operation)
+            | Self::MoveBlock(operation)
+            | Self::DeleteBlock(operation)
+            | Self::RestoreDocument(operation)
+            | Self::Publish(operation)
+            | Self::GoBack(operation)
+            | Self::EraseVersion(operation) => Some(operation),
+            _ => None,
+        }
+    }
+
     /// Returns `true` for a note, which has rights of its own.
     fn is_note(&self) -> bool {
         matches!(self, Self::Remember(_) | Self::Forget(_))
@@ -595,12 +651,17 @@ impl Change {
             // The writer refuses these too, but only at the end, after errors with data.
             // The writer looks at the rights for the notes.
             _ if self.is_note() => return Ok(()),
+            _ if let Some(operation) = self.content() => {
+                return content::check_client(operation, author, is_dry);
+            }
             _ if author.access.is_some() && !self.is_for_records() => return check_schema(author),
             _ if author.is_owner => return Ok(()),
             Self::SetRoles { .. } | Self::SetRole { .. } => refuse("only the owner can set roles")
                 .hint("use honk role, or a token with the role admin"),
             Self::CreateMemory { .. } => refuse("only the owner can make the memory")
                 .hint("use honk memory create, or a token with the role admin"),
+            Self::CreateContent {} => refuse("only the owner can make the website content")
+                .hint("use honk content create, or a token with the role admin"),
             // They run later without this client, so a client can only try them.
             Self::RunSchedule { .. } => refuse("only the owner can run a scheduled action")
                 .hint("use honk schedule --run, or a token with the role admin"),
@@ -664,7 +725,10 @@ impl Changes {
     /// Returns `true` when one of the changes can read or write all records of a collection. A client
     /// can run only one such request at a time, and it has a commit of its own.
     pub fn needs_turn(&self) -> bool {
-        self.changes.iter().any(|change| !change.is_for_records() && !change.is_note())
+        self.changes.iter().any(|change| match change.content() {
+            Some(operation) => operation.is_long(),
+            None => !change.is_for_records() && !change.is_note(),
+        })
     }
 
     /// What these changes remove for ever, do to all records or permit, for the question before them. A dry run
@@ -684,6 +748,9 @@ impl Changes {
                 vec![format!("- removes the history that is older than {days} days")]
             }
             Change::RemoveHistory => vec!["- removes the complete history".into()],
+            Change::EraseVersion(Operation::EraseVersion(old)) => {
+                vec![format!("- removes version {} of the site for ever", old.version)]
+            }
             Change::Run { action } if is_for_all(action).unwrap_or(false) => {
                 vec![format!("- changes all records of a collection: {action}")]
             }
@@ -723,6 +790,7 @@ impl Changes {
             Change::SetTrigger { .. } => Some("set_trigger"),
             Change::SetSchedule { .. } => Some("set_schedule"),
             Change::SetRole { .. } => Some("set_role"),
+            Change::EraseVersion(_) => Some("erase_version"),
             _ => None,
         })
     }
@@ -738,6 +806,7 @@ impl Changes {
                     | Change::Purge { .. }
                     | Change::KeepHistory { .. }
                     | Change::RemoveHistory
+                    | Change::EraseVersion(_)
             )
         };
         // Without a change, the file can still get the answer to a key.
@@ -869,7 +938,9 @@ impl Changes {
                 schema.push_str(SCHEMA_KEPT);
                 schema.push(',');
             }
-            let notes = notes::member(&saved.notes, form, true) + &ran_member(&saved.ran, form);
+            let notes = notes::member(&saved.notes, form, true)
+                + &ran_member(&saved.ran, form)
+                + &content::member(&saved.content);
             Ok(format!(
                 r#"{{"committed":false,"dry_run":true{notes},{types}{triggers}{schema}{records}"#
             ))
@@ -929,6 +1000,8 @@ pub struct Run<'a> {
     pub is_dry: bool,
     saved: Saved,
     has_begun: bool,
+    /// The changes of the website content.
+    content: Option<Batch>,
 }
 
 impl<'a> Run<'a> {
@@ -952,7 +1025,14 @@ impl<'a> Run<'a> {
         writer.limit_rules(RULE_TIME);
         writer.limit_work(MAX_WORK, Some(MAX_TIME));
         writer.stop_when(&author.stops);
-        Ok(Self { author, form, is_dry: false, saved: Saved::default(), has_begun: false })
+        Ok(Self {
+            author,
+            form,
+            is_dry: false,
+            saved: Saved::default(),
+            has_begun: false,
+            content: None,
+        })
     }
 
     /// The same, but the result has only counts.
@@ -1009,7 +1089,7 @@ impl<'a> Run<'a> {
             writer.check_work().map_err(|error| at(error, i))?;
         }
         let mut new = None;
-        let Self { author, saved, is_dry, .. } = self;
+        let Self { author, saved, is_dry, content, .. } = self;
         let is_current = change.is_current(writer).map_err(|error| at(error, i))?;
         // Without names, this forgets the ones of the change before.
         let names = change.reuse_names();
@@ -1134,6 +1214,7 @@ impl<'a> Run<'a> {
                 Zone::find(zone).map_err(Error::from).and_then(|zone| writer.set_zone(zone))
             }
             Change::CreateMemory { collection } => writer.create_memory(collection.as_deref()),
+            Change::CreateContent {} => honk_content::create(writer),
             Change::Remember(note) => note.save(writer, author.is_owner).map(|note| {
                 saved.touch_note(writer, note.id);
                 saved.notes.push(note);
@@ -1142,13 +1223,21 @@ impl<'a> Run<'a> {
                 saved.touch_note(writer, note.id);
                 writer.forget(note.id, Some(note.version), author.is_owner)
             }
+            _ => match change.content() {
+                Some(operation) => content
+                    .get_or_insert_with(|| Batch::new(&author.name, *is_dry))
+                    .run(writer, operation)
+                    .map(|done| saved.content.push(done)),
+                None => Ok(()),
+            },
         };
         let result = if is_current { result } else { refuse_old(result) };
         // Before the next change, whose answer or error could tell a name in a rule.
-        let result = result.and_then(|()| match change.is_for_records() {
-            true => Ok(()),
-            false => writer.check_broken_roles(),
-        });
+        let result =
+            result.and_then(|()| match change.is_for_records() || change.content().is_some() {
+                true => Ok(()),
+                false => writer.check_broken_roles(),
+            });
         result.map_err(|error| at(error, i))?;
         Ok(new)
     }

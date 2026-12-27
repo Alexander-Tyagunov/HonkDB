@@ -30,6 +30,7 @@ use super::{State, serve};
 use crate::test_dir::TestDir;
 use crate::token::{self, Role, Tokens};
 
+mod content;
 mod contract;
 mod disk;
 mod documents;
