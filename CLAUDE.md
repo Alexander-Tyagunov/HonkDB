@@ -7,6 +7,7 @@ Read and obey [CONVENTIONS.md](CONVENTIONS.md) before you change code.
 
 - `crates/lobster-store`: pages, B+tree, commits, snapshots. Uses only `std`.
 - `crates/lobster-core`: collections, records, links, indexes, LobsterQuery.
+- `crates/lobster-meaning`: the small language model that turns a text into numbers, without dependencies.
 - `crates/lobster-import`: CSV and JSON import, and the demo data.
 - `crates/lobster-docs`: the documents inside the two programs, with their addresses, a search and citations.
 - `crates/lobster-app`: the desktop app (egui).

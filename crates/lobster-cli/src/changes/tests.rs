@@ -2,6 +2,7 @@
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+use lobster_core::Value;
 use serde_json::json;
 
 use super::*;
@@ -144,4 +145,56 @@ fn only_changes_of_records_share_a_commit() {
     }
     assert!(!parse(&json!([record])).needs_turn());
     assert!(!insert().needs_turn());
+}
+
+fn notes(count: usize, text: &str) -> Changes {
+    let note = |n| json!({ "op": "remember", "topic": format!("n{n}"), "text": text });
+    parse(&(0..count).map(note).collect())
+}
+
+/// The models of all notes.
+fn models(db: &Database) -> Vec<String> {
+    let found = db.query("memories | sort id | select model", &Default::default()).unwrap();
+    found.rows.iter().map(|row| format!("{:?}", row[0])).collect()
+}
+
+#[test]
+fn a_note_gets_a_vector_before_the_writer() {
+    let (db, _dir) = items();
+    // The first note makes the memory.
+    notes(1, "We refund an order for 30 days.").save(&db, author()).unwrap();
+    let own = json!({ "model": "own", "values": [1.0, 0.5] });
+    let own = json!([{ "op": "remember", "topic": "own", "text": "x", "vector": own }]);
+    parse(&own).save(&db, author()).unwrap();
+    let russian = json!([{ "op": "remember", "topic": "оплата", "text": "Клиент платит поздно." }]);
+    parse(&russian).save(&db, author()).unwrap();
+    let small = format!("{:?}", Value::Str(lobster_meaning::MODEL.into()));
+    assert_eq!(models(&db), [small, format!("{:?}", Value::Str("own".into())), "Null".to_owned()]);
+}
+
+#[test]
+fn a_request_has_a_limit_for_the_notes_that_need_a_vector() {
+    let (db, _dir) = items();
+    assert_too_large(notes(101, "x").save(&db, author()));
+    assert!(db.read().unwrap().memory().is_none());
+    // Without the right to write notes, a client gets no work done.
+    let access = Some(Access { role: "guest".into(), user: "g".into() });
+    db.change(|writer| {
+        writer.create_memory(None)?;
+        writer.set_roles(vec![Role { name: "guest".into(), rule: "read items, memories".into() }])
+    })
+    .unwrap();
+    let guest = Author { is_owner: false, access, ..author() };
+    let started = Instant::now();
+    let Err(Error::Input(error)) = notes(101, &"word ".repeat(500)).save(&db, guest) else {
+        panic!("a guest cannot write")
+    };
+    assert_eq!(error.code, ErrorCode::NotAllowed, "{error}");
+    assert!(started.elapsed() < Duration::from_millis(500));
+    // A client that goes away stops the work.
+    let stops = vec![Arc::new(AtomicBool::new(true))];
+    let started = Instant::now();
+    let gone = Author { stops, ..author() };
+    assert!(notes(100, &"word ".repeat(500)).save(&db, gone).is_err());
+    assert!(started.elapsed() < Duration::from_secs(1) && models(&db).is_empty());
 }

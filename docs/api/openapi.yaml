@@ -943,7 +943,7 @@ components:
             op: { const: create_memory }
             collection: { type: [string, "null"], description: "The name, or memories without one" }
     Vector:
-      description: The meaning of a text, from a model of the client. Only vectors with the same model and as many numbers are compared.
+      description: The meaning of a text, from a model of the client. Without it, the small model of LobsterDB makes one. Only vectors with the same model and as many numbers are compared.
       x-state: draft
       type: object
       additionalProperties: false

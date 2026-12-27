@@ -70,9 +70,14 @@ impl Request {
             max_bytes,
             steps,
         } = self;
+        // A long text is an error, and a client without the memory gets nothing.
+        let question = text.as_deref().filter(|text| {
+            view.memory().is_some() && !text.trim().is_empty() && text.len() <= Recall::MAX_TEXT
+        });
+        let vector = vector.map(Vector::from).or_else(|| question.and_then(values::vector_of));
         view.recall(&Recall {
             text,
-            vector: vector.map(Vector::from),
+            vector,
             topic,
             about,
             record,

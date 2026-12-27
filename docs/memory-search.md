@@ -33,10 +33,22 @@ with the mean 0 for a wrong note and the mean `D` for a right one, both with the
 meaning = D * z - D * D / 2
 ```
 
-A note without a vector tells nothing about its meaning. It has the factor 1, so its logarithm is 0.
+A note without a vector tells nothing about its meaning. It has the factor 1, so its logarithm is 0. [The meaning of a text](memory.md#the-meaning-of-a-text) says where the vectors come from.
 
 `D` is 2. This is a measured number: the mean `z` of the right notes was 1.9 and 2.1 in our two sets with conversations, and 3.8 to 5.7 in three sets with texts from
 Wikipedia, with the model all-MiniLM-L6-v2. We took the lower one, because a memory is more like a conversation.
+
+**A few notes say little about what is usual.** The best one of three notes is always far above their mean, also when no note fits. So for the model that LobsterDB has, the mean and the deviation start with what we
+know of it: the mean 0.2 and the deviation 0.13, as if 30 other notes had them. This is how a normal distribution with a known start is estimated: with `n` notes, the known numbers have the weight `30 / (30 + n)`, and
+with many notes only the notes count. A note without a word of the question fits when its `meaning` is more than 0. For questions without a right note, this was the number of wrong notes in an answer from 10 notes, in our five sets:
+
+| | Two sets with conversations | Three sets with texts from Wikipedia |
+| --- | --- | --- |
+| only the notes themselves | 1.8 and 1.8 | 1.7 to 1.8 |
+| with the known numbers | 4.0 and 2.0 | 0.05 to 0.4 |
+
+In the first set, all notes are about the same two people, so each of them is nearer to each question than usual. There it is worse, and the right note was found more often: for 95% of the questions and not 82%. The three
+other sets found it for 72% to 92%, and not 91% to 99%. We chose fewer wrong notes, because words, links and the start at a record also find a note.
 
 ## The walk along the links
 
@@ -100,13 +112,13 @@ values are the middle of 60 to 200 questions. The memory has a limit of 100,000 
 
 | Question | 10,000 notes | 99,000 notes |
 | --- | --- | --- |
-| all about one record | 0.06 ms | 0.6 ms |
-| a question that starts at a record | 0.2 ms | 1.3 ms |
-| a question over all notes | 1.0 ms | 6.9 ms |
-| the same, for a role that can read a half of the records | 1.6 ms | 18 ms |
-| a question over all notes, with vectors of 384 numbers | 2.6 ms | 45 ms |
+| all about one record | 0.07 ms | 0.7 ms |
+| a question that starts at a record | 0.1 ms | 1.3 ms |
+| a question over all notes, only words | 0.7 ms | 6.7 ms |
+| the same, for a role that can read a half of the records | 1.4 ms | 16 ms |
+| a question over all notes, with vectors of 384 numbers | 2.3 ms | 26 ms |
 
-The first two grow because 3% of the notes are about no single record, and these are 3,000 of the 99,000.
+The model needs about 12 ms more to make the vector of the question. The first two grow because 3% of the notes are about no single record, and these are 3,000 of the 99,000.
 
 ## What is proven, and what is not
 
@@ -117,7 +129,7 @@ The first two grow because 3% of the notes are about no single record, and these
 | The copy in memory gives the same answer as the file | compared on random notes, clients and changes |
 | `D * z - D * D / 2` is the logarithm of the odds | proven for two normal distributions. That the cosines have them is an assumption |
 | Words and meaning can be added | true when they are independent. They are not fully independent, so this is an approximation |
-| k1, b, `D`, `p` and the weight 2 of the topic | measured or taken from other studies, not proven |
+| k1, b, `D`, `p`, the known mean and deviation with their weight 30, and the weight 2 of the topic | measured or taken from other studies, not proven |
 | A note that the recall finds is true, or helps the agent | not known. LobsterDB cannot check it |
 
 The form with logarithms is not better than the one that it replaced, a fixed mix of 40% meaning and 60% words. With links, both had the right texts in the first 5 for 73.1% of the questions. We took it because

@@ -49,7 +49,7 @@ impl Random {
     }
 
     fn vector(&mut self) -> Option<Vector> {
-        let model = self.one(&[None, Some("m"), Some("n")])?;
+        let model = self.one(&[None, Some("m"), Some("all-MiniLM-L6-v2")])?;
         let count = self.one(&[3, 3, 40]);
         let values = (0..count).map(|_| self.below(9) as f32 - 3.9).collect();
         Some(Vector { model: model.into(), values })

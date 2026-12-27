@@ -500,6 +500,7 @@ dependencies = [
  "libfuzzer-sys",
  "lobster-core",
  "lobster-import",
+ "lobster-meaning",
  "lobster-store",
  "serde",
  "serde_json",
@@ -519,6 +520,10 @@ dependencies = [
  "thiserror",
  "zip",
 ]
+
+[[package]]
+name = "lobster-meaning"
+version = "0.2.0"
 
 [[package]]
 name = "lobster-store"

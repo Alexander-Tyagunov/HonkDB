@@ -142,9 +142,9 @@ A fact with an end gets `until`, for example `"until": "2027-12-31"`. After this
 Two parts of a note help when the words of the question are not in it:
 
 - `links` has the ids of other notes that belong to this one. Then a question that finds the refund rule can also bring the note about the exceptions, without a common word.
-- `vector` has the meaning of the text as numbers. Your app gets them from a model of its own, and sends the vector of the question in the recall. LobsterDB has no model and calls none.
+- The meaning needs nothing from you. A small model in LobsterDB compares it, so "can this person get a reimbursement?" finds "We promised to give Ada her money back". [It knows English](memory.md#the-meaning-of-a-text).
 
-Start without vectors. Add them when you see questions that find nothing although the note is there and more words in `also` do not help. Use the same model for the notes and the questions, and send new
+Only for another language, or with a better model of your own, send a `vector` with each note and with each question. Use the same model for both, and send new
 vectors for all notes when you change it. [How a recall chooses](memory.md#how-a-recall-chooses) has the rules, and [the API](api/README.md#memory) the form of a request.
 
 ## Let an agent that reads strangers write notes

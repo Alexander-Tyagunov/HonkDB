@@ -17,6 +17,7 @@ path = "src/main.rs"
 lobster-core.workspace = true
 lobster-import.workspace = true
 lobster-docs.workspace = true
+lobster-meaning.workspace = true
 lobster-plot.workspace = true
 lobster-views.workspace = true
 anyhow.workspace = true

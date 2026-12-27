@@ -195,11 +195,17 @@ pub(super) fn fit(a: &[u8], b: &[u8]) -> u32 {
 /// fit, so their mean and their deviation describe a note that does not. With `z`, the distance from
 /// this mean in deviations, and with notes that fit `D` deviations higher, the logarithm of the odds is
 /// `D * z - D * D / 2`. A note without a vector tells nothing, and has 0.
-fn meanings(near: &[Option<f32>]) -> Vec<f32> {
+///
+/// The best of three notes is always far above their mean, also when none of them fits. So what is
+/// `usual` for the model counts as much as [`USUAL_NOTES`] notes.
+fn meanings(near: &[Option<f32>], usual: Option<Usual>) -> Vec<f32> {
     let known = || near.iter().flatten().map(|near| f64::from(*near));
-    let count = known().count().max(1) as f64;
-    let mean = known().sum::<f64>() / count;
-    let deviation = (known().map(|near| (near - mean).powi(2)).sum::<f64>() / count).sqrt();
+    let (before, usual) = usual.map_or((0.0, Usual::default()), |usual| (USUAL_NOTES, usual));
+    let count = (before + known().count() as f64).max(1.0);
+    let mean = (before * usual.mean + known().sum::<f64>()) / count;
+    let usual_square = usual.deviation.powi(2) + (usual.mean - mean).powi(2);
+    let square = known().map(|near| (near - mean).powi(2)).sum::<f64>();
+    let deviation = ((before * usual_square + square) / count).sqrt();
     // All vectors are as near as the others, so they do not tell which note is better.
     if deviation < 1e-6 {
         return vec![0.0; near.len()];
@@ -208,11 +214,29 @@ fn meanings(near: &[Option<f32>]) -> Vec<f32> {
     near.iter().map(|near| near.map_or(0.0, |near| odds(near) as f32)).collect()
 }
 
+/// The cosines of a model for two texts that have nothing to do with each other.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Usual {
+    mean: f64,
+    deviation: f64,
+}
+
+/// How many notes the usual cosines count for.
+const USUAL_NOTES: f64 = 30.0;
+
+/// What we measured for the model that the programs of LobsterDB have. Other models are not known.
+pub(super) fn usual(model: &str) -> Option<Usual> {
+    (model == "all-MiniLM-L6-v2").then_some(Usual { mean: 0.2, deviation: 0.13 })
+}
+
 /// The score of a note, as a logarithm of odds.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Score {
     pub(super) words: f32,
     pub(super) meaning: f32,
+    /// The note has a word of the question, or its meaning raises the odds. Without the usual cosines of a
+    /// model, nobody can say this for a few notes, so each vector of such a model fits.
+    pub(super) fits: bool,
 }
 
 /// Collects notes, and then gives a score to the ones that fit.
@@ -225,24 +249,26 @@ pub(super) struct Rank<T> {
     lengths: Vec<f32>,
     /// How near its vector is to the one of the question.
     near: Vec<Option<f32>>,
+    usual: Option<Usual>,
     notes: usize,
     length: u64,
 }
 
 impl<T> Rank<T> {
-    pub(super) fn new(question: &Question) -> Self {
+    pub(super) fn new(question: &Question, usual: Option<Usual>) -> Self {
         Self {
             words: question.words.len(),
             seen: Vec::new(),
             counts: Vec::new(),
             lengths: Vec::new(),
             near: Vec::new(),
+            usual,
             notes: 0,
             length: 0,
         }
     }
 
-    /// Adds a note. The result is `false` when it does not fit.
+    /// Adds a note. The result is `false` when it has nothing to compare.
     ///
     /// `counts` is empty for a note without a word of the question.
     pub(super) fn add(&mut self, counts: &[u32], length: u32, near: Option<f32>, note: T) -> bool {
@@ -257,11 +283,6 @@ impl<T> Rank<T> {
             self.near.push(near);
         }
         fits
-    }
-
-    /// The number of notes that fit.
-    pub(super) fn len(&self) -> usize {
-        self.seen.len()
     }
 
     /// The notes that have a word of the question, or a vector to compare, with their scores. The order
@@ -282,9 +303,13 @@ impl<T> Rank<T> {
             counts.iter().zip(&weights).map(|(n, weight)| weight * n / (n + limit)).sum()
         };
         let words = self.lengths.iter().enumerate().map(score);
-        let scores = words.zip(meanings(&self.near));
-        let scores = scores.map(|(words, meaning)| Score { words, meaning });
-        scores.zip(self.seen).collect()
+        let meanings = meanings(&self.near, self.usual).into_iter().zip(&self.near);
+        let score = |(words, (meaning, near)): (f32, (f32, &Option<f32>))| {
+            let is_unknown = self.usual.is_none() && near.is_some();
+            Score { words, meaning, fits: words > 0.0 || meaning > 0.0 || is_unknown }
+        };
+        let scores: Vec<_> = words.zip(meanings).map(score).collect();
+        scores.into_iter().zip(self.seen).collect()
     }
 }
 
@@ -331,7 +356,7 @@ mod tests {
     #[test]
     fn a_rare_word_counts_more_than_a_frequent_one() {
         let question = Question::new("customer iban");
-        let mut rank = Rank::new(&question);
+        let mut rank = Rank::new(&question, None);
         for i in 0..20 {
             let text =
                 if i == 7 { "the iban is on file" } else { "customer customer prefers mail" };
@@ -345,15 +370,32 @@ mod tests {
     #[test]
     fn the_meaning_does_not_depend_on_the_scale_of_a_model() {
         let near = [None, Some(0.8), Some(0.9), Some(0.7), Some(0.7), Some(0.75)];
-        let found = meanings(&near);
+        let found = meanings(&near, None);
         assert!(found[0] == 0.0 && found[2] > found[1] && found[1] > found[3], "{found:?}");
         // The same numbers with another start and scale, as from another model.
-        let other = meanings(&near.map(|near| near.map(|near| near * 0.4 - 0.3)));
+        let other = meanings(&near.map(|near| near.map(|near| near * 0.4 - 0.3)), None);
         assert!(found.iter().zip(other).all(|(a, b)| (a - b).abs() < 1e-3));
         // Nobody can tell which one of these is the better one.
-        assert_eq!(meanings(&[Some(0.2)]), [0.0]);
-        assert_eq!(meanings(&[Some(0.2), Some(0.2), None]), [0.0; 3]);
-        assert!(meanings(&[]).is_empty());
+        assert_eq!(meanings(&[Some(0.2)], None), [0.0]);
+        assert_eq!(meanings(&[Some(0.2), Some(0.2), None], None), [0.0; 3]);
+        assert!(meanings(&[], None).is_empty());
+    }
+
+    /// Three notes that have nothing to do with the question, and then one that has.
+    #[test]
+    fn a_few_notes_use_what_is_known_of_the_model() {
+        let known = usual("all-MiniLM-L6-v2");
+        assert!(usual("m").is_none());
+        let others = [Some(0.05), Some(0.12), Some(0.2)];
+        assert!(meanings(&others, None).iter().any(|meaning| *meaning > 0.0));
+        assert!(meanings(&others, known).iter().all(|meaning| *meaning < 0.0));
+        let found = meanings(&[Some(0.05), Some(0.6), None], known);
+        assert!(found[0] < 0.0 && found[1] > 1.0 && found[2] == 0.0, "{found:?}");
+        assert!(meanings(&[Some(0.6)], known)[0] > 0.0);
+        // Many notes tell more than what is usual.
+        let many: Vec<_> = (0..10_000).map(|i| Some(0.2 + (i % 100) as f32 / 200.0)).collect();
+        let pairs = meanings(&many, None).into_iter().zip(meanings(&many, known));
+        assert!(pairs.into_iter().all(|(a, b)| (a - b).abs() < 0.2));
     }
 
     #[test]
@@ -362,7 +404,7 @@ mod tests {
         let density = |x: f64, mean: f64| (-(x - mean).powi(2) / 2.0).exp();
         let near = [-1.5, -0.5, 0.0, 0.5, 1.5_f32];
         let deviation = near.iter().map(|x| f64::from(x * x)).sum::<f64>() / 5.0;
-        for (near, odds) in near.iter().zip(meanings(&near.map(Some))) {
+        for (near, odds) in near.iter().zip(meanings(&near.map(Some), None)) {
             let z = f64::from(*near) / deviation.sqrt();
             let exact = (density(z, SEPARATION) / density(z, 0.0)).ln();
             assert!((exact - f64::from(odds)).abs() < 1e-4);

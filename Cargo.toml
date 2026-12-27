@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/lobster-store", "crates/lobster-core", "crates/lobster-import", "crates/lobster-plot", "crates/lobster-views", "crates/lobster-docs", "crates/lobster-cli", "crates/lobster-app"]
+members = ["crates/lobster-store", "crates/lobster-core", "crates/lobster-import", "crates/lobster-plot", "crates/lobster-meaning", "crates/lobster-views", "crates/lobster-docs", "crates/lobster-cli", "crates/lobster-app"]
 
 [workspace.package]
 version = "0.2.0"
@@ -15,6 +15,7 @@ lobster-store = { path = "crates/lobster-store" }
 lobster-core = { path = "crates/lobster-core" }
 lobster-import = { path = "crates/lobster-import" }
 lobster-docs = { path = "crates/lobster-docs" }
+lobster-meaning = { path = "crates/lobster-meaning" }
 lobster-plot = { path = "crates/lobster-plot" }
 lobster-views = { path = "crates/lobster-views" }
 anyhow = "1"
@@ -93,6 +94,10 @@ debug = false
 # The model tests do much work. Debug assertions stay on.
 [profile.dev.package.lobster-store]
 opt-level = 2
+
+# The small model calculates much for each text.
+[profile.dev.package.lobster-meaning]
+opt-level = 3
 
 [profile.dev.package.lobster-core]
 opt-level = 1

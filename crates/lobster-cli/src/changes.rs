@@ -757,10 +757,11 @@ impl Changes {
 
     /// The same with another form of the answer. With an exact one, the writer also refuses JSON
     /// numbers for decimals.
-    pub fn save_as(self, db: &Database, author: Author, form: Form) -> Result<String> {
+    pub fn save_as(mut self, db: &Database, author: Author, form: Form) -> Result<String> {
         if self.dry_run {
             return self.show(db, &author, form);
         }
+        self.add_vectors(db, &author)?;
         let has_role = author.access.is_some();
         let is_alone = self.needs_turn();
         let save = move |writer: &mut Writer<'_>| {
@@ -770,6 +771,14 @@ impl Changes {
         };
         let (saved, defaults) = commit(db, is_alone, save)?;
         Ok(saved.json(&defaults, form, has_role))
+    }
+
+    fn add_vectors(&mut self, db: &Database, author: &Author) -> Result<()> {
+        let notes = self.changes.iter_mut().filter_map(|change| match change {
+            Change::Remember(note) => Some(note),
+            _ => None,
+        });
+        notes::add_vectors(notes, db, author)
     }
 
     /// The member of a saved answer that tells the steps after a purge, or nothing.

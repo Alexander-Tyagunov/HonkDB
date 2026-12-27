@@ -621,7 +621,7 @@ which can be in one list with others and in a dry run:
 
 - `remember` needs `topic` and `text`. `also`, `about`, `space`, `source`, `pinned`, `until`, `links`, `record`, `cites`, `vector` and `replaces` are optional. `until` is a date or a timestamp.
   An empty or blank text in one of them is `400 invalid_value`. Leave it out, or send `null`.
-- `vector` is `{"model": "NAME", "values": [0.12, -0.5, ...]}` with 1 to 4,096 numbers from a model of the client. No answer has it.
+- `vector` is `{"model": "NAME", "values": [0.12, -0.5, ...]}` with 1 to 4,096 numbers from a model of the client. Without it, [the small model of LobsterDB](../memory.md#the-meaning-of-a-text) makes one. A request with more than 100 such notes is `422 write_too_large`. No answer has a vector.
 - `links` is a list of at most 8 ids of other notes. A note that is gone, or that the client cannot get, is `404 record_not_found`.
 - `record` is the id of a record of the collection in `about`. The note is then only about this record. `cites` is a list of at most 8 records, such as
   `"orders/17"`. A record that is gone, or that the client cannot read, is `404 record_not_found`.
@@ -665,8 +665,8 @@ which can be in one list with others and in a dry run:
 - `limit` is 5 without a value and at most 50. `max_bytes` is 8,000 and at most 32,000. A larger number gives the most, and no error. The best note is always there.
 - A recall has 30 seconds, as a query has. A role with a slow pattern for the notes can need more, and the error is `422 query_timeout`.
 - `also`, `about`, `space`, `source`, `pinned`, `until`, `links`, `record` and `cites` are missing in a note that does not have them. `links` and `cites` have only what the client can get.
-- `vector` in the request has the same form as in `remember`. It is compared with the notes that have a vector with the same `model` and as many numbers, and each of them fits. Send
-  `text` too, because the words and the vectors together find more, and a note without a vector is found only by its words.
+- `vector` in the request has the same form as in `remember`. Without it, the small model makes one from `text`. It is compared with the notes that have a vector with the same `model` and as many numbers. With a model of the
+  client, each of them fits. Send `text` too, because the words and the vectors together find more, and a note without a vector is found only by its words.
 - With `text` or `vector`, a note that has a link to a note that fits can also be in the answer, without a word of the question. The other way round it works only when the writer of the note with
   the link has the same rights as the writer of the other note, or more.
 - `more` counts the notes that fit and are not in the answer. `from_others` counts those of clients with a role of the database, and `"from_others": true` in the request adds

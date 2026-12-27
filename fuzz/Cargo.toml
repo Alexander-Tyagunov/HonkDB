@@ -15,6 +15,7 @@ cfb = "0.17"
 libfuzzer-sys = "0.4"
 lobster-core = { path = "../crates/lobster-core" }
 lobster-import = { path = "../crates/lobster-import" }
+lobster-meaning = { path = "../crates/lobster-meaning" }
 lobster-store = { path = "../crates/lobster-store" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

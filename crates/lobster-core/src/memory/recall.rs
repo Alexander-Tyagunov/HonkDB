@@ -11,7 +11,7 @@ use super::check::{MAX_SPACE, check_text, topic_of};
 use super::copy::Copy;
 use super::head::{Content, Head};
 use super::links::{Fitting, Graph, Place, Taken, follow, of_id};
-use super::rank::{Question, Rank};
+use super::rank::{Question, Rank, usual};
 use super::scope::Scope;
 use super::vector::{Numbers, Vector};
 use super::{Note, OWNER, RecordRef};
@@ -29,8 +29,6 @@ const DEFAULT_BYTES: usize = 8_000;
 const MAX_BYTES: usize = 32_000;
 /// A recall that looks at fewer notes than this reads them from the file.
 const MIN_FOR_COPY: usize = 256;
-/// The most bytes of a question.
-const MAX_QUESTION: usize = 4_000;
 
 /// Which notes a client wants.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -70,6 +68,11 @@ pub struct Recall {
     /// The most time. A role can have a pattern for the notes, and a long text can need much time for
     /// it. Without a value, there is no limit.
     pub timeout: Option<Duration>,
+}
+
+impl Recall {
+    /// The most bytes of [`Recall::text`].
+    pub const MAX_TEXT: usize = 4_000;
 }
 
 /// The result of [`Snapshot::recall`].
@@ -151,8 +154,8 @@ impl Snapshot {
     /// The owner gets the notes of the clients that can write all data.
     pub fn recall(&self, wanted: &Recall) -> Result<Recalled> {
         let Some(memory) = self.memory() else { return Ok(Recalled::default()) };
-        if wanted.text.as_ref().is_some_and(|text| text.len() > MAX_QUESTION) {
-            let error = format!("the text to look for has at most {MAX_QUESTION} bytes");
+        if wanted.text.as_ref().is_some_and(|text| text.len() > Recall::MAX_TEXT) {
+            let error = format!("the text to look for has at most {} bytes", Recall::MAX_TEXT);
             return Err(InputError::new(error).code(ErrorCode::InvalidValue).into());
         }
         let about =
@@ -180,7 +183,8 @@ impl Snapshot {
             reading.use_copy(copy)?;
         }
         let mut graph = Graph::new(copy.as_deref());
-        let (mut own, mut others) = (Rank::new(&question), Rank::new(&question));
+        let usual = model.and_then(usual);
+        let (mut own, mut others) = (Rank::new(&question, usual), Rank::new(&question, usual));
         let (mut listed, mut listed_others, mut not_shown) = (Vec::new(), 0, 0);
         self.each_note(memory, end, scope.ids.as_deref(), copy.as_deref(), |id, head| {
             let is_wanted = topic.as_ref().is_none_or(|topic| *topic == head.topic)
@@ -203,7 +207,7 @@ impl Snapshot {
                 let counted;
                 let ((counts, length), near) = match (&head.content, &fits) {
                     (Content::Kept(row, slot), Some(fits)) => {
-                        (row.count(*slot, fits), row.near(fits, asked.as_ref()))
+                        (row.count(*slot, fits), fits.near(*slot, asked.as_ref()))
                     }
                     (Content::Record(texts), _) => {
                         counted = question.count(&texts.parts());
@@ -227,22 +231,27 @@ impl Snapshot {
             }
             Ok(())
         })?;
-        let fitting: Vec<_> = own
-            .scores()
-            .into_iter()
-            .map(|(score, place)| {
-                let is_meaning = score.meaning > score.words;
-                Fitting { score: score.words + score.meaning, is_meaning, place }
-            })
-            .collect();
-        let mut found = follow(&best(&fitting), |id| graph.pulled_by(id, &fitting), MAX_NOTES);
+        let mut starts = Vec::new();
+        let mut with_score = Vec::new();
+        for (score, place) in own.scores() {
+            let is_meaning = score.meaning > score.words;
+            let note = Fitting { score: score.words + score.meaning, is_meaning, place };
+            with_score.push(note);
+            if score.fits {
+                starts.push(note);
+            } else if scope.is_nearest(place.group.0) {
+                listed.push(place);
+            }
+        }
+        let mut found = follow(&best(&starts), |id| graph.pulled_by(id, &with_score), MAX_NOTES);
         // The notes that only a link found.
         let by_link: Vec<u64> =
-            found.iter().map(|note| note.id).filter(|id| of_id(&fitting, *id).is_none()).collect();
+            found.iter().map(|note| note.id).filter(|id| of_id(&starts, *id).is_none()).collect();
         listed.retain(|place| !by_link.contains(&place.id.0));
         listed.sort_unstable_by(|a, b| b.cmp(a));
-        let count = fitting.len() + by_link.len() + listed.len();
-        let from_others = others.len() + listed_others;
+        let count = starts.len() + by_link.len() + listed.len();
+        let from_others =
+            others.scores().iter().filter(|(score, _)| score.fits).count() + listed_others;
         let with_question = found.len();
         let rest = listed.iter().take(MAX_NOTES - with_question);
         found.extend(rest.map(|place| Taken {

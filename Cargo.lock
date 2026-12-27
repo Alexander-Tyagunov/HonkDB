@@ -2321,6 +2321,7 @@ dependencies = [
  "lobster-core",
  "lobster-docs",
  "lobster-import",
+ "lobster-meaning",
  "lobster-plot",
  "lobster-store",
  "lobster-views",
@@ -2376,6 +2377,10 @@ dependencies = [
  "thiserror 2.0.21",
  "zip",
 ]
+
+[[package]]
+name = "lobster-meaning"
+version = "0.2.0"
 
 [[package]]
 name = "lobster-plot"

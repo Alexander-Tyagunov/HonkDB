@@ -104,6 +104,7 @@ pub(crate) fn bind<'c>(catalog: &'c Catalog, query: &ast::Query, zone: Zone) -> 
     let mut binder = Binder::new(catalog, source, zone);
     let mut stages = query.stages.iter().map(|s| binder.stage(s)).collect::<Result<_>>()?;
     binder.add_computed(&mut stages)?;
+    binder.leave_out_vector(&mut stages);
     let Binder { linked, reverse, scope: columns, .. } = binder;
     let shows = source::of(query, source, &columns);
     Ok(Bound { source, linked, reverse, moment, stages, columns, shows })
@@ -199,6 +200,19 @@ impl<'c> Binder<'c> {
                 for_patterns: Patterns::Build,
                 uses: Vec::new(),
             },
+        }
+    }
+
+    /// A complete note is without the 384 characters of its vector, which tell a reader nothing. `select
+    /// vector` shows it.
+    fn leave_out_vector(&mut self, stages: &mut Vec<Stage>) {
+        let is_vector = |column: &Column| column.name == "vector";
+        if self.source.is_some_and(|source| source.memory)
+            && let Some(vector) = self.scope.iter().position(is_vector)
+        {
+            self.scope.remove(vector);
+            let others = (0..=self.scope.len()).filter(|i| *i != vector);
+            stages.push(Stage::Project(others.map(|i| Expr::Column(i, Vec::new())).collect()));
         }
     }
 

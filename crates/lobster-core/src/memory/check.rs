@@ -61,17 +61,29 @@ pub(super) fn check_text(
     check_secret(name, text)
 }
 
-impl Writer<'_> {
-    /// Checks what the client sent, and adds what only the engine knows.
-    pub(super) fn new_note(&self, new: &NewNote, role: String, now: Timestamp) -> Result<Note> {
-        let topic = topic_of(&new.topic);
+impl NewNote {
+    /// Checks the texts of the note, without the database: their lengths, and that they have no secret. A
+    /// writer does it again. It is for a client that uses the texts before, such as for a vector.
+    pub fn check_texts(&self) -> Result<()> {
+        let topic = topic_of(&self.topic);
         check_text("topic", &topic, MAX_TOPIC)?;
         check_visible("topic", &topic)?;
         // A key has another form in the comparable topic.
-        check_secret("topic", &new.topic)?;
+        check_secret("topic", &self.topic)?;
+        check_text("text", &self.text, MAX_TEXT)?;
+        let also = self.also.as_deref().map(str::trim);
+        also.map(|also| check_text("also", also, MAX_ALSO)).transpose()?;
+        Ok(())
+    }
+}
+
+impl Writer<'_> {
+    /// Checks what the client sent, and adds what only the engine knows.
+    pub(super) fn new_note(&self, new: &NewNote, role: String, now: Timestamp) -> Result<Note> {
+        new.check_texts()?;
+        let topic = topic_of(&new.topic);
         check_secret("reason", self.change.reason().unwrap_or_default())?;
         check_visible("space", new.space.as_deref().unwrap_or_default())?;
-        check_text("text", &new.text, MAX_TEXT)?;
         let optional = |name, text: &Option<String>, max| -> Result<Option<String>> {
             // An empty one is a mistake of the client. Without its space, a note is for everybody.
             let text = text.as_deref().map(str::trim);

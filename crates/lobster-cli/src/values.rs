@@ -50,6 +50,14 @@ impl From<SentVector> for Vector {
     }
 }
 
+/// The vector of a text from the small model of this program, for a client that sends none. The text stays
+/// on this computer. There is none for a text that is not English enough, see
+/// [`lobster_meaning::meaning`].
+pub fn vector_of(text: &str) -> Option<Vector> {
+    let values = lobster_meaning::meaning(text)?;
+    Some(Vector { model: lobster_meaning::MODEL.to_owned(), values })
+}
+
 /// The names and the JSON texts of values.
 pub type Fields = Vec<(String, String)>;
 

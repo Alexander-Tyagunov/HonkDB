@@ -1,9 +1,15 @@
 //! Notes of the memory in the list of changes.
 
-use lobster_core::{InputError, NewNote, RecordRef, Result, SavedNote, Timestamp, Vector, Writer};
+use std::sync::atomic::Ordering;
+
+use lobster_core::{
+    Database, ErrorCode, InputError, NewNote, RecordRef, Result, SavedNote, Timestamp, Vector,
+    Writer,
+};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
+use super::Author;
 use super::values::{self, Form, SentVector};
 
 /// A note as the client sends it, see [`NewNote`].
@@ -30,7 +36,51 @@ pub struct Sent {
     cites: Vec<String>,
     /// The meaning of the note, from a model of the client.
     vector: Option<SentVector>,
+    /// The same from the model of this program, when the client sends none.
+    #[serde(skip)]
+    own_vector: Option<Vector>,
     replaces: Option<u64>,
+}
+
+/// The most notes of one request that get a vector from the model of this program. Each one needs up to
+/// 0.12 seconds.
+const MAX_VECTORS: usize = 100;
+
+/// Gives a vector to each note that the client sent without one. It runs before the writer, because the
+/// other writers would wait. A note that the writer refuses gets none.
+pub fn add_vectors<'a>(
+    notes: impl Iterator<Item = &'a mut Sent>,
+    db: &Database,
+    author: &Author,
+) -> Result<()> {
+    let mut notes = notes.filter(|note| note.vector.is_none()).peekable();
+    if notes.peek().is_none() {
+        return Ok(());
+    }
+    // The first note of the owner makes the memory.
+    let can_make = author.access.is_none() && author.is_owner;
+    if !can_make && !db.read_as(author.access.as_ref())?.can_remember() {
+        return Ok(());
+    }
+    for (i, note) in notes.enumerate() {
+        if i == MAX_VECTORS {
+            let error = format!("one request has at most {MAX_VECTORS} notes without a vector");
+            let error = InputError::new(error).code(ErrorCode::WriteTooLarge);
+            return Err(error.hint("send the others in the next request").into());
+        }
+        // The client can go away, or the server can stop.
+        if author.stops.iter().any(|stop| stop.load(Ordering::Relaxed)) {
+            let error = InputError::new("the change was stopped, and nothing was saved");
+            return Err(error.code(ErrorCode::Canceled).into());
+        }
+        let (topic, text, also) = (note.topic.clone(), note.text.clone(), note.also.clone());
+        let new = NewNote { topic, text, also, ..NewNote::default() };
+        if new.check_texts().is_ok() {
+            let also = new.also.as_deref().unwrap_or_default();
+            note.own_vector = values::vector_of(&format!("{}. {} {also}", new.topic, new.text));
+        }
+    }
+    Ok(())
 }
 
 impl Sent {
@@ -54,7 +104,7 @@ impl Sent {
             until: self.until.as_ref().map(read).transpose()?,
             links: self.links.clone(),
             cites: cites.collect::<std::result::Result<_, _>>()?,
-            vector: self.vector.clone().map(Vector::from),
+            vector: self.vector.clone().map(Vector::from).or_else(|| self.own_vector.clone()),
             replaces: self.replaces,
         };
         writer.remember(&new, is_owner)

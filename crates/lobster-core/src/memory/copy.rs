@@ -13,7 +13,7 @@ use lobster_store::{Direction, Tree};
 use super::about::Kept;
 use super::head::{Content, Head};
 use super::rank::{MIN_START, Question, fit, words};
-use super::vector::Numbers;
+use super::vector::{Numbers, Vectors};
 use crate::database::damaged_schema;
 use crate::{Collection, Result, Snapshot, Timestamp, keys};
 
@@ -32,6 +32,7 @@ pub(super) struct Copy {
     /// For each word: the slots of its notes in their order, and its weight in each of them.
     lists: Vec<Arc<Vec<(u32, u32)>>>,
     models: Names,
+    vectors: Vectors,
     /// The few different roles.
     roles: Vec<Arc<str>>,
     /// For each note: the ones that have a link to it.
@@ -78,18 +79,17 @@ struct Rest {
     cites: Box<[Kept]>,
     /// The number of each different word.
     words: Box<[u32]>,
-    /// The number of the model, and the numbers of the vector.
-    vector: Option<(u32, Numbers)>,
 }
 
-/// How often the notes have the words of a question.
-pub(super) struct Fits {
+/// How often the notes have the words of a question, and the vectors to compare with its own.
+pub(super) struct Fits<'a> {
     /// For each slot: 0, or one more than its position in `counts`.
     places: Vec<u32>,
     /// The counts for all words of the question, one note after the other.
     counts: Vec<u32>,
     words: usize,
     model: Option<u32>,
+    vectors: &'a Vectors,
 }
 
 /// Gives a number to each word, from 0.
@@ -176,6 +176,7 @@ impl Copy {
             + self.slots.len() * size_of::<(u64, Option<Row>)>()
             + self.words.size
             + self.models.size
+            + self.vectors.size()
             + records
     }
 
@@ -202,12 +203,13 @@ impl Copy {
             let at = list.partition_point(|(other, _)| *other < number);
             list.insert(at, (number, *weight));
         }
-        let vector = texts.vector()?.map(|(model, numbers)| (self.models.add(model), numbers));
+        if let Some((model, numbers)) = texts.vector()? {
+            self.vectors.add(slot, self.models.add(model), &numbers);
+        }
         let rest = Rest {
             links: head.links().into(),
             cites: head.cites().into(),
             words: found.keys().copied().collect(),
-            vector,
         };
         let id = self.slots[slot].0;
         for to in &rest.links {
@@ -244,6 +246,7 @@ impl Copy {
     fn remove(&mut self, slot: usize) {
         let id = self.slots[slot].0;
         let Some(Row { rest, .. }) = self.slots[slot].1.take() else { return };
+        self.vectors.remove(slot);
         for word in &rest.words {
             let list = Arc::make_mut(&mut self.lists[*word as usize]);
             if let Ok(at) = list.binary_search_by_key(&slot, |(slot, _)| *slot as usize) {
@@ -282,13 +285,14 @@ impl Copy {
     }
 
     /// Counts the words of a question in all notes, with the same result as [`Question::count`].
-    pub(super) fn fits(&self, question: &Question, model: Option<&str>) -> Fits {
+    pub(super) fn fits(&self, question: &Question, model: Option<&str>) -> Fits<'_> {
         let words = question.words().len();
         let mut fits = Fits {
             places: vec![0; self.slots.len()],
             counts: Vec::new(),
             words,
             model: model.and_then(|model| self.models.get(model)),
+            vectors: &self.vectors,
         };
         for (i, asked) in question.words().iter().enumerate() {
             let asked = asked.as_bytes();
@@ -338,11 +342,16 @@ impl Copy {
     }
 }
 
-impl Fits {
+impl Fits<'_> {
     /// How often a note has each word of the question, in tenths.
     fn counts(&self, slot: usize) -> &[u32] {
         let place = self.places[slot] as usize;
         if place == 0 { &[] } else { &self.counts[(place - 1) * self.words..][..self.words] }
+    }
+
+    /// How near the vector of a note is to the one of the question, when both are of the same model.
+    pub(super) fn near(&self, slot: usize, asked: Option<&(String, Numbers)>) -> Option<f32> {
+        self.vectors.cosine(slot, self.model?, &asked?.1)
     }
 }
 
@@ -370,26 +379,18 @@ impl Row {
     }
 
     /// How often the note has each word of the question, and the number of its words.
-    pub(super) fn count<'a>(&self, slot: usize, fits: &'a Fits) -> (&'a [u32], u32) {
+    pub(super) fn count<'a>(&self, slot: usize, fits: &'a Fits<'_>) -> (&'a [u32], u32) {
         (fits.counts(slot), self.length)
-    }
-
-    /// How near the vector is to the one of the question, when both are of the same model.
-    pub(super) fn near(&self, fits: &Fits, asked: Option<&(String, Numbers)>) -> Option<f32> {
-        let (_, asked) = asked.filter(|_| fits.model.is_some())?;
-        let (model, numbers) = self.rest.vector.as_ref()?;
-        if fits.model == Some(*model) { asked.cosine(numbers) } else { None }
     }
 }
 
 impl Rest {
     /// The bytes in memory, nearly.
     fn size(&self) -> usize {
-        let vector = self.vector.as_ref().map_or(0, |(_, numbers)| numbers.size());
         // Each word and each link is in two lists, and a list can have twice the place that it needs.
         let lists =
             self.words.len() * 20 + self.links.len() * (16 + PLACE) + size_of_val(&*self.cites);
         // The topic and the space are short.
-        size_of::<Self>() + 3 * PLACE + lists + vector
+        size_of::<Self>() + 3 * PLACE + lists
     }
 }

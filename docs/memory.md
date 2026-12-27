@@ -41,7 +41,7 @@ An agent has the tools `remember`, `recall` and `forget` of [the MCP server](mcp
 | `until` | no recall shows the note after this time. A query, the history and a backup still have it |
 | `links` | the ids of at most 8 other notes that belong to this one |
 | `cites` | at most 8 records that show why the note is true, such as `orders/17`. A recall shows only the ones that the client can read |
-| `vector` | the meaning as numbers, from a model of your program, with the name of the model. Only a program can send it |
+| `vector` | the meaning as numbers. LobsterDB makes it, see [below](#the-meaning-of-a-text), or your program sends one of its own model with the name of the model |
 | `by`, `role` | the name of the token and its role. The engine writes them, and nobody can choose them |
 | `version`, `created`, `updated` | the engine writes these too |
 
@@ -62,7 +62,7 @@ own. A note that replaces another one keeps its pin, and needs all other parts a
 `forget` deletes a note. A program and an agent must send the `version` that they read, and nothing is deleted when the note has another one now.
 [The history](server.md#history-and-undo) has the earlier versions, so an undo can bring one back. `lobster purge shop.lobster
 memories ID` removes a note with all its versions for ever, but it does not change your backups. A note with a link to it keeps the number.
-A vector has the meaning of its text, so it is as private as the text. A query and an export show it.
+A vector has the meaning of its text, so it is as private as the text, and it goes away with the note. A query shows it only when you select it, such as `memories | select id, model, vector`.
 
 ## Notes about one record
 
@@ -92,7 +92,7 @@ found each note.
 1. It takes the notes that the client can read, that are not over, and that are for everybody or for the `space` of the question.
 2. It compares the words. A word that few notes have counts more, and a word in the topic counts two times. `refunds` also finds `refund`.
    Words such as `the` do not count.
-3. It compares the vectors, when the question has one, and adds the result to the one of the words. A note without a vector of the same model has only its words.
+3. It compares the meaning, and adds the result to the one of the words. A note without a vector of the same model has only its words. A note without a word of the question fits only when its meaning is clearly nearer than usual.
 4. It follows the links. A note without a word of the question also fits when it has a link to a note that fits, or the other way round. A note of a
    client with fewer rights does not come by its own link to a note of a client with more, so nobody can put a text beside the notes of the owner. A linked note gets
    60% of the score of that note, or more when it has some of the words itself. So the first note is always one that has the words.
@@ -102,8 +102,21 @@ Without a question, the pinned notes come first, and then the newest ones. [The 
 
 A client never gets a note through one that it cannot see.
 
-**Without vectors, it finds words and not meanings.** A question about "money back" does not find a note that says only "refund". Write the other words in `also`, and
+**Other words still help.** The meaning finds a note about a refund for a question about "money back", but it misses some. Write other words in `also`, and
 put other words for the same thing into the question. An agent can do both. A link helps too: the rule about returns can name the one about bank transfers.
+
+## The meaning of a text
+
+LobsterDB has a small language model for one task: it turns a text into 384 numbers, and texts with a near meaning get near numbers. A note gets them when somebody saves it, and a question when
+somebody asks it. You set up nothing, and **no text leaves the computer**. The model cannot write or answer, and it never calls another program or the network.
+
+- **It knows English.** In another language, it can still find names and similar words, but not the meaning. A text with mostly other letters than the Latin ones, such as Cyrillic or Chinese ones, gets no numbers. It is then
+  found only by its words. For another language, send vectors from a model of your own.
+- It reads the first 128 parts of the topic, the text and `also` together: that is about 90 words. The words behind them are found, but they do not change the meaning. This is one more reason to write one fact in one note.
+- A question of 14 parts took 12 ms on one 2.1 GHz Xeon processor, a note of 25 parts about 20 ms, and one with 128 parts about 120 ms. One request can have at most 100 notes without a vector of their own.
+- A client that sends a `vector` decides itself. Then LobsterDB calculates nothing. Only vectors of the same model are compared, so send one with the notes and with the questions.
+- The model is [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) with the Apache License 2.0. It adds 23 MB to the program. We made numbers with 8 bits from its weights, and wrote
+  the calculation ourselves. For 3,836 texts, the cosine between our numbers and the original ones was 0.9995 on average, and never less than 0.999. A processor of another kind can give a last digit that is different.
 
 ## Who can write and read
 
@@ -157,16 +170,16 @@ less than this:
 | --- | --- | --- |
 | 10,000 of 170 bytes | 18 ms | 1.0 ms |
 | 99,000 of 170 bytes | 194 ms | 7 ms |
-| 10,000, with vectors of 384 numbers | 25 ms | 2.6 ms |
-| 99,000, with vectors of 384 numbers | 266 ms | 45 ms |
+| 10,000, with vectors of 384 numbers | 30 ms | 2.3 ms |
+| 99,000, with vectors of 384 numbers | 251 ms | 26 ms |
 
-A question that starts at a record needs less, because an index has its notes: 0.6 ms with 99,000 notes.
+The model needs about 12 ms more for the question. One that starts at a record needs less, because an index has its notes: 1.3 ms with 99,000 notes. Without a question, it needs no model and 0.7 ms.
 
 These times had a page cache of 512 MiB. With a smaller one, a recall from the file takes longer. The copy itself took 0.1 s for 10,000 notes, and 1.4 s for 99,000. A save does not
 wait for it, and other recalls read the file until it is there. A purge or a change of the history removes the copy. Single words of a forgotten note can stay in memory longer, and no client can get them: only a purge, a change of the history or the end of the program removes them at once.
 
-The copy of 99,000 notes of 170 bytes needs about 100 MB, and 150 MB with vectors of 384 numbers. A server keeps the copy when it fits into 1/32 of `--memory`, or into 8 MiB with
-less than 256 MiB. A program that opens the file itself has half of its page cache, and at least 8 MiB. When the notes need more, each recall reads the file. It
+The copy of 99,000 notes of 170 bytes needs about 100 MB, and 140 MB with vectors of 384 numbers. A server keeps the copy when it fits into 1/32 of `--memory`, or into 16 MiB with
+less than 512 MiB. A program that opens the file itself has half of its page cache, and at least 16 MiB. When the notes need more, each recall reads the file. It
 also does this for a role with a rule that selects notes, such as `read memories where by = me()`. The answers are the same in both ways.
 
 A save by a client with a role counts its notes, and that reads all notes: 80 ms with 99,000 of them. A save by another client takes about 1 ms.
@@ -195,7 +208,7 @@ links. The gain was 2.1 and 6.8 points in two sets with conversations, and 3.8 t
 so they are better for links than most memories.
 
 **Words and vectors together find more than one of them.** On the same five sets, with the vectors of the model all-MiniLM-L6-v2, the right texts were in the first 5 results for 55.7% with vectors
-alone and 61.4% with words alone. Both together had 65.7%, and 73.1% with links. LobsterDB has no model, so your program makes the vectors for the notes and the questions. A record keeps 33 different
+alone and 61.4% with words alone. Both together had 65.7%, and 73.1% with links. This is why LobsterDB has this model. With the finished program, 1,295 questions about 2,541 short facts found 69.2% with it and 60.8% without it. A record keeps 33 different
 values for a number, and that found as many right texts as 32-bit numbers. A vector is not checked against its text, so a writer can give a note a vector that fits many questions. The rules about [who gets which note](#who-can-write-and-read) are for it too.
 
 **No model rewrites the notes.** In [one study](https://arxiv.org/html/2605.12978v2), a model solved 19 problems without a memory, and only about half of them after ten rounds in which it rewrote its own notes.
@@ -206,7 +219,6 @@ sentence about the data. Those sentences were written for each question, so note
 **An answer has few notes, and says who wrote them.** In [MINJA](https://arxiv.org/html/2503.03704v5), a normal user put false records into a shared memory in 98.2% of the tries, only by asking
 questions. In [another study](https://arxiv.org/html/2601.05504v2), an attack on GPT-4o-mini worked in 6% of the cases with 3 records in the answer, and in 38% with 10.
 
-**The search needs no model.** It is [BM25](https://en.wikipedia.org/wiki/Okapi_BM25) with k1 = 0.9 and b = 0.4, a list of words that do not count, and words with the same start.
+**The search for words** is [BM25](https://en.wikipedia.org/wiki/Okapi_BM25) with k1 = 0.9 and b = 0.4, a list of words that do not count, and words with the same start.
 We tested it with the conversations of [LoCoMo](https://github.com/snap-research/locomo): 1,535 questions about 5,882 lines, where each question sees only its own conversation. The
-line with the answer was in the first 5 for 54.3% of the questions, and for 47.3% with plain BM25. With the 2,541 short facts of the same data and 1,311 questions, it was 63.2% and 55.2%. A search with vectors can find a meaning
-without a common word. It needs a model for each text, so LobsterDB does not have it.
+line with the answer was in the first 5 for 54.3% of the questions, and for 47.3% with plain BM25. With the 2,541 short facts of the same data and 1,311 questions, it was 63.2% and 55.2%.

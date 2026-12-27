@@ -34,8 +34,9 @@ pub(crate) const VERSION_KEY: &[u8] = b"version";
 /// The page cache of [`Database::open`] in bytes.
 pub const DEFAULT_CACHE: usize = 1024 * PAGE_SIZE;
 
-/// The least memory for the copy of the notes. It has a place for 10,000 short ones without vectors.
-const LEAST_FOR_NOTES: usize = 8 << 20;
+/// The least memory for the copy of the notes. It has a place for 10,000 short ones with the vectors of
+/// the small model.
+const LEAST_FOR_NOTES: usize = 16 << 20;
 
 /// The encryption of a copy.
 #[derive(Clone, Copy)]
