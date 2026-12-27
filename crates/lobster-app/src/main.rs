@@ -1,4 +1,4 @@
-//! The LobsterDB desktop app: browse, query, import and analyze one database file.
+//! The LobsterDB desktop app: browse, query, import and analyze databases.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
@@ -14,6 +14,7 @@ mod connect;
 mod data;
 mod delete_history;
 mod draw;
+mod entry;
 mod export;
 mod files;
 mod frame;
@@ -25,12 +26,12 @@ mod import_fields;
 mod import_tab;
 mod indexes;
 mod insights;
+mod known;
 mod lanes;
 mod live;
 mod markdown;
 mod mascot;
 mod paint;
-mod panel;
 mod plates;
 mod plot;
 mod plot_controls;
@@ -58,9 +59,11 @@ mod test_dir;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod tree;
 mod ui;
 mod unlock;
 mod values;
+mod web_view;
 mod workspace;
 mod zones;
 
@@ -86,7 +89,7 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             theme::install(&cc.egui_ctx);
             scene::install(&cc.egui_ctx, cc.wgpu_render_state.as_ref());
-            Ok(Box::new(app::App::new(path.as_deref())))
+            Ok(Box::new(app::App::new(path.as_deref()).with_list(known::List::of_user())))
         }),
     )
 }

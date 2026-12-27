@@ -88,7 +88,8 @@ one line of JSON. `columns` has the names, and `rows` the values in the same ord
 {"columns":["customer.name","total"],"types":["string","decimal"],"rows":[["Ada","120.5"],["Grace","75.25"]],"stats":{"plan":"scan orders, then filter","rows":2,"truncated":false,"scanned":3,"elapsed_us":198}}
 ```
 
-`lobster shell my.lobster` is the place to try more of [LobsterQuery](lobsterquery.md).
+`lobster shell my.lobster` is the place to try more of [LobsterQuery](lobsterquery.md). It also
+[makes collections and changes records](commands.md#use-the-shell).
 
 ## Take a mistake back
 

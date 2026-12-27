@@ -408,6 +408,27 @@ and not through `--scope local`. A proxy was tried only with `NO_PROXY` as `127.
 line that sets both names did not run in this form, and nobody tested `no_proxy` in Claude Code. Nobody tried the steps
 on Linux, on Windows or with other agents.
 
+## Use it on the same computer
+
+A server has its database file open, so no other command can open the file. Give the command the address of the server instead:
+
+```bash
+lobster shell unix:$HOME/.lobster-run
+```
+
+| Address | For |
+| --- | --- |
+| `unix:DIR` | a server with [`--socket DIR`](#a-socket-and-no-port). Use this one when you can |
+| `https://127.0.0.1:7600` | a server with TLS. `--server-cert FILE` has its certificate, and no other server gets the token |
+| `http://127.0.0.1:7600` | a server without TLS |
+
+The command asks for a [token](#tokens), or reads it from the private file of `--token-file FILE`. The token decides what you can read and change.
+The addresses work with the commands of the next section, but not with `lobster web-view`. Without a port, it is 7600.
+
+- **At `http://`, nothing proves which program answers.** While your server is stopped, another user of the computer can take the port, and
+  then gets your token. A socket and a certificate prevent this.
+- `http://` and `https://` work only with `127.0.0.1` or `localhost`. For another computer, use `ssh://HOST`.
+
 ## Use it from your computer over SSH
 
 When the server runs on another computer and you can reach that computer with `ssh`, use `ssh://HOST` in the place of the
@@ -428,7 +449,7 @@ on macOS and Linux with these commands:
 | `lobster describe ssh://HOST` | shows the collections, fields, links and indexes |
 | `lobster export ssh://HOST QUERY -o FILE` | writes a file on your computer |
 | `lobster history ssh://HOST` | shows who changed what. The token needs the role `write` |
-| `lobster panel ssh://HOST` | opens [the web app](web.md#open-a-database-on-another-computer) in your browser |
+| `lobster web-view ssh://HOST` | opens [the web app](web.md#open-a-database-on-another-computer) in your browser |
 | `lobster import ssh://HOST FILE` | imports a file of your computer |
 | `lobster file put`, `file get` | saves a file in a record, or writes it to your computer |
 | `lobster undo`, `zone`, `field`, `collection`, `schema apply`, `memory` | do the same as with a file |
@@ -473,7 +494,7 @@ Some things to know:
 ### In the desktop app
 
 On macOS and Linux, the desktop app opens the same database in its own windows: select **Connect to a cloud database** on the
-start page. It asks for these values:
+start page or under **Add a database**. It asks for these values:
 
 | Field | Value |
 | --- | --- |
@@ -484,7 +505,7 @@ start page. It asks for these values:
 
 You can read records, charts, plots, queries and the history, and export them to a file on your computer. With the role `write`, you
 can also add, change and delete records. For all other changes, such as an import, a new field, a file in a record or an undo, use
-`lobster panel ssh://HOST`. Some things are different from a file:
+`lobster web-view ssh://HOST`. Some things are different from a file:
 
 - The app asks no question of `ssh`. Your key must work without a password, or be in the agent of your system. Connect one time in
   a terminal first, so that your computer knows the key of the other one.
@@ -497,6 +518,8 @@ can also add, change and delete records. For all other changes, such as an impor
 - When no answer comes to a change, the app says that nobody knows if it was saved. It never sends the change again. Load the
   record again before you try once more.
 - When the connection ends, the data that you see stays. **Connect again** asks for the token again, because the app keeps no token.
+- The app keeps the address, the port and the certificate in [its list of databases](install.md#several-databases-in-one-window), so
+  after its next start you give only the token.
 - An app from the Finder does not have the `PATH` of your terminal. When `~/.ssh/config` has a `ProxyCommand`, write its program with the
   full path.
 

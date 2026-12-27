@@ -27,6 +27,8 @@ pub struct Shares {
 
 struct Used {
     all: Line,
+    /// The answers without a page.
+    missing: Line,
     networks: HashMap<IpAddr, Own>,
 }
 
@@ -44,25 +46,46 @@ impl Line {
         self.0.saturating_duration_since(now)
     }
 
+    fn add(&mut self, now: Instant, time: Duration) {
+        self.0 = now + self.ahead(now) + time;
+    }
+
     /// Adds a page that needs this time. Returns its wait, or `None` when too many are before it.
     fn enter(&mut self, now: Instant, lead: Duration, time: Duration) -> Option<Duration> {
-        let ahead = self.ahead(now);
-        let wait = ahead.saturating_sub(lead);
+        let wait = self.ahead(now).saturating_sub(lead);
         if wait > LONGEST {
             return None;
         }
-        self.0 = now + ahead + time;
+        self.add(now, time);
         Some(wait)
     }
 }
 
 impl Shares {
     pub fn new(kib_per_second: u32) -> Self {
+        let free = Line(Instant::now());
         Self {
             places: Arc::new(Semaphore::new(MOST)),
             bytes_per_second: f64::from(kib_per_second) * 1024.0,
-            used: Mutex::new(Used { all: Line(Instant::now()), networks: HashMap::new() }),
+            used: Mutex::new(Used { all: free, missing: free, networks: HashMap::new() }),
         }
+    }
+
+    fn time(&self, bytes: usize) -> Duration {
+        Duration::from_secs_f64(bytes as f64 / self.bytes_per_second)
+    }
+
+    /// Says if an answer without a page can go out now. All of them together get one part. They never
+    /// wait, because a stranger needs no name of a page to keep a place with them.
+    pub fn has_room_for_missing(&self, bytes: usize) -> bool {
+        let (now, time) = (Instant::now(), self.time(bytes));
+        let mut used = self.used();
+        if used.missing.ahead(now) > LEAD {
+            return false;
+        }
+        used.missing.add(now, time * PARTS);
+        used.all.add(now, time);
+        true
     }
 
     fn used(&self) -> MutexGuard<'_, Used> {
@@ -100,7 +123,7 @@ impl Place {
     /// Waits until the earlier pages had their time, first those of the same network. Returns `false`
     /// when too many are before this one.
     pub async fn wait_for_traffic(&self, bytes: usize) -> bool {
-        let time = Duration::from_secs_f64(bytes as f64 / self.shares.bytes_per_second);
+        let time = self.shares.time(bytes);
         let Some(wait) = self.enter_own_line(time) else { return false };
         // Only then it enters the line of all, so a network that waits keeps nobody else back.
         tokio::time::sleep(wait).await;

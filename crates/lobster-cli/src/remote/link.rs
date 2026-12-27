@@ -154,6 +154,7 @@ fn connect(args: &Args, frames: &mpsc::Sender<Frame>) -> Result<()> {
     };
     say(json!({ "version": env!("CARGO_PKG_VERSION") }))?;
     let place = args.remote.place(&args.host)?.context("this is not an address for ssh")?;
+    place.needs_ssh()?;
     let (token, first) = mpsc::channel();
     let (requests, tasks) = channel(AT_ONE_TIME);
     // From the start, because the app can go away while `ssh` still connects.
@@ -175,13 +176,14 @@ fn connect(args: &Args, frames: &mpsc::Sender<Frame>) -> Result<()> {
         // The guard sees the end of this process. It ends `ssh` and removes the folder.
         std::process::exit(i32::from(result.is_err()));
     });
-    let access = Access::open_with(place, Questions::Never, |_, _, _| {
+    let access = Access::open_with(place, Questions::Never, |_| {
         say(json!({ "wants": "token" }))?;
         first.recv().context("the app sent no token")
     })?;
     let mut client = Client::new(access)?;
     let info = client.check_role("The desktop app")?;
-    let Access { mut tunnel, server, token } = client.into_access();
+    let Access { tunnel, server, token, .. } = client.into_access();
+    let mut tunnel = tunnel.context("there is no connection of ssh")?;
     say(json!({ "ready": info }))?;
     let runtime =
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;

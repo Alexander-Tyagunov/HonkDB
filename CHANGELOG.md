@@ -28,17 +28,25 @@ New in the command and the server:
 - `packaging/cloud/create-gcp.sh` makes a machine for LobsterDB in Google Cloud with one command: the Debian package, a separate disk, a private
   network and a backup each hour. It shows what it makes and asks first, and it never deletes anything.
 - `packaging/cloud/create-aws.sh` does the same in AWS. It has not run on AWS yet, only in tests without an account.
-- `ssh://HOST` in the place of the database file works with a server on another computer: `lobster panel ssh://HOST` opens its database in your
+- `ssh://HOST` in the place of the database file works with a server on another computer: `lobster web-view ssh://HOST` opens its database in your
   browser, and most other commands read and change it, for example `shell`, `query`, `import`, `undo`, `file`, `trigger` and `role`. `ssh` makes the connection, and the token stays in the memory, see
   [Use it from your computer over SSH](docs/server.md#use-it-from-your-computer-over-ssh).
 - `lobster shell` and the new command `lobster write` change records with a line of LobsterQuery, such as
   `update orders where id = 7 set status = "paid"`, in a file and with `ssh://HOST`, see
   [Change records](docs/commands.md#change-records). In `/v1/write`, this is the operation `run`, which is a draft.
+- `lobster shell` makes and changes collections: `.create tasks title: string, required`, `.add` and `.rename`. `.new` makes a
+  database, and `.open` goes to another file or server, see
+  [Use the shell](docs/commands.md#use-the-shell).
+- `unix:DIR`, `http://127.0.0.1:7600` and `https://127.0.0.1:7600` in the place of the database file work with a server on the same computer. The
+  shell and the other commands for `ssh://HOST` use them, see [Use it on the same computer](docs/server.md#use-it-on-the-same-computer).
 - `set_trigger`, `set_schedule` and `set_role` in `/v1/write` change one entry and keep the others, and `run_schedule` runs a scheduled action
   now. `GET /v1/rules` lists the triggers, scheduled actions and roles. All of these are drafts, see [One trigger, schedule or role](docs/fields.md#one-trigger-schedule-or-role).
 - The desktop app opens a database on another computer over SSH, on macOS and Linux: **Connect to a cloud database**. It reads
   records, charts, plots, queries and the history, and exports them. It adds, changes and deletes records, see
   [In the desktop app](docs/server.md#in-the-desktop-app).
+- The desktop app has several databases in one window, files and databases on other computers. **Databases** on the left side lists them with
+  their collections. **Add a database** opens or creates one, and the app shows the list again after its next start, see
+  [Several databases in one window](docs/install.md#several-databases-in-one-window).
 - A web page of a chart, a live frame and a live view say when their numbers are rounded, and how. Before, 18,646 was shown as 18,600
   without a word. The commands say it before you confirm. The numbers are the same as before.
 - `lobster docs` prints the documents of this version, or one section of them, and searches in them.
@@ -189,7 +197,7 @@ New in the web app, see [the guide](docs/web.md#files-and-pictures):
 - **Ask a query** also suggests `upper`, `weekday`, `date` and `has`.
 - An account that can only read does not get **Import a file**.
 - A computer that sleeps while a page renews its session does not have to sign in again.
-- `lobster panel DB` opens a database in the browser with one command, see [the guide](docs/web.md#open-a-database-with-one-command).
+- `lobster web-view DB` opens a database in the browser with one command, see [the guide](docs/web.md#open-a-database-with-one-command).
 
 New in the desktop app:
 
@@ -201,7 +209,7 @@ New in the desktop app:
 - A record that changed after a click on **Delete** is not deleted. The app shows the new values first.
 - **New field** adds a field to a collection that exists. Before it saves, it shows the records that get a value, and the roles that can read and write
   the field.
-- **Open admin panel** opens the web app for the database, and signs you in. The database is closed in the desktop app until you select **Stop**.
+- **Open Web view** opens the web app for the database, and signs you in. The database is closed in the desktop app until you select **Stop**.
   An encrypted database cannot do this yet.
 - **Rename** gives a collection or a field another name. Before it saves, it shows the links and the saved rules that get the name.
 - **Delete the history** on the page **History** removes all earlier values and stops the history. It asks for a yes before, because nobody can undo

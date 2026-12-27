@@ -34,10 +34,10 @@ use tokio::task::JoinSet;
 use super::share::{Place, Shares};
 use super::stream::Stream;
 use crate::log;
-use crate::panel::input_end;
 use crate::serve::tls::Tls;
 use crate::term::line;
 use crate::web::user;
+use crate::web_view::input_end;
 
 const MOST_HEAD: usize = 8 << 10;
 /// For the handshake, the request and the complete answer. Then the connection ends in any case.
@@ -231,9 +231,11 @@ impl Port {
             Some(id) => self.find(id).await,
             None => None,
         };
-        // An answer without a page is traffic too, and it comes at once for each wrong name.
-        let bytes = found.as_ref().map_or(self.nothing.len(), |(_, page)| page.len());
-        if !place.wait_for_traffic(bytes).await {
+        let has_room = match &found {
+            Some((_, page)) => place.wait_for_traffic(page.len()).await,
+            None => self.shares.has_room_for_missing(self.nothing.len()),
+        };
+        if !has_room {
             return busy();
         }
         found.and_then(|(label, page)| shown(&label, page)).unwrap_or_else(|| self.nothing())

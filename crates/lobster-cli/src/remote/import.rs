@@ -55,7 +55,7 @@ pub fn run(
         ready.map_err(|_| anyhow::anyhow!("the import made changes that are not correct"))?;
     if let Some(field) = &ready.file {
         bail!(
-            "over ssh://, an import cannot change the files in '{field}' of old records. Drop this \
+            "through a server, an import cannot change the files in '{field}' of old records. Drop this \
              column, and use lobster file put"
         );
     }
@@ -64,8 +64,12 @@ pub fn run(
     if !is_only_indexes {
         let body = json!({ "changes": structure, "dry_run": true });
         let tried: Json = serde_json::from_str(&save(client, &body)?)?;
-        if !field::agree_to_answer(&tried, roles_can_use)? {
+        if !field::agree_to_answer(&tried, roles_can_use, "--roles-can-use")? {
             bail!("nothing was imported");
+        }
+        let has_yes = roles_can_use || field::has_question(&tried);
+        for change in structure.iter_mut().filter(|change| change["op"] == "add_fields") {
+            change["roles_can_use"] = has_yes.into();
         }
     }
     send(client, &structure, &ready.lines, ready.values)?;
@@ -90,7 +94,7 @@ fn new_fields(before: &Catalog, recipe: &Recipe, tabs: &[Tab]) -> Result<(Catalo
             continue;
         }
         changes.push(json!({
-            "op": "add_fields", "collection": tab.into, "fields": fields, "roles_can_use": true,
+            "op": "add_fields", "collection": tab.into, "fields": fields,
         }));
         after = after.with_fields(&tab.into, &fields);
     }

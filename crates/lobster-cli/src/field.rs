@@ -62,8 +62,8 @@ pub struct RenameCollection {
     remote: RemoteArgs,
 }
 
-#[derive(clap::Args)]
-struct RenameOptions {
+#[derive(Default, clap::Args)]
+pub struct RenameOptions {
     /// Permit a new name that was used before. A program with the old name can get wrong data
     #[arg(long)]
     reuse_name: bool,
@@ -118,7 +118,7 @@ impl Command {
                 let change = json!({
                     "op": "rename_field", "collection": collection, "field": field, "to": to,
                 });
-                options.run(&mut Target::open(&db, &remote, open)?, change, &to)
+                options.run(&mut Target::open(&db, &remote, open)?, change, &to, "--yes")
             }
         }
     }
@@ -133,13 +133,13 @@ impl CollectionCommand {
     pub fn run(self, open: impl Fn(&Path) -> Result<Database>) -> Result<()> {
         let Self::Rename(RenameCollection { db, collection, to, options, remote }) = self;
         let change = json!({ "op": "rename_collection", "collection": collection, "to": to });
-        options.run(&mut Target::open(&db, &remote, open)?, change, &to)
+        options.run(&mut Target::open(&db, &remote, open)?, change, &to, "--yes")
     }
 }
 
 impl RenameOptions {
-    /// Tries the rename, shows what it means, and asks before it is saved.
-    fn run(&self, target: &mut Target, mut change: Json, to: &str) -> Result<()> {
+    /// Tries the rename, shows what it means, and asks before it is saved. A script needs `option`.
+    pub fn run(&self, target: &mut Target, mut change: Json, to: &str, option: &str) -> Result<()> {
         if self.reuse_name {
             change["reuse_names"] = json!([to]);
         }
@@ -169,7 +169,7 @@ impl RenameOptions {
         let notes = ["outside", "older_versions", "reuse_risk"];
         let notes = notes.iter().filter_map(|name| tried[*name].as_str());
         let notes: Vec<_> = notes.map(|note| format!("note: {note}")).collect();
-        if !agree_to_lines(&notes, self.yes, "Rename?", "--yes")? {
+        if !agree_to_lines(&notes, self.yes, "Rename?", option)? {
             bail!("nothing was changed");
         }
         target.send(&change, false, Form::EXACT)?;
@@ -180,35 +180,28 @@ impl RenameOptions {
 
 impl Add {
     fn run(&self, target: &mut Target) -> Result<()> {
-        let is_agreed = match target {
-            Target::File(db) => self.agree(db.read()?.catalog())?,
+        // Nobody else can change a file that is open here.
+        let (is_agreed, is_asked) = match target {
+            Target::File(db) => (self.agree(db.read()?.catalog())?, true),
             #[cfg(unix)]
             Target::Remote(_) => {
-                let tried = self.send(target, true)?;
-                agree_to_answer(&tried, self.roles_can_use)?
+                let tried = self.send(target, true, false)?;
+                let is_agreed = agree_to_answer(&tried, self.roles_can_use, "--roles-can-use")?;
+                (is_agreed, self.roles_can_use || has_question(&tried))
             }
         };
         if !is_agreed {
             bail!("nothing was changed");
         }
         if self.fill.is_some() {
-            let answer = self.send(target, true)?;
+            let answer = self.send(target, true, is_asked)?;
             let count = &answer["added_fields"][0]["filled"];
             let (collection, name) = (&self.collection, &self.name);
             term::line(format_args!("{count} records of {collection} get a value in {name}"))?;
         }
-        let answer = self.send(target, false)?;
+        let answer = self.send(target, false, is_asked)?;
         term::line(format_args!("added the field {} to {}", self.name, self.collection))?;
-        for link in answer["second_links"].as_array().into_iter().flatten() {
-            let (target, instead) = (&link["target"], &link["use"]);
-            term::line(format_args!(
-                "note: two fields of {} link to {} now. A query with has({0}) must select one: {}",
-                self.collection,
-                target.as_str().unwrap_or_default(),
-                instead.as_str().unwrap_or_default(),
-            ))?;
-        }
-        Ok(())
+        note_links(&answer, &self.collection)
     }
 
     fn agree(&self, catalog: &Catalog) -> Result<bool> {
@@ -220,7 +213,7 @@ impl Add {
             && (self.roles_can_use || agree(catalog, &self.collection)?))
     }
 
-    fn send(&self, target: &mut Target, is_dry: bool) -> Result<Json> {
+    fn send(&self, target: &mut Target, is_dry: bool, roles_can_use: bool) -> Result<Json> {
         let mut field = json!({
             "name": self.name, "type": self.ty.to_string(), "required": self.required,
             "unique": self.unique, "indexed": self.indexed,
@@ -230,7 +223,7 @@ impl Add {
         }
         let mut change = json!({
             "op": "add_fields", "collection": self.collection, "fields": [field],
-            "roles_can_use": true,
+            "roles_can_use": roles_can_use,
         });
         if let Some(fill) = &self.fill {
             change["fill"] = json!({ self.name.as_str(): self.value(fill)? });
@@ -248,10 +241,32 @@ impl Add {
     }
 }
 
+/// Says which queries must select a link after a change of `collection`.
+pub fn note_links(answer: &Json, collection: &str) -> Result<()> {
+    for link in answer["second_links"].as_array().into_iter().flatten() {
+        let (target, instead) = (&link["target"], &link["use"]);
+        term::line(format_args!(
+            "note: two fields of {collection} link to {} now. A query with has({0}) must select one: {}",
+            target.as_str().unwrap_or_default(),
+            instead.as_str().unwrap_or_default(),
+        ))?;
+    }
+    Ok(())
+}
+
 /// The same questions as for a file, from the answer to a dry run of `add_fields`. Only an admin gets the
 /// names of the roles.
-#[cfg(unix)]
-pub fn agree_to_answer(tried: &Json, has_yes: bool) -> Result<bool> {
+pub fn agree_to_answer(tried: &Json, has_yes: bool, option: &str) -> Result<bool> {
+    agree_to_lines(&role_lines(tried), has_yes, "Continue?", option)
+}
+
+/// The real request may say `roles_can_use` only after a question. Another person can make a role after the
+/// dry run, and then the server must refuse the change.
+pub fn has_question(tried: &Json) -> bool {
+    !role_lines(tried).is_empty()
+}
+
+fn role_lines(tried: &Json) -> Vec<String> {
     let names = |roles: &Json| -> Option<String> {
         match roles {
             Json::Bool(true) => Some("yes, but only an admin sees their names".into()),
@@ -276,7 +291,7 @@ pub fn agree_to_answer(tried: &Json, has_yes: bool) -> Result<bool> {
             field("collection"),
         ));
     }
-    agree_to_lines(&lines, has_yes, "Continue?", "--roles-can-use")
+    lines
 }
 
 /// Asks if the roles that can use the collection can also use its new fields. Returns `true` when
@@ -336,4 +351,28 @@ pub fn ask(text: &str, question: &str, option: &str) -> Result<bool> {
     let mut answer = String::new();
     io::stdin().read_line(&mut answer)?;
     Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Without a question, the real request must not say yes: a role can be new since the dry run.
+    #[test]
+    fn only_a_question_gives_a_yes() {
+        let tried = |readers: Json, changed: Json| {
+            json!({ "added_fields": [{ "field": "a", "collection": "b", "visible_to_roles": readers }],
+                    "roles_changed": changed })
+        };
+        for none in [json!({}), tried(json!([]), json!([])), tried(json!(false), json!(null))] {
+            assert!(!has_question(&none), "{none}");
+        }
+        for some in [
+            tried(json!(["clerk"]), json!([])),
+            tried(json!(true), json!(null)),
+            tried(json!([]), json!(["clerk"])),
+        ] {
+            assert!(has_question(&some), "{some}");
+        }
+    }
 }

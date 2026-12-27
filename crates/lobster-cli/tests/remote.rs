@@ -1,4 +1,4 @@
-//! The commands that read a database on another computer, and its panel. See `common/shop.rs`.
+//! The commands that read a database on another computer, and its Web view. See `common/shop.rs`.
 
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
@@ -125,9 +125,9 @@ fn a_query_gives_the_same_with_a_file_and_over_ssh() {
     shop.is_clean();
 }
 
-/// Starts `lobster panel --app` and returns its line.
-fn panel(shop: &Shop, token: &str) -> (Child, serde_json::Value) {
-    let mut command = shop.command(&["panel", HOST, "--app", "--token-file", token]);
+/// Starts `lobster web-view --app` and returns its line.
+fn web_view(shop: &Shop, token: &str) -> (Child, serde_json::Value) {
+    let mut command = shop.command(&["web-view", HOST, "--app", "--token-file", token]);
     let mut child = command.stdin(Stdio::piped()).spawn().unwrap();
     shop.carry(&child);
     let mut line = String::new();
@@ -140,7 +140,7 @@ fn sign_in(told: &serde_json::Value) -> String {
     let host = told["link"].as_str().unwrap().split('/').nth(2).unwrap();
     let port = host.split(':').nth(1).unwrap();
     let (password, public) = (&told["password"], "04".repeat(65));
-    let body = format!(r#"{{"name":"panel","password":{password},"browser":"{public}"}}"#);
+    let body = format!(r#"{{"name":"web-view","password":{password},"browser":"{public}"}}"#);
     let mut stream = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
     let length = body.len();
     write!(
@@ -155,12 +155,12 @@ fn sign_in(told: &serde_json::Value) -> String {
 }
 
 #[test]
-fn the_panel_keeps_the_token_in_the_memory_and_leaves_nothing() {
-    let shop = Shop::new("panel", &[]);
+fn the_web_view_keeps_the_token_in_the_memory_and_leaves_nothing() {
+    let shop = Shop::new("web-view", &[]);
     let token = text(&fs::read(shop.dir.join("write")).unwrap());
 
     // The worst end: nothing of the program runs after it.
-    let (mut child, told) = panel(&shop, "write");
+    let (mut child, told) = web_view(&shop, "write");
     assert!(sign_in(&told).contains(" 200 "));
     let [folder] = &shop.folders()[..] else { panic!("one folder") };
     assert_eq!(fs::metadata(folder).unwrap().permissions().mode() & 0o777, 0o700);
@@ -179,17 +179,17 @@ fn the_panel_keeps_the_token_in_the_memory_and_leaves_nothing() {
     shop.is_clean();
 
     // The usual ends.
-    let (mut child, _) = panel(&shop, "read");
+    let (mut child, _) = web_view(&shop, "read");
     drop(child.stdin.take());
     assert!(child.wait().unwrap().success());
     shop.is_clean();
-    let (mut child, _) = panel(&shop, "read");
+    let (mut child, _) = web_view(&shop, "read");
     kill_process(Pid::from_child(&child), Signal::TERM).unwrap();
     assert!(child.wait().unwrap().success());
     shop.is_clean();
 
     // The connection ends, and nothing starts a new one.
-    let (mut child, _) = panel(&shop, "read");
+    let (mut child, _) = web_view(&shop, "read");
     let input = child.stdin.take();
     kill_process(shop.ssh(), Signal::KILL).unwrap();
     let ended = child.wait_with_output().unwrap();
@@ -199,7 +199,7 @@ fn the_panel_keeps_the_token_in_the_memory_and_leaves_nothing() {
     shop.is_clean();
 
     // A browser gets no admin.
-    let (mut child, told) = panel(&shop, "admin");
+    let (mut child, told) = web_view(&shop, "admin");
     assert!(told["error"].as_str().unwrap().contains("role admin"), "{told}");
     assert!(!child.wait().unwrap().success());
     shop.is_clean();
@@ -211,7 +211,7 @@ fn ssh_goes_away_when_the_command_dies_and_does_not_obey() {
     // It ignores the first signal, as a program that hangs.
     let script = SSH.replace("exec /bin/sleep 60", "trap '' TERM\nwhile :; do /bin/sleep 1; done");
     program(&shop.dir.join("bin/ssh"), &script);
-    let (mut child, _) = panel(&shop, "read");
+    let (mut child, _) = web_view(&shop, "read");
     child.kill().unwrap();
     child.wait().unwrap();
     shop.is_clean();
@@ -236,6 +236,17 @@ fn only_the_server_with_the_certificate_gets_the_token() {
     assert!(text(&wrong.stderr).contains("not the one of --server-cert"), "{wrong:?}");
     assert!(!ask(&[]).status.success());
     shop.is_clean();
+
+    // The same for the port of this computer, which needs no `ssh`.
+    let here = |scheme: &str, cert: &[&str]| {
+        let address = format!("{scheme}://{}", shop.address);
+        let args = [&["query", &address, "orders", "--token-file", "read"], cert].concat();
+        shop.command(&args).output().unwrap()
+    };
+    assert!(here("https", &["--server-cert", &mine[0]]).status.success());
+    let wrong = here("https", &["--server-cert", &other[0]]);
+    assert!(text(&wrong.stderr).contains("not the one of --server-cert"), "{wrong:?}");
+    assert!(!here("http", &[]).status.success());
 }
 
 #[test]
@@ -279,7 +290,7 @@ fn an_address_is_never_an_option_a_file_or_a_program_of_this_folder() {
     }
     fails(&["query", HOST, "orders", "--role", "x"], "The token has its own role");
     fails(&["--key-file", "x", "query", HOST, "orders"], "for a file on this computer");
-    fails(&["query", "db", "orders", "--server-port", "1"], "only for ssh://HOST");
+    fails(&["query", "db", "orders", "--server-port", "1"], "only for a server");
     fails(&["export", HOST, "orders", "-f", "xlsx"], "needs a name");
 
     // The current folder has a program with the name ssh, and PATH leads there.

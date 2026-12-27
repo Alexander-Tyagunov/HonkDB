@@ -102,10 +102,10 @@ export function port(dir, views) {
   return start(LOBSTER, args, find, { cwd: dir, stdio: ["pipe", "pipe", "pipe"] });
 }
 
-/** Starts `lobster panel` as the desktop app does. `found` is what it tells about itself. */
-export function panel(dir, db) {
+/** Starts `lobster web-view` as the desktop app does. `found` is what it tells about itself. */
+export function webView(dir, db) {
   const find = ({ out }) => out.endsWith("\n") && JSON.parse(out);
-  return start(LOBSTER, ["panel", db, "--app"], find, { cwd: dir, stdio: ["pipe", "pipe", "pipe"] });
+  return start(LOBSTER, ["web-view", db, "--app"], find, { cwd: dir, stdio: ["pipe", "pipe", "pipe"] });
 }
 
 /** Starts Chrome without a window. */

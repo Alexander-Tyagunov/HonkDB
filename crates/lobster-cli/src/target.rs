@@ -1,4 +1,4 @@
-//! The database that a command changes: a file here, or a server on another computer.
+//! The database that a command changes: a file here, or a server.
 //!
 //! Both get the same JSON as `/v1/write`, and both give the same answer.
 
@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
 use crate::changes::Changes;
+use crate::remote::address::Address;
 #[cfg(unix)]
 use crate::remote::client::{Access, Client};
 #[cfg(unix)]
@@ -70,7 +71,16 @@ impl Target {
 
     #[cfg(not(unix))]
     fn connect(_: Place) -> Result<Self> {
-        anyhow::bail!("ssh:// works only on macOS and Linux");
+        anyhow::bail!("the address of a server works only on macOS and Linux");
+    }
+
+    /// The address of a server.
+    pub fn address(&self) -> Option<&Address> {
+        match self {
+            Self::File(_) => None,
+            #[cfg(unix)]
+            Self::Remote(client) => Some(client.address()),
+        }
     }
 
     /// Saves the body of a `/v1/write`, or only tries it when it has `dry_run`.

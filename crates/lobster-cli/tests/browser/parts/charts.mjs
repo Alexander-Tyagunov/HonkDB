@@ -27,6 +27,8 @@ export async function showCharts(page, collection) {
   await page.click(".stage > header .tabs button:nth-of-type(2)");
   await page.wait(".first .chart");
   await allCharts(page);
+  // A chart that is drawn for the first time hides the numbers at the pointer of all others.
+  await expect(page, () => document.querySelectorAll("svg.chart:empty").length, 0);
 }
 
 export async function showPlot(page, collection) {

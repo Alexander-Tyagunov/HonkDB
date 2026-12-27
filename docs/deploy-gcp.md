@@ -218,7 +218,7 @@ The tunnel for step 3 is ([ssh](https://docs.cloud.google.com/sdk/gcloud/referen
 gcloud compute ssh lobster --zone=$ZONE --tunnel-through-iap -- -N -L 7600:127.0.0.1:7600
 ```
 
-For the web app and the shell on your computer, `lobster panel ssh://lobster` and `lobster shell ssh://lobster`
+For the web app and the shell on your computer, `lobster web-view ssh://lobster` and `lobster shell ssh://lobster`
 [make their own tunnel](server.md#use-it-from-your-computer-over-ssh). They use `ssh` and not `gcloud`, so the machine needs an entry in
 `~/.ssh/config`. This shows the command that `gcloud` runs, and connects to nothing:
 
@@ -243,7 +243,7 @@ Host lobster
   StrictHostKeyChecking yes
 ```
 
-We tested this entry on 26 December 2026 from a Mac with OpenSSH 10.6, with `query`, `describe`, `shell` and `panel`. Each command
+We tested this entry on 26 December 2026 from a Mac with OpenSSH 10.6, with `query`, `describe`, `shell` and `panel`, which is `web-view` now. Each command
 took 3 to 4 seconds. `gcloud` prints a hint about NumPy at each connection, and you can ignore it.
 
 Where [deploy.md](deploy.md) has `ssh HOST '...'`, use

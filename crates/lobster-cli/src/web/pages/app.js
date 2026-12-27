@@ -11,7 +11,7 @@ const app = document.querySelector("#app");
 let workspace = null;
 /** A value of the server for the account of the workspace. A new account with the same name has another one. */
 let account = "";
-/** The password from the start page of `lobster panel`, until the page used it. */
+/** The password from the start page of `lobster web-view`, until the page used it. */
 let given = "";
 /** The picture of a page without data. */
 let scene = null;
@@ -342,7 +342,7 @@ function reason({ status, message }) {
 /** Takes the password out of the address before anything else happens, so that nobody can read or copy it there.
  * It is after the #, and a browser sends that part to no server. */
 function takePassword() {
-  const mark = "#panel=";
+  const mark = "#web-view=";
   const { hash, pathname } = location;
   if (!hash.startsWith(mark)) return "";
   history.replaceState(null, "", pathname);
@@ -356,7 +356,7 @@ async function signInGiven() {
   const password = given;
   given = "";
   try {
-    await signIn("panel", password);
+    await signIn("web-view", password);
   } catch (failure) {
     // The page asks again after such an error.
     if (failure.status >= 429) given = password;

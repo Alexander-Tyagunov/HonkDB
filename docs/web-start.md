@@ -17,7 +17,7 @@ lobster demo shop.lobster
 ```
 
 ```bash
-lobster panel shop.lobster
+lobster web-view shop.lobster
 ```
 
 The second command opens the web app in your browser and signs you in. Your collections are at the left, with the number

@@ -44,7 +44,7 @@ fn address(text: &str) -> Result<String, String> {
 pub struct Board {
     maker: Arc<Maker>,
     address: Option<String>,
-    /// The command for the port of the owner at this computer, in `lobster panel`. All clients are this
+    /// The command for the port of the owner at this computer, in `lobster web-view`. All clients are this
     /// owner.
     command: Option<String>,
     _running: Running,
@@ -64,7 +64,7 @@ impl Board {
         Some(Self { address, ..board.ok()? })
     }
 
-    /// The views of `lobster panel`, with their pages in a private folder beside the database.
+    /// The live views of `lobster web-view`, with their pages in a private folder beside the database.
     pub fn of_owner(db: &Database, path: &Path, memory: usize) -> Option<Self> {
         let folder = lobster_views::folder(path);
         let shelf = Shelf::make(&folder);

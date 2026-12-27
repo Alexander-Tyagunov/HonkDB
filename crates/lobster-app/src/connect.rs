@@ -1,6 +1,6 @@
 //! The question for a database on another computer: its address and a token.
 //!
-//! The app keeps nothing of it after its end. `ssh` of the system has the keys of the person, and
+//! The app keeps only the place after its end, and never the token or the path of its file. `ssh` of the system has the keys of the person, and
 //! `lobster app-link` next to the app makes the connection.
 
 use std::path::{Path, PathBuf};
@@ -172,8 +172,7 @@ impl Connect {
     fn place(&mut self) -> Result<(Place, Token), &'static str> {
         let host = self.host.trim();
         let host = host.strip_prefix("ssh://").unwrap_or(host).trim_end_matches('/').to_owned();
-        let is_plain = |c: char| c.is_ascii_alphanumeric() || "@.-_:[]".contains(c);
-        if host.is_empty() || host.starts_with('-') || !host.chars().all(is_plain) {
+        if !is_address(&host) {
             return Err("Write the address as for ssh, for example anna@db.example.com.");
         }
         let port = self.port.trim().parse().ok().filter(|port| *port > 0);
@@ -191,6 +190,12 @@ impl Connect {
         };
         Ok((Place { host, port, cert: self.cert.clone() }, token))
     }
+}
+
+/// Whether `ssh` can get this text as an address and not as an option.
+pub fn is_address(host: &str) -> bool {
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || "@.-_:[]".contains(c);
+    !host.is_empty() && !host.starts_with('-') && host.chars().all(is_plain)
 }
 
 /// Selects a file, or shows the one that is there.
