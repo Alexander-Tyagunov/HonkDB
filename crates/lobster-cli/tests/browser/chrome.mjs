@@ -99,8 +99,10 @@ export function panel(dir, db) {
 /** Starts Chrome without a window. */
 export async function chrome(extra = []) {
   // The reporter of crashes can outlive Chrome, and the test then waits for its output for ever.
+  // On Linux, Chrome opens no page without the reporter.
+  const noReporter = process.platform === "linux" ? [] : ["--disable-crashpad-for-testing"];
   const quiet = ["--no-first-run", "--no-default-browser-check", "--disable-background-networking",
-    "--disable-crashpad-for-testing", "--disable-backgrounding-occluded-windows"];
+    "--disable-backgrounding-occluded-windows", ...noReporter];
   const args = ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${newDir()}`];
   const address = ({ log }) => log.match(/ws:\/\/\S+/)?.[0];
   const program = await start(CHROME, [...args, ...quiet, ...extra, "about:blank"], address);
