@@ -62,6 +62,9 @@ pub struct Author {
     pub name: String,
     /// Can also remove a record for ever, and change how long the history stays.
     pub is_owner: bool,
+    /// Can also save roles, triggers and scheduled actions. Over the network, this needs the signature
+    /// of a person, see [`crate::serve::confirm`].
+    pub can_set_rules: bool,
     /// The role that limits the changes to some records, and the right for the notes.
     pub sight: Sight,
     /// A long change stops soon after one of these is `true`.
@@ -598,6 +601,12 @@ impl Change {
             _ if author.sight.access.is_some() && !self.is_for_records() => {
                 return check_schema(author);
             }
+            _ if author.is_owner && !author.can_set_rules && !is_dry && self.is_rule() => {
+                refuse("roles, triggers and scheduled actions need the signature of a person").hint(
+                    "use lobster role, lobster trigger or lobster schedule, on the computer of an \
+                     admin that joined with lobster login",
+                )
+            }
             _ if author.is_owner => return Ok(()),
             Self::SetRoles { .. } | Self::SetRole { .. } => refuse("only the owner can set roles")
                 .hint("use lobster role, or a token with the role admin"),
@@ -624,6 +633,19 @@ impl Change {
             _ => return Ok(()),
         }
         .into())
+    }
+
+    /// Says if the change gives rights, or runs later without its client.
+    fn is_rule(&self) -> bool {
+        matches!(
+            self,
+            Self::SetRoles { .. }
+                | Self::SetRole { .. }
+                | Self::SetTriggers { .. }
+                | Self::SetTrigger { .. }
+                | Self::SetSchedules { .. }
+                | Self::SetSchedule { .. }
+        )
     }
 
     /// Returns `false` when the record does not have the values any more that the client read.
@@ -667,6 +689,33 @@ impl Changes {
     /// can run only one such request at a time, and it has a commit of its own.
     pub fn needs_turn(&self) -> bool {
         self.changes.iter().any(|change| !change.is_for_records() && !change.is_note())
+    }
+
+    /// Says if a server needs the signature of a person for these changes.
+    #[allow(dead_code, reason = "the fuzz target does not use it")]
+    pub fn need_signature(&self) -> bool {
+        !self.dry_run && self.changes.iter().any(Change::is_rule)
+    }
+
+    /// Says if one of the changes sets or removes roles.
+    #[allow(dead_code, reason = "the fuzz target does not use it")]
+    pub fn set_roles(&self) -> bool {
+        let is_role =
+            |change: &Change| matches!(change, Change::SetRoles { .. } | Change::SetRole { .. });
+        self.changes.iter().any(is_role)
+    }
+
+    /// The roles that are in the database and that one of these changes removes.
+    #[allow(dead_code, reason = "the fuzz target does not use it")]
+    pub fn removed_roles(&self, catalog: &Catalog) -> Vec<String> {
+        let is_removed = |role: &&Role| {
+            self.changes.iter().any(|change| match change {
+                Change::SetRoles { roles } => !roles.iter().any(|new| new.name == role.name),
+                Change::SetRole { name, rule: None, .. } => *name == role.name,
+                _ => false,
+            })
+        };
+        catalog.roles.iter().filter(is_removed).map(|role| role.name.clone()).collect()
     }
 
     /// What these changes remove for ever, do to all records or permit, for the question before them. A dry run

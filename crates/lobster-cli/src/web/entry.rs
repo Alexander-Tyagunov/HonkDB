@@ -7,7 +7,7 @@ use hyper::header::HeaderMap;
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
-use super::accounts::{self, Change, unhex};
+use super::accounts::{self, Change};
 use super::api::{App, broken, defect, no_server, not_valid, parse};
 use super::errors;
 use super::guard::{is_from_other, origin};
@@ -19,7 +19,7 @@ use super::sessions::{Signed, session_value};
 use super::throttle::{Who, browser_of, known_browser};
 use super::upstream::Call;
 use crate::log;
-use crate::token::{hash, random};
+use crate::token::{hash, random, unhex};
 
 const WRONG: &str = "The name or the password is not correct.";
 

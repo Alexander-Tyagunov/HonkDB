@@ -235,7 +235,13 @@ impl Server {
         let name = sight.access.as_ref().map_or("agent", |access| &access.user).to_owned();
         // An agent never is the owner, so it cannot hide what it did.
         let cancel = Arc::<AtomicBool>::default();
-        let author = Author { name, is_owner: false, sight, stops: vec![Arc::clone(&cancel)] };
+        let author = Author {
+            name,
+            is_owner: false,
+            can_set_rules: false,
+            sight,
+            stops: vec![Arc::clone(&cancel)],
+        };
         Ok(Client { author, role, token: None, cancel, schema_turn: self.schema_turn.clone() })
     }
 

@@ -270,7 +270,7 @@ fn an_address_is_never_an_option_a_file_or_a_program_of_this_folder() {
         &["mcp"],
         &["upgrade"],
         &["repair"],
-        &["user", "list"],
+        &["user", "setup"],
         &["web-account", "list"],
         &["key", "remove"],
     ] {

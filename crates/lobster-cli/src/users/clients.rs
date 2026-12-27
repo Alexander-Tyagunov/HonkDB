@@ -28,14 +28,20 @@ struct Loaded {
 impl Loaded {
     fn find(&self, hash: &str) -> Option<Signed> {
         let (user, key) = *self.by_hash.get(hash)?;
-        let user = self.users.get(user).filter(|user| !user.has_ended())?;
-        Some(Signed::new(user, user.keys.get(key)?))
+        let user = self.users.get(user)?;
+        let key = user.keys.get(key).filter(|key| user.permits(key))?;
+        Some(Signed::new(user, key))
     }
 }
 
 impl Users {
     pub fn of(db: &Path) -> Self {
         Self { db: db.into(), path: path(db), loaded: Mutex::default() }
+    }
+
+    /// The database whose users these are.
+    pub fn db(&self) -> &Path {
+        &self.db
     }
 
     /// Finds the user of a key. An error in the file refuses all users.
@@ -52,9 +58,8 @@ impl Users {
     #[cfg(unix)]
     pub fn can_publish(&self, name: &str) -> Result<bool> {
         let loaded = self.load()?;
-        let own = loaded.users.iter().filter(|user| user.name == name && !user.has_ended());
-        let mut own = own.filter_map(|user| Some(Signed::new(user, user.keys.first()?)));
-        Ok(own.any(|user| user.can_publish()))
+        let mut own = loaded.users.iter().filter(|user| user.name == name && !user.has_ended());
+        Ok(own.any(User::can_publish))
     }
 
     /// Says if today is the first day with this key, so the file must get the day.

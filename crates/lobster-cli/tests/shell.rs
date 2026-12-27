@@ -77,12 +77,11 @@ fn collections_work_the_same_in_a_file_at_a_port_and_at_a_socket() {
 
 #[test]
 fn the_server_decides_what_a_token_can_do() {
-    let shop = Shop::new("rights", &[]);
+    let mut shop = Shop::with_orders("rights");
+    shop.finish(&["role", "db", "clerk", "read orders where id < 3"]);
+    shop.serve(&[]);
     let port = format!("http://{}", shop.address);
-    let role = ["role", &port, "clerk", "read orders where id < 3", "--yes"];
-    let role = shop.command(&[&role[..], &["--token-file", "admin"]].concat()).output().unwrap();
-    assert!(role.status.success(), "{role:?}");
-    private(&shop.dir.join("clerk"), &shop.finish(&["token", "add", "db", "c", "--role", "clerk"]));
+    private(&shop.dir.join("clerk"), &shop.finish(&["user", "add", "db", "c", "--role", "clerk"]));
 
     let change = "\
 .create new title: string

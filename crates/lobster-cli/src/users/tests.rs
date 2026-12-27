@@ -10,6 +10,8 @@ use lobster_views::files::read;
 use super::look::{Found, look_for};
 use super::*;
 
+mod people;
+
 #[test]
 fn a_token_works_until_its_last_day_or_until_someone_removes_it() {
     let dir = crate::test_dir::TestDir::new("tokens");
@@ -31,7 +33,7 @@ fn a_token_works_until_its_last_day_or_until_someone_removes_it() {
     assert!(users.find(&old).unwrap().is_none());
     assert!(users.find("").unwrap().is_none());
 
-    run(Command::Remove { db: db.clone(), name: "site".into() }).unwrap();
+    run(Command::Remove { at: At::file(db.clone()), name: "site".into() }).unwrap();
     assert!(users.find(&secret).unwrap().is_none());
     fs::write(path(&db), "{").unwrap();
     assert!(users.find(&secret).is_err());
@@ -167,8 +169,10 @@ fn a_name_belongs_to_one_user_for_ever() {
     remove(&db, "ANNA").unwrap();
     let error = add_app(&db, "anna", Role::Read, None, Some(1)).unwrap_err().to_string();
     assert!(error.contains("--again"), "{error}");
-    let again =
-        |name| New { name, rights: rights(Role::Read, Knowledge::None), days: None, again: true };
+    let again = |name| {
+        let rights = rights(Role::Read, Knowledge::None);
+        New { name, is_person: false, rights, days: None, again: true }
+    };
     let new = add(&db, again("anna")).unwrap();
     let users = Users::of(&db);
     assert!(users.find(&old).unwrap().is_none());

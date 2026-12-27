@@ -27,6 +27,7 @@ mod owner;
 mod pattern;
 mod pool;
 mod remote;
+mod ring;
 mod serve;
 mod shell;
 mod switch;
@@ -268,6 +269,16 @@ enum Command {
     /// Encrypt a database, and make or change its password or key file
     #[command(subcommand)]
     Key(key::Command),
+    /// Join a database on another computer, and keep its keys in a key ring with one password
+    #[cfg(unix)]
+    #[command(subcommand)]
+    Login(ring::commands::Command),
+    /// Works only on macOS and Linux
+    #[cfg(not(unix))]
+    Login {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        words: Vec<String>,
+    },
     /// Add, show, change and remove the users of `lobster serve`
     #[command(subcommand)]
     User(users::Command),
@@ -294,6 +305,7 @@ impl Command {
             Self::File(command) => is_remote(command.db()),
             Self::Schema(owner::SchemaCommand::Apply { db, .. }) => is_remote(db),
             Self::History(args) => is_remote(&args.db),
+            Self::User(command) => is_remote(command.db()),
             #[cfg(unix)]
             Self::WebView(args) => is_remote(&args.db),
             #[cfg(unix)]
@@ -313,6 +325,7 @@ fn main() -> ExitCode {
             command,
             Command::Key(key::Command::New { .. })
                 | Command::User(_)
+                | Command::Login { .. }
                 | Command::Web(_)
                 | Command::WebAccount(_)
                 | Command::WebFile { .. }
@@ -437,6 +450,10 @@ fn run(command: Command) -> Result<ExitCode> {
         }
         Command::Key(command) => key::run(command)?,
         Command::User(command) => users::run(command)?,
+        #[cfg(unix)]
+        Command::Login(command) => ring::commands::run(command)?,
+        #[cfg(not(unix))]
+        Command::Login { .. } => bail!("lobster login works only on macOS and Linux"),
         Command::Web(args) => web::run(args)?,
         Command::WebAccount(command) => web::accounts::run(command)?,
         #[cfg(unix)]

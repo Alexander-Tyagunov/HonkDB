@@ -6,7 +6,6 @@ use tokio::sync::watch;
 
 use super::api::App;
 use super::limits::{Kind, Picture, Place, User};
-use crate::log;
 use crate::users::Signed;
 
 /// It goes with one request to the tool, which knows the size of the file. The memory comes back with
@@ -58,10 +57,7 @@ impl Room {
 
     /// Says if the token of the request is still valid. The owner can remove it while the call waits.
     pub fn has_token(&self) -> bool {
-        self.app.users.has(&self.token).unwrap_or_else(|error| {
-            log::error(&format!("{error:#}"));
-            false
-        })
+        self.app.has_rights(&self.token)
     }
 
     /// Keeps the memory for the answer, which has the picture.

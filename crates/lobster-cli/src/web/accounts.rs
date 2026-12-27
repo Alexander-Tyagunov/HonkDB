@@ -19,7 +19,7 @@ use zeroize::Zeroizing;
 
 use super::password::{self, Work};
 use super::secret::ServerToken;
-use crate::token::{self, Stamp, hex, random};
+use crate::token::{self, Stamp, hex, random, unhex};
 use crate::users::{self, Grant, Knowledge, New, Rights, Role};
 
 const FORMAT: u32 = 1;
@@ -132,7 +132,7 @@ pub fn add_as(
     }
     let secret = {
         let rights = Rights { grant, knowledge: Knowledge::None };
-        let new = New { name: &name, rights, days: Some(days), again: is_again };
+        let new = New { name: &name, is_person: false, rights, days: Some(days), again: is_again };
         Zeroizing::new(users::add(db, new)?)
     };
     let saved = Account::seal(&name, &secret, password).and_then(|account| {
@@ -246,15 +246,6 @@ fn bound(name: &str, version: &str) -> Vec<u8> {
 
 fn aead(key: &[u8; 32]) -> Result<RandomizedNonceKey> {
     RandomizedNonceKey::new(&AES_256_GCM, key).map_err(|_| anyhow!("the key cannot be used"))
-}
-
-pub fn unhex(text: &str) -> Option<Vec<u8>> {
-    let digits = text.as_bytes();
-    if !digits.len().is_multiple_of(2) || !digits.iter().all(u8::is_ascii_hexdigit) {
-        return None;
-    }
-    let pairs = digits.chunks(2).map(|pair| std::str::from_utf8(pair).ok());
-    pairs.map(|pair| u8::from_str_radix(pair?, 16).ok()).collect()
 }
 
 fn read(path: &Path) -> Result<AccountFile> {

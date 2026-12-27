@@ -92,7 +92,11 @@ async fn only_a_token_with_the_right_publishes_and_its_views_end_with_it() {
 
     // The owner permits one token by its name, and takes the right away again.
     let db = server.dir.join("shop.lobster");
-    let permit = |off| users::Command::Publish { db: db.clone(), name: "Write".into(), off };
+    let permit = |off| users::Command::Publish {
+        at: users::At::file(db.clone()),
+        name: "Write".into(),
+        off,
+    };
     users::run(permit(false)).unwrap();
     let id = server.publish(Role::Write).await;
     server.wait_for("shown").await;
@@ -109,7 +113,8 @@ async fn a_token_with_a_role_sees_no_live_view() {
     server.db.change(move |writer| writer.set_roles(vec![role.clone()])).unwrap();
     let db = server.dir.join("shop.lobster");
     let secret = users::add_app(&db, "ada", Role::Write, Some("clerk"), None).unwrap();
-    let permit = users::Command::Publish { db, name: "ada".into(), off: false };
+    let permit =
+        users::Command::Publish { at: users::At::file(db), name: "ada".into(), off: false };
     assert!(users::run(permit).is_err());
     let head = format!("Authorization: Bearer {secret}\r\n");
     for (method, body) in [("GET", ""), (POST, "{\"act\":\"stop\",\"id\":\"\"}")] {

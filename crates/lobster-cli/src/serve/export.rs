@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use hyper::body::Bytes;
 use hyper::{StatusCode, header::HeaderValue};
 use lobster_core::{
-    Column, ErrorCode, InputError, QueryOptions, Result, RowSink, Value, write_columns,
+    Column, Error, ErrorCode, InputError, QueryOptions, Result, RowSink, Value, write_columns,
 };
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{Receiver, Sender, channel};
@@ -48,10 +48,20 @@ struct Sink {
     is_broken: bool,
     parts: Sender<Step<Bytes>>,
     runtime: Handle,
+    /// Whether the user still has the rights from the start.
+    has_rights: Box<dyn Fn() -> bool + Send>,
 }
 
 impl Sink {
+    /// The user can lose a right during the export, so there is a look before each part.
     fn send(&mut self) -> Result<()> {
+        if !(self.has_rights)() {
+            return Err(other_rights());
+        }
+        self.pass()
+    }
+
+    fn pass(&mut self) -> Result<()> {
         let part = Bytes::from(std::mem::take(&mut self.text));
         self.is_started = true;
         // The clock needs the runtime from the start, so this is inside of `async`.
@@ -62,6 +72,11 @@ impl Sink {
         self.is_broken = true;
         Err(InputError::new("the client does not take the rows").code(ErrorCode::Canceled).into())
     }
+}
+
+fn other_rights() -> Error {
+    let error = InputError::new("the rights of this user changed during the export");
+    error.code(ErrorCode::NotAllowed).into()
 }
 
 impl RowSink for Sink {
@@ -108,6 +123,10 @@ impl App {
             is_broken: false,
             parts: sender,
             runtime: Handle::current(),
+            has_rights: {
+                let (app, user) = (Arc::clone(&self), client.token.clone());
+                Box::new(move || user.as_ref().is_some_and(|user| app.has_rights(user)))
+            },
         };
         let app = Arc::clone(&self);
         let job = move || {
@@ -145,7 +164,13 @@ impl App {
     }
 
     fn write_lines(&self, mut sink: Sink, run: impl FnOnce(&mut Sink) -> Result<()>) {
-        let result = run(&mut sink).map_err(|error| self.failed(error));
+        let mut result = run(&mut sink);
+        if !(sink.has_rights)() {
+            // The rows that wait here do not go out any more.
+            sink.text.clear();
+            result = Err(other_rights());
+        }
+        let result = result.map_err(|error| self.failed(error));
         match result {
             Ok(()) => {
                 sink.text.push_str(&format!("{{\"end\":true,\"rows\":{}}}\n", sink.rows));
@@ -163,7 +188,7 @@ impl App {
         }
         if !sink.is_broken {
             // When the client is gone now, nobody needs the last line.
-            let _ = sink.send();
+            let _ = sink.pass();
         }
     }
 }

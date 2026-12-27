@@ -5,12 +5,14 @@
 //!
 //! A user has one access and nothing else: no groups, no sums and no exceptions. A missing or damaged
 //! file refuses everybody.
+//!
+//! An app has one key, which is its token. A person has a key for each computer, and gets it with a
+//! one-time password, see [`people`].
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use clap::ValueEnum;
 use lobster_core::{Access, Date, NoteRight, Sight};
 use lobster_views::files::{read, replace_beside};
 use serde::{Deserialize, Serialize};
@@ -20,62 +22,27 @@ use crate::token::{hash, hex, new_secret, random, with_suffix};
 mod clients;
 mod commands;
 mod look;
+pub mod orders;
+pub mod people;
+mod rights;
 #[cfg(test)]
 mod tests;
 
 pub use clients::Users;
+#[cfg(test)]
+pub use commands::At;
 pub use commands::{Command, run};
 use look::look_for;
+use people::Invitation;
+pub use rights::{Grant, Knowledge, Rights, Role};
 
 const FORMAT: u32 = 1;
 const MAX_NAME: usize = 64;
 /// The days until the token of an app ends, when nobody says another number.
 const APP_DAYS: u16 = 90;
 
-/// What a user can do with the complete database.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ValueEnum)]
-#[serde(rename_all = "lowercase")]
-pub enum Role {
-    /// Query and describe
-    Read,
-    /// Also change records and add collections
-    Write,
-    /// Also make backups and read the metrics
-    Admin,
-    /// Make backups and read the metrics, and nothing else. A backup has all data
-    Backup,
-}
-
-impl Role {
-    /// Says if a user with this role can do what needs the other one.
-    pub fn permits(self, needed: Self) -> bool {
-        match self {
-            Self::Admin => true,
-            Self::Write => matches!(needed, Self::Write | Self::Read),
-            Self::Read => needed == Self::Read,
-            Self::Backup => needed == Self::Backup,
-        }
-    }
-
-    fn name(self) -> String {
-        format!("{self:?}").to_lowercase()
-    }
-}
-
-/// What a user can do with the notes of agents. For a role of the database, its rule decides.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, ValueEnum,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum Knowledge {
-    /// It does not learn that there are notes
-    #[default]
-    None,
-    /// Find and read notes
-    Use,
-    /// Also save and delete notes. It needs the role write
-    Add,
-}
+/// A computer that nobody used for this number of days must join again.
+const COMPUTER_DAYS: i32 = 30;
 
 /// A user in the file. It has `access` or `role`, and never both, so that a role of the database cannot
 /// get the meaning of a built-in one.
@@ -85,6 +52,9 @@ pub struct User {
     /// It is random, so nobody has it a second time.
     id: String,
     name: String,
+    /// Without it, the user is an app.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    person: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     access: Option<Role>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -97,6 +67,9 @@ pub struct User {
     /// The last day, in UTC and as days after 1970-01-01.
     last_day: Option<i32>,
     keys: Vec<Key>,
+    /// The one-time password of a person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    invitation: Option<Invitation>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -105,6 +78,18 @@ struct Key {
     sha256: String,
     /// The day of the last request, or the day when somebody made the key.
     used: i32,
+    /// Only a key of a person has these two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    computer: Option<Computer>,
+}
+
+/// A computer of a person.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Computer {
+    name: String,
+    /// The public key that checks the signatures of the person, see [`crate::serve::confirm`].
+    confirm: String,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -115,46 +100,6 @@ struct UserFile {
     /// The names of removed users. A role compares records with the name, so another person with the
     /// same name would get the records of the earlier one.
     removed: Vec<String>,
-}
-
-/// The rights of a new user.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Rights {
-    pub grant: Grant,
-    pub knowledge: Knowledge,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Grant {
-    /// The complete database.
-    All(Role),
-    /// A role of the database, which permits only some records.
-    Some(String),
-}
-
-impl Grant {
-    /// A role of the database cannot have the name of a built-in one.
-    pub fn parse(text: &str) -> Self {
-        Role::from_str(text, false).map_or_else(|_| Self::Some(text.into()), Self::All)
-    }
-}
-
-impl Rights {
-    fn check(&self) -> Result<()> {
-        match &self.grant {
-            Grant::Some(_) if self.knowledge != Knowledge::None => bail!(
-                "the rule of a role decides about the notes. Leave --knowledge out, and write \
-                 memories in the rule"
-            ),
-            Grant::All(Role::Read | Role::Backup) if self.knowledge == Knowledge::Add => {
-                bail!("only a user with the role write can add notes. Use --knowledge use")
-            }
-            Grant::All(Role::Backup) if self.knowledge != Knowledge::None => {
-                bail!("a user with the role backup cannot read notes with a request")
-            }
-            _ => Ok(()),
-        }
-    }
 }
 
 impl User {
@@ -180,6 +125,22 @@ impl User {
     fn has_ended(&self) -> bool {
         self.last_day.is_some_and(|day| today() > day)
     }
+
+    #[cfg(unix)]
+    fn can_publish(&self) -> bool {
+        self.role.is_none() && (self.publish || self.access == Some(Role::Admin))
+    }
+
+    /// Says if a key of this user works today.
+    fn permits(&self, key: &Key) -> bool {
+        !self.has_ended() && (!self.person || today() - key.used <= COMPUTER_DAYS)
+    }
+}
+
+impl Key {
+    fn of_app(secret: &str) -> Self {
+        Self { sha256: hash(secret), used: today(), computer: None }
+    }
 }
 
 impl UserFile {
@@ -197,12 +158,63 @@ impl UserFile {
             if !ids.insert(&user.id) || !names.insert(user.name.to_ascii_lowercase()) {
                 return wrong("a user is there two times");
             }
+            let is_app = |key: &Key| key.computer.is_none();
+            if user.keys.iter().any(|key| is_app(key) == user.person)
+                || user.invitation.is_some() && !user.person
+            {
+                return wrong("a key of an app and one of a person are mixed");
+            }
         }
         let mut seen = HashSet::new();
         if self.users.iter().flat_map(|user| &user.keys).any(|key| !seen.insert(&key.sha256)) {
             return wrong("a key is there two times");
         }
         Ok(self)
+    }
+
+    /// A person who can manage the users for ever: with a computer, or with a way to join.
+    fn has_admin(&self) -> bool {
+        self.users.iter().any(|user| {
+            let can_join = || user.invitation.as_ref().is_some_and(Invitation::is_open);
+            user.person
+                && user.access == Some(Role::Admin)
+                && user.last_day.is_none()
+                && (!user.keys.is_empty() || can_join())
+        })
+    }
+
+    /// The rules for all users after each change.
+    fn check_change(&self, had_admin: bool) -> Result<()> {
+        let is_endless = |user: &&User| {
+            !user.person && user.access == Some(Role::Admin) && user.last_day.is_none()
+        };
+        if let Some(user) = self.users.iter().find(is_endless) {
+            bail!("the token of an admin needs an end. Use --days for '{}'", user.name);
+        }
+        if had_admin && !self.has_admin() {
+            bail!(
+                "this is the last person who is an admin without an end. Add another one first, with \
+                 lobster user add --person --role admin"
+            );
+        }
+        Ok(())
+    }
+
+    /// Refuses a name that a user has or had.
+    fn take_name(&mut self, name: &str, again: bool) -> Result<()> {
+        check_name(name)?;
+        if self.users.iter().any(|user| user.is_named(name)) {
+            bail!("there is a user '{name}' already");
+        }
+        let was_there = |old: &String| old.eq_ignore_ascii_case(name);
+        if self.removed.iter().any(was_there) && !again {
+            bail!(
+                "there was a user '{name}'. A role can give the new one the records of the earlier \
+                 one. Use another name, or --again when this is right"
+            );
+        }
+        self.removed.retain(|old| !was_there(old));
+        Ok(())
     }
 
     fn user(&mut self, name: &str) -> Result<&mut User> {
@@ -224,6 +236,8 @@ pub struct Signed {
     publish: bool,
     /// The hash of the key.
     sha256: String,
+    /// The public key of the computer of a person. An app has none.
+    pub confirm: Option<String>,
 }
 
 impl Signed {
@@ -237,6 +251,7 @@ impl Signed {
             knowledge: user.knowledge,
             publish: user.publish,
             sha256: key.sha256.clone(),
+            confirm: key.computer.as_ref().map(|computer| computer.confirm.clone()),
         }
     }
 
@@ -251,6 +266,7 @@ impl Signed {
             knowledge: Knowledge::None,
             publish: false,
             sha256: String::new(),
+            confirm: None,
         }
     }
 
@@ -292,7 +308,9 @@ fn change(db: &Path, change: impl FnOnce(&mut UserFile) -> Result<()>) -> Result
     let path = path(db);
     replace_beside(db, &path, load, |file| {
         file.format = FORMAT;
-        change(file)
+        let had_admin = file.has_admin();
+        change(file)?;
+        file.check_change(had_admin)
     })
 }
 
@@ -308,6 +326,8 @@ fn check_name(name: &str) -> Result<()> {
 /// A user that does not exist yet.
 pub struct New<'n> {
     pub name: &'n str,
+    /// A person gets a one-time password, and an app a token.
+    pub is_person: bool,
     pub rights: Rights,
     /// It stops after this number of days.
     pub days: Option<u16>,
@@ -315,44 +335,40 @@ pub struct New<'n> {
     pub again: bool,
 }
 
-/// Adds an app, and returns its token. Only the hash stays in the file.
+/// Adds a user, and returns its token or its one-time password. Only the hash stays in the file.
 pub fn add(db: &Path, new: New<'_>) -> Result<String> {
-    let New { name, rights, days, again } = new;
+    let New { name, is_person, rights, days, again } = new;
     check_name(name)?;
     rights.check()?;
-    if days.is_none() && rights.grant == Grant::All(Role::Admin) {
-        bail!("the token of an admin needs an end. Use --days");
-    }
     if !db.try_exists()? {
         bail!("there is no database {}", db.display());
     }
     if let Grant::Some(role) = &rights.grant {
         look_for(db, role)?;
     }
-    let secret = new_secret()?;
+    let (secret, keys, invitation) = if is_person {
+        let (password, invitation) = Invitation::new()?;
+        (password, Vec::new(), Some(invitation))
+    } else {
+        let secret = new_secret()?;
+        let key = Key::of_app(&secret);
+        (secret, vec![key], None)
+    };
     let mut user = User {
         id: hex(&random::<16>()?),
         name: name.into(),
+        person: is_person,
         access: None,
         role: None,
         knowledge: Knowledge::None,
         publish: false,
         last_day: days.map(|days| today() + i32::from(days)),
-        keys: vec![Key { sha256: hash(&secret), used: today() }],
+        keys,
+        invitation,
     };
     user.set(rights);
     change(db, |file| {
-        if file.users.iter().any(|user| user.is_named(name)) {
-            bail!("there is a user '{name}' already");
-        }
-        let was_there = |old: &String| old.eq_ignore_ascii_case(name);
-        if file.removed.iter().any(was_there) && !again {
-            bail!(
-                "there was a user '{name}'. A role can give the new one the records of the earlier \
-                 one. Use another name, or --again when this is right"
-            );
-        }
-        file.removed.retain(|old| !was_there(old));
+        file.take_name(name, again)?;
         file.users.push(user);
         Ok(())
     })?;
@@ -370,14 +386,29 @@ pub fn add_app(
 ) -> Result<String> {
     let grant = only.map_or(Grant::All(role), |role| Grant::Some(role.into()));
     let rights = Rights { grant, knowledge: Knowledge::None };
-    add(db, New { name, rights, days, again: false })
+    add(db, New { name, is_person: false, rights, days, again: false })
+}
+
+/// A person who is an admin, with a computer that has these keys.
+#[cfg(test)]
+pub fn add_admin(db: &Path, name: &str, keys: &crate::ring::keys::Keys) -> Result<()> {
+    let rights = Rights { grant: Grant::All(Role::Admin), knowledge: Knowledge::None };
+    let password = add(db, New { name, is_person: true, rights, days: Some(1), again: false })?;
+    match people::join(db, &keys.joining(&password, None, "laptop")?)? {
+        people::Joined::Yes { .. } => Ok(()),
+        other => bail!("{other:?}"),
+    }
 }
 
 /// Gives an app a new token. The old one stops with the next request.
 pub fn renew(db: &Path, name: &str) -> Result<String> {
     let secret = new_secret()?;
     change(db, |file| {
-        file.user(name)?.keys = vec![Key { sha256: hash(&secret), used: today() }];
+        let user = file.user(name)?;
+        if user.person {
+            bail!("'{name}' is a person and has no token. Use lobster user invite");
+        }
+        user.keys = vec![Key::of_app(&secret)];
         Ok(())
     })?;
     Ok(secret)
@@ -391,7 +422,7 @@ pub fn add_next(db: &Path, name: &str, old: &str, new: &str) -> Result<()> {
         let user = file.user(name).ok();
         let user = user.filter(|user| user.keys.iter().any(|key| key.sha256 == old));
         let user = user.context("the token is gone")?;
-        user.keys.push(Key { sha256: hash(new), used: today() });
+        user.keys.push(Key::of_app(new));
         Ok(())
     })
 }
@@ -439,21 +470,21 @@ pub fn remove_if_there(db: &Path, name: &str) -> Result<bool> {
 pub fn set_rights(db: &Path, name: &str, rights: Rights) -> Result<()> {
     rights.check()?;
     change(db, |file| {
-        let user = file.user(name)?;
-        if user.last_day.is_none() && rights.grant == Grant::All(Role::Admin) {
-            bail!("the token of an admin needs an end. Use --days");
-        }
-        user.set(rights);
+        file.user(name)?.set(rights);
         Ok(())
     })
+}
+
+/// The names of the users that have a role of the database.
+pub fn with_role(db: &Path, role: &str) -> Result<Vec<String>> {
+    let users = load(&path(db))?.users.into_iter();
+    Ok(users.filter(|user| user.role.as_deref() == Some(role)).map(|user| user.name).collect())
 }
 
 /// Refuses to remove a role of the database that a user has. Another role with the same name would give
 /// this user its records.
 pub fn check_unused(db: &Path, role: &str) -> Result<()> {
-    let users = load(&path(db))?.users;
-    let own = users.iter().filter(|user| user.role.as_deref() == Some(role));
-    let names: Vec<_> = own.map(|user| user.name.as_str()).collect();
+    let names = with_role(db, role)?;
     if names.is_empty() {
         return Ok(());
     }

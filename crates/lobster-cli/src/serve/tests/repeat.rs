@@ -14,7 +14,8 @@ struct Answer {
 
 /// Sends a write with a key and a secret.
 async fn write(server: &Server, secret: &str, key: &str, path: &str, body: &str) -> Answer {
-    let head = format!("Authorization: Bearer {secret}\r\nIdempotency-Key: {key}\r\n");
+    let sign = server.sign(secret, "POST", path, body).await;
+    let head = format!("Authorization: Bearer {secret}\r\nIdempotency-Key: {key}\r\n{sign}");
     let (head, body) = whole(server, request("POST", path, &head, body)).await;
     let status = head[9..12].parse().unwrap();
     Answer { status, is_replay: head.contains(REPLAYED), body }
@@ -196,7 +197,7 @@ async fn a_client_with_fewer_rights_gets_no_old_answer() {
     assert_eq!(write(&server, &secret, KEY, "/v1/write", &body).await.body, hidden);
     // Without the token, nobody gets it.
     let path = server.dir.join("shop.lobster");
-    users::run(users::Command::Remove { db: path, name: "anna".into() }).unwrap();
+    users::run(users::Command::Remove { at: users::At::file(path), name: "anna".into() }).unwrap();
     assert_eq!(write(&server, &secret, KEY, "/v1/write", &body).await.status, 401);
     server.stop().await;
 }
@@ -280,8 +281,7 @@ async fn a_repeat_after_the_role_is_gone_tells_that_the_write_is_saved() {
     for (key, path, body) in &requests {
         assert_eq!(write(&server, &secret, key, path, body).await.status, 200);
     }
-    let none = json!({ "changes": [{ "op": "set_roles", "roles": [] }] }).to_string();
-    assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &none).await.0, 200);
+    server.set_roles(json!([]));
     for (key, path, body) in &requests {
         let old = write(&server, &secret, key, path, body).await;
         assert!(old.status == 409 && !old.is_replay, "{path}: {}", old.body);

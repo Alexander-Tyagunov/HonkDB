@@ -22,5 +22,6 @@
     {"op": "set_roles", "roles": [{"name": "own", "rule": "read products; write orders where owner = me()"}]}
   ],
   "tokens": {"read": "read", "write": "write", "admin": "admin", "anna": "own"},
+  "people": ["admin"],
   "knowledge": {"read": "use", "write": "add"}
 }

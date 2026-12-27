@@ -395,7 +395,7 @@ async fn a_request_without_a_valid_token_gets_nothing() {
     last["last_day"] = (last["last_day"].as_i64().unwrap() - 2).into();
     fs::write(&file, tokens.to_string()).unwrap();
     let gone = users::add_app(&path, "gone", Role::Admin, None, Some(1)).unwrap();
-    users::run(users::Command::Remove { db: path, name: "gone".into() }).unwrap();
+    users::run(users::Command::Remove { at: users::At::file(path), name: "gone".into() }).unwrap();
 
     let header = |value: &str| format!("Authorization: {value}\r\n");
     let mut wrong = secret.clone();

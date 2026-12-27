@@ -13,11 +13,15 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
+use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use common::TestDir;
 use serde_json::{Value as Json, json};
 
-const MEMBERS: [&str; 10] =
-    ["name", "method", "path", "token", "json", "parts", "headers", "raw", "times", "answer"];
+const MEMBERS: [&str; 11] = [
+    "name", "method", "path", "token", "signed", "json", "parts", "headers", "raw", "times",
+    "answer",
+];
 const ANSWER_MEMBERS: [&str; 8] =
     ["status", "code", "json", "has", "lacks", "headers", "text", "same_as"];
 const ERROR_MEMBERS: [&str; 7] = ["code", "message", "hint", "start", "end", "position", "detail"];
@@ -29,6 +33,10 @@ fn dir() -> PathBuf {
 fn read_json(name: &str) -> Json {
     let text = fs::read_to_string(dir().join(name)).unwrap();
     serde_json::from_str(&text).unwrap_or_else(|error| panic!("{name}: {error}"))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn list(json: &Json) -> &[Json] {
@@ -52,6 +60,8 @@ struct Answer {
 struct Server {
     address: String,
     tokens: HashMap<String, String>,
+    /// The keys with which the people sign.
+    keys: HashMap<String, Ed25519KeyPair>,
     /// These two go away at the end in this order.
     _program: common::Server,
     _dir: TestDir,
@@ -65,7 +75,10 @@ impl Server {
         let db = path.to_str().unwrap();
         run(&["new", db]);
         let setup = read_json("setup.json");
-        let owner = run(&["user", "add", db, "owner", "--role", "admin"]);
+        let changes: Vec<_> = list(&setup["changes"]).iter().chain(more).collect();
+        let file = dir.join("setup.json");
+        fs::write(&file, json!({ "changes": changes }).to_string()).unwrap();
+        run(&["schema", "apply", db, "--file", file.to_str().unwrap()]);
         let options = list(&setup["options"]).iter().chain(options);
         let child = common::lobster()
             .args(["serve", db, "--listen", "127.0.0.1:0"])
@@ -82,20 +95,52 @@ impl Server {
             }
         };
         std::thread::spawn(move || log.for_each(drop));
-        let tokens = HashMap::from([("owner".to_owned(), owner)]);
-        let mut server = Self { address, tokens, _program: program, _dir: dir };
-        let changes: Vec<_> = list(&setup["changes"]).iter().chain(more).collect();
-        let body = json!({ "changes": changes });
-        let answer = server.send(&json!({ "path": "/v1/write", "token": "owner", "json": body }));
-        assert_eq!(answer.status, 200, "{}", answer.body);
+        let (tokens, keys) = (HashMap::new(), HashMap::new());
+        let mut server = Self { address, tokens, keys, _program: program, _dir: dir };
         for (name, role) in setup["tokens"].as_object().unwrap() {
             let notes = setup["knowledge"][name].as_str().unwrap_or("none");
             let role = role.as_str().unwrap();
-            let args = ["user", "add", db, name, "--role", role, "--knowledge", notes];
-            let token = run(&args);
-            server.tokens.insert(name.clone(), token);
+            let mut args = vec!["user", "add", db, name, "--role", role, "--knowledge", notes];
+            if list(&setup["people"]).contains(&json!(name)) {
+                args.push("--person");
+                server.join(name, &run(&args));
+            } else {
+                server.tokens.insert(name.clone(), run(&args));
+            }
         }
         server
+    }
+
+    /// Makes the keys of a person as the contract says, with nothing from the program.
+    fn join(&mut self, name: &str, password: &str) {
+        let mut bytes = [0; 64];
+        SystemRandom::new().fill(&mut bytes).unwrap();
+        let token = format!("lob_{}", hex(&bytes[..32]));
+        let keys = Ed25519KeyPair::from_seed_unchecked(&bytes[32..]).unwrap();
+        let body = json!({
+            "password": password,
+            "computer": "test",
+            "key_sha256": hex(digest(&SHA256, token.as_bytes()).as_ref()),
+            "confirm_key": hex(keys.public_key().as_ref()),
+        });
+        let answer = self.send(&json!({ "path": "/v1/join", "json": body }));
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        self.tokens.insert(name.to_owned(), token);
+        self.keys.insert(name.to_owned(), keys);
+    }
+
+    /// The header with the signature of the person who sends the case.
+    fn sign(&self, case: &Json, body: &str) -> String {
+        let name = case["token"].as_str().unwrap();
+        let answer = self.send(&json!({ "path": "/v1/sign", "token": name }));
+        let to_sign: Json = serde_json::from_str(&answer.body).unwrap();
+        let [instance, value] = ["instance", "value"].map(|part| to_sign[part].as_str().unwrap());
+        let (path, hash) = (case["path"].as_str().unwrap(), digest(&SHA256, body.as_bytes()));
+        let text = format!(
+            "lobster-signature-1\n{instance}\n{value}\nPOST {path}\n{}\n",
+            hex(hash.as_ref())
+        );
+        format!("{value}.{}", hex(self.keys[name].sign(text.as_bytes()).as_ref()))
     }
 
     fn fill(&self, text: &str) -> String {
@@ -124,6 +169,9 @@ impl Server {
         }
         if let Some(token) = case["token"].as_str() {
             headers.push(("Authorization", format!("Bearer {}", self.tokens[token])));
+        }
+        if case["signed"] == true {
+            headers.push(("Lobster-Signature", self.sign(case, &body)));
         }
         let given = list(&case["headers"]);
         let own = [("Host", self.address.clone()), ("Content-Length", body.len().to_string())];
@@ -367,8 +415,7 @@ fn the_manifest_has_each_file() {
     names.sort();
     let sums = names.iter().map(|name| {
         let sum = digest(&SHA256, read(name).as_bytes());
-        let hex: String = sum.as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
-        format!("{hex}  {name}\n")
+        format!("{}  {name}\n", hex(sum.as_ref()))
     });
     let help = "a file changed: raise the second number in VERSION, and write SHA256SUMS again as in \
                 the README";

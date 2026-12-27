@@ -58,7 +58,18 @@ impl Target {
         remote: &RemoteArgs,
         open: impl FnOnce(&Path) -> Result<Database>,
     ) -> Result<Self> {
-        match remote.place(db)? {
+        Self::open_for_rules(db, remote, false, open)
+    }
+
+    /// The same for a command that shows roles, triggers or scheduled actions. With `is_change`, it also
+    /// opens the key for the signature.
+    pub fn open_for_rules(
+        db: &Path,
+        remote: &RemoteArgs,
+        is_change: bool,
+        open: impl FnOnce(&Path) -> Result<Database>,
+    ) -> Result<Self> {
+        match remote.place_to_sign(db, is_change)? {
             Some(place) => Self::connect(place),
             None => Ok(Self::File(open(db)?)),
         }

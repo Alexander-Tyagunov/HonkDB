@@ -5,6 +5,7 @@
 mod api;
 mod backups;
 mod clock;
+pub mod confirm;
 mod errors;
 mod export;
 pub mod guard;
@@ -17,6 +18,7 @@ mod listen;
 mod load;
 mod metrics;
 mod notify;
+mod people;
 pub mod pictures;
 pub mod place;
 mod planned;

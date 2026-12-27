@@ -22,7 +22,13 @@ fn items() -> (Database, TestDir) {
 }
 
 fn author() -> Author {
-    Author { name: "test".into(), is_owner: true, sight: Sight::ALL, stops: Vec::new() }
+    Author {
+        name: "test".into(),
+        is_owner: true,
+        can_set_rules: true,
+        sight: Sight::ALL,
+        stops: Vec::new(),
+    }
 }
 
 fn parse(changes: &Json) -> Changes {

@@ -19,7 +19,7 @@ mod limits;
 pub(crate) mod listen;
 pub(crate) mod memory;
 mod pages;
-mod password;
+pub mod password;
 mod people;
 pub(crate) mod places;
 mod plot;

@@ -37,6 +37,14 @@ pub enum Route {
     #[cfg(unix)]
     ChangeViews,
     Mcp,
+    /// A computer of a person joins with a one-time password.
+    Join,
+    /// Gives the computer of a person a value to sign.
+    Sign,
+    /// Gives the computer of a person new keys.
+    Renew,
+    Users,
+    ChangeUsers,
 }
 
 impl Route {
@@ -64,6 +72,11 @@ impl Route {
             #[cfg(unix)]
             "/v1/views" => Self::Views,
             "/mcp" => Self::Mcp,
+            "/v1/join" => Self::Join,
+            "/v1/sign" => Self::Sign,
+            "/v1/renew" => Self::Renew,
+            "/v1/users" if method == Method::POST => Self::ChangeUsers,
+            "/v1/users" => Self::Users,
             _ => return None,
         })
     }
@@ -96,6 +109,13 @@ impl Route {
             Self::ChangeViews => ("change_views", Method::POST, Some(Role::Read)),
             // The server of the tools looks at the role again before a write.
             Self::Mcp => ("mcp", Method::POST, Some(Role::Read)),
+            // Nobody knows the client before this, so it has its own checks.
+            Self::Join => ("join", Method::POST, None),
+            // Each person can do these two, also with the role backup.
+            Self::Sign => ("sign", Method::POST, Some(Role::Read)),
+            Self::Renew => ("renew", Method::POST, Some(Role::Read)),
+            Self::Users => ("users", Method::GET, Some(Role::Admin)),
+            Self::ChangeUsers => ("change_users", Method::POST, Some(Role::Admin)),
         }
     }
 
@@ -115,6 +135,8 @@ impl Route {
                 | Self::History
                 | Self::PutFile
                 | Self::Mcp
+                | Self::Renew
+                | Self::ChangeUsers
         )
     }
 }
@@ -216,6 +238,12 @@ impl Reply {
     pub fn busy() -> Self {
         let message = "the server is busy, and nothing was saved: try again";
         Self::error(Code::BUSY, message).wait(Duration::from_secs(5))
+    }
+
+    /// The user lost a right or its key while the request ran. It gets no data of before.
+    pub fn other_rights() -> Self {
+        let message = "the rights of this user changed during the request: send it again";
+        Self::error(Code::BUSY, message).wait(Duration::from_secs(1))
     }
 
     pub fn crashed() -> Self {

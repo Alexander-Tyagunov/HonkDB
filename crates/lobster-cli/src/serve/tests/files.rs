@@ -50,7 +50,8 @@ async fn ask(
 
 async fn write(server: &Server, token: &str, changes: &Json) -> (u16, String) {
     let body = json!({ "changes": changes }).to_string();
-    let (status, _, answer) = ask(server, token, "POST", "/v1/write", "", &body).await;
+    let sign = server.sign(token, "POST", "/v1/write", &body).await;
+    let (status, _, answer) = ask(server, token, "POST", "/v1/write", &sign, &body).await;
     (status, answer)
 }
 

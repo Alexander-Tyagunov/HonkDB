@@ -6,7 +6,7 @@ use std::fs::{self, File};
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use lobster_core::{Database, MAX_FILE, QueryOptions, Schedule, Storage, Value};
@@ -27,6 +27,7 @@ use super::limits::Limits;
 use super::listen::Listeners;
 use super::tls::Tls;
 use super::{State, serve};
+use crate::ring::keys::Keys;
 use crate::test_dir::TestDir;
 use crate::users::{self, Role, Users};
 
@@ -43,6 +44,7 @@ mod memory;
 mod notes;
 mod one_rule;
 mod parts;
+mod people;
 mod pictures;
 mod planned;
 mod queries;
@@ -56,6 +58,9 @@ mod values;
 #[cfg(unix)]
 mod views;
 mod work;
+
+/// The keys of the admin at each server. The admin is a person, because an app can change no role.
+static ADMIN: LazyLock<Keys> = LazyLock::new(|| Keys::new().unwrap());
 
 struct Server {
     address: String,
@@ -97,8 +102,10 @@ impl Server {
         })
         .unwrap();
         let path = dir.join("shop.lobster");
-        let tokens = [Role::Read, Role::Write, Role::Admin]
+        let [read, write] = [Role::Read, Role::Write]
             .map(|role| users::add_app(&path, &format!("{role:?}"), role, None, Some(1)).unwrap());
+        users::add_admin(&path, "Admin", &ADMIN).unwrap();
+        let tokens = [read, write, ADMIN.token.to_string()];
         Self::run(listeners, dir, db, tokens, tls, limits, Clock::default())
     }
 
@@ -170,8 +177,23 @@ impl Server {
 
     /// Sends one request with the token of a role.
     async fn send(&self, role: Role, method: &str, path: &str, body: &str) -> (u16, String) {
-        let head = self.login(role);
+        let token = &self.tokens[role as usize];
+        let head = self.login(role) + &self.sign(token, method, path, body).await;
         exchange(self.connect().await, request(method, path, &head, body)).await
+    }
+
+    /// The signature of the admin for a change of the rules, or nothing for all other requests.
+    async fn sign(&self, token: &str, method: &str, path: &str, body: &str) -> String {
+        let is_change = path == "/v1/users" || path == "/v1/write" && body.contains("\"set_");
+        if token != ADMIN.token.as_str() || method != "POST" || !is_change {
+            return String::new();
+        }
+        let head = format!("Authorization: Bearer {token}\r\n");
+        let answer = exchange(self.connect().await, request("POST", "/v1/sign", &head, "")).await;
+        // Without a value, the request itself gets the error of the server.
+        let Ok(to_sign) = serde_json::from_str(&answer.1) else { return String::new() };
+        let sign = ADMIN.confirm.sign(&to_sign, method, path, body.as_bytes()).unwrap();
+        format!("Lobster-Signature: {sign}\r\n")
     }
 
     fn login(&self, role: Role) -> String {
@@ -180,6 +202,12 @@ impl Server {
 
     async fn insert(&self, role: Role, name: &str) -> (u16, String) {
         self.send(role, "POST", "/v1/write", &insert(name).to_string()).await
+    }
+
+    /// Sets the roles as the owner of the file. Over the network, a role with a user stays.
+    fn set_roles(&self, roles: Json) {
+        let roles: Vec<lobster_core::Role> = serde_json::from_value(roles).unwrap();
+        self.db.change(move |writer| writer.set_roles(roles.clone())).unwrap();
     }
 
     fn count(&self) -> String {
@@ -856,8 +884,7 @@ async fn a_token_with_a_role_of_the_database_sees_only_its_records() {
     assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &role("read items")).await.0, 200);
     assert!(!send("POST", "/mcp", &list).await.1.contains(r#""name":"write""#));
     assert_eq!(write(insert("anna")).await.0, 403);
-    let none = json!({ "changes": [{ "op": "set_roles", "roles": [] }] }).to_string();
-    assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &none).await.0, 200);
+    server.set_roles(json!([]));
     let (status, body) = send("POST", "/v1/query", count).await;
     assert!(status == 403 && body.contains("the role of this client does not work"), "{body}");
     assert!(!body.contains("sales"), "{body}");
@@ -870,7 +897,7 @@ async fn a_removed_token_stops_at_once() {
     let server = Server::start().await;
     let db = server.dir.join("shop.lobster");
     assert_eq!(server.insert(Role::Write, "a").await.0, 200);
-    users::run(users::Command::Remove { db, name: "Write".into() }).unwrap();
+    users::run(users::Command::Remove { at: users::At::file(db), name: "Write".into() }).unwrap();
     assert_eq!(server.insert(Role::Write, "b").await.0, 401);
     assert_eq!(server.count(), "1");
     server.stop().await;

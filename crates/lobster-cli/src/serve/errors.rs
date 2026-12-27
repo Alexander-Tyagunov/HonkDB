@@ -35,6 +35,9 @@ impl Code {
     pub const RESULT_TOO_LARGE: Self = Self("result_too_large", StatusCode::UNPROCESSABLE_ENTITY);
     pub const RATE_LIMITED: Self = Self("rate_limited", StatusCode::TOO_MANY_REQUESTS);
     pub const BACKUP_RUNNING: Self = Self("backup_running", StatusCode::CONFLICT);
+    pub const ALREADY_USED: Self = Self("already_used", StatusCode::CONFLICT);
+    pub const ROLE_IN_USE: Self = Self("role_in_use", StatusCode::CONFLICT);
+    pub const WRONG_SIGNATURE: Self = Self("wrong_signature", StatusCode::FORBIDDEN);
     pub const KEY_REUSED: Self = Self("key_reused", StatusCode::CONFLICT);
     pub const NO_BACKUP_DIR: Self = Self("no_backup_dir", StatusCode::CONFLICT);
     #[cfg(unix)]

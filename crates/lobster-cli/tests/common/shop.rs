@@ -51,12 +51,18 @@ impl Drop for Shop {
 
 impl Shop {
     pub fn new(name: &str, more: &[&str]) -> Self {
-        let mut shop = Self::empty(name);
+        let mut shop = Self::with_orders(name);
+        shop.serve(more);
+        shop
+    }
+
+    /// With the database `db`, and without a server.
+    pub fn with_orders(name: &str) -> Self {
+        let shop = Self::empty(name);
         fs::write(shop.dir.join("a.csv"), "name,total\nBo,1.50\nCy,12345678901.25\n\"D,e\",\n")
             .unwrap();
         shop.finish(&["new", "db"]);
         shop.finish(&["import", "db", "a.csv", "--into", "orders"]);
-        shop.serve(more);
         shop
     }
 
@@ -102,6 +108,8 @@ impl Shop {
         let _ = fs::remove_file(self.dir.join("words"));
         let mut command = super::lobster();
         command.current_dir(&*self.dir).env("HERE", &*self.dir).env("TMPDIR", self.dir.join("tmp"));
+        // For the key ring.
+        command.env("HOME", &*self.dir);
         command.env("PATH", self.dir.join("bin")).env("SSH_ASKPASS", "/bin/false");
         command.args(args).stdin(Stdio::null());
         command.stdout(Stdio::piped()).stderr(Stdio::piped());

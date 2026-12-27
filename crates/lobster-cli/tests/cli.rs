@@ -406,6 +406,8 @@ fn the_owner_sets_a_role_and_looks_at_the_data_with_it() {
     let token = ["user", "add", "a.lobster", "anna@example.com", "--role", "own"];
     assert!(lobster(&dir, &token).contains("lob_"));
     assert!(lobster(&dir, &["user", "list", "a.lobster"]).contains("own"));
+    assert!(refused(&dir, &["role", "a.lobster", "own", "--remove"]).contains("anna@example.com"));
+    lobster(&dir, &["user", "remove", "a.lobster", "anna@example.com"]);
     assert_eq!(lobster(&dir, &["role", "a.lobster", "own", "--remove"]), "");
 }
 

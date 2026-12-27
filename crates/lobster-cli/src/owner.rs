@@ -104,7 +104,8 @@ pub const BY: &str = "command line";
 
 /// The person at the command line, who can do everything.
 pub fn author() -> Author {
-    Author { name: BY.into(), is_owner: true, sight: Sight::ALL, stops: Vec::new() }
+    let (is_owner, can_set_rules) = (true, true);
+    Author { name: BY.into(), is_owner, can_set_rules, sight: Sight::ALL, stops: Vec::new() }
 }
 
 /// The commands of `lobster schema`.
@@ -136,7 +137,7 @@ impl SchemaCommand {
         let text = fs::read(&file).with_context(|| format!("cannot read {}", file.display()))?;
         names::check(&text).with_context(wrong)?;
         let changes: Changes = serde_json::from_slice(&text).with_context(wrong)?;
-        if let Some(place) = remote.place(&db)? {
+        if let Some(place) = remote.place_to_sign(&db, changes.need_signature())? {
             let losses = changes.losses();
             let mut lines = vec![format!("In {}, this file", db.display())];
             lines.extend(losses);
@@ -188,7 +189,7 @@ impl TriggerArgs {
         let is_change = name.is_some();
         anyhow::ensure!(!is_change || remove || rule.is_some(), "give a rule, or --remove");
         check_all(&db, rule.as_deref(), yes)?;
-        let mut target = Target::open(&db, &remote, open)?;
+        let mut target = Target::open_for_rules(&db, &remote, is_change, open)?;
         if is_change {
             let change = json!({
                 "op": "set_trigger", "collection": collection, "name": name, "rule": rule,
@@ -247,7 +248,7 @@ impl ScheduleArgs {
             "give a rule, --run or --remove"
         );
         check_all(&db, rule.as_deref(), yes)?;
-        let mut target = Target::open(&db, &remote, open)?;
+        let mut target = Target::open_for_rules(&db, &remote, is_change, open)?;
         if let Some(name) = name.as_ref().filter(|_| run) {
             let now = target.schedules()?.into_iter().find(|schedule| schedule.name == *name);
             check_all(&db, now.map(|schedule| schedule.rule).as_deref(), yes)?;
@@ -299,7 +300,7 @@ impl RoleArgs {
         let Self { db, name, rule, remove, yes, remote } = self;
         let is_change = name.is_some();
         anyhow::ensure!(!is_change || remove || rule.is_some(), "give a rule, or --remove");
-        let mut target = Target::open(&db, &remote, open)?;
+        let mut target = Target::open_for_rules(&db, &remote, is_change, open)?;
         if let (Some(name), true, Target::File(_)) = (&name, remove, &target) {
             crate::users::check_unused(&db, name)?;
         }

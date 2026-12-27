@@ -22,6 +22,7 @@ tags:
   - name: data
   - name: files
   - name: owner
+  - name: people
   - name: health
 paths:
   /healthz:
@@ -270,6 +271,7 @@ paths:
       x-state: fixed
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Signature"
       requestBody:
         required: true
         content:
@@ -469,7 +471,7 @@ paths:
       x-read: false
       tags: [owner]
       summary: Write a checked copy to the backup directory of the server
-      x-role: admin
+      x-role: backup
       x-state: fixed
       responses:
         "200":
@@ -494,7 +496,7 @@ paths:
       x-read: true
       tags: [owner]
       summary: Numbers for Prometheus
-      x-role: admin
+      x-role: backup
       x-state: fixed
       responses:
         "200":
@@ -506,6 +508,121 @@ paths:
           content:
             text/plain:
               schema: { type: string }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/join:
+    parameters: [{ $ref: "#/components/parameters/RequestCheck" }]
+    post:
+      operationId: join
+      x-read: false
+      tags: [people]
+      summary: A computer of a person joins with a one-time password
+      security: []
+      x-state: draft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Join" }
+      responses:
+        "200":
+          description: The computer can use its first key as a token now. The same request again gets the same answer.
+          headers:
+            Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
+            Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+            Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Joined" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/sign:
+    parameters: [{ $ref: "#/components/parameters/RequestCheck" }]
+    post:
+      operationId: sign
+      x-read: false
+      tags: [people]
+      summary: A value for one signature of a person
+      x-role: read
+      x-state: draft
+      responses:
+        "200":
+          description: It works one time and for two minutes
+          headers:
+            Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
+            Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+            Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ToSign" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/renew:
+    parameters: [{ $ref: "#/components/parameters/RequestCheck" }]
+    post:
+      operationId: renew
+      x-read: false
+      tags: [people]
+      summary: New keys for the computer that asks. It always needs a signature
+      x-role: read
+      parameters: [{ $ref: "#/components/parameters/Signature" }]
+      x-state: draft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewKeys" }
+      responses:
+        "200":
+          description: The old keys of this computer stop, and the new ones work
+          headers:
+            Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
+            Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+            Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Renewed" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/users:
+    parameters: [{ $ref: "#/components/parameters/RequestCheck" }]
+    get:
+      operationId: users
+      x-read: true
+      tags: [people]
+      summary: The people and the apps that can use the server
+      x-role: admin
+      x-state: draft
+      responses:
+        "200":
+          description: All users without their secrets
+          headers:
+            Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
+            Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+            Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Users" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: change_users
+      x-read: false
+      tags: [people]
+      summary: Add, change or remove one user. It always needs a signature
+      x-role: admin
+      parameters: [{ $ref: "#/components/parameters/Signature" }]
+      x-state: draft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserChange" }
+      responses:
+        "200":
+          description: The user has the new rights from the next request
+          headers:
+            Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
+            Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+            Lobster-Request-Check: { $ref: "#/components/headers/RequestCheck" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChangedUser" }
         default: { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
@@ -551,6 +668,15 @@ components:
         At least 128 random bits for this call. A second try sends the same key and the same bytes. Only when
         idempotency in /v1/info gives a time.
       schema: { type: string, pattern: "^[A-Za-z0-9_-]{22,64}$" }
+    Signature:
+      name: Lobster-Signature
+      in: header
+      required: false
+      x-state: draft
+      description: >-
+        The value of /v1/sign, a dot, and the Ed25519 signature as 128 hexadecimal digits. In /v1/write, a change of roles, triggers
+        or scheduled actions needs it, and each request to /v1/users and /v1/renew. README.md has the text to sign.
+      schema: { type: string, pattern: "^[0-9a-f]{64}[.][0-9a-f]{128}$" }
   responses:
     Ok:
       description: The text "ok" and a line end
@@ -584,6 +710,132 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
   schemas:
+    Join:
+      description: The computer made both keys itself. README.md has the steps.
+      x-state: draft
+      type: object
+      additionalProperties: false
+      required: [password, computer, key_sha256, confirm_key]
+      properties:
+        password: { type: string, description: The one-time password from an admin }
+        name: { type: [string, "null"], description: "Another name, only for the first admin of a database" }
+        computer: { type: string, pattern: "^[A-Za-z0-9_.@+-]{1,64}$", description: How the person calls the computer }
+        key_sha256: { type: string, pattern: "^[0-9a-f]{64}$", description: The SHA-256 of the text of the first key }
+        confirm_key: { type: string, pattern: "^[0-9a-f]{64}$", description: The public Ed25519 key }
+    Joined:
+      x-state: draft
+      type: object
+      required: [user, role, database_role, instance]
+      properties:
+        user: { type: string }
+        role: { enum: [read, write, admin, backup, null] }
+        database_role: { type: [string, "null"] }
+        instance: { type: string }
+    NewKeys:
+      description: The computer made both keys itself, as for /v1/join
+      x-state: draft
+      type: object
+      additionalProperties: false
+      required: [key_sha256, confirm_key]
+      properties:
+        key_sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+        confirm_key: { type: string, pattern: "^[0-9a-f]{64}$" }
+    Renewed:
+      x-state: draft
+      type: object
+      required: [user]
+      properties:
+        user: { type: string }
+    ToSign:
+      x-state: draft
+      type: object
+      required: [value, instance]
+      properties:
+        value: { type: string, pattern: "^[0-9a-f]{64}$" }
+        instance: { type: string, pattern: "^[0-9a-f]{32}$" }
+    Users:
+      x-state: draft
+      type: object
+      required: [users]
+      properties:
+        users: { type: array, items: { $ref: "#/components/schemas/User" } }
+    User:
+      x-state: draft
+      type: object
+      required: [name, person, role, database_role, knowledge, publish, last_day, used, computers, can_join_until]
+      properties:
+        name: { type: string }
+        person: { type: boolean, description: false for an app }
+        role: { enum: [read, write, admin, backup, null], description: Null with a role of the database }
+        database_role: { type: [string, "null"] }
+        knowledge: { enum: [none, use, add], description: The right to the notes of agents }
+        publish: { type: boolean }
+        last_day: { type: [string, "null"], format: date }
+        used: { type: [string, "null"], format: date, description: The day of the last request or of the newest key }
+        computers:
+          type: array
+          items:
+            type: object
+            required: [name, used, has_ended]
+            properties:
+              name: { type: string }
+              used: { type: [string, "null"], format: date }
+              has_ended: { type: boolean, description: Nobody used it for 30 days }
+        can_join_until: { type: [string, "null"], format: date-time, description: The end of a one-time password that nobody used yet }
+    UserChange:
+      description: One change. A user keeps the rights that a change does not name.
+      x-state: draft
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [op, name, role, days]
+          properties:
+            op: { enum: [add] }
+            name: { type: string }
+            person: { type: boolean, default: false }
+            role: { type: string, description: "read, write, admin, backup, or a role of the database" }
+            knowledge: { enum: [none, use, add], default: none }
+            days: { type: [integer, "null"], minimum: 1, maximum: 65535, description: Null is no end. An app that is an admin needs an end }
+            again: { type: boolean, default: false, description: The name can be the one of a removed user }
+        - type: object
+          additionalProperties: false
+          required: [op, name]
+          properties:
+            op: { enum: [change] }
+            name: { type: string }
+            role: { type: [string, "null"] }
+            knowledge: { enum: [none, use, add, null] }
+            days: { type: [integer, "null"], minimum: 1, maximum: 65535 }
+            no_end: { type: boolean, default: false }
+            publish: { type: [boolean, "null"] }
+        - type: object
+          additionalProperties: false
+          required: [op, name]
+          properties:
+            op: { enum: [invite] }
+            name: { type: string }
+            end_others: { type: boolean, default: false, description: All computers of the person stop }
+        - type: object
+          additionalProperties: false
+          required: [op, name, computer]
+          properties:
+            op: { enum: [forget] }
+            name: { type: string }
+            computer: { type: string }
+        - type: object
+          additionalProperties: false
+          required: [op, name]
+          properties:
+            op: { enum: [token, remove] }
+            name: { type: string }
+    ChangedUser:
+      x-state: draft
+      type: object
+      required: [user]
+      properties:
+        user: { oneOf: [{ $ref: "#/components/schemas/User" }, { type: "null" }], description: Null after remove }
+        token: { type: string, description: The new token of an app. The server never shows it again }
+        password: { type: string, description: The new one-time password of a person }
     Error:
       type: object
       required: [error]
@@ -600,11 +852,11 @@ components:
               x-known-codes:
                 "400": [invalid_request, invalid_query, invalid_input, invalid_value, unknown_name, same_name]
                 "401": [unauthorized]
-                "403": [forbidden, not_allowed, owner_only]
+                "403": [forbidden, not_allowed, owner_only, wrong_signature]
                 "404": [not_found, record_not_found]
                 "405": [method_not_allowed]
                 "408": [request_timeout]
-                "409": [id_exists, not_unique, broken_link, backup_running, no_backup_dir, no_views, cursor_expired, key_reused, record_changed, note_exists, roles_can_use, name_retired, saved_answer_unavailable]
+                "409": [id_exists, not_unique, broken_link, backup_running, no_backup_dir, no_views, already_used, role_in_use, cursor_expired, key_reused, record_changed, note_exists, roles_can_use, name_retired, saved_answer_unavailable]
                 "413": [request_too_large]
                 "421": [wrong_host]
                 "422": [required, check_failed, query_too_large, query_timeout, result_too_large, write_too_large, too_many_renames]

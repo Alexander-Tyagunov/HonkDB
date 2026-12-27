@@ -18,16 +18,18 @@ use lobster_core::{
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use serde::Deserialize;
-use tokio::sync::watch;
+use tokio::sync::{Semaphore, watch};
 
 use super::State;
 use super::backups::Backups;
 use super::clock::Clock;
+use super::confirm::Values;
 use super::errors::{self, Code, Problem, parse};
 use super::guard::{Hosts, Logins};
 use super::limits::{Kind, Limits, MAX_RESPONSE, Turn};
 use super::load;
 use super::metrics::Metrics;
+use super::people::JOINS;
 use super::pictures::Room;
 use super::place::{self, Disk};
 use super::repeat;
@@ -41,7 +43,7 @@ use crate::history;
 use crate::lines::{Stop, Unread};
 use crate::mcp::Client;
 use crate::mcp::docs::WebAddress;
-use crate::users::{Role, Users};
+use crate::users::{self, Role, Signed, Users};
 use crate::values::Form;
 use crate::{describe, log, mcp, notes, owner, pattern};
 
@@ -60,6 +62,9 @@ pub struct App {
     pub(super) disk: Disk,
     pub(super) users: Users,
     pub(super) logins: Logins,
+    /// The places for clients that nobody knows yet.
+    pub(super) joins: Arc<Semaphore>,
+    pub(super) values: Values,
     pub hosts: Hosts,
     /// Another one after each start.
     pub(super) instance: String,
@@ -128,6 +133,8 @@ impl App {
             disk,
             users,
             logins: Logins::default(),
+            joins: Arc::new(Semaphore::new(JOINS)),
+            values: Values::default(),
             hosts: Hosts::default(),
             instance: random_id(),
             state_key: hmac::Key::generate(hmac::HMAC_SHA256, &SystemRandom::new()).ok(),
@@ -142,6 +149,14 @@ impl App {
             #[cfg(unix)]
             views: None,
         }
+    }
+
+    /// Says if a user still has its key and the rights from the start of its request.
+    pub(super) fn has_rights(&self, user: &Signed) -> bool {
+        self.users.has(user).unwrap_or_else(|error| {
+            log::error(&format!("{error:#}"));
+            false
+        })
     }
 
     pub fn can_read(&self) -> bool {
@@ -241,7 +256,11 @@ impl App {
             Route::Views => self.list_views(&client).await,
             #[cfg(unix)]
             Route::ChangeViews => Err(Reply::crashed()),
-            Route::Health | Route::Ready | Route::Export => Err(Reply::crashed()),
+            Route::Health | Route::Ready | Route::Export | Route::Join => Err(Reply::crashed()),
+            Route::Sign => self.sign_value(&client),
+            Route::Renew => self.renew(&parts, &client, body).await,
+            Route::Users => self.users().await,
+            Route::ChangeUsers => self.change_users(&parts, &client, body).await,
             Route::Info => Ok(self.info(&client)),
             Route::Metrics => {
                 self.blocking((), |app| {
@@ -314,9 +333,13 @@ impl App {
                 self.limits.pool.run(recall).await.unwrap_or_else(|| Err(Reply::crashed()))
             }
             Route::Write => {
+                let is_signed = self.is_signed(&parts, &client, &body)?;
                 let place = take(Kind::Writes).await?;
                 self.blocking(place, move |app| {
+                    let mut client = client;
+                    client.author.can_set_rules = is_signed;
                     let changes = parse::<Changes>(&body)?.with_text(body.clone());
+                    app.check_roles(&changes, &client)?;
                     let changes = changes.with_memory(app.limits.schema_memory);
                     let key = key.map(|key| key.of(route, &body));
                     if !changes.only_remove()
@@ -439,6 +462,7 @@ impl App {
                 request.extensions_mut().insert(client);
                 request.extensions_mut().insert(arguments);
                 request.extensions_mut().insert(places);
+                let owner = Arc::clone(&token);
                 let room = Room::new(Arc::clone(&self), Arc::clone(&user), token, gone, memory);
                 request.extensions_mut().insert(room.clone());
                 let reply = self.mcp(request).await;
@@ -447,7 +471,11 @@ impl App {
                 }
                 // The library makes a text of each error, so look at the store itself. That waits
                 // for the current commit.
-                if reply.body.windows(TOOL_ERROR.len()).any(|part| part == TOOL_ERROR) {
+                let is_error = reply.body.windows(TOOL_ERROR.len()).any(|part| part == TOOL_ERROR);
+                if !is_write && !is_error && !self.has_rights(&owner) {
+                    return Err(Reply::other_rights());
+                }
+                if is_error {
                     let app = Arc::clone(&self);
                     let check = tokio::task::spawn_blocking(move || app.stop_after_failed_sync());
                     let _ = check.await;
@@ -462,6 +490,25 @@ impl App {
                 })
             }
         }
+    }
+
+    /// Refuses to remove a role that a user has. Another role with this name would give the user its
+    /// records.
+    fn check_roles(&self, changes: &Changes, client: &Client) -> Step<()> {
+        if !client.author.can_set_rules || !changes.set_roles() {
+            return Ok(());
+        }
+        let view = self.db.read().map_err(|error| self.failed(error))?;
+        for role in changes.removed_roles(view.catalog()) {
+            let own = users::with_role(self.users.db(), &role);
+            let own = own.map_err(|error| self.refused(&error))?;
+            if !own.is_empty() {
+                let message = format!("users have the role '{role}': {}", own.join(", "));
+                return Err(Reply::error(Code::ROLE_IN_USE, &message)
+                    .hint("remove these users or give them another role first"));
+            }
+        }
+        Ok(())
     }
 
     async fn mcp(&self, request: Request<Full<Bytes>>) -> Reply {

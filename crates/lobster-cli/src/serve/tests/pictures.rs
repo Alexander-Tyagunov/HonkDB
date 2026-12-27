@@ -43,8 +43,13 @@ async fn write(server: &Server, changes: &Json) {
 }
 
 fn put(server: &Server, id: u64, name: &str, content: &[u8]) {
-    let author =
-        Author { name: "test".into(), is_owner: true, sight: Sight::ALL, stops: Vec::new() };
+    let author = Author {
+        name: "test".into(),
+        is_owner: true,
+        can_set_rules: true,
+        sight: Sight::ALL,
+        stops: Vec::new(),
+    };
     let place = Place { collection: "photos".into(), id, field: "scan".into() };
     place.save(&server.db, lobster_core::File::new(name, None, content).unwrap(), author).unwrap();
 }
@@ -254,7 +259,8 @@ async fn a_token_that_goes_away_during_the_wait_gets_no_picture() {
         calls.push(tokio::spawn(async move { ask(&server, &token, &call(1)).await.1 }));
     }
     sleep(Duration::from_secs(1)).await;
-    users::run(users::Command::Remove { db: path, name: "removed".into() }).unwrap();
+    users::run(users::Command::Remove { at: users::At::file(path), name: "removed".into() })
+        .unwrap();
     drop(taken);
     let stays = calls.pop().unwrap().await.unwrap();
     let removed = calls.pop().unwrap().await.unwrap();

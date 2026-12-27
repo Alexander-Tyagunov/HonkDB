@@ -1,7 +1,7 @@
 //! Makes a key from a password. This is the only place that knows how.
 //!
 //! A guess must be slow and need much memory, because a person selects the password. The accounts file
-//! has the kind and the cost for each account, so that both can change later without new passwords for
+//! and the key ring have the kind and the cost with each password, so that both can change later without new passwords for
 //! everybody.
 
 use anyhow::{Result, anyhow, bail};
@@ -41,9 +41,9 @@ impl Work {
     pub fn key(self, salt: &[u8], password: &str) -> Result<Zeroizing<[u8; KEY]>> {
         let Self::Argon2id { memory_kib, passes, lanes } = self;
         if memory_kib > MOST_MEMORY_KIB || passes > MOST_PASSES || lanes > MOST_LANES {
-            bail!("the accounts file has a wrong cost for a password");
+            bail!("the file has a wrong cost for a password");
         }
-        let wrong = |error| anyhow!("the accounts file has a wrong cost for a password: {error}");
+        let wrong = |error| anyhow!("the file has a wrong cost for a password: {error}");
         let params = Params::new(memory_kib, passes, lanes, Some(KEY)).map_err(wrong)?;
         // The library does not clear memory that it allocates, and the last blocks give the key.
         let mut blocks = Zeroizing::new(Vec::new());
