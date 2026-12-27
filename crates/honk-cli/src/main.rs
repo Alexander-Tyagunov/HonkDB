@@ -294,7 +294,7 @@ impl Command {
             Self::Schema(owner::SchemaCommand::Apply { db, .. }) => is_remote(db),
             Self::History(args) => is_remote(&args.db),
             #[cfg(unix)]
-            Self::WebView(args) => is_remote(&args.db),
+            Self::WebView(args) => args.dbs.iter().all(|db| is_remote(db)),
             #[cfg(unix)]
             Self::AppLink(_) => true,
             _ => false,
@@ -319,13 +319,18 @@ fn main() -> ExitCode {
                 | Command::Views { .. }
         );
     #[cfg(unix)]
-    let needs_key = needs_key && !matches!(command, Command::SshGuard(_));
+    let needs_key = needs_key
+        && match &command {
+            Command::SshGuard(_) => false,
+            Command::WebView(args) => !args.is_many(),
+            _ => true,
+        };
     let loaded = match (needs_key, is_remote) {
         (true, _) => key.load(is_new),
         (_, true) => key.refuse(),
         _ => Ok(()),
     };
-    match loaded.and_then(|()| run(command)) {
+    match loaded.and_then(|()| run(command, &key)) {
         Ok(code) => code,
         // The reader closed the pipe, for example `honk export ... | head`.
         Err(error) if is_broken_pipe(&error) => ExitCode::SUCCESS,
@@ -341,7 +346,8 @@ fn is_broken_pipe(error: &anyhow::Error) -> bool {
     error.downcast_ref::<io::Error>().is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe)
 }
 
-fn run(command: Command) -> Result<ExitCode> {
+#[cfg_attr(not(unix), allow(unused_variables, reason = "honk web-view does not work there"))]
+fn run(command: Command, key: &key::KeyArgs) -> Result<ExitCode> {
     match command {
         Command::New { db } => {
             create(&db)?;
@@ -439,7 +445,7 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Web(args) => web::run(args)?,
         Command::WebAccount(command) => web::accounts::run(command)?,
         #[cfg(unix)]
-        Command::WebView(args) => return web_view::run(&args, open_with_cache),
+        Command::WebView(args) => return web_view::run(&args, key, open_with_cache),
         #[cfg(not(unix))]
         Command::WebView { .. } => bail!("honk web-view works only on macOS and Linux"),
         #[cfg(unix)]

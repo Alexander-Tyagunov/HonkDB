@@ -11,6 +11,7 @@ use super::accounts::{self, Change, unhex};
 use super::api::{App, broken, defect, no_server, not_valid, parse};
 use super::errors;
 use super::guard::{is_from_other, origin};
+use super::home::message::is_secret;
 use super::password;
 use super::proofs::Signature;
 use super::route::{Reply, Step};
@@ -62,7 +63,7 @@ impl App {
         };
         self.throttle.succeed(&who);
         let rights = self.look(&token).await?;
-        let issued = self.sessions.start(&name, version, rights, token, public);
+        let issued = self.sessions.start(&name, version, rights, token, public, None);
         let issued = issued.map_err(|error| defect(&error))?;
         let id = random::<16>().map_err(|error| defect(&error))?;
         let session = session_value(&issued.cookie);
@@ -71,6 +72,56 @@ impl App {
         reply.cookies.extend(self.site.session_cookie(&issued.cookie));
         reply.cookies.extend(self.site.browser_cookie(&known_browser(&key, &name, &id)));
         Ok(reply)
+    }
+
+    /// Starts a session for a page with a code from the start page. Each reason for a refusal has the same
+    /// answer.
+    pub async fn enter(&self, body: &[u8]) -> Step<Reply> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            code: String,
+            secret: String,
+            browser: String,
+        }
+        let refused = || Reply::error(StatusCode::UNAUTHORIZED, "This page did not get a sign-in.");
+        let Args { code, secret, browser } = parse(body)?;
+        let public = unhex(&browser).filter(|key| key.len() == 65).ok_or_else(not_valid)?;
+        if !is_secret(&code) || !is_secret(&secret) {
+            return Err(not_valid());
+        }
+        let link = self.link.as_ref().ok_or_else(refused)?;
+        let given = link.take(code, secret).await.ok_or_else(refused)?;
+        let who = Who::Browser(given.sign_in.clone());
+        let (accounts, own) = (Arc::clone(&self.accounts), Arc::clone(link));
+        let work = move || accounts.open(own.name, &own.password);
+        let opened = self.known.check(&self.throttle, &who, work).await?;
+        self.throttle.succeed(&who);
+        let (version, token) = opened.map_err(|error| defect(&error))?.ok_or_else(refused)?;
+        let rights = self.look(&token).await?;
+        let start = || self.sessions.start(link.name, version, rights, token, public, Some(&given));
+        // The person can have signed out in the meantime.
+        let issued = link.start(&given, start).ok_or_else(refused)?;
+        let issued = issued.map_err(|error| defect(&error))?;
+        let session = session_value(&issued.cookie);
+        let body = json!({ "name": link.name, "proof": issued.proof, "session": session });
+        let mut reply = Reply::json(&body);
+        reply.cookies.extend(self.site.session_cookie(&issued.cookie));
+        Ok(reply)
+    }
+
+    /// The address of the start page, or `null` when this page asks for the password itself. The start page
+    /// must answer now: after its end, another program can have its port, and show a false sign-in.
+    pub async fn home(&self) -> Step<Reply> {
+        let Some(link) = &self.link else {
+            return Ok(Reply::json(&json!({ "home": null, "here": 0 })));
+        };
+        let found = link.home().await;
+        let (home, here) = found.ok_or_else(|| {
+            let message = "The start page does not answer. Try again.";
+            Reply::error(StatusCode::BAD_GATEWAY, message)
+        })?;
+        Ok(Reply::json(&json!({ "home": home, "here": here })))
     }
 
     /// A page starts with this request, and an open page asks with it if its session is over. Each
@@ -92,7 +143,12 @@ impl App {
         // The session can end during the look at the database server.
         let text = self.sessions.challenge(cookie).map_err(|error| defect(&error))?;
         let session = session_value(cookie);
-        Ok(Reply::json(&json!({ "challenge": text.ok_or_else(over)?, "session": session })))
+        let mut body = json!({ "challenge": text.ok_or_else(over)?, "session": session });
+        if signed.sign_in.is_some() {
+            // A use of another database counts here too, and the page cannot see it. Not later than the real one.
+            body["idle"] = (signed.idle.as_secs() + 1).into();
+        }
+        Ok(Reply::json(&body))
     }
 
     /// Ends a session when its account, its token or the rights of the token changed after the
@@ -128,7 +184,8 @@ impl App {
         let account = hash(&format!("honk web account id v1\0{}", signed.version));
         // Not later than the real start.
         let age = signed.age.as_secs() + 1;
-        Reply::json(&json!({ "name": signed.name, "account": account, "age": age }))
+        let is_led = signed.sign_in.is_some();
+        Reply::json(&json!({ "name": signed.name, "account": account, "age": age, "home": is_led }))
     }
 
     /// Gives a new proof to a page that signed the challenge. A page that names another session gets
@@ -193,6 +250,10 @@ impl App {
             new: Password,
         }
         let Args { old, new } = parse(body)?;
+        if signed.sign_in.is_some() {
+            let message = "This account has no password. It ends with honk web-view.";
+            return Err(Reply::error(StatusCode::BAD_REQUEST, message));
+        }
         password::check(&signed.name, &new)
             .map_err(|error| Reply::error(StatusCode::BAD_REQUEST, &error.to_string()))?;
         // A stolen session must not find the password by guessing.

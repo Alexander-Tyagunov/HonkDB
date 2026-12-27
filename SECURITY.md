@@ -6,8 +6,9 @@ we do not claim that this one is.
 
 ## Report a problem
 
-Open a private report with **Security > Report a vulnerability** on the GitHub page of this
-repository. Please do not open a public issue. Add the file or the query that causes the problem.
+Write to security@honkdb.com, or open a private report with **Security > Report a vulnerability** on
+the GitHub page of this repository. Please do not open a public issue. Say what happens and how to
+repeat it. If a file or a query causes the problem, add it, but remove private data first.
 
 ## What an attacker can control
 
@@ -171,6 +172,34 @@ Only `honk serve`, `honk web`, `honk frames` and `honk views` use the network. [
 - **A change to another database carries nothing over.** `.open` and `.new` close the first one and start the program again, so the second one
   asks for its own token and key.
 - **The shell gives no right.** `.create`, `.add` and `.rename` are operations of `/v1/write`, and the server checks the token for each.
+
+### Several databases in the Web view
+
+`honk web-view` with several databases starts one process for each database, with its own web app. The command itself opens no database. It has the
+start page, with its own origin, and it is the only one that knows the password.
+
+- **One sign-in, and one session for each database.** The start page gives the page of a database a code, and only the process of this database can
+  use it. The code has 256 random bits, works one time and for 30 seconds, and only in the tab that asked: that tab holds a secret, and the
+  start page saw only its SHA-256. A code that somebody else reads or puts into an address opens nothing.
+- **The start page sends a browser only to addresses from its own list.** The page that asks names a number and never an address.
+- **Attempts have limits.** One sign-in gets at most 10 codes in a minute, and one in a second for each database. There are
+  at most 10 sign-ins at one time.
+- **A sign-out ends all sessions of the sign-in**, before its answer. A process that does not confirm the end in 2 seconds is killed. The end of the time does
+  the same: 30 minutes without a request on all pages, or 12 hours after the sign-in.
+- **The page of a database cannot give itself the right to export.** After 15 minutes, the person must allow it on the start page, for one database. A script in
+  the page of a database cannot select that button, because the start page is another origin and no page can show it in a frame.
+- **The messages between the processes have a strict form and a limit of size.** The command kills a process that sends something else.
+- **Limit: a false page can ask for a password.** The browser shows the address, and a random label tells a person nothing. The password is in no
+  message to a database, works only for this command and ends with it.
+- **A page reaches only its own database.** Each page has its own origin with 128 random bits in its name, and each process knows only its own
+  sessions and its own database server. So a stolen session, a script in a page or a mistake in one process does not open another database.
+- **This does not hold against a program that runs in one of the processes.** All of them have the same user of the system, so such a program can read
+  the other files too. A sandbox for each process does not exist yet.
+- **The list has only names and addresses.** The page of each database can read it after the sign-in, so a stolen session shows the names of the other databases.
+  An address gives no access. Each process accepts only addresses of the exact form that a web app here has, and it stops after a list that is not correct.
+- **The page asks again before it goes to another database.** After the end of a database, another program can take its port.
+- **No process stays alone.** The input of each one is a pipe from the command. The system closes it when the command ends, also after `kill -9`, and then the
+  process stops. The command kills a process that does not stop after 15 seconds.
 
 ### A database on another computer
 

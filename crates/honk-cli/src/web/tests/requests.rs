@@ -4,7 +4,9 @@ use super::*;
 use crate::web::pages::PAGES;
 use crate::web::route::API;
 
-const OPEN: [&str; 3] = ["/api/sign-in", "/api/challenge", "/api/resume"];
+/// Without a start page, `enter` is not there, and `home` says that there is none.
+const OPEN: [&str; 5] =
+    ["/api/sign-in", "/api/enter", "/api/home", "/api/challenge", "/api/resume"];
 
 /// WEB-02, WEB-26: a cookie that somebody copied is not sufficient.
 #[tokio::test(flavor = "multi_thread")]
@@ -37,7 +39,12 @@ async fn each_route_with_data_needs_a_cookie_and_a_proof() {
                 // The cookie alone gives only a random text to sign.
                 let is_random =
                     path == "/api/challenge" && answer.json().get("challenge").is_some();
-                assert!(answer.status != 200 || is_random, "{path} {head}: {}", answer.body);
+                let is_nothing = || answer.json() == serde_json::json!({ "home": null, "here": 0 });
+                assert!(
+                    answer.status != 200 || is_random || path == "/api/home" && is_nothing(),
+                    "{path} {head}: {}",
+                    answer.body
+                );
             } else {
                 assert_eq!(answer.status, 401, "{path} {head}");
                 let is_doubled = [4, 5].contains(&i);

@@ -33,6 +33,7 @@ use super::{MEMORY, serve};
 use crate::token::{self, hex};
 
 mod answers;
+mod databases;
 #[path = "../../tests/common/dir.rs"]
 pub mod dir;
 mod ends;
