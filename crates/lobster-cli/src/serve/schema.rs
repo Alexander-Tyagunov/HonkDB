@@ -22,14 +22,14 @@ pub(super) fn text(
         "caller": {
             "name": client.author.name,
             "role": client.role,
-            "database_role": client.author.access.as_ref().map(|access| &access.role),
+            "database_role": client.author.sight.access.as_ref().map(|access| &access.role),
         },
     });
     // A client with a role does not see the memory in the collections.
     if client.role >= Role::Write && view.can_remember() {
         answer["caller"]["can_remember"] = true.into();
     }
-    if client.author.access.is_none() {
+    if client.author.sight.access.is_none() {
         answer["history"] = catalog.history.map_or(Json::Null, |kept| json!({ "days": kept.days }));
     }
     let collections = catalog.collections.iter().map(|of| collection(view, client, of, zone));

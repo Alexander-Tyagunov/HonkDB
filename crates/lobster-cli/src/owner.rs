@@ -7,7 +7,9 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, Subcommand};
-use lobster_core::{AFTER_PURGE, Access, Database, Error, History, StoreError, Zone, is_for_all};
+use lobster_core::{
+    AFTER_PURGE, Access, Database, Error, History, Sight, StoreError, Zone, is_for_all,
+};
 use serde_json::{Value as Json, json};
 
 use crate::changes::{Author, Changes};
@@ -102,7 +104,7 @@ pub const BY: &str = "command line";
 
 /// The person at the command line, who can do everything.
 pub fn author() -> Author {
-    Author { name: BY.into(), is_owner: true, access: None, stops: Vec::new() }
+    Author { name: BY.into(), is_owner: true, sight: Sight::ALL, stops: Vec::new() }
 }
 
 /// The commands of `lobster schema`.
@@ -336,8 +338,11 @@ impl AccessArgs {
         self.role.is_some()
     }
 
-    pub fn access(self) -> Option<Access> {
-        Some(Access { role: self.role?, user: self.user })
+    /// Without a role, everything.
+    pub fn sight(self) -> Sight {
+        let user = self.user;
+        let access = self.role.map(|role| Access { role, user });
+        Sight { access, ..Sight::ALL }
     }
 }
 

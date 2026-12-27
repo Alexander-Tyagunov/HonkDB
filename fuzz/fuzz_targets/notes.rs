@@ -9,7 +9,8 @@ use std::sync::LazyLock;
 
 use libfuzzer_sys::fuzz_target;
 use lobster_core::{
-    Access, Database, Field, History, NewNote, QueryOptions, Recall, Role, Type, Value,
+    Access, Database, Field, History, NewNote, NoteRight, QueryOptions, Recall, Recalled, Role,
+    Sight, Type, Value,
 };
 use test_dir::TestDir;
 
@@ -21,13 +22,17 @@ static DIR: LazyLock<TestDir> = LazyLock::new(|| TestDir::new("fuzz-notes"));
 /// The name of a client, its role in the database, and if it is the owner.
 type Client = (&'static str, Option<&'static str>, bool);
 
-const CLIENTS: [Client; 5] = [
+const CLIENTS: [Client; 6] = [
     ("owner", None, true),
     ("agent", None, false),
     ("shop", Some("sales"), false),
     ("other", Some("other"), false),
     ("guest", Some("guest"), false),
+    APP,
 ];
+
+/// It can read and write all records, but it has no right to the notes.
+const APP: Client = ("app", None, false);
 
 /// The number of a collection that no client with a role can see.
 const HIDDEN: i64 = 1;
@@ -82,9 +87,7 @@ fn step(db: &Database, line: &[u8]) {
     let id = u64::from(what >> 3) + 1;
     let _ = db.change(move |writer| {
         writer.sign(who.0, None);
-        if let Some(access) = access(who) {
-            writer.limit_to(&access)?;
-        }
+        writer.limit_for(&sight(who))?;
         if !who.2 {
             writer.keep_roles();
         }
@@ -121,6 +124,18 @@ fn note(text: &str, what: u8) -> NewNote {
 /// Compares the recalls of a client with the records that the owner reads with a query.
 fn check(db: &Database, client: Client, question: &str) {
     let view = view(db, client);
+    if client == APP {
+        let found = view.recall(&Recall { limit: Some(50), ..Recall::default() }).unwrap();
+        assert_eq!(found, Recalled::default());
+        assert!(
+            view.memory().is_none() && view.query("memories", &QueryOptions::default()).is_err()
+        );
+        for change in view.changes(None, 100).unwrap() {
+            let records = format!("{:?}", view.changed_records(change.number, 9).unwrap());
+            assert!(!records.contains("memories"), "{records}");
+        }
+        return;
+    }
     let space = question.split('|').nth(3).filter(|space| !space.trim().is_empty());
     let wanted = Recall {
         space: space.map(str::to_owned),
@@ -163,11 +178,13 @@ fn check(db: &Database, client: Client, question: &str) {
 }
 
 fn view(db: &Database, client: Client) -> lobster_core::Snapshot {
-    db.read_as(access(client).as_ref()).unwrap()
+    db.read_for(&sight(client)).unwrap()
 }
 
-fn access((name, role, _): Client) -> Option<Access> {
-    role.map(|role| Access { role: role.into(), user: name.into() })
+fn sight(client: Client) -> Sight {
+    let (name, role, _) = client;
+    let access = role.map(|role| Access { role: role.into(), user: name.into() });
+    Sight { access, notes: if client == APP { NoteRight::None } else { NoteRight::Write } }
 }
 
 /// A question has a largest length.

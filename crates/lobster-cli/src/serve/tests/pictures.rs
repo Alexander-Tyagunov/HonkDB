@@ -1,6 +1,6 @@
 //! Pictures that an agent reads with `read_file`: what is one, the rights, and the memory.
 
-use lobster_core::encode_base64;
+use lobster_core::{Sight, encode_base64};
 use tokio::net::TcpSocket;
 
 use super::*;
@@ -43,7 +43,8 @@ async fn write(server: &Server, changes: &Json) {
 }
 
 fn put(server: &Server, id: u64, name: &str, content: &[u8]) {
-    let author = Author { name: "test".into(), is_owner: true, access: None, stops: Vec::new() };
+    let author =
+        Author { name: "test".into(), is_owner: true, sight: Sight::ALL, stops: Vec::new() };
     let place = Place { collection: "photos".into(), id, field: "scan".into() };
     place.save(&server.db, lobster_core::File::new(name, None, content).unwrap(), author).unwrap();
 }

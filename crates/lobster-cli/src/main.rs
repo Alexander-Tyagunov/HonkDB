@@ -378,7 +378,7 @@ fn run(command: Command) -> Result<ExitCode> {
             }
             let params = params.map(|text| serde_json::from_str(&text)).transpose();
             let params = params.context("--params is not a JSON object")?.unwrap_or_default();
-            let view = open(&db)?.read_as(access.access().as_ref())?;
+            let view = open(&db)?.read_for(&access.sight())?;
             return print_answer(answer(&view, &query, max_rows, zone.as_deref(), &params));
         }
         Command::Pattern(args) => return pattern::run(args),
@@ -429,7 +429,7 @@ fn run(command: Command) -> Result<ExitCode> {
             }
         }
         Command::Mcp { db, allow_writes, web_address, access } => {
-            mcp::run(open(&db)?, db, allow_writes, access.access(), web_address)?;
+            mcp::run(open(&db)?, db, allow_writes, access.sight(), web_address)?;
         }
         Command::Serve(args) => {
             serve::run(args, open_with_cache)?;

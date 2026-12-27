@@ -27,7 +27,7 @@ pub use changes::RoleChange;
 /// The most roles of a database.
 const MAX_ROLES: usize = 100;
 /// The roles of a server for a complete database have these names.
-const RESERVED: [&str; 3] = ["read", "write", "admin"];
+const RESERVED: [&str; 4] = ["read", "write", "admin", "backup"];
 /// The result of `me()` in a rule that no client uses at this moment.
 const SOMEBODY: &str = "me";
 
@@ -64,6 +64,47 @@ pub struct Access {
     pub role: String,
     /// The name of the person or the program, which is the result of `me()` in the rule.
     pub user: String,
+}
+
+/// What a client of a server can see. The rights for the notes of the memory are separate, because
+/// they are knowledge for agents: a client that can read all records does not get them with that.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sight {
+    /// The role that limits the client to some collections and records.
+    pub access: Option<Access>,
+    /// For a client with a role, its rule decides, and not this value.
+    pub notes: NoteRight,
+}
+
+/// What a client that sees all collections can do with the notes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NoteRight {
+    /// It must not learn anything about them.
+    None,
+    /// It can find and read notes.
+    Read,
+    /// It can also save and delete notes.
+    #[default]
+    Write,
+}
+
+impl Sight {
+    /// The owner sees everything.
+    pub const ALL: Self = Self { access: None, notes: NoteRight::Write };
+
+    /// The right that the engine looks at beside the rule of a role.
+    fn own_notes(&self) -> NoteRight {
+        if self.access.is_some() { NoteRight::Write } else { self.notes }
+    }
+}
+
+impl crate::Database {
+    /// Takes a snapshot that shows only what the client can see.
+    pub fn read_for(&self, sight: &Sight) -> Result<Snapshot> {
+        let mut snapshot = self.read_as(sight.access.as_ref())?;
+        snapshot.limit_notes(sight.own_notes());
+        Ok(snapshot)
+    }
 }
 
 /// What a client can do, with the types checked.
@@ -384,6 +425,15 @@ impl Writer<'_> {
         let patterns = role.map_or(0, |role| count_patterns(&role.rule));
         self.change.held = self.hold_patterns(patterns)?;
         self.change.limits = Some(Arc::new(self.catalog.limits(access)?));
+        Ok(())
+    }
+
+    /// Permits only what the client can see and do, until the end of this change.
+    pub fn limit_for(&mut self, sight: &Sight) -> Result<()> {
+        if let Some(access) = &sight.access {
+            self.limit_to(access)?;
+        }
+        self.catalog.notes = sight.own_notes();
         Ok(())
     }
 

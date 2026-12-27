@@ -8,6 +8,7 @@ use crate::add_fields::SOME_RULE;
 use crate::catalog::validate_new_name;
 use crate::conditions::MAX_TEXT;
 use crate::error::{ErrorCode, InputError};
+use crate::memory::check_free;
 use crate::query::{FormulaKind, Resolved};
 use crate::triggers::MAX_RULE;
 use crate::{Catalog, Error, Result, Type, Writer};
@@ -114,6 +115,9 @@ impl Writer<'_> {
             return Err(error.code(ErrorCode::OwnerOnly).into());
         }
         check_other(collection, to)?;
+        if !self.catalog.collections[c].memory {
+            check_free(to)?;
+        }
         validate_new_name(to)?;
         if self.catalog.position(to).is_ok() {
             return Err(InputError::new(format!("collection '{to}' exists already")).into());

@@ -123,7 +123,7 @@ pub fn run(args: Args) -> Result<ExitCode> {
     let request = Request { pattern, values, column: column.transpose()? };
     let db = db.map(|db| crate::open(&db)).transpose()?;
     let view = || match &db {
-        Some(db) => db.read_as(access.access().as_ref()),
+        Some(db) => db.read_for(&access.sight()),
         None => Err(InputError::new("there is no database").into()),
     };
     let answer = match request.answer(view, &QueryOptions::default()) {

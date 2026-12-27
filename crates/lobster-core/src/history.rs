@@ -25,7 +25,9 @@ use crate::roles::{Limits, WrittenLink};
 use crate::rule_time::RuleTime;
 use crate::triggers::Triggers;
 use crate::work::ChangeWork;
-use crate::{Catalog, Collection, Database, Result, Secret, Timestamp, Type, Value, Writer, keys};
+use crate::{
+    Catalog, Collection, Database, NoteRight, Result, Secret, Timestamp, Type, Value, Writer, keys,
+};
 
 pub(crate) const CHANGES_TREE: &str = "changes";
 pub(crate) const LOG_KEY: &[u8] = b"history";
@@ -474,6 +476,8 @@ impl Writer<'_> {
             self.write_run(c)?;
         }
         let change = std::mem::take(&mut self.change);
+        // The next change of this transaction can be of another client.
+        self.catalog.notes = NoteRight::Write;
         if self.catalog.history.is_none() || !(change.schema || change.records > 0) {
             return Ok(());
         }

@@ -10,7 +10,7 @@ use crate::error::{InputError, cut};
 use crate::history::History;
 use crate::query::{Token, tokenize};
 use crate::retired::Retired;
-use crate::{Check, Computed, Role, Schedule, Together, Trigger, Type, ZoneSetting};
+use crate::{Check, Computed, NoteRight, Role, Schedule, Together, Trigger, Type, ZoneSetting};
 
 /// The name of the record id. It is not in the field list.
 pub const ID: &str = "id";
@@ -237,6 +237,9 @@ pub struct Catalog {
     /// The old names of the collections. It is there after the first rename in the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) retired: Option<Vec<Retired>>,
+    /// What the client of this change or snapshot can do with the notes, see [`crate::Sight`].
+    #[serde(skip)]
+    pub(crate) notes: NoteRight,
 }
 
 impl Catalog {
@@ -306,10 +309,21 @@ impl Catalog {
     }
 
     pub(crate) fn position(&self, name: &str) -> Result<usize, InputError> {
-        self.collections.iter().position(|c| c.name == name).ok_or_else(|| {
-            let known = self.collections.iter().map(|c| c.name.as_str());
+        let mut all = self.collections.iter();
+        all.position(|c| c.name == name && !self.is_secret(c)).ok_or_else(|| {
+            let known = self.collections.iter().filter(|c| !self.is_secret(c));
+            let known = known.map(|c| c.name.as_str());
             InputError::unknown("collection", name, known)
         })
+    }
+
+    pub(crate) fn hides_memory(&self) -> bool {
+        self.notes == NoteRight::None
+    }
+
+    /// The memory, for a client that must not see it.
+    fn is_secret(&self, collection: &Collection) -> bool {
+        self.hides_memory() && collection.memory
     }
 
     pub(crate) fn add(&mut self, name: &str, fields: Vec<Field>) -> Result<(), InputError> {

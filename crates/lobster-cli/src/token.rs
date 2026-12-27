@@ -13,7 +13,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use anyhow::{Context, Result, bail};
 use aws_lc_rs::digest::{SHA256, digest};
 use clap::{Subcommand, ValueEnum};
-use lobster_core::{Access, Database, Date, StoreError};
+use lobster_core::{Access, Database, Date, NoteRight, Sight, StoreError};
 use serde::{Deserialize, Serialize};
 
 use crate::term;
@@ -341,10 +341,11 @@ pub fn hash(secret: &str) -> String {
 }
 
 impl Token {
-    /// The role that limits this client to some records.
-    pub fn access(&self) -> Option<Access> {
-        let role = self.only.clone()?;
-        Some(Access { role, user: self.name.clone() })
+    /// What this client can see.
+    pub fn sight(&self) -> Sight {
+        let user = self.name.clone();
+        let access = self.only.clone().map(|role| Access { role, user });
+        Sight { access, notes: NoteRight::Write }
     }
 
     /// Whether this client can show numbers of the database to people without a token.

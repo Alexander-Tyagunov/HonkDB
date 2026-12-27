@@ -48,7 +48,7 @@ pub fn remember(db: &Database, author: &Author, args: &JsonObject) -> Result<Str
     let text = |name: &str| args.get(name).and_then(Json::as_str).map(str::to_owned);
     let near = |request: notes::Request| -> lobster_core::Result<Recalled> {
         let request = notes::Request { about: text("about"), space: text("space"), ..request };
-        request.find(&db.read_as(author.access.as_ref())?)
+        request.find(&db.read_for(&author.sight)?)
     };
     let saved = match changes.save_as(db, author.clone(), FORM) {
         Ok(saved) => saved,

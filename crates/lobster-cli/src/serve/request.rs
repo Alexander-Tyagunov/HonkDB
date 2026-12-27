@@ -266,10 +266,10 @@ async fn check_and_run(
             return Err(Reply::busy());
         }
         let is_owner = token.role == Role::Admin;
-        let access = token.access();
+        let sight = token.sight();
         let role = token.role;
         let stops = vec![Arc::clone(&cancel), Arc::clone(&app.is_stopping)];
-        let author = Author { name: token.name.clone(), is_owner, access, stops };
+        let author = Author { name: token.name.clone(), is_owner, sight, stops };
         let (token, schema_turn) = (Some(Arc::new(token)), user.schema_turn.clone());
         client = Some(Client { author, role, token, cancel, schema_turn });
     }
@@ -281,7 +281,7 @@ async fn check_and_run(
     let token = client.as_ref().and_then(|client| client.token.as_deref());
     let key = Key::read(&parts.headers, route, token, app.db.answer_life().is_some())?;
     let has_key = key.is_some();
-    let access = client.as_ref().and_then(|client| client.author.access.clone());
+    let access = client.as_ref().and_then(|client| client.author.sight.access.clone());
     let checked = role_check::check(app, route, access, key.as_ref(), body).await;
     checked.map_err(|reply| can_be_saved(reply, route, has_key))?;
     let user = seen.user.clone();

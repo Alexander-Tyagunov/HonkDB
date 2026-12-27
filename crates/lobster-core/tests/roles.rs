@@ -3,8 +3,8 @@
 #![allow(clippy::unwrap_used, clippy::panic, missing_docs, reason = "this is a test")]
 
 use lobster_core::{
-    Access, Computed, Field, File, History, QueryOptions, Role, Schedule, Trigger, Type, Value,
-    Writer, Zone,
+    Access, Computed, Field, File, History, NoteRight, QueryOptions, Role, Schedule, Sight,
+    Trigger, Type, Value, Writer, Zone,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -19,6 +19,10 @@ struct Shop(TestDb);
 fn object(value: Json) -> Map<String, Json> {
     let Json::Object(object) = value else { panic!("not an object") };
     object
+}
+
+fn anna() -> Sight {
+    Sight { access: Some(access("anna")), notes: NoteRight::None }
 }
 
 fn access(user: &str) -> Access {
@@ -251,7 +255,7 @@ fn a_client_cannot_learn_the_next_id() {
     // The next order has the id 601. Nothing of this is saved.
     let order = |code: &str| object(json!({"owner": "anna", "total": 1, "code": code}));
     let try_with = |record: Map<String, Json>, work: &dyn Fn(&mut Writer<'_>) -> Tried| {
-        let tried = shop.0.db.dry_run_as(Some(&access("anna")), |_, writer| {
+        let tried = shop.0.db.dry_run_for(&anna(), |_, writer| {
             writer.insert_json("orders", &record)?;
             work(writer)
         });
@@ -411,7 +415,7 @@ fn a_trigger_has_the_rights_of_the_database_but_tells_nothing() {
     assert_eq!(error, "the trigger 't' of orders stopped this change");
     // A trigger takes the new record away, so the client does not see it any more.
     set("on insert do update orders where id = new.id set owner = \"bob\"");
-    let seen = shop.0.db.dry_run_as(Some(&access("anna")), |before, writer| {
+    let seen = shop.0.db.dry_run_for(&anna(), |before, writer| {
         let id = writer.insert_json("orders", &object(json!({"owner": "anna"})))?;
         assert!(before.full_record("orders", 1)?.is_none());
         writer.full_record("orders", id)

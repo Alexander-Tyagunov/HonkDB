@@ -8,8 +8,11 @@ mod notes;
 
 use std::time::Duration;
 
-use lobster_core::{Database, ErrorCode, QueryOptions, Recall, Role, State, Writer};
+use lobster_core::{
+    Database, ErrorCode, Field, NoteRight, QueryOptions, Recall, Role, Sight, State, Type, Writer,
+};
 use notes::*;
+use serde_json::{Map, Value};
 
 fn last_change(db: &Database) -> u64 {
     db.read().unwrap().changes(None, 1).unwrap()[0].number
@@ -60,6 +63,114 @@ fn a_role_gets_nothing_of_a_note_from_the_history() {
     let states = db.read().unwrap().record_history("memories", id, 9).unwrap();
     assert_eq!(states.len(), 1);
     assert!(matches!(states[0].before, State::Absent));
+}
+
+fn object(name: &str, value: impl Into<Value>) -> Map<String, Value> {
+    Map::from_iter([(name.to_owned(), value.into())])
+}
+
+/// It can read and write all records, but it has no right to the notes.
+const APP: Sight = Sight { access: None, notes: NoteRight::None };
+
+#[test]
+fn a_client_without_the_right_gets_nothing_of_a_note() {
+    let test = shop("memory-app");
+    let db = &test.db;
+    let insert = |w: &mut Writer<'_>| w.insert_json("orders", &object("total", 5));
+    db.change(insert).unwrap();
+    let before = last_change(db);
+    AGENT.remember(db, about("orders", "vat", "giraffe")).unwrap();
+    let of_note = last_change(db);
+    db.change(move |w| {
+        insert(w)?;
+        w.remember(&note("both", "zebra"), true).map(drop)
+    })
+    .unwrap();
+    let of_both = last_change(db);
+
+    let view = db.read_for(&APP).unwrap();
+    assert!(view.memory().is_none() && !view.can_remember());
+    assert_eq!(view.recall(&everything()).unwrap(), lobster_core::Recalled::default());
+    assert!(view.catalog().collections.iter().all(|c| ["orders", "salaries"].contains(&&*c.name)));
+    let same = |of: &dyn Fn(&str) -> String| {
+        assert_eq!(
+            of("memories").replace("memories", "NAME"),
+            of("missings").replace("missings", "NAME")
+        );
+    };
+    same(&|name| format!("{:?}", view.query(name, &QueryOptions::default()).unwrap_err()));
+    same(&|name| format!("{:?}", view.record_history(name, 1, 9).unwrap_err()));
+
+    // The history has no line for a change of notes only, and a lower number for the other one.
+    let lines = view.changes(None, 9).unwrap();
+    assert!(lines.iter().all(|line| line.number != of_note));
+    assert_eq!((lines[0].number, lines[0].records), (of_both, 1));
+    assert!(view.change(of_note).is_err());
+    assert!(view.changed_records(of_note, 9).is_err());
+    let records = format!("{:?}", view.changed_records(of_both, 9).unwrap());
+    assert!(!records.contains("zebra") && !records.contains("memories"), "{records}");
+    assert_eq!(view.changes(Some(of_note), 1).unwrap()[0].number, before);
+
+    // Each write that names the memory fails as for a name that is not there.
+    let run = |change: &dyn Fn(&mut Writer<'_>) -> lobster_core::Result<()>| {
+        let mut writer = db.write().unwrap();
+        writer.limit_for(&APP).unwrap();
+        let error = change(&mut writer).unwrap_err();
+        format!("{error:?}")
+    };
+    let record = object("text", "a");
+    same(&|name| run(&|w| w.insert_json(name, &record).map(drop)));
+    same(&|name| run(&|w| w.update_json(name, 1, &record).map(drop)));
+    same(&|name| run(&|w| w.delete(name, 1)));
+    same(&|name| run(&|w| w.create_index(name, "text")));
+    same(&|name| run(&|w| w.rename_collection(name, "other").map(drop)));
+    same(&|name| run(&|w| w.rename_field(name, "text", "other").map(drop)));
+    same(&|name| {
+        run(&|w| w.create_collection("a", vec![Field::new("n", Type::Link(name.into()))]))
+    });
+    same(&|name| run(&|w| w.remember(&about(name, "a", "b"), false).map(drop)));
+    for change in [of_note, of_both] {
+        let error = run(&|w| w.undo(change).map(drop));
+        assert!(error.contains("NotAllowed") && !error.contains("note"), "{error}");
+    }
+    // The name is refused in the same way when there is no memory.
+    let empty = common::TestDb::new("memory-app-empty");
+    let taken = |db: &Database| {
+        let mut writer = db.write().unwrap();
+        writer.limit_for(&APP).unwrap();
+        format!("{:?}", writer.create_collection("memories", Vec::new()).unwrap_err())
+    };
+    assert_eq!(taken(db), taken(&empty.db));
+
+    // The next change of the same transaction is of another client.
+    let mut writer = db.write().unwrap();
+    writer.limit_for(&APP).unwrap();
+    insert(&mut writer).unwrap();
+    drop(writer);
+    AGENT.remember(db, note("later", "c")).unwrap();
+    assert_eq!(AGENT.topics(db, everything()).len(), 3);
+    db.check().unwrap();
+}
+
+#[test]
+fn a_client_that_can_only_read_notes_changes_none() {
+    let test = shop("memory-reader");
+    let db = &test.db;
+    AGENT.remember(db, note("vat", "19%")).unwrap();
+    let of_note = last_change(db);
+    let sight = Sight { access: None, notes: NoteRight::Read };
+    let view = db.read_for(&sight).unwrap();
+    assert_eq!(view.recall(&everything()).unwrap(), AGENT.recall(db, everything()));
+    assert!(!view.can_remember() && view.change(of_note).is_ok());
+    let run = |change: &dyn Fn(&mut Writer<'_>) -> lobster_core::Result<()>| {
+        let mut writer = db.write().unwrap();
+        writer.limit_for(&sight).unwrap();
+        code(change(&mut writer))
+    };
+    assert_eq!(run(&|w| w.remember(&note("a", "b"), false).map(drop)), ErrorCode::NotAllowed);
+    assert_eq!(run(&|w| w.forget(1, None, false)), ErrorCode::NotAllowed);
+    assert_eq!(run(&|w| w.undo(of_note).map(drop)), ErrorCode::NotAllowed);
+    assert_eq!(run(&|w| w.check_note_right()), ErrorCode::NotAllowed);
 }
 
 #[test]

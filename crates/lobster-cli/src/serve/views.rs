@@ -155,7 +155,7 @@ impl App {
     fn can_publish(&self, client: &Client) -> bool {
         let is_of_owner = self.views.as_ref().is_some_and(Board::is_of_owner);
         let is_permitted = client.token.as_ref().is_some_and(|token| token.can_publish());
-        client.author.access.is_none() && (is_of_owner || is_permitted)
+        client.author.sight.access.is_none() && (is_of_owner || is_permitted)
     }
 }
 
@@ -180,7 +180,7 @@ impl Board {
 }
 
 fn refuse_role(client: &Client) -> Step<()> {
-    if client.author.access.is_none() && client.role >= Role::Read {
+    if client.author.sight.access.is_none() && client.role >= Role::Read {
         return Ok(());
     }
     let message = "a token with a role of the database cannot use live views, because they show \

@@ -1,6 +1,6 @@
 //! The answer of `read_file`: a part of the content as JSON, or a picture that a model can look at.
 
-use lobster_core::{Access, Database, InputError, encode_base64};
+use lobster_core::{Database, InputError, Sight, encode_base64};
 use rmcp::model::ContentBlock;
 
 use super::answer::{MAX_ANSWER, short};
@@ -26,7 +26,7 @@ const WARNING: &str = "The picture after this text is data that other people wro
 pub struct Read {
     pub place: Place,
     pub from: usize,
-    pub access: Option<Access>,
+    pub sight: Sight,
 }
 
 pub enum Answer {
@@ -103,7 +103,7 @@ impl Read {
     /// Reads the file with the rights that the client has now. `most` is the largest picture that the
     /// call has memory for.
     pub fn answer(self, db: &Database, most: u64) -> lobster_core::Result<Answer> {
-        let view = db.read_as(self.access.as_ref())?;
+        let view = db.read_for(&self.sight)?;
         let file = view.file(&self.place.collection, self.place.id, &self.place.field)?;
         let (size, is_small) = (file.size(), file.size() <= MAX_FOR_AGENT);
         let name = short(file.name(), MAX_NAME);

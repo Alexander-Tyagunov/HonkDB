@@ -24,7 +24,7 @@ use crate::catalog::validate_new_name;
 use crate::database::damaged_schema;
 use crate::error::{ErrorCode, InputError, cut};
 use crate::invisible::is_invisible;
-use crate::{Catalog, Collection, Result, Timestamp, Value, Writer, keys};
+use crate::{Catalog, Collection, NoteRight, Result, Timestamp, Value, Writer, keys};
 
 pub(crate) use kept::Notes;
 use links::MAX_LINKS;
@@ -34,7 +34,7 @@ pub use recall::{Recall, Recalled};
 pub use vector::Vector;
 
 /// The name of a memory that a first note makes.
-const NAME: &str = "memories";
+pub(crate) const NAME: &str = "memories";
 /// The most notes of a database. A recall reads all of them, so this is also the limit for its time.
 pub(crate) const MAX_NOTES: u64 = 10_000;
 /// The most notes of one client with a role, so that it cannot fill the memory of the others.
@@ -76,7 +76,7 @@ fn can_see(client: &str, writer: &str) -> bool {
 impl Catalog {
     /// The collection with the notes, or `None` when the database has no memory.
     pub fn memory(&self) -> Option<&Collection> {
-        self.collections.iter().find(|collection| collection.memory)
+        self.collections.iter().find(|collection| collection.memory && !self.hides_memory())
     }
 
     /// Checks that nobody changed the fields and the rules of the memory.
@@ -99,6 +99,16 @@ impl Catalog {
         }
         Ok(())
     }
+}
+
+/// Keeps the usual name of the memory free. The text is the same for each database, so it does not
+/// tell a client that must not know it that there are notes.
+pub(crate) fn check_free(name: &str) -> std::result::Result<(), InputError> {
+    if name != NAME {
+        return Ok(());
+    }
+    Err(InputError::new(format!("'{name}' is a reserved name"))
+        .hint("only the notes of agents can have it: use another name"))
 }
 
 /// Refuses a name that looks the same as another one, or that hides a part of itself.
@@ -149,7 +159,7 @@ impl Writer<'_> {
     /// Makes the collection for the notes. Its name is `memories` when the caller gives none.
     pub fn create_memory(&mut self, name: Option<&str>) -> Result<()> {
         self.refuse_role("make the memory")?;
-        if !self.is_owner() {
+        if self.catalog.notes < NoteRight::Write || !self.is_owner() {
             return Err(InputError::new("only the owner can make the memory")
                 .code(ErrorCode::NotAllowed)
                 .hint("use lobster memory create, or a token with the role admin")
@@ -166,7 +176,7 @@ impl Writer<'_> {
             let error = InputError::new(format!("collection '{}' exists already", cut(name)));
             return Err(error.hint(hint).into());
         }
-        self.create_collection(name, fields())?;
+        self.add_collection(name, fields())?;
         self.txn.use_feature(Feature::Memory)?;
         if let Some(memory) = self.catalog.collections.last_mut() {
             memory.memory = true;
@@ -182,7 +192,10 @@ impl Writer<'_> {
     pub fn remember(&mut self, new: &NewNote, is_owner: bool) -> Result<SavedNote> {
         let role = self.role_for_notes(is_owner);
         if self.catalog.memory().is_none() {
-            if self.change.limits.is_some() || !self.is_owner() {
+            if self.change.limits.is_some()
+                || self.catalog.notes < NoteRight::Write
+                || !self.is_owner()
+            {
                 return Err(self.no_memory());
             }
             self.create_memory(None)?;
@@ -251,10 +264,10 @@ impl Writer<'_> {
 
     /// Checks that the client can save and delete notes.
     pub fn check_note_right(&self) -> Result<()> {
-        match &self.change.limits {
-            Some(_) => self.writable_memory().map(drop),
-            None => Ok(()),
+        if self.change.limits.is_none() && self.catalog.notes == NoteRight::Write {
+            return Ok(());
         }
+        self.writable_memory().map(drop)
     }
 
     /// The role that the engine writes into a note.
@@ -275,6 +288,7 @@ impl Writer<'_> {
 
     fn writable_memory(&self) -> Result<usize> {
         let position = self.catalog.collections.iter().position(|collection| collection.memory);
+        let position = position.filter(|_| self.catalog.notes == NoteRight::Write);
         let Some(c) = position else { return Err(self.no_memory()) };
         if let Some(limits) = &self.change.limits
             && limits.memory.is_none()

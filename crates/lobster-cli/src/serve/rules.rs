@@ -9,7 +9,7 @@ use crate::mcp::Client;
 
 /// `/v1/describe` shows the same to the same clients.
 pub(super) fn text(view: &Snapshot, client: &Client) -> lobster_core::Result<String> {
-    if client.author.access.is_some() {
+    if client.author.sight.access.is_some() {
         let error = "a client with a role cannot see the triggers, scheduled actions and roles";
         return Err(InputError::new(error).code(ErrorCode::NotAllowed).into());
     }

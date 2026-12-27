@@ -11,7 +11,7 @@ use crate::history::{
     is_run, no_change, no_history, parts, read_info, two,
 };
 use crate::time::MICROS_PER_DAY;
-use crate::{Error, Result, Writer, keys};
+use crate::{Error, NoteRight, Result, Writer, keys};
 
 /// One commit removes at most this many old states, so a commit stays fast.
 const MAX_EXPIRED: usize = 1000;
@@ -135,6 +135,19 @@ impl Writer<'_> {
                 .into());
         }
         for c in 0..self.catalog.collections.len() {
+            if self.catalog.notes < NoteRight::Write
+                && self.catalog.collections[c].memory
+                && self.next_state(c, number, &two(number, 0))?.is_some()
+            {
+                // The undo would write notes. Some clients must not learn that the change has some, so the
+                // error does not tell the reason.
+                return Err(InputError::new(format!(
+                    "this client cannot take back change {number}"
+                ))
+                .code(ErrorCode::NotAllowed)
+                .hint("ask the owner of the database")
+                .into());
+            }
             self.write_index(c, HISTORY_SLOT)?;
             if info.schema {
                 self.check_same_fields(c, number)?;

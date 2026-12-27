@@ -14,7 +14,7 @@ use crate::error::{ErrorCode, InputError, cut};
 use crate::file::FileUses;
 use crate::fill::key_cost;
 use crate::history::OpenChange;
-use crate::memory::Notes;
+use crate::memory::{Notes, check_free};
 use crate::numbers::{self, Numbers};
 use crate::pattern_rules::PatternsInUse;
 use crate::query::On;
@@ -136,6 +136,12 @@ impl<'s> Writer<'s> {
 
     /// Adds a collection.
     pub fn create_collection(&mut self, name: &str, fields: Vec<Field>) -> Result<()> {
+        check_free(name)?;
+        self.add_collection(name, fields)
+    }
+
+    /// The same, also for the memory.
+    pub(crate) fn add_collection(&mut self, name: &str, fields: Vec<Field>) -> Result<()> {
         for field in &fields {
             if let Some(default) = &field.default {
                 let exact = self.check_exact(&field.ty, default);

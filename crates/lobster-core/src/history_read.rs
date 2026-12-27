@@ -31,13 +31,46 @@ impl Snapshot {
         while changes.len() < limit
             && let Some(entry) = range.next_entry()?
         {
-            changes.push(read_info(decode_number(entry.key())?, &entry.value()?)?);
+            let change = read_info(decode_number(entry.key())?, &entry.value()?)?;
+            changes.extend(self.shown(change)?);
         }
         Ok(changes)
     }
 
     /// The log line of one change.
     pub fn change(&self, number: u64) -> Result<ChangeInfo> {
+        let change = self.line(number)?;
+        match self.shown(change)? {
+            Some(change) => Ok(change),
+            None => Err(no_change(number, &self.log()?).into()),
+        }
+    }
+
+    /// Takes the hidden notes out of the line of a change. A change of only such notes is not there.
+    fn shown(&self, mut change: ChangeInfo) -> Result<Option<ChangeInfo>> {
+        let Some(memory) = &self.hidden else { return Ok(Some(change)) };
+        let notes = self.records_in(memory, change.number)?;
+        change.records = change.records.saturating_sub(notes);
+        let before = change.renamed.len();
+        change.renamed.retain(|line| !line.contains(&memory.name));
+        let is_empty = change.records == 0 && !change.schema;
+        let had_more = notes > 0 || before > change.renamed.len();
+        Ok((!(is_empty && had_more)).then_some(change))
+    }
+
+    /// How many records of a collection a change touched.
+    fn records_in(&self, collection: &Collection, number: u64) -> Result<u64> {
+        let (tree, keys) = (self.tree(&collection.history_tree())?, all_of(number));
+        let mut range = tree.range(&keys.start, Some(&keys.end), Direction::Forward)?;
+        let mut records = 0_u64;
+        while let Some(entry) = range.next_entry()? {
+            records = records.saturating_add(collection.entry(&entry.value()?)?.0);
+        }
+        Ok(records)
+    }
+
+    /// The line as it is in the file.
+    fn line(&self, number: u64) -> Result<ChangeInfo> {
         let log = self.log()?;
         let line = self.tree(CHANGES_TREE)?.get(&number.to_be_bytes())?;
         match line.filter(|_| number >= log.first) {
@@ -70,7 +103,7 @@ impl Snapshot {
             return Ok(log.last);
         }
         // Without a change, the history begins at the last one that it lost.
-        let begin = if log.first > log.last { log.last_at } else { self.change(log.first)?.at };
+        let begin = if log.first > log.last { log.last_at } else { self.line(log.first)?.at };
         if at < begin {
             return Err(InputError::new(format!("the history begins at {begin}"))
                 .hint("use that time or a later one")
@@ -80,7 +113,7 @@ impl Snapshot {
         let (mut found, mut after) = (log.first, log.last + 1);
         while after - found > 1 {
             let middle = found + (after - found) / 2;
-            if self.change(middle)?.at <= at { found = middle } else { after = middle }
+            if self.line(middle)?.at <= at { found = middle } else { after = middle }
         }
         Ok(found)
     }

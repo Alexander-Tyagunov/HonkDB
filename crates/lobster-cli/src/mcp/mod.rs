@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
-use lobster_core::{Access, Database, Error, Params, QueryOptions, Snapshot, Timestamp, Zone};
+use lobster_core::{Database, Error, Params, QueryOptions, Sight, Snapshot, Timestamp, Zone};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
     JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
@@ -73,7 +73,7 @@ pub struct Server {
     pub db: Database,
     /// For a client without a token, on the standard input.
     pub allow_writes: bool,
-    pub access: Option<Access>,
+    pub sight: Sight,
     /// For the links in citations.
     pub web: Option<WebAddress>,
     /// For one query.
@@ -167,10 +167,10 @@ pub fn run(
     db: Database,
     path: PathBuf,
     allow_writes: bool,
-    access: Option<Access>,
+    sight: Sight,
     web: Option<WebAddress>,
 ) -> Result<()> {
-    run_on(db, path, allow_writes, access, web, tokio::io::stdin(), tokio::io::stdout())
+    run_on(db, path, allow_writes, sight, web, tokio::io::stdin(), tokio::io::stdout())
 }
 
 /// Serves the database until the client closes the connection, or until the outcome of a commit is
@@ -179,13 +179,13 @@ pub fn run_on(
     db: Database,
     path: PathBuf,
     allow_writes: bool,
-    access: Option<Access>,
+    sight: Sight,
     web: Option<WebAddress>,
     input: impl AsyncRead + Send + Unpin + 'static,
     output: impl AsyncWrite + Send + Unpin + 'static,
 ) -> Result<()> {
     // A wrong role must not wait for the first call.
-    db.read_as(access.as_ref())?;
+    db.read_for(&sight)?;
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let stop = Stop::default();
     let result: Result<()> = runtime.block_on(async {
@@ -193,7 +193,7 @@ pub fn run_on(
         let service = Server {
             db,
             allow_writes,
-            access,
+            sight,
             web,
             max_memory: MAX_MEMORY,
             schema_memory: changes::MAX_MEMORY,
@@ -231,19 +231,19 @@ impl Server {
             return client.ok_or_else(|| ErrorData::internal_error("a defect, see the log", None));
         }
         let role = if self.allow_writes { Role::Write } else { Role::Read };
-        let access = self.access.clone();
-        let name = access.as_ref().map_or("agent", |access| &access.user).to_owned();
+        let sight = self.sight.clone();
+        let name = sight.access.as_ref().map_or("agent", |access| &access.user).to_owned();
         // An agent never is the owner, so it cannot hide what it did.
         let cancel = Arc::<AtomicBool>::default();
-        let author = Author { name, is_owner: false, access, stops: vec![Arc::clone(&cancel)] };
+        let author = Author { name, is_owner: false, sight, stops: vec![Arc::clone(&cancel)] };
         Ok(Client { author, role, token: None, cancel, schema_turn: self.schema_turn.clone() })
     }
 
     /// The tools that the client can use, always in the same order.
     fn tools(&self, client: &Client) -> Vec<Tool> {
         let mut list = vec![tools::describe(), tools::query(), tools::read_file(), tools::docs()];
-        let access = client.author.access.as_ref();
-        let view = self.db.read_as(access).ok();
+        let has_role = client.author.sight.access.is_some();
+        let view = self.db.read_for(&client.author.sight).ok();
         let view = view.as_ref();
         let is_writer = client.role >= Role::Write;
         let can_remember = is_writer && view.is_some_and(Snapshot::can_remember);
@@ -253,26 +253,26 @@ impl Server {
         if can_remember {
             list.extend([tools::remember(), tools::forget()]);
         }
-        if is_writer && (access.is_none() || view.is_some_and(Snapshot::can_write)) {
+        if is_writer && (!has_role || view.is_some_and(Snapshot::can_write)) {
             list.push(tools::write());
         }
-        if is_writer && access.is_none() {
+        if is_writer && !has_role {
             list.push(tools::history());
         }
         list
     }
 
     /// A call has no memory for a picture yet, so it gets [`Answer::NeedsMemory`] for one.
-    fn read_file(&self, args: JsonObject, access: Option<Access>) -> Result<Answer, Failure> {
+    fn read_file(&self, args: JsonObject, sight: Sight) -> Result<Answer, Failure> {
         let FileArgs { collection, id, field, from } = parse(args)?;
         let place = Place { collection, id, field };
-        Ok(Read { place, from: from.unwrap_or(0), access }.answer(&self.db, 0)?)
+        Ok(Read { place, from: from.unwrap_or(0), sight }.answer(&self.db, 0)?)
     }
 
     fn call(&self, name: &str, sent: Sent, client: Client) -> Result<String, Failure> {
         let Sent { values: args, text } = sent;
-        let access = client.author.access.clone();
-        let view = || self.db.read_as(access.as_ref());
+        let sight = client.author.sight.clone();
+        let view = || self.db.read_for(&sight);
         let turn = client.schema_turn;
         let is_owner = client.author.is_owner;
         let author = (client.role >= Role::Write).then_some(client.author);
@@ -356,7 +356,7 @@ impl Server {
                 }
                 None => Err(Failure::UnknownTool),
             },
-            "history" if author.as_ref().is_some_and(|author| author.access.is_none()) => {
+            "history" if author.as_ref().is_some_and(|author| author.sight.access.is_none()) => {
                 let request = parse::<history::Request>(args)?;
                 Ok(visible::json(request.answer_as(&view()?, FORM, is_owner)?))
             }
@@ -545,7 +545,7 @@ impl ServerHandler for Server {
             let result = if cancel.load(Ordering::Relaxed) {
                 Err(Failure::tool(CANCELLED))
             } else if request.name == "read_file" {
-                server.read_file(sent.values, client.author.access)
+                server.read_file(sent.values, client.author.sight)
             } else {
                 server.call(&request.name, sent, client).map(Answer::Text)
             };
