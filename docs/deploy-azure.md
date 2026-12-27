@@ -75,7 +75,10 @@ az vm create --resource-group $RG --name lobster --location $LOCATION --image Ca
 **A limit of this guide:** each program on the machine can use the
 [identity of the machine](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service).
 So someone who takes over such a program can read and replace the backups, and read the key of step 8. The settings of the server in
-[Back up each hour](install.md#back-up-each-hour) close the address of the identity for LobsterDB. Run no other programs on this machine.
+[Back up each hour](install.md#back-up-each-hour) close the address of the identity for LobsterDB. Azure has a
+[second address](https://learn.microsoft.com/en-us/azure/virtual-network/what-is-ip-address-168-63-129-16) for its agent, so write
+`IPAddressDeny=169.254.169.254 168.63.129.16` there. Do not close it for the complete machine, because the agent needs it. Run no other programs on
+this machine.
 
 ## 3. The data disk
 

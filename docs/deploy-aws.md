@@ -6,7 +6,7 @@ This guide makes one EC2 machine with an EBS disk, and an S3 bucket for backups.
 
 **Nobody has tried this guide on AWS yet.** The commands were compared with the official documents on 2026-12-23, and those for the AWS CLI on the
 machine on 2026-12-27. The steps of [deploy.md](deploy.md) ran on Ubuntu 24.04, but not on AWS and not on an ARM machine. For step 6, we installed
-the AWS CLI on Ubuntu 24.04 for Intel, and copied a file to a program that takes the place of S3.
+the AWS CLI on Ubuntu 24.04 for Intel, and copied a file to a program that takes the place of S3. The check of the signature ran there too.
 
 Why not ECS or Fargate: a task cannot attach an existing EBS disk, and the disk of a service goes away
 with its task ([ECS](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ebs-volumes.html)). EFS

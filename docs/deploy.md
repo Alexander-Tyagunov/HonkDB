@@ -178,6 +178,9 @@ Delete that file when all is well. On a new machine, make new tokens: a backup h
 
 ## 6. Open it to other computers
 
+**The server and the backup are the same user.** Somebody who takes over the server can also use the backup and its login for the cloud. So for real
+data, keep the port closed and connect [over SSH](server.md#use-it-from-your-computer-over-ssh).
+
 You need a name in DNS that points to the machine. Give the machine a fixed address first, or the name
 is wrong after a stop. The guide of your cloud has the commands for the firewall. Port 80 must be open to
 all addresses, because Let's Encrypt looks at it from several places before it gives a free certificate
@@ -319,7 +322,7 @@ Before=lobsterdb.service
 [Service]
 User=lobsterdb
 Group=lobsterdb
-InaccessiblePaths=/var/lib/lobsterdb
+InaccessiblePaths=/var/lib/lobsterdb /srv/lobster
 ```
 
 ```bash

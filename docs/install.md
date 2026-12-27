@@ -171,7 +171,7 @@ because the next restore stops when the first one is still there. See [Restore](
 The package has no backup of its own. The files in `deploy/` of the source make one each hour and copy it to the storage of a cloud. They need the
 settings below for the user of the package. We tested these on Debian 12 on Google Cloud, on 26 December 2026: one backup by hand, one from the timer and a restore.
 
-**The server and the backup are the same user here, `lobsterdb`.** So somebody who takes over the server can perhaps also use the
+**The server and the backup are the same user here, `lobsterdb`.** So somebody who takes over the server can also use the
 backup and its login for the cloud. The package has no better separation yet. For real data, keep the port closed to other computers and connect
 [over SSH](server.md#use-it-from-your-computer-over-ssh). The login must only be able to add files to the storage, and not to read or delete them: see
 [Google Cloud](deploy-gcp.md#2-the-identity-of-the-machine). Azure has no such role, see [its limit](deploy-azure.md#2-the-machine).

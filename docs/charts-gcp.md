@@ -67,6 +67,9 @@ gcloud compute firewall-rules create lobster-charts --network=lobster --directio
 
 ## 3. TLS on the machine of the database
 
+**The server and the backup are the same user.** Somebody who takes over the server can also use the backup and its login for the cloud. So for real
+data, keep the port closed and connect [over SSH](server.md#use-it-from-your-computer-over-ssh).
+
 If the server already has a certificate from step 6 of [deploy.md](deploy.md), you can use it, but `lobster charts` accepts
 only exactly one certificate. After each renewal, you must copy the new one, or the pages become empty. For a private
 database, a certificate of your own is simpler. On the machine of the database:
