@@ -467,6 +467,7 @@ pub fn remove_if_there(db: &Path, name: &str) -> Result<bool> {
 }
 
 /// Gives a user other rights. It has them from the next request.
+#[cfg(any(unix, test))]
 pub fn set_rights(db: &Path, name: &str, rights: Rights) -> Result<()> {
     rights.check()?;
     change(db, |file| {

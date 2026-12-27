@@ -107,6 +107,7 @@ pub fn run(command: Command) -> Result<()> {
 }
 
 /// Makes a user and an account. Nobody sees the token.
+#[cfg(unix)]
 pub fn add(db: &Path, name: &str, role: &str, days: u16, password: &str) -> Result<()> {
     add_as(db, name, role, days, password, false)
 }
