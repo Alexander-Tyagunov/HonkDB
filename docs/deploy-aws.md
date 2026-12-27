@@ -46,7 +46,8 @@ all new objects, and a new bucket is closed to the public. This makes it explici
 aws s3api put-public-access-block --bucket $BUCKET --public-access-block-configuration "BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true"
 ```
 
-With versions, someone who takes over the machine cannot destroy an old backup by writing over it
+Someone who takes over the machine can write over old backups. With versions, S3 keeps what was there before for 7 more days, with the rule below, and
+then deletes it. So look at your backups at least each week
 ([put-bucket-versioning](https://docs.aws.amazon.com/cli/latest/reference/s3api/put-bucket-versioning.html)):
 
 ```bash

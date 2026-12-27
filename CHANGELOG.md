@@ -26,6 +26,7 @@ New in the command and the server:
   new name of a group only after you confirmed it.
 - `packaging/cloud/create-gcp.sh` makes a machine for LobsterDB in Google Cloud with one command: the Debian package, a separate disk, a private
   network and a backup each hour. It shows what it makes and asks first, and it never deletes anything.
+- `packaging/cloud/create-aws.sh` does the same in AWS. It has not run on AWS yet, only in tests without an account.
 - `ssh://HOST` in the place of the database file works with a server on another computer: `lobster panel ssh://HOST` opens its database in your
   browser, and most other commands read and change it, for example `shell`, `query`, `import`, `undo`, `file`, `trigger` and `role`. `ssh` makes the connection, and the token stays in the memory, see
   [Use it from your computer over SSH](docs/server.md#use-it-from-your-computer-over-ssh).

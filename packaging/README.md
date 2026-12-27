@@ -8,6 +8,7 @@ How LobsterDB gets to a computer, and why. [docs/install.md](../docs/install.md)
 | `macos/`: a disk image with the app and the command | built, and tested on one Mac |
 | `deb/`: a Debian package with the server, the backup and the key as services | built for arm64 and amd64, tested in containers, and on Google Cloud with Debian 12: an earlier build for amd64, and the one of now for arm64 |
 | `cloud/`: one command that makes a machine for LobsterDB in Google Cloud, with the Debian package | made one machine on 2026-12-27, with sample data. Since then it hides the errors of a machine that still starts, and works with the Bash of macOS. These two changes ran only in the test without a cloud |
+| `cloud/create-aws.sh` with `cloud/aws.yaml`: the same for AWS | **never ran on AWS**, only in tests without an account, see below |
 | `Dockerfile`: an image with the server | exists |
 | An image with the web app, for the administration | waits, see below |
 | A package for Amazon Linux and Fedora (`.rpm`) | later, with the same service |
@@ -88,6 +89,30 @@ there. That script knows no cloud: it gets a disk, the package and a function fo
 [cloud/test_create_gcp.py](cloud/test_create_gcp.py) tests the first script with a false `gcloud`, also with a stop at each change. It needs no
 account, and `scripts/check-all.sh` runs it. Run it with Bash 3.2 too, which macOS has. It cannot find an option that the real `gcloud` refuses,
 so after a change of such a line, make one machine with example data, and delete all of it after the test.
+
+`cloud/create-aws.sh` does the same in AWS. There, AWS itself makes all parts from the template [cloud/aws.yaml](cloud/aws.yaml), as one stack, and removes
+them again when one of them fails. The data disk and the bucket stay when somebody deletes the stack.
+[cloud/test_create_aws.py](cloud/test_create_aws.py) tests it with false programs `aws`, `ssh` and `scp`, and `scripts/check-all.sh` runs it.
+
+**No part of this ran on AWS.** On 2026-12-27 we did this by hand, without an account:
+
+- `cfn-lint` 1.64.0 found no error in the template. Run it after each change of `aws.yaml`.
+- The AWS CLI 1.46 accepted the commands for the stack, the image, the zones and the bucket, and moto 5, an imitation of AWS on the same computer, made
+  the stack. moto does not know the endpoint for SSH, the key, the protection of the stack and the rules of the bucket, and it did not delete the network.
+
+So the first run on AWS, with example data, must show these things:
+
+1. AWS accepts the template, and makes all parts in the zone that the script chose. After a failure, nothing is left.
+2. SSH through the endpoint, as the user `admin` of the Debian image, with the name of the data disk in `/dev/disk/by-id`.
+3. The AWS CLI 2.9 from Debian uploads within the limits of the backup, with the role of the machine. The machine cannot list or read the bucket.
+4. The server cannot reach the address of the role, also over IPv6, and the updates for security are on.
+5. The commands that the script shows remove everything, in their order, and the database disk stays until its own command.
+
+**The AWS CLI from Debian 12 is old (2.9.19).** We looked for its known faults on 2026-12-27, and found two that can be in it. In
+[CVE-2026-13769](https://aws.amazon.com/security/security-bulletins/2026-049-aws/), other users can read the files for the sign-in that it writes. The
+backup has no such files: it uses the role of the machine, and its script and its folder are closed to others.
+[CVE-2026-18654](https://github.com/advisories/GHSA-hqvf-45jj-mccq) is in the commands for EMR, which the backup does not use. We could not see
+what Debian says about its own package, or the state of the libraries in it, so this list is not complete.
 
 `cloud/setup-machine.sh` needs a new machine or container with systemd and an empty disk, with example data only:
 
