@@ -112,11 +112,16 @@ Only `honk serve`, `honk web`, `honk frames` and `honk views` use the network. [
 - **A file that is damaged, or has two meanings, refuses all users.** Two users cannot have names that differ only in upper and lower case.
 - **The right to the notes of agents is separate, and nobody has it at first**, except an admin. Without it, the memory has no name in the schema, in an error, in a query or
   in the history.
+- **A schema that no program could open again is never saved.** Before each save of a changed schema, the engine checks all of it, as after the next start. So a fault in one
+  operation is an error, and not a database that nobody can open.
+- **A file of the users that is locked or that nobody can write does not stop the others.** One thread saves the days of all users, and after an error it waits a minute.
 - **Wrong passwords for the key ring wait**, for all programs of the computer together. This does not stop an attacker who copied the file: there, only the password and Argon2id
   protect it. `honk login password` makes a copy useless, because the servers get new keys.
 
 A client without the right to the notes, and one with a role of the database, can still learn that others work: `state` in an answer is another one after each change of
-the database. The number of a change, which clients without a role get, also counts the changes of the notes.
+the database. The number of a change, which clients without a role get, also counts the changes of the notes. A client with the role `write` can guess the name of the
+memory: a new collection cannot get it, with the same error as for an old name of another collection. It also cannot take back a change that has notes and records
+together, and the error does not tell why.
 
 **What we compare with a model.** `serve/tests/steps.rs` runs 1,500 random requests of admins, people, apps and removed users, and compares the list and the
 rights of each key that ever existed with a small model after each one. `serve/tests/twins.rs` sends the same requests on each address to two databases that differ only in hidden

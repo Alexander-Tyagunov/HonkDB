@@ -148,10 +148,7 @@ impl<'s> Writer<'s> {
                 exact.map_err(|error| error.context(format!("field '{}'", cut(&field.name))))?;
             }
         }
-        // A name that is there now gets the error of `add`.
-        if self.catalog.position(name).is_err() {
-            self.check_not_retired(None, name, None)?;
-        }
+        self.check_new_collection(name, None)?;
         // The patterns in the default values need time to build.
         let mut catalog = std::mem::take(&mut self.catalog);
         let added = self.in_time(|_| Ok(catalog.add(name, fields)?));
@@ -452,6 +449,8 @@ impl<'s> Writer<'s> {
                 self.txn.use_feature(Feature::QueryExponents)?;
             }
             self.use_patterns()?;
+            // A schema that the next look at the file refuses would close the file for everybody.
+            self.catalog.validate()?;
             self.catalog.version =
                 self.catalog.version.checked_add(1).ok_or_else(damaged_schema)?;
             let bytes = serde_json::to_vec(&self.catalog).map_err(|_| damaged_schema())?;

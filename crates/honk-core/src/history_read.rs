@@ -2,7 +2,7 @@
 
 use honk_store::Direction;
 
-use crate::database::{SCHEMA_TREE, damaged_schema, decode_u64};
+use crate::database::{SCHEMA_TREE, View, damaged_schema, decode_u64};
 use crate::error::InputError;
 use crate::history::{
     CHANGES_TREE, ChangeInfo, HISTORY_SLOT, LOG_KEY, Log, RUN, RecordChange, State, all_of,
@@ -11,6 +11,34 @@ use crate::history::{
 };
 use crate::record::Reader;
 use crate::{Catalog, Choices, Collection, Field, Result, Snapshot, Timestamp};
+
+impl Catalog {
+    /// Takes the notes and the names of the memory out of the line of a change. Returns `false` when
+    /// nothing else is in it.
+    pub(crate) fn hide_notes(
+        &self,
+        memory: &Collection,
+        view: &impl View,
+        change: &mut ChangeInfo,
+    ) -> Result<bool> {
+        let (tree, keys) = (view.tree(&memory.history_tree())?, all_of(change.number));
+        let mut range = tree.range(&keys.start, Some(&keys.end), Direction::Forward)?;
+        let mut notes = 0_u64;
+        while let Some(entry) = range.next_entry()? {
+            notes = notes.saturating_add(memory.entry(&entry.value()?)?.0);
+        }
+        change.records = change.records.saturating_sub(notes);
+        // A line is `renamed A to B`, or `renamed A.x to A.y` for a field.
+        let is_of_memory = |word: &str| {
+            let name = word.split_once('.').map_or(word, |(name, _)| name);
+            self.is_of_memory(memory, name)
+        };
+        let before = change.renamed.len();
+        change.renamed.retain(|line| !line.split(' ').skip(1).step_by(2).any(is_of_memory));
+        let had_more = notes > 0 || before > change.renamed.len();
+        Ok(change.records > 0 || change.schema || !had_more)
+    }
+}
 
 impl Snapshot {
     fn log(&self) -> Result<Log> {
@@ -49,24 +77,8 @@ impl Snapshot {
     /// Takes the hidden notes out of the line of a change. A change of only such notes is not there.
     fn shown(&self, mut change: ChangeInfo) -> Result<Option<ChangeInfo>> {
         let Some(memory) = &self.hidden else { return Ok(Some(change)) };
-        let notes = self.records_in(memory, change.number)?;
-        change.records = change.records.saturating_sub(notes);
-        let before = change.renamed.len();
-        change.renamed.retain(|line| !line.contains(&memory.name));
-        let is_empty = change.records == 0 && !change.schema;
-        let had_more = notes > 0 || before > change.renamed.len();
-        Ok((!(is_empty && had_more)).then_some(change))
-    }
-
-    /// How many records of a collection a change touched.
-    fn records_in(&self, collection: &Collection, number: u64) -> Result<u64> {
-        let (tree, keys) = (self.tree(&collection.history_tree())?, all_of(number));
-        let mut range = tree.range(&keys.start, Some(&keys.end), Direction::Forward)?;
-        let mut records = 0_u64;
-        while let Some(entry) = range.next_entry()? {
-            records = records.saturating_add(collection.entry(&entry.value()?)?.0);
-        }
-        Ok(records)
+        let is_there = self.catalog().hide_notes(memory, self, &mut change)?;
+        Ok(is_there.then_some(change))
     }
 
     /// The line as it is in the file.

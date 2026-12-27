@@ -321,6 +321,11 @@ impl Catalog {
         self.notes == NoteRight::None
     }
 
+    /// The memory, when this client must not see it.
+    pub(crate) fn secret_memory(&self) -> Option<&Collection> {
+        self.collections.iter().find(|collection| self.is_secret(collection))
+    }
+
     /// The memory, for a client that must not see it.
     fn is_secret(&self, collection: &Collection) -> bool {
         self.hides_memory() && collection.memory

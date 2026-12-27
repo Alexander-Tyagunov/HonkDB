@@ -17,12 +17,17 @@ struct Twins([Server; 2], [String; 2]);
 impl Twins {
     /// Makes both databases. `differ` changes the second one only.
     async fn start(rights: &Rights, differ: &[Json]) -> Self {
+        Self::start_with(rights, &shop(), differ).await
+    }
+
+    async fn start_with(rights: &Rights, shop: &Json, differ: &[Json]) -> Self {
         let servers = [Server::start().await, Server::start().await];
         let mut tokens = [String::new(), String::new()];
         for (number, server) in servers.iter().enumerate() {
-            change(server, &shop()).await;
-            // Something visible and something hidden in one change.
-            let mut same = vec![update("orders", 5, &json!({ "total": 5 }))];
+            change(server, shop).await;
+            // Something visible and something hidden in one change, also of the schema.
+            let index = json!({ "op": "create_index", "collection": "orders", "field": "status" });
+            let mut same = vec![update("orders", 5, &json!({ "total": 5 })), index];
             if number == 1 {
                 same.extend(differ.iter().cloned());
             }
@@ -304,4 +309,44 @@ async fn a_user_without_the_right_learns_nothing_about_the_notes() {
         assert!(good > QUERIES / 2, "{good}");
         twins.stop().await;
     }
+}
+
+/// The first database has no memory at all, and the one of the second has names of its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_user_without_the_right_does_not_learn_that_there_is_a_memory() {
+    let mut shop = shop();
+    let steps = shop.as_array_mut().unwrap();
+    steps.retain(|step| step["op"] != "create_memory");
+    let rename =
+        |from: &str, to: &str| json!({ "op": "rename_collection", "collection": from, "to": to });
+    let differ = [
+        json!({ "op": "create_memory", "collection": "notebook" }),
+        rename("notebook", "knowledge"),
+        note("a giraffe buys all", "orders"),
+    ];
+    let rights = Rights { grant: Grant::All(Role::Write), knowledge: Knowledge::None };
+    let twins = Twins::start_with(&rights, &shop, &differ).await;
+    let write = async |change: Json| {
+        let body = json!({ "changes": [change] }).to_string();
+        twins.ask("POST", "/v1/write", &body).await
+    };
+    assert_eq!(write(json!({ "op": "undo", "change": 9 })).await.0, 400);
+    for name in ["memories", "missing"] {
+        write(rename(name, "other")).await;
+        write(rename("hidden", "memories")).await;
+        write(json!({ "op": "create_collection", "collection": "memories", "fields": [] })).await;
+    }
+    let good = compare(&twins).await;
+    assert!(good > QUERIES / 2, "{good}");
+
+    // SECURITY.md says it: a guess finds a name that is not free. The database stays good.
+    let head = format!("Authorization: Bearer {}\r\n", twins.1[1]);
+    for name in ["notebook", "knowledge"] {
+        let body = json!({ "changes": [rename("customers", name)] }).to_string();
+        let request = request("POST", "/v1/write", &head, &body);
+        let (status, body) = exchange(twins.0[1].connect().await, request).await;
+        assert!(status != 200 && body.contains("used before"), "{body}");
+    }
+    assert!(compare(&twins).await > QUERIES / 2);
+    twins.stop().await;
 }

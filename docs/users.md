@@ -98,7 +98,8 @@ The server refuses to remove a role while a user has it.
 ### Notes of agents
 
 A user does not see [the memory](memory.md) until an admin gives this right. Without it, the user gets the same answers as from a database without
-notes.
+notes. There are two exceptions: a name that the memory has or had is not free for a collection, and the user cannot take back a change that also
+has notes.
 
 | `--knowledge` | Role | Can |
 | --- | --- | --- |

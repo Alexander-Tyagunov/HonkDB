@@ -129,10 +129,10 @@ fn a_client_without_the_right_gets_nothing_of_a_note() {
         run(&|w| w.create_collection("a", vec![Field::new("n", Type::Link(name.into()))]))
     });
     same(&|name| run(&|w| w.remember(&about(name, "a", "b"), false).map(drop)));
-    for change in [of_note, of_both] {
-        let error = run(&|w| w.undo(change).map(drop));
-        assert!(error.contains("NotAllowed") && !error.contains("note"), "{error}");
-    }
+    let error = run(&|w| w.undo(of_note).map(drop));
+    assert_eq!(error, format!("{:?}", view.change(of_note).unwrap_err()));
+    let error = run(&|w| w.undo(of_both).map(drop));
+    assert!(error.contains("NotAllowed") && !error.contains("note"), "{error}");
     // The name is refused in the same way when there is no memory.
     let empty = common::TestDb::new("memory-app-empty");
     let taken = |db: &Database| {
@@ -200,6 +200,45 @@ fn a_new_name_of_the_memory_changes_nothing_for_its_clients() {
     assert_eq!(error("memories"), error("missings"));
     assert_eq!(error("notebook"), error("missings"));
     db.check().unwrap();
+}
+
+/// The names of the memory are not free, but the error does not tell the reason. Without a memory of
+/// this name, a client could make two collections with one name, and nobody could open the file.
+#[test]
+fn a_client_without_the_right_cannot_take_a_name_of_the_memory() {
+    let test = shop("memory-names");
+    let db = &test.db;
+    for (from, to) in [("memories", "notebook"), ("notebook", "knowledge")] {
+        db.change(move |w| w.rename_collection(from, to).map(drop)).unwrap();
+    }
+    let of_rename = last_change(db);
+    db.change(|w| w.rename_collection("salaries", "wages").map(drop)).unwrap();
+    db.change(|w| w.create_collection("mine", Vec::new())).unwrap();
+    let run = |change: &dyn Fn(&mut Writer<'_>) -> honk_core::Result<()>| {
+        let mut writer = db.write().unwrap();
+        writer.limit_for(&APP).unwrap();
+        writer.keep_roles();
+        let error = change(&mut writer).unwrap_err();
+        // The server saves the other changes of the same transaction.
+        writer.commit().unwrap();
+        db.check().unwrap();
+        format!("{error:?}")
+    };
+    // `salaries` is an old name that has nothing to do with the memory.
+    let of_old = run(&|w| w.rename_collection("mine", "salaries").map(drop));
+    assert!(of_old.contains("NameRetired"), "{of_old}");
+    for name in ["notebook", "knowledge"] {
+        let wanted = of_old.replace("salaries", name);
+        assert_eq!(run(&|w| w.rename_collection("mine", name).map(drop)), wanted);
+        assert_eq!(run(&|w| w.create_collection(name, Vec::new())), wanted);
+    }
+    // The history does not tell the names, also the ones between the first and the last.
+    let view = db.read_for(&APP).unwrap();
+    let line = view.change(of_rename).unwrap();
+    assert!(line.renamed.is_empty());
+    assert!(!format!("{:?}", view.changes(None, 99).unwrap()).contains("notebook"));
+    let error = run(&|w| w.undo(of_rename).map(drop));
+    assert!(error.contains("changed only the schema") && !error.contains("rename"), "{error}");
 }
 
 #[test]

@@ -121,10 +121,16 @@ impl Writer<'_> {
         }
         let log = self.log()?;
         let line = self.txn.tree(CHANGES_TREE)?.get(&number.to_be_bytes())?;
-        let info = match line.filter(|_| number >= log.first) {
+        let mut info = match line.filter(|_| number >= log.first) {
             Some(line) => read_info(number, &line)?,
             None => return Err(no_change(number, &log).into()),
         };
+        // A change of notes only is not there, as in the history of this client.
+        if let Some(memory) = self.catalog.secret_memory()
+            && !self.catalog.hide_notes(memory, &*self, &mut info)?
+        {
+            return Err(no_change(number, &log).into());
+        }
         if info.records == 0 {
             let hint = match info.renamed.is_empty() {
                 true => "an undo takes back changes of records",
