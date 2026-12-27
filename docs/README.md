@@ -32,6 +32,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 ## Serve
 
 - [The server](server.md): requests, tokens, roles, files, history and limits of `honk serve`.
+- [People and apps](users.md): the first admin, one password for all databases, rights for all or some collections, and how to remove somebody.
 - [The web app](web.md): start `honk web`, add people, and look at and change records in a browser on the same computer.
 - [Live views](live-views.md): show charts that update themselves to other people, at a port that has no way to the data.
 - [Live frames](frames.md): show a plot with its newest numbers in a website on the same computer.

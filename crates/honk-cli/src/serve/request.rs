@@ -2,7 +2,7 @@
 
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
@@ -24,10 +24,10 @@ use super::pictures::Gone;
 use super::repeat::Key;
 use super::role_check;
 use super::route::{Memory, Reply, Route, Step};
-use crate::changes::Author;
+use crate::changes::{Author, HasRights};
 use crate::log;
 use crate::mcp::{self, Client, StopOnDrop};
-use crate::token::{Role, Token};
+use crate::users::{Role, Signed};
 
 /// The time for the body of a request.
 const BODY_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
@@ -36,6 +36,8 @@ const FILE_TIME: Duration = Duration::from_secs(120);
 /// In this time, a body must bring [`MIN_PART`] or its end.
 const PART_TIME: Duration = Duration::from_secs(10);
 const MIN_PART: usize = 32 << 10;
+/// In a long request, the server looks at the user again after this time.
+const LOOK: Duration = Duration::from_secs(1);
 /// What the server takes of a body that it refused, so that the client can read the answer.
 const MAX_REST: usize = 32 << 20;
 const REST_TIME: Duration = Duration::from_secs(5);
@@ -217,7 +219,7 @@ async fn check_and_run(
     } else {
         app.hosts.allow(&parts.uri, &parts.headers, peer.local)
     };
-    if role.is_some() && !is_known {
+    if (role.is_some() || route == Route::Join) && !is_known {
         let reply = Reply::error(Code::WRONG_HOST, "the server does not know this host name");
         return Err(reply.hint(
             "use the address of the server, such as http://127.0.0.1:7600. The owner can permit a \
@@ -231,6 +233,11 @@ async fn check_and_run(
     if parts.headers.contains_key(header::ORIGIN) {
         return Err(Reply::error(Code::FORBIDDEN, "a web page cannot use this server"));
     }
+    if route == Route::Join {
+        let (reply, name) = app.join(peer, body).await?;
+        seen.name = Some(name);
+        return Ok(reply);
+    }
     // The library drops this function when the client goes away.
     let cancel = Arc::<AtomicBool>::default();
     let _stop = StopOnDrop(Arc::clone(&cancel));
@@ -239,10 +246,12 @@ async fn check_and_run(
     let mut request_place = None;
     if let Some(needed) = role {
         let token = login(app, peer.from, &parts, seen)?;
-        let user = app.limits.user(&token.sha256, token.role == Role::Admin);
+        let user = app.limits.user(&token.id, token.role == Role::Admin);
         seen.name = Some(token.name.clone());
         seen.user = Some(Arc::clone(&user));
-        if token.role < needed {
+        // Each token can ask what it is, and each person can sign and renew the own keys.
+        let is_for_all = matches!(route, Route::Info | Route::Sign | Route::Renew);
+        if !token.role.permits(needed) && !is_for_all {
             let message = format!("this needs a token with the role {needed:?}").to_lowercase();
             return Err(Reply::error(Code::FORBIDDEN, &message));
         }
@@ -266,12 +275,24 @@ async fn check_and_run(
             return Err(Reply::busy());
         }
         let is_owner = token.role == Role::Admin;
-        let access = token.access();
+        let sight = token.sight();
         let role = token.role;
         let stops = vec![Arc::clone(&cancel), Arc::clone(&app.is_stopping)];
-        let author = Author { name: token.name.clone(), is_owner, access, stops };
-        let (token, schema_turn) = (Some(Arc::new(token)), user.schema_turn.clone());
-        let meanings = user.meanings.clone();
+        let name = token.name.clone();
+        let (token, schema_turn) = (Arc::new(token), user.schema_turn.clone());
+        let has_rights: HasRights = {
+            let (app, token) = (Arc::clone(app), Arc::clone(&token));
+            Arc::new(move || app.has_rights(&token))
+        };
+        let author = Author {
+            name,
+            is_owner,
+            can_set_rules: false,
+            sight,
+            stops,
+            has_rights: Some(has_rights),
+        };
+        let (token, meanings) = (Some(token), user.meanings.clone());
         client = Some(Client { author, role, token, cancel, schema_turn, meanings });
     }
     if request_check(&parts.headers).is_err() {
@@ -282,7 +303,7 @@ async fn check_and_run(
     let token = client.as_ref().and_then(|client| client.token.as_deref());
     let key = Key::read(&parts.headers, route, token, app.db.answer_life().is_some())?;
     let has_key = key.is_some();
-    let access = client.as_ref().and_then(|client| client.author.access.clone());
+    let access = client.as_ref().and_then(|client| client.author.sight.access.clone());
     let checked = role_check::check(app, route, access, key.as_ref(), body).await;
     checked.map_err(|reply| can_be_saved(reply, route, has_key))?;
     let user = seen.user.clone();
@@ -308,13 +329,34 @@ async fn check_and_run(
         let user = ready.user.as_deref();
         (ready.body, ready.held, ready.file) = read_body(app, route, body, user).await?;
     }
+    let user = ready.client.as_ref().and_then(|client| client.token.clone());
+    let cancel = ready.client.as_ref().map(|client| Arc::clone(&client.cancel));
     // A client that goes away must not stop a request halfway: its place would be free too early.
-    let app = Arc::clone(app);
-    let task = tokio::spawn(async move {
-        let _request_place = request_place;
-        app.run(route, ready).await
-    });
-    let reply = task.await.unwrap_or_else(|_| Err(Reply::crashed()));
+    let mut task = {
+        let app = Arc::clone(app);
+        tokio::spawn(async move {
+            let _request_place = request_place;
+            app.run(route, ready).await
+        })
+    };
+    let has_rights = || user.as_ref().is_none_or(|user| app.has_rights(user));
+    let reply = loop {
+        match tokio::time::timeout(LOOK, &mut task).await {
+            Ok(done) => break done.unwrap_or_else(|_| Err(Reply::crashed())),
+            // A long query of a user that is gone stops. A write stops too, or it is saved.
+            Err(_) if !has_rights() => {
+                cancel.iter().for_each(|cancel| cancel.store(true, Ordering::Relaxed));
+            }
+            Err(_) => {}
+        }
+    };
+    // The client of a write must learn what was saved. All others get no data of before.
+    let is_write = matches!(route, Route::Write | Route::Load | Route::PutFile | Route::Mcp);
+    // A person can take away a right of their own, or renew the key of this request.
+    let is_own = matches!(route, Route::ChangeUsers | Route::Renew);
+    if !is_write && !is_own && !has_rights() {
+        return Err(Reply::other_rights());
+    }
     reply.map_err(|reply| can_be_saved(reply, route, has_key))
 }
 
@@ -332,7 +374,7 @@ fn can_be_saved(reply: Reply, route: Route, has_key: bool) -> Reply {
 }
 
 /// Finds the token of a request. Many wrong ones from one network must wait.
-fn login(app: &App, from: IpAddr, parts: &Parts, seen: &mut Seen) -> Step<Token> {
+fn login(app: &Arc<App>, from: IpAddr, parts: &Parts, seen: &mut Seen) -> Step<Signed> {
     let mut values = parts.headers.get_all(header::AUTHORIZATION).iter();
     // With two of them, a proxy and this server could look at different ones.
     let value = values.next().filter(|_| values.next().is_none());
@@ -341,12 +383,13 @@ fn login(app: &App, from: IpAddr, parts: &Parts, seen: &mut Seen) -> Step<Token>
         scheme.eq_ignore_ascii_case("bearer").then_some(secret.trim())
     });
     let found = secret.and_then(|secret| {
-        app.tokens.find(secret).unwrap_or_else(|error| {
+        app.users.find(secret).unwrap_or_else(|error| {
             log::error(&format!("{error:#}"));
             None
         })
     });
     if let Some(token) = found {
+        keep_day(app, &token);
         return Ok(token);
     }
     if let Some(wait) = app.logins.failed(network(from), Instant::now()) {
@@ -355,6 +398,20 @@ fn login(app: &App, from: IpAddr, parts: &Parts, seen: &mut Seen) -> Step<Token>
     }
     let message = "send one valid token: Authorization: Bearer hnk_...";
     Err(Reply::error(Code::UNAUTHORIZED, message))
+}
+
+/// Writes the day of the first request of a day into the file of the users. The request does not wait,
+/// and all requests together use one thread for it.
+fn keep_day(app: &Arc<App>, token: &Signed) {
+    if !app.users.note_day(token, Instant::now()) {
+        return;
+    }
+    let app = Arc::clone(app);
+    tokio::task::spawn_blocking(move || {
+        if let Err(error) = app.users.save_days() {
+            log::error(&format!("cannot save the day of a user, next try in a minute: {error:#}"));
+        }
+    });
 }
 
 /// Reads the body, and reserves its place in the memory. The body stays in `slot` when the server

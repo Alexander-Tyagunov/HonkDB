@@ -256,7 +256,7 @@ fn save_all(app: &App, lines: &Lines, author: &Author, key: Option<Key>) -> Step
         run_all(lines, head, author, key.as_ref(), &app.clock, writer, &mut found)
     };
     let saved = if head.dry_run {
-        app.db.dry_run_as(author.access.as_ref(), |_, writer| run(writer))
+        app.db.dry_run_for(&author.sight, |_, writer| run(writer))
     } else {
         app.db.write().and_then(|mut writer| {
             let saved = run(&mut writer)?;
@@ -285,7 +285,7 @@ fn save_all(app: &App, lines: &Lines, author: &Author, key: Option<Key>) -> Step
                 let roles = serde_json::json!(roles_changed);
                 start.push_str(&format!(r#","roles_changed":{roles}"#));
             }
-        } else if let Some(change) = saved.change.filter(|_| author.access.is_none()) {
+        } else if let Some(change) = saved.change.filter(|_| author.sight.access.is_none()) {
             start.push_str(&format!(r#","change":{change}"#));
         }
         // `refs` has room for the start already.
@@ -388,7 +388,7 @@ fn run_all(
             Ok(None) => {}
             Err(error) => {
                 // Without a role, a client can write to all collections.
-                if changes::is_old(&error) && author.access.is_some() {
+                if changes::is_old(&error) && author.sight.access.is_some() {
                     rest.try_for_each(|(i, line)| run.check_rest(writer, i, &open(i, line)?))?;
                 }
                 return Err(error);

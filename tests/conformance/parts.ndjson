@@ -61,6 +61,10 @@
 {"kind": "address", "name": "/mcp", "sdk": "no: for agents"}
 {"kind": "address", "name": "/v1/pattern", "sdk": "yes"}
 {"kind": "address", "name": "/v1/recall", "sdk": "yes"}
+{"kind": "address", "name": "/v1/join", "sdk": "no: for the honk command and the web view"}
+{"kind": "address", "name": "/v1/sign", "sdk": "no: for the honk command and the web view"}
+{"kind": "address", "name": "/v1/renew", "sdk": "no: for the honk command and the web view"}
+{"kind": "address", "name": "/v1/users", "sdk": "no: for the honk command and the web view"}
 {"kind": "address", "name": "/v1/content", "sdk": "later: each SDK gets it with its next version"}
 {"kind": "word", "name": "where", "desktop": "yes", "web": "yes", "mcp": "yes"}
 {"kind": "word", "name": "select", "desktop": "yes", "web": "yes", "mcp": "yes"}

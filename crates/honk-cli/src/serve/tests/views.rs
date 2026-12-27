@@ -92,11 +92,15 @@ async fn only_a_token_with_the_right_publishes_and_its_views_end_with_it() {
 
     // The owner permits one token by its name, and takes the right away again.
     let db = server.dir.join("shop.honk");
-    let permit = |off| token::Command::Publish { db: db.clone(), name: "Write".into(), off };
-    token::run(permit(false)).unwrap();
+    let permit = |off| users::Command::Publish {
+        at: users::At::file(db.clone()),
+        name: "Write".into(),
+        off,
+    };
+    users::run(permit(false)).unwrap();
     let id = server.publish(Role::Write).await;
     server.wait_for("shown").await;
-    token::run(permit(true)).unwrap();
+    users::run(permit(true)).unwrap();
     server.wait_for("stopped").await;
     assert!(!server.has_page(&id));
     server.stop().await;
@@ -108,9 +112,10 @@ async fn a_token_with_a_role_sees_no_live_view() {
     let role = honk_core::Role { name: "clerk".into(), rule: "read items".into() };
     server.db.change(move |writer| writer.set_roles(vec![role.clone()])).unwrap();
     let db = server.dir.join("shop.honk");
-    let secret = token::add(&db, "ada", Role::Write, Some("clerk"), None).unwrap();
-    let permit = token::Command::Publish { db, name: "ada".into(), off: false };
-    assert!(token::run(permit).is_err());
+    let secret = users::add_app(&db, "ada", Role::Write, Some("clerk"), None).unwrap();
+    let permit =
+        users::Command::Publish { at: users::At::file(db), name: "ada".into(), off: false };
+    assert!(users::run(permit).is_err());
     let head = format!("Authorization: Bearer {secret}\r\n");
     for (method, body) in [("GET", ""), (POST, "{\"act\":\"stop\",\"id\":\"\"}")] {
         let request = request(method, "/v1/views", &head, body);

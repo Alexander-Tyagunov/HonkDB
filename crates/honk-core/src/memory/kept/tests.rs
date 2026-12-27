@@ -14,8 +14,8 @@ use disk::Disk;
 
 use super::*;
 use crate::{
-    Access, Database, Field, History, NewNote, Note, Recall, Recalled, RecordRef, Role, Timestamp,
-    Type, Value, Vector,
+    Access, Database, Field, History, NewNote, Note, NoteRight, Recall, Recalled, RecordRef, Role,
+    Sight, Timestamp, Type, Value, Vector,
 };
 
 const WORDS: &[&str] = &[
@@ -341,6 +341,27 @@ fn a_purge_leaves_no_word_in_the_copy() {
     }
     assert_eq!((ask("soup"), ask("soup"), ask("zebedee")), (1, 1, 0));
     assert!(has_copy(&db) && !has_word());
+
+    // A client without the right to the notes purges a record, and with it the notes about it.
+    let new = NewNote {
+        about: Some("orders".into()),
+        record: Some(1),
+        ..plain("person", "somebody called zebedee")
+    };
+    change(&db, owner, |w| w.insert("orders", None, &[Value::Int(1)]).map(drop)).unwrap();
+    change(&db, owner, move |w| w.remember(&new, true)).unwrap();
+    assert_eq!((ask("zebedee"), ask("zebedee"), has_word()), (1, 1, true));
+    let old = db.read().unwrap();
+    change(&db, owner, |w| {
+        w.limit_for(&Sight { access: None, notes: NoteRight::None })?;
+        w.purge("orders", 1)
+    })
+    .unwrap();
+    for _ in 0..3 {
+        assert!(!has_word() && !has_copy(&db));
+        assert_eq!(old.recall(&wanted).unwrap().notes.len(), 1);
+    }
+    assert_eq!((ask("soup"), ask("soup"), ask("zebedee")), (1, 1, 0));
 
     // Without the history, a forgotten note is gone for ever.
     let new = plain("person", "somebody called zebedee");

@@ -14,7 +14,7 @@ use crate::error::{ErrorCode, InputError, cut};
 use crate::file::FileUses;
 use crate::fill::key_cost;
 use crate::history::OpenChange;
-use crate::memory::Notes;
+use crate::memory::{Notes, check_free};
 use crate::numbers::{self, Numbers};
 use crate::pattern_rules::PatternsInUse;
 use crate::query::On;
@@ -136,16 +136,19 @@ impl<'s> Writer<'s> {
 
     /// Adds a collection.
     pub fn create_collection(&mut self, name: &str, fields: Vec<Field>) -> Result<()> {
+        check_free(name)?;
+        self.add_collection(name, fields)
+    }
+
+    /// The same, also for the memory.
+    pub(crate) fn add_collection(&mut self, name: &str, fields: Vec<Field>) -> Result<()> {
         for field in &fields {
             if let Some(default) = &field.default {
                 let exact = self.check_exact(&field.ty, default);
                 exact.map_err(|error| error.context(format!("field '{}'", cut(&field.name))))?;
             }
         }
-        // A name that is there now gets the error of `add`.
-        if self.catalog.position(name).is_err() {
-            self.check_not_retired(None, name, None)?;
-        }
+        self.check_new_collection(name, None)?;
         // The patterns in the default values need time to build.
         let mut catalog = std::mem::take(&mut self.catalog);
         let added = self.in_time(|_| Ok(catalog.add(name, fields)?));
@@ -449,6 +452,8 @@ impl<'s> Writer<'s> {
                 self.txn.use_feature(Feature::QueryExponents)?;
             }
             self.use_patterns()?;
+            // A schema that the next look at the file refuses would close the file for everybody.
+            self.catalog.validate()?;
             self.catalog.version =
                 self.catalog.version.checked_add(1).ok_or_else(damaged_schema)?;
             let bytes = serde_json::to_vec(&self.catalog).map_err(|_| damaged_schema())?;
@@ -459,7 +464,8 @@ impl<'s> Writer<'s> {
         let changed = changed.filter(|c| self.txn.has_changed(&c.records_tree()));
         self.last_changes.add(changed.map(|c| c.number), self.txn.next_txid());
         let has_notes = |c: &Collection| self.is_purge || self.txn.has_changed(&c.records_tree());
-        if self.catalog.memory().is_some_and(has_notes) {
+        // A client without the right to the notes can also purge a record, with the notes about it.
+        if self.catalog.collections.iter().find(|c| c.memory).is_some_and(has_notes) {
             let notes = if self.is_purge { BTreeSet::new() } else { self.changed_notes };
             self.kept.add(self.txn.next_txid(), notes);
         }

@@ -17,7 +17,7 @@ use super::request::Ready;
 use super::route::{Reply, Step};
 use crate::log;
 use crate::mcp::Client;
-use crate::token::{Role, Tokens};
+use crate::users::{Role, Users};
 
 /// The usual address of `honk views serve`.
 const LOCAL: &str = "http://127.0.0.1:7720";
@@ -27,7 +27,7 @@ const LOCAL: &str = "http://127.0.0.1:7720";
 #[group(id = "live_views")]
 pub struct Args {
     /// Make the pages of live views, and put them into this folder for honk views serve. An admin
-    /// token publishes them, or a token from honk token publish
+    /// token publishes them, or a token from honk user publish
     #[arg(long = "views", value_name = "DIR")]
     pub(super) folder: Option<PathBuf>,
     /// The address where readers find the live views, for example <https://views.example.com>. The apps
@@ -56,8 +56,8 @@ impl Board {
     pub fn open(args: Args, db: &Database, path: &Path, memory: usize) -> Option<Self> {
         let Args { folder, address } = args;
         let shelf = Shelf::open(&folder?);
-        let tokens = Tokens::of(path);
-        let can_publish = move |name: &str| tokens.can_publish(name);
+        let users = Users::of(path);
+        let can_publish = move |name: &str| users.can_publish(name);
         let board = shelf.and_then(|shelf| Self::new(db, path, shelf, memory, can_publish));
         let board =
             board.inspect_err(|error| log::error(&format!("live views are off: {error:#}")));
@@ -135,7 +135,7 @@ impl App {
         }
         if !self.can_publish(&client) {
             let message = "this token cannot publish live views";
-            let hint = "the owner can permit it at the computer of the server: honk token publish";
+            let hint = "the owner can permit it at the computer of the server: honk user publish";
             return Err(Reply::error(Code::FORBIDDEN, message).hint(hint));
         }
         let act: Act = parse(&body)?;
@@ -154,7 +154,7 @@ impl App {
     fn can_publish(&self, client: &Client) -> bool {
         let is_of_owner = self.views.as_ref().is_some_and(Board::is_of_owner);
         let is_permitted = client.token.as_ref().is_some_and(|token| token.can_publish());
-        client.author.access.is_none() && (is_of_owner || is_permitted)
+        client.author.sight.access.is_none() && (is_of_owner || is_permitted)
     }
 }
 
@@ -179,7 +179,7 @@ impl Board {
 }
 
 fn refuse_role(client: &Client) -> Step<()> {
-    if client.author.access.is_none() && client.role >= Role::Read {
+    if client.author.sight.access.is_none() && client.role.permits(Role::Read) {
         return Ok(());
     }
     let message = "a token with a role of the database cannot use live views, because they show \

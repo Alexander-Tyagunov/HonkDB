@@ -3,7 +3,7 @@
 use serde_json::{Value as Json, json};
 
 use super::{Server, exchange, request};
-use crate::token::Role;
+use crate::users::Role;
 
 const DOCUMENT: &str = concat!(
     include_str!("../../../../../docs/server.md"),

@@ -51,7 +51,8 @@ server before it sends a token. Use the socket when other people have an account
 
 ## Tokens
 
-Each client sends a token: `Authorization: Bearer hnk_...`
+Each app sends a token: `Authorization: Bearer hnk_...` A person uses the keys of their computer and no token. [People and apps](users.md) shows
+how to make the first admin, add a person, and give and remove rights.
 
 Make a folder for tokens that only you can open:
 
@@ -63,7 +64,7 @@ Write the token directly to a new file there. So it is not on the screen, not in
 arguments of a program, which other users of the computer can see:
 
 ```bash
-(umask 077 && set -C && f=~/.honk/shop.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(honk token add shop.honk reader --role read)" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
+(umask 077 && set -C && f=~/.honk/shop.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(honk user add shop.honk reader --role read)" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
 ```
 
 The command says "This is the only time that you see this token:" and shows no token, because it is in the file. When the
@@ -86,10 +87,13 @@ curl -q --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/describe -H @"$HOME/.honk/s
 | --- | --- |
 | `read` | describe the database and query it |
 | `write` | also add, change and delete records, and add collections and indexes |
-| `admin` | also make a backup, read the metrics, remove a record for ever and set how long the history stays |
+| `admin` | also make a backup, read the metrics, remove a record for ever and set how long the history stays. An app needs a last day for this role |
+| `backup` | only make a backup and read the metrics |
+
+The notes of agents are hidden until you give [the right to them](users.md#notes-of-agents), for example with `--knowledge use`.
 
 For a client that must not see everything, make a role of the database. The server has the file open, so stop it first,
-or use an `admin` token with [`ssh://HOST`](#use-it-from-your-computer-over-ssh) or with the operation `set_role`:
+or change it as an admin with your [key ring](users.md#your-key-ring) and [`ssh://HOST`](#use-it-from-your-computer-over-ssh) or with the operation `set_role`:
 
 ```bash
 honk role shop.honk sales 'read orders'
@@ -116,17 +120,17 @@ Then use the name of the role when you make the token, for example `--role sales
 - A changed role is valid for the next request. The app has the roles under Rules.
 - When the rule of a role does not work with the fields of the database, its clients get an error for each request, and the others work.
   `honk check` and the log at the start of the server name the role.
-- `honk token add` looks for the role when it can open the file. It makes no token for a role that does not work, and it tells you when the role is not
+- `honk user add` looks for the role when it can open the file. It makes no token for a role that does not work, and it tells you when the role is not
   there. While a server has the file open, or when the file is encrypted, it cannot look, and says so. The server refuses the token until the role exists and works.
 
 [SECURITY.md](../SECURITY.md#roles) lists what such a client can still learn.
 
-`honk token add` shows the token one time. It stops after 90 days, or after `--days N`, or never
-with `--no-end`. `honk token list` shows the names, and `honk token remove` stops a token at
+`honk user add` shows the token one time. It stops after 90 days, or after `--days N`, or never
+with `--no-end`. `honk user list` shows the names, and `honk user remove` stops a token at
 its next request. These commands work while the server runs, and also when all tokens are lost.
 
-The tokens are in `shop.honk.tokens` and not in the database. That file has only the SHA-256 of
-each token. Backups do not have the tokens, so make new ones after a restore on another computer.
+The users are in `shop.honk.users` and not in the database. That file has only the SHA-256 of
+each token. Backups do not have the users, so make new ones [after a restore](users.md#after-a-restore) on another computer.
 
 ## An encrypted database
 
@@ -239,7 +243,7 @@ A record with a field of the type `file` must exist first. To send a file, a cli
 second token for it, which ends after one day:
 
 ```bash
-(umask 077 && set -C && f=~/.honk/shop-write.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(honk token add shop.honk upload --role write --days 1)" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
+(umask 077 && set -C && f=~/.honk/shop-write.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(honk user add shop.honk upload --role write --days 1)" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
 ```
 
 Send the bytes, and get them back with the token that only reads:
@@ -255,7 +259,7 @@ curl -q --noproxy 127.0.0.1 -o copy.pdf "http://127.0.0.1:7600/v1/file?collectio
 When you are done, stop the second token and delete its file:
 
 ```bash
-honk token remove shop.honk upload && rm ~/.honk/shop-write.header
+honk user remove shop.honk upload && rm ~/.honk/shop-write.header
 ```
 
 The name is in a header, because proxies write addresses into their logs. In it, a character that is not ASCII,
@@ -371,7 +375,7 @@ These steps are for Claude Code on the same computer as the server.
 **2. Write the token to a file** that only you can read, in the folder `~/.honk` from [Tokens](#tokens):
 
 ```bash
-(umask 077 && set -C && f=~/.honk/shop.json && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(honk token add shop.honk claude --role sales)" && printf '{"Authorization": "Bearer %s"}\n' "$token" > "$f")
+(umask 077 && set -C && f=~/.honk/shop.json && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(honk user add shop.honk claude --role sales)" && printf '{"Authorization": "Bearer %s"}\n' "$token" > "$f")
 ```
 
 **3. Exclude the server from your proxy**, if your computer uses one. Without this step, Claude Code sends the token
@@ -400,7 +404,7 @@ claude mcp add-json shop --scope local '{"type":"http","url":"http://127.0.0.1:7
 - Read the `.mcp.json` of a project before you trust the project or approve its servers. A server there can run
   commands on your computer, and such a command can read your token.
 - An agent that can read your files can also read the token. So the role is the limit of what it can do.
-- The token stops after 90 days, or after `--days N`. To stop it at once, use `honk token remove shop.honk
+- The token stops after 90 days, or after `--days N`. To stop it at once, use `honk user remove shop.honk
   claude`, and then delete the file.
 - Use `http://` only for `127.0.0.1`. Another address needs [TLS](#open-it-to-other-computers).
 
@@ -424,11 +428,20 @@ honk shell unix:$HOME/.honk-run
 | `https://127.0.0.1:7600` | a server with TLS. `--server-cert FILE` has its certificate, and no other server gets the token |
 | `http://127.0.0.1:7600` | a server without TLS |
 
-The command asks for a [token](#tokens), or reads it from the private file of `--token-file FILE`. The token decides what you can read and change.
+A person who [joined the server](users.md#your-key-ring) types the password of the key ring, and nothing else. With two names at one server, write
+the name in the address, or use `--login NAME`:
+
+```bash
+honk shell https://anna@127.0.0.1:7600
+honk shell unix:$HOME/.honk-run --login anna
+```
+
+Without an entry in the key ring, the command asks for a [token](#tokens), or reads it from the private file of `--token-file FILE`. Your role at the
+server decides what you can read and change.
 The addresses work with the commands of the next section, but not with `honk web-view`. Without a port, it is 7600.
 
 - **At `http://`, nothing proves which program answers.** While your server is stopped, another user of the computer can take the port, and
-  then gets your token. A socket and a certificate prevent this.
+  then gets your token. A socket and a certificate prevent this. So nobody can sign in with a key ring over `http://`.
 - `http://` and `https://` work only with `127.0.0.1` or `localhost`. For another computer, use `ssh://HOST`.
 
 ## Use it from your computer over SSH
@@ -597,7 +610,7 @@ docker run -d --name honk --read-only --cap-drop ALL --security-opt no-new-privi
 Make a token in a file, as in [Tokens](#tokens):
 
 ```bash
-(umask 077 && set -C && f=~/.honk/main.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(docker exec honk honk token add /data/main.honk reader --role read)" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
+(umask 077 && set -C && f=~/.honk/main.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(docker exec honk honk user add /data/main.honk reader --role read)" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
 ```
 
 In a container, `127.0.0.1` is the container itself, so the server listens on all addresses there.

@@ -502,14 +502,14 @@ async fn a_slow_upload_does_not_outlive_its_session() {
 
     let eve = web.sign_in("eve").await;
     let answer = web.slowly(&eve, path, &late, async {
-        web.change_token("eve", "role", "read");
+        web.change_token("eve", "access", "read");
     });
     assert_eq!((answer.await.status, web.scan_of(&bo, 1).await), (401, Json::Null), "role");
 
     // The new role could write this record too, but it is not the one of this session.
     let finn = web.sign_in("finn").await;
     let answer = web.slowly(&finn, path, &late, async {
-        web.change_token("finn", "only", "sales");
+        web.change_token("finn", "role", "sales");
     });
     assert_eq!((answer.await.status, web.scan_of(&bo, 1).await), (401, Json::Null), "new role");
 

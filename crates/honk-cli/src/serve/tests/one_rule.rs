@@ -164,7 +164,7 @@ async fn only_an_admin_saves_a_rule_and_a_role_learns_nothing() {
         assert!(!body.contains("secret run"), "{body}");
     }
     let path = server.dir.join("shop.honk");
-    let token = token::add(&path, "anna", Role::Write, Some("all"), Some(1)).unwrap();
+    let token = users::add_app(&path, "anna", Role::Write, Some("all"), Some(1)).unwrap();
     let head = format!("Authorization: Bearer {token}\r\n");
     let limited = exchange(server.connect().await, request("GET", "/v1/rules", &head, "")).await;
     assert!(limited.0 == 403 && !limited.1.contains("secret run"), "{limited:?}");

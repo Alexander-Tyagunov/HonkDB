@@ -7,7 +7,9 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, Subcommand};
-use honk_core::{AFTER_PURGE, Access, Database, Error, History, StoreError, Zone, is_for_all};
+use honk_core::{
+    AFTER_PURGE, Access, Database, Error, History, Sight, StoreError, Zone, is_for_all,
+};
 use serde_json::{Value as Json, json};
 
 use crate::changes::{Author, Changes};
@@ -102,7 +104,9 @@ pub const BY: &str = "command line";
 
 /// The person at the command line, who can do everything.
 pub fn author() -> Author {
-    Author { name: BY.into(), is_owner: true, access: None, stops: Vec::new() }
+    let (is_owner, can_set_rules) = (true, true);
+    let (name, stops) = (BY.into(), Vec::new());
+    Author { name, is_owner, can_set_rules, sight: Sight::ALL, stops, has_rights: None }
 }
 
 /// The commands of `honk schema`.
@@ -134,7 +138,7 @@ impl SchemaCommand {
         let text = fs::read(&file).with_context(|| format!("cannot read {}", file.display()))?;
         names::check(&text).with_context(wrong)?;
         let changes: Changes = serde_json::from_slice(&text).with_context(wrong)?;
-        if let Some(place) = remote.place(&db)? {
+        if let Some(place) = remote.place_to_sign(&db, changes.need_signature())? {
             let losses = changes.losses();
             let mut lines = vec![format!("In {}, this file", db.display())];
             lines.extend(losses);
@@ -186,7 +190,7 @@ impl TriggerArgs {
         let is_change = name.is_some();
         anyhow::ensure!(!is_change || remove || rule.is_some(), "give a rule, or --remove");
         check_all(&db, rule.as_deref(), yes)?;
-        let mut target = Target::open(&db, &remote, open)?;
+        let mut target = Target::open_for_rules(&db, &remote, is_change, open)?;
         if is_change {
             let change = json!({
                 "op": "set_trigger", "collection": collection, "name": name, "rule": rule,
@@ -245,7 +249,7 @@ impl ScheduleArgs {
             "give a rule, --run or --remove"
         );
         check_all(&db, rule.as_deref(), yes)?;
-        let mut target = Target::open(&db, &remote, open)?;
+        let mut target = Target::open_for_rules(&db, &remote, is_change, open)?;
         if let Some(name) = name.as_ref().filter(|_| run) {
             let now = target.schedules()?.into_iter().find(|schedule| schedule.name == *name);
             check_all(&db, now.map(|schedule| schedule.rule).as_deref(), yes)?;
@@ -282,7 +286,7 @@ pub struct RoleArgs {
     /// For example: read customers, products; write orders where total < 100
     #[arg(conflicts_with = "remove")]
     rule: Option<String>,
-    /// Remove this role. Its tokens can then do nothing
+    /// Remove this role. No user can have it
     #[arg(long, requires = "name")]
     remove: bool,
     /// Do not ask before a change on another computer. It is for scripts
@@ -297,7 +301,10 @@ impl RoleArgs {
         let Self { db, name, rule, remove, yes, remote } = self;
         let is_change = name.is_some();
         anyhow::ensure!(!is_change || remove || rule.is_some(), "give a rule, or --remove");
-        let mut target = Target::open(&db, &remote, open)?;
+        let mut target = Target::open_for_rules(&db, &remote, is_change, open)?;
+        if let (Some(name), true, Target::File(_)) = (&name, remove, &target) {
+            crate::users::check_unused(&db, name)?;
+        }
         if let Some(name) = &name {
             let now = target.roles()?.into_iter().find(|role| role.name == *name);
             let now = now.map(|role| role.rule);
@@ -336,8 +343,11 @@ impl AccessArgs {
         self.role.is_some()
     }
 
-    pub fn access(self) -> Option<Access> {
-        Some(Access { role: self.role?, user: self.user })
+    /// Without a role, everything.
+    pub fn sight(self) -> Sight {
+        let user = self.user;
+        let access = self.role.map(|role| Access { role, user });
+        Sight { access, ..Sight::ALL }
     }
 }
 

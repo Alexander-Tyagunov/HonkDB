@@ -124,7 +124,7 @@ fn a_signal_gives_back_the_usual_terminal_and_makes_no_account() {
         let mut rest = String::new();
         terminal.errors.read_to_string(&mut rest).unwrap();
         assert!(rest.contains("nothing changed") && !rest.contains("marker"), "{rest}");
-        for file in ["a.web-accounts", "a.tokens"] {
+        for file in ["a.web-accounts", "a.users"] {
             assert!(!dir.join(file).exists(), "{signal:?} {file}");
         }
     }

@@ -9,7 +9,7 @@ use hyper::{Method, StatusCode};
 use super::errors::{Code, Problem};
 use super::export::Lines;
 use super::limits::Place;
-use crate::token::Role;
+use crate::users::Role;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Route {
@@ -38,6 +38,14 @@ pub enum Route {
     #[cfg(unix)]
     ChangeViews,
     Mcp,
+    /// A computer of a person joins with a one-time password.
+    Join,
+    /// Gives the computer of a person a value to sign.
+    Sign,
+    /// Gives the computer of a person new keys.
+    Renew,
+    Users,
+    ChangeUsers,
 }
 
 impl Route {
@@ -66,6 +74,11 @@ impl Route {
             #[cfg(unix)]
             "/v1/views" => Self::Views,
             "/mcp" => Self::Mcp,
+            "/v1/join" => Self::Join,
+            "/v1/sign" => Self::Sign,
+            "/v1/renew" => Self::Renew,
+            "/v1/users" if method == Method::POST => Self::ChangeUsers,
+            "/v1/users" => Self::Users,
             _ => return None,
         })
     }
@@ -75,7 +88,7 @@ impl Route {
         match self {
             Self::Health => ("healthz", Method::GET, None),
             Self::Ready => ("readyz", Method::GET, None),
-            Self::Metrics => ("metrics", Method::GET, Some(Role::Admin)),
+            Self::Metrics => ("metrics", Method::GET, Some(Role::Backup)),
             Self::Info => ("info", Method::GET, Some(Role::Read)),
             Self::Describe => ("describe", Method::GET, Some(Role::Read)),
             Self::Schema => ("schema", Method::GET, Some(Role::Read)),
@@ -89,7 +102,7 @@ impl Route {
             Self::Load => ("load", Method::POST, Some(Role::Write)),
             // It has values that are not in the database any more, so a reader cannot see it.
             Self::History => ("history", Method::POST, Some(Role::Write)),
-            Self::Backup => ("backup", Method::POST, Some(Role::Admin)),
+            Self::Backup => ("backup", Method::POST, Some(Role::Backup)),
             Self::GetFile => ("get_file", Method::GET, Some(Role::Read)),
             Self::PutFile => ("put_file", Method::PUT, Some(Role::Write)),
             #[cfg(unix)]
@@ -99,6 +112,13 @@ impl Route {
             Self::ChangeViews => ("change_views", Method::POST, Some(Role::Read)),
             // The server of the tools looks at the role again before a write.
             Self::Mcp => ("mcp", Method::POST, Some(Role::Read)),
+            // Nobody knows the client before this, so it has its own checks.
+            Self::Join => ("join", Method::POST, None),
+            // Each person can do these two, also with the role backup.
+            Self::Sign => ("sign", Method::POST, Some(Role::Read)),
+            Self::Renew => ("renew", Method::POST, Some(Role::Read)),
+            Self::Users => ("users", Method::GET, Some(Role::Admin)),
+            Self::ChangeUsers => ("change_users", Method::POST, Some(Role::Admin)),
         }
     }
 
@@ -119,6 +139,8 @@ impl Route {
                 | Self::History
                 | Self::PutFile
                 | Self::Mcp
+                | Self::Renew
+                | Self::ChangeUsers
         )
     }
 }
@@ -220,6 +242,12 @@ impl Reply {
     pub fn busy() -> Self {
         let message = "the server is busy, and nothing was saved: try again";
         Self::error(Code::BUSY, message).wait(Duration::from_secs(5))
+    }
+
+    /// The user lost a right or its key while the request ran. It gets no data of before.
+    pub fn other_rights() -> Self {
+        let message = "the rights of this user changed during the request: send it again";
+        Self::error(Code::BUSY, message).wait(Duration::from_secs(1))
     }
 
     pub fn crashed() -> Self {

@@ -150,7 +150,7 @@ async fn an_error_of_the_server_shows_only_the_parts_for_the_person() {
 async fn the_removal_of_an_account_can_run_again_after_each_failure() {
     let web = Web::start().await;
     let anna = web.sign_in("anna").await;
-    let tokens = web.dir.join("shop.honk.tokens");
+    let tokens = web.dir.join("shop.honk.users");
     let all = web.dir.join("shop.honk.web-accounts");
     let query = json!({ "query": "items" });
 
@@ -163,14 +163,14 @@ async fn the_removal_of_an_account_can_run_again_after_each_failure() {
     assert!(web.is_signed_in(&anna).await);
 
     // The token went away, and the program stopped before it saved the accounts.
-    token::remove(&web.db, "anna").unwrap();
+    users::remove(&web.db, "anna").unwrap();
     assert_eq!(web.call(&anna, "/api/query", &query).await.status, 401);
     assert_eq!(web.try_sign_in("anna", PASSWORD, "").await.0.status, 401);
     accounts::remove(&web.db, " Anna ").unwrap();
     assert!(!fs::read_to_string(&all).unwrap().contains("\"anna\""));
-    assert!(!fs::read_to_string(&tokens).unwrap().contains("\"anna\""));
+    assert!(!fs::read_to_string(&tokens).unwrap().contains("\"name\": \"anna\""));
     assert!(accounts::remove(&web.db, "anna").is_err(), "there is none now");
-    accounts::add(&web.db, "anna", "read", 1, PASSWORD).unwrap();
+    accounts::add_as(&web.db, "anna", "read", 1, PASSWORD, true).unwrap();
     web.sign_in("anna").await;
     web.sign_in("bo").await;
 }
@@ -182,7 +182,7 @@ fn a_change_of_the_password_does_not_use_an_exchanged_file() {
     let db = dir.join("shop.honk");
     Database::create(&db).unwrap();
     accounts::add(&db, "anna", "write", 1, PASSWORD).unwrap();
-    let [tokens, file] = ["tokens", "web-accounts"].map(|end| dir.join(format!("shop.honk.{end}")));
+    let [tokens, file] = ["users", "web-accounts"].map(|end| dir.join(format!("shop.honk.{end}")));
     let (old_tokens, old) = (fs::read(&tokens).unwrap(), fs::read(&file).unwrap());
     let private = |path: &Path, bytes: &[u8]| {
         fs::write(path, bytes).unwrap();

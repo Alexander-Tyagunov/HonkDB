@@ -59,7 +59,7 @@ pub fn check_saved(
     now: Timestamp,
 ) -> Result<()> {
     let is_gone = |access: &Access| !has_role(writer.catalog(), access);
-    if author.access.as_ref().is_some_and(is_gone) {
+    if author.sight.access.as_ref().is_some_and(is_gone) {
         find(writer, key, now, |_| Ok(false))?;
     }
     Ok(())
@@ -122,7 +122,7 @@ impl Changes {
         if self.needs_vectors(db, &author)? {
             self.add_vectors(&author)?;
         }
-        let has_role = author.access.is_some();
+        let has_role = author.sight.access.is_some();
         let is_alone = self.needs_turn();
         commit(db, is_alone, move |writer: &mut Writer<'_>| {
             let now = now();

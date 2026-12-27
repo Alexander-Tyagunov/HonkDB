@@ -2,8 +2,6 @@
 // the session ends or while nobody looks at the page. See ends.mjs.
 
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import { after, afterEach, before, test } from "node:test";
 
 import { chrome, end, PASSWORD, shop, sleep, web } from "./chrome.mjs";
@@ -127,7 +125,6 @@ test("WEB-07: after a sleep of 31 minutes, the browser gets no file", async () =
 });
 
 test("WEB-09: after a change of the account, the browser gets no file", async () => {
-  const tokens = path.join(data.dir, "shop.honk.tokens");
   const ways = {
     dora: () => data.run(["web-account", "remove", "shop.honk", "dora"]),
     async emil() {
@@ -136,13 +133,7 @@ test("WEB-09: after a change of the account, the browser gets no file", async ()
         await (await import("/session.js")).call("/api/password", { old, new: `${old} and more` });
       }, PASSWORD);
     },
-    fred() {
-      const text = fs.readFileSync(tokens, "utf8");
-      const next = text.replace(/("name":\s*"fred",\s*"role":\s*)"write"/, '$1"read"');
-      assert.notEqual(next, text);
-      fs.writeFileSync(`${tokens}.next`, next, { mode: 0o600 });
-      fs.renameSync(`${tokens}.next`, tokens);
-    },
+    fred: () => data.run(["user", "change", "shop.honk", "fred", "--role", "read"]),
   };
   for (const [name, change] of Object.entries(ways)) {
     const page = await signIn(name);

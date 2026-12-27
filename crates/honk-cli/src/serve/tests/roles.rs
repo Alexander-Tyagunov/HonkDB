@@ -39,7 +39,7 @@ async fn start() -> (Server, [String; 2]) {
     assert_eq!(status, 200, "{body}");
     let path = server.dir.join("shop.honk");
     let secrets = [("anna", "clerk"), ("bert", "helper")]
-        .map(|(name, role)| token::add(&path, name, Role::Write, Some(role), Some(1)).unwrap());
+        .map(|(name, role)| users::add_app(&path, name, Role::Write, Some(role), Some(1)).unwrap());
     (server, secrets)
 }
 
@@ -50,7 +50,8 @@ async fn send(
     path: &str,
     body: &str,
 ) -> (u16, String) {
-    let head = format!("Authorization: Bearer {secret}\r\n");
+    let sign = server.sign(secret, method, path, body).await;
+    let head = format!("Authorization: Bearer {secret}\r\n{sign}");
     exchange(server.connect().await, request(method, path, &head, body)).await
 }
 
@@ -143,10 +144,7 @@ async fn a_role_that_does_not_work_stops_only_its_own_clients() {
 async fn the_owner_can_remove_a_role_that_does_not_work() {
     let (server, [anna, bert]) = start().await;
     let server = server.restart_after(break_clerk).await;
-    let changes = json!({ "changes": [{ "op": "set_roles",
-        "roles": [{ "name": "helper", "rule": "read items" }] }] });
-    let removed = server.send(Role::Admin, "POST", "/v1/write", &changes.to_string()).await;
-    assert_eq!(removed.0, 200, "{}", removed.1);
+    server.set_roles(json!([{ "name": "helper", "rule": "read items" }]));
     let gone = send(&server, &anna, "GET", "/v1/describe", "").await;
     assert!(gone.0 == 403 && gone.1.contains("does not work"), "{}", gone.1);
     assert_eq!(send(&server, &bert, "GET", "/v1/describe", "").await.0, 200);
@@ -175,7 +173,7 @@ async fn a_missing_role_and_one_that_does_not_work_give_the_same_answer() {
     let (server, [anna, _]) = start().await;
     let server = server.restart_after(break_clerk).await;
     let path = server.dir.join("shop.honk");
-    let carl = token::add(&path, "carl", Role::Write, Some("no_such_role"), Some(1)).unwrap();
+    let carl = users::add_app(&path, "carl", Role::Write, Some("no_such_role"), Some(1)).unwrap();
     for request in &requests() {
         let broken = compared(&server, &anna, "", request).await;
         assert!(broken.0.starts_with("http/1.1 403"), "{request:?}: {broken:?}");
@@ -190,7 +188,7 @@ async fn the_answer_about_the_role_comes_before_the_body() {
     let (server, [anna, _]) = start().await;
     let server = server.restart_after(break_clerk).await;
     let path = server.dir.join("shop.honk");
-    let carl = token::add(&path, "carl", Role::Write, Some("no_such_role"), Some(1)).unwrap();
+    let carl = users::add_app(&path, "carl", Role::Write, Some("no_such_role"), Some(1)).unwrap();
     let good = insert("a");
     let dry = json!({ "changes": good["changes"], "dry_run": true });
     let unknown = json!({ "changes": [{ "op": "delete", "collection": "gone", "id": 1 }] });
@@ -234,26 +232,20 @@ async fn a_client_without_its_role_learns_nothing_about_the_key_of_another_one()
         exchange(server.connect().await, request("POST", path, &head, body)).await
     };
     let with_key = async |secret: &str| ask(secret, KEY, "/v1/write", &body).await;
-    let keep = async |roles: Json| {
-        let changes = json!({ "changes": [{ "op": "set_roles", "roles": roles }] });
-        let (status, body) =
-            server.send(Role::Admin, "POST", "/v1/write", &changes.to_string()).await;
-        assert_eq!(status, 200, "{body}");
-    };
     let first = with_key(&bert).await;
     assert_eq!(first.0, 200, "{}", first.1);
     let first = ask(&bert, &load_key, "/v1/load", &load).await;
     assert_eq!(first.0, 200, "{}", first.1);
 
     // The role of anna is gone, and the one of bert is not.
-    keep(json!([{ "name": "helper", "rule": "write items" }])).await;
+    server.set_roles(json!([{ "name": "helper", "rule": "write items" }]));
     let refused = send(&server, &anna, "GET", "/v1/describe", "").await;
     assert!(refused.0 == 403 && refused.1.contains("does not work"), "{}", refused.1);
     assert_eq!(with_key(&anna).await, refused);
     assert_eq!(with_key(&bert).await.0, 200);
 
     // Now both are gone, and only bert made the key.
-    keep(json!([])).await;
+    server.set_roles(json!([]));
     assert_eq!(with_key(&anna).await, refused);
     let own = with_key(&bert).await;
     assert!(own.0 == 409 && own.1.contains("saved_answer_unavailable"), "{}", own.1);
@@ -397,10 +389,10 @@ fn a_role_that_does_not_work_gets_no_token() {
     .unwrap();
     drop(db);
     break_clerk(&path);
-    let add = |role| token::add(&path, role, Role::Write, Some(role), Some(1));
+    let add = |role| users::add_app(&path, role, Role::Write, Some(role), Some(1));
     let error = add("clerk").unwrap_err().to_string();
     assert!(error.contains("does not work"), "{error}");
-    assert!(!path.with_extension("honk.tokens").exists());
+    assert!(!path.with_extension("honk.users").exists());
     add("helper").unwrap();
     // While a server has the file open, the command cannot look into it. The server refuses the
     // client.

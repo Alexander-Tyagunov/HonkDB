@@ -31,7 +31,6 @@ use tokio::sync::{Notify, mpsc, watch};
 
 use self::message::{Down, Up, is_secret};
 use self::sign_ins::{Over, SignIns};
-use super::accounts::unhex;
 use super::api::{self, JSON, body_of, broken, defect, not_valid, nothing, parse, send_page};
 use super::clock::{Clock, Moment};
 use super::content::Content;
@@ -46,7 +45,7 @@ use super::route::{Reply, Step};
 use super::secret::Password;
 use super::sessions::session_value;
 use crate::log;
-use crate::token::hash;
+use crate::token::{hash, unhex};
 
 /// The time for a database to end its sessions. After it, its process is stopped.
 const END_TIME: Duration = Duration::from_secs(2);

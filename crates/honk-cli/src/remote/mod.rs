@@ -31,22 +31,27 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+#[cfg(unix)]
+use anyhow::Context;
 use anyhow::{Result, bail};
 use clap::builder::{PathBufValueParser, TypedValueParser};
 
-use address::{Address, is_remote};
+use address::{Address, NO_PROOF, is_remote};
 use honk_import::{FileKind, Step};
 
 use crate::history::Request;
 
-const PORT: u16 = 7600;
+pub const PORT: u16 = 7600;
 
-#[derive(clap::Args)]
+#[derive(Default, clap::Args)]
 pub struct RemoteArgs {
     /// Only for a server, such as <ssh://HOST>: a private file with its token. Without it, the command
-    /// asks
-    #[arg(long, value_name = "FILE")]
+    /// uses the key ring of `honk login`, or asks for a token
+    #[arg(long, value_name = "FILE", conflicts_with = "login")]
     token_file: Option<PathBuf>,
+    /// Only for a server, such as <ssh://HOST>: the user in the key ring, when it has more than one
+    #[arg(long, value_name = "NAME")]
+    login: Option<String>,
     /// Only for a server, such as <https://127.0.0.1>: its certificate as a PEM file, when it uses TLS
     #[arg(long, value_name = "FILE")]
     server_cert: Option<PathBuf>,
@@ -63,6 +68,34 @@ pub struct Place {
     pub port: u16,
     pub token_file: Option<PathBuf>,
     pub server_cert: Option<PathBuf>,
+    /// The user in the key ring.
+    pub login: Option<String>,
+    /// The command makes a change that needs a signature.
+    pub signs: bool,
+}
+
+#[cfg(unix)]
+impl Place {
+    /// How the key ring calls this server. Each address of one server is another entry.
+    pub fn id(&self) -> Result<String> {
+        Ok(match &self.address {
+            Address::Ssh(_) => format!("{} port {}", self.address, self.port),
+            Address::Socket(folder) => Address::Socket(std::path::absolute(folder)?).to_string(),
+            Address::Here(_) => self.address.to_string(),
+        })
+    }
+
+    pub fn from_id(id: &str) -> Result<Self> {
+        let wrong = || format!("the key ring has a wrong address: {id}");
+        let (address, port) = id.split_once(" port ").map_or((id, None), |(a, b)| (a, Some(b)));
+        let server_port = port.map(str::parse).transpose().with_context(wrong)?;
+        Self::of(Path::new(address), server_port)?.with_context(wrong)
+    }
+
+    /// The place of a server, before it is known how to prove it.
+    pub fn of(address: &Path, server_port: Option<u16>) -> Result<Option<Self>> {
+        RemoteArgs { server_port, ..RemoteArgs::default() }.place(address)
+    }
 }
 
 impl RemoteArgs {
@@ -90,16 +123,20 @@ impl RemoteArgs {
 
     /// `None` is a file on this computer.
     pub fn place(&self, db: &Path) -> Result<Option<Place>> {
-        let Some(address) = Address::read(db)? else {
-            if self.token_file.is_some() || self.server_cert.is_some() || self.server_port.is_some()
-            {
+        let Some((address, login)) = Address::read(db)? else {
+            let files = [&self.token_file, &self.server_cert];
+            let has_file = files.iter().any(|file| file.is_some());
+            if has_file || self.server_port.is_some() || self.login.is_some() {
                 bail!(
-                    "--token-file, --server-cert and --server-port are only for a server, such as \
-                     ssh://HOST"
+                    "--token-file, --login, --server-cert and --server-port are only for a server, such \
+                     as ssh://HOST"
                 );
             }
             return Ok(None);
         };
+        if login.is_some() && (self.login.is_some() || self.token_file.is_some()) {
+            bail!("the address has the user already, so leave out --login and --token-file");
+        }
         let port = match &address {
             Address::Ssh(_) => self.server_port.unwrap_or(PORT),
             _ if self.server_port.is_some() => {
@@ -109,11 +146,10 @@ impl RemoteArgs {
                 bail!("a socket has no certificate: the system proves the user of the server");
             }
             Address::Socket(_) => PORT,
-            Address::Here(here) if here.has_tls != self.server_cert.is_some() => {
-                bail!(
-                    "https:// needs --server-cert FILE, the certificate of the server, and http:// has none"
-                )
+            Address::Here(here) if !here.has_tls && self.server_cert.is_some() => {
+                bail!("http:// has no --server-cert. Use https:// for a server with TLS");
             }
+            Address::Here(here) if !here.has_tls && self.login.is_some() => bail!(NO_PROOF),
             Address::Here(here) => here.port,
         };
         Ok(Some(Place {
@@ -121,7 +157,14 @@ impl RemoteArgs {
             port,
             token_file: self.token_file.clone(),
             server_cert: self.server_cert.clone(),
+            login: login.or_else(|| self.login.clone()),
+            signs: false,
         }))
+    }
+
+    /// The same for a command that can change roles, triggers, scheduled actions or users.
+    pub fn place_to_sign(&self, db: &Path, signs: bool) -> Result<Option<Place>> {
+        Ok(self.place(db)?.map(|place| Place { signs, ..place }))
     }
 }
 

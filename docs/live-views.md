@@ -57,13 +57,13 @@ The desktop app and `ssh://HOST` do not accept an `admin` token. Use a token wit
 An `admin` token can always publish. For each other token, and for each person of the web app, the owner decides on the machine of the database:
 
 ```bash
-honk token publish shop.honk anna
+honk user publish shop.honk anna
 ```
 
 With the package, the database is `/var/lib/honkdb/main.honk`, and its user runs the command:
 
 ```bash
-sudo -u honkdb honk token publish /var/lib/honkdb/main.honk anna
+sudo -u honkdb honk user publish /var/lib/honkdb/main.honk anna
 ```
 
 With `--off`, the token loses this right, and its live views stop within some seconds. They also stop when you remove the token or its last day

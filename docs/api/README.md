@@ -98,24 +98,28 @@ a database with the first file format. The answer to the repeated write then cou
 
 ## Tokens
 
-- Each request, except `/healthz` and `/readyz`, needs exactly one `Authorization: Bearer hnk_...`. Two of them
+- Each request, except `/healthz`, `/readyz` and `/v1/join`, needs exactly one `Authorization: Bearer hnk_...`. Two of them
   get 401. The server does not look for a token in an address, a cookie or another header.
 - A client MUST NOT write a token to a log, an error or an address, and MUST NOT send it to another host after a
   redirect. The server never sends a redirect.
-- The file of the tokens has only their SHA-256. A token ends after 90 days, if you do not choose another
+- A token belongs to a user. An app has one token. A person has one for each computer, see [People](#people).
+- The file of the users has only the SHA-256 of a token. The token of an app ends after 90 days, if you do not choose another
   time. A removed or old token gets 401 from the next request, also on an open connection.
+- When a user loses a right while a request runs, the server stops the request within some seconds. A read gets `503 busy`, or an export
+  its error in the last line. A write that was saved before gets its usual answer.
 - The default role is `read`.
 
 | Role | Routes |
 | --- | --- |
 | `read` | `GET /v1/info`, `/v1/describe`, `/v1/schema`, `/v1/rules`, `/v1/views`, `/v1/file`; `POST /v1/query`, `/v1/export`, `/v1/pattern`, `/mcp` |
 | `write` | also `POST /v1/write`, `/v1/load`, `/v1/history`; `PUT /v1/file`; queries with `as of` |
-| `admin` | also `POST /v1/backup`, `GET /metrics`, changes of roles, triggers, schedules and the history, and `POST /v1/views` |
+| `backup` | only `POST /v1/backup`, `GET /metrics` and `GET /v1/info`. A backup has all data |
+| `admin` | all routes, also changes of the history, `POST /v1/views` and `GET /v1/users`. Changes of users, roles, triggers and schedules need a [signature](#a-signature) too |
 
 - A token with a **role of the database** sees and changes only some collections and records. It uses the
   routes of `write`, and the engine refuses what the role does not permit. It cannot read the history or
   change the schema.
-- `honk token add DB NAME --role write --can read,insert,update` permits only these operations. The names are
+- `honk user add DB NAME --role write --can read,insert,update` permits only these operations. The names are
   `read`, `insert`, `update`, `delete` and `schema`. Without `--can`, the role permits all of its operations.
   `PUT /v1/file` is an `update`. (Draft, and not built yet)
   - `schema` and `update` need `read`, because their answers and errors show data. The command refuses a token without it, and names what is missing.
@@ -131,11 +135,54 @@ a database with the first file format. The answer to the repeated write then cou
   `roles_changed`, the names of the roles that can show something else afterwards. (Draft)
 - A role can stop working, for example in a damaged file. Each request with a token of this role then gets the same `403 not_allowed`, on each route
   and also for a repeated write. The server reads no name and no record for it. Its log, `honk check` and `/v1/describe` for an `admin` name the
-  role and the reason. An `admin` corrects or removes it with `set_roles`. The clients of the other roles work as before.
+  role and the reason. An `admin` corrects it with `set_roles`. The clients of the other roles work as before.
 - While a role does not work, only an `admin` can add or rename a collection or a field, or change a type, a list of choices, a computed field or the time zone. Another
   token gets the same `403 owner_only` for each name, also in a dry run. It can still write records, and add an index or a check. A change by an `admin`
   can make the role work again. `roles_changed` in the dry run then names it. (Draft)
 - `/v1/describe`, `/v1/rules` and the tool `describe` show the roles and their rules only to an `admin`.
+
+## People
+
+This part is a draft. A person never sends a password of their own to the server. The computer of the person makes two keys, and joins with
+a **one-time password** from an admin:
+
+1. Make a token: `hnk_` and 64 hexadecimal digits from 256 random bits. Make a new Ed25519 key too. The computer keeps both for itself.
+2. Prove the server before you send the one-time password: with TLS and a certificate that you know, or with the user of the operating system
+   behind a Unix socket. A client MUST NOT join over plain HTTP.
+3. Send `POST /v1/join` with the one-time password, a name for the computer, the SHA-256 of the token and the public Ed25519 key.
+4. Use the token for each request.
+
+A one-time password works one time and for 24 hours. The same request again gets the same answer, so a client can repeat it after a lost
+answer. Other keys get `409 already_used`. When the person did not use the one-time password, somebody else has the access. The client must say so.
+A wrong or old one gets 401, and many of them 429. A computer that nobody uses for 30 days must join again.
+
+A computer changes its keys with `POST /v1/renew`: the SHA-256 of a new token and a new public key, with a [signature](#a-signature) of the old key.
+The old keys stop at once. When the answer gets lost, `GET /v1/info` with the new token says if the server has them.
+
+### A signature
+
+A change of users, roles, triggers or scheduled actions gives rights, or runs later without the client. So a token is not enough for it, also not
+the one of an `admin`. An app cannot do it. The computer of a person signs the request:
+
+1. Get a value: `POST /v1/sign`. It works one time, for two minutes and for this user.
+2. Sign these lines with the Ed25519 key. Each line ends with one line feed, also the last one:
+
+```text
+honk-signature-1
+INSTANCE
+VALUE
+POST /v1/users
+SHA-256 of the bytes of the body, as 64 hexadecimal digits
+```
+
+3. Send the request with `Honk-Signature: VALUE.SIGNATURE`. The signature has 128 hexadecimal digits.
+
+`INSTANCE` and `VALUE` come from the answer of `/v1/sign`. A client MUST refuse them when they have another character than a hexadecimal digit.
+A signature for another request, an old value and a second use get `403 wrong_signature`. Without a signature, `/v1/write` answers
+`403 not_allowed`, and `/v1/users` and `/v1/renew` `403 forbidden`. A dry run needs none.
+
+`POST /v1/users` makes one change of one user. An answer with `token` or `password` is the only one that shows it. A change that takes away the last
+person who is an `admin` without an end gets 400. A role of the database stays while a user has it: to remove it gets `409 role_in_use`.
 
 ## What a client cannot see
 
@@ -188,11 +235,11 @@ program asked for it.
 | --- | --- |
 | 400 | `invalid_request`: the request is not JSON, has an unknown member or a wrong header. `invalid_query`: the text of the query is wrong. `invalid_input`: another problem of the content. `unknown_name`: a collection, a field, a function or a parameter. `invalid_value`: a value does not fit its field or its type. `same_name` (draft): the new name is the name of today |
 | 401 | `unauthorized` |
-| 403 | `forbidden`: the role of the token does not permit this route, or the request has an `Origin`. `not_allowed`: the engine refuses this operation for this client. `owner_only` (draft): only an `admin` can do this [rename](#rename-a-field-or-a-collection) or send `reuse_names` |
+| 403 | `forbidden`: the role of the token does not permit this route, or the request has an `Origin`. `not_allowed`: the engine refuses this operation for this client. `owner_only` (draft): only an `admin` can do this [rename](#rename-a-field-or-a-collection) or send `reuse_names`. `wrong_signature` (draft): see [A signature](#a-signature) |
 | 404 | `not_found`: there is no such route. `record_not_found`: there is no such record or file, or the client cannot see it |
 | 405 | `method_not_allowed` |
 | 408 | `request_timeout`: the body did not arrive in time |
-| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `no_views` (draft); `cursor_expired` (not sent yet); `key_reused`; `record_changed` (draft); `note_exists` (draft); `roles_can_use` (draft); `name_retired` (draft); `saved_answer_unavailable` (draft): the write **is saved**, but the client gets no answer to it |
+| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `no_views` (draft); `already_used` and `role_in_use` (draft): see [People](#people); `cursor_expired` (not sent yet); `key_reused`; `record_changed` (draft); `note_exists` (draft); `roles_can_use` (draft); `name_retired` (draft); `saved_answer_unavailable` (draft): the write **is saved**, but the client gets no answer to it |
 | 413 | `request_too_large` |
 | 421 | `wrong_host` |
 | 422 | `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large`; `write_too_large`; `too_many_renames` (draft) |
@@ -778,7 +825,7 @@ After `409 key_reused`, an SDK MUST NOT try again: two calls have the same key, 
 - Only an `admin` gets the member `roles`. A token with a role of the database gets `403 not_allowed`.
 
 `/v1/views` is a draft for the desktop app and the web app, and no SDK has it. `GET` lists the [live views](../live-views.md). `POST` has the member `act`:
-`preview`, `publish`, `stop` or `remove`. It needs an `admin` token, or one that the owner permitted with `honk token publish`. A token with a role of the
+`preview`, `publish`, `stop` or `remove`. It needs an `admin` token, or one that the owner permitted with `honk user publish`. A token with a role of the
 database gets 403 for both. A server without `--views` gives an empty list, and `409 no_views` for a change.
 
 `POST /v1/load` writes many records in one transaction. The body is NDJSON (`application/x-ndjson`): one JSON value in each line. The first line

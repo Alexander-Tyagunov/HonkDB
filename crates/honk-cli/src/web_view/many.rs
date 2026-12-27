@@ -300,7 +300,7 @@ fn names(dbs: &[PathBuf]) -> Result<Vec<String>> {
     let mut short = Vec::new();
     for db in dbs {
         short.push(match Address::read(db)? {
-            Some(Address::Ssh(host)) => host.name,
+            Some((Address::Ssh(host), _)) => host.name,
             // Nothing starts then, not even the files before this one.
             Some(_) => bail!(ONLY_SSH),
             None => db.file_stem().unwrap_or(db.as_os_str()).to_string_lossy().into_owned(),

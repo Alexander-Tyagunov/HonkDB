@@ -133,7 +133,7 @@ async fn a_role_gives_each_client_only_its_part() {
     let (status, body) = write(&server, Role::Admin, roles).await;
     assert_eq!(status, 200, "{body}");
     let path = server.dir.join("shop.honk");
-    let token = |name: &str| token::add(&path, name, Role::Write, Some(name), Some(1)).unwrap();
+    let token = |name: &str| users::add_app(&path, name, Role::Write, Some(name), Some(1)).unwrap();
     let [editor, program, other] = ["editor", "program", "other"].map(token);
 
     let add = json!({ "changes": [{ "op": "add_document", "path": "new",

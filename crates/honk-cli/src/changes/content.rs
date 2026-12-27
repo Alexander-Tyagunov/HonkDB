@@ -19,7 +19,7 @@ where
 /// Refuses a change of what all visitors see from a client that can only write records. For a client
 /// with a role of the database, the operation itself looks at the rights for each collection.
 pub fn check_client(operation: &Operation, author: &Author, is_dry: bool) -> Result<()> {
-    if author.is_owner || author.access.is_some() || is_dry || !operation.is_for_the_site() {
+    if author.is_owner || author.sight.access.is_some() || is_dry || !operation.is_for_the_site() {
         return Ok(());
     }
     let hint = "try it with dry_run. To save it, use a token with the role admin, or a role of the \

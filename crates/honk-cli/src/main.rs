@@ -28,6 +28,7 @@ mod owner;
 mod pattern;
 mod pool;
 mod remote;
+mod ring;
 mod serve;
 mod shell;
 mod switch;
@@ -38,6 +39,7 @@ mod term;
 #[path = "../../test_dir.rs"]
 mod test_dir;
 mod token;
+mod users;
 mod values;
 #[cfg(unix)]
 mod views;
@@ -271,9 +273,19 @@ enum Command {
     /// Encrypt a database, and make or change its password or key file
     #[command(subcommand)]
     Key(key::Command),
-    /// Make, show and remove the tokens for `honk serve`
+    /// Join a database on another computer, and keep its keys in a key ring with one password
+    #[cfg(unix)]
     #[command(subcommand)]
-    Token(token::Command),
+    Login(ring::commands::Command),
+    /// Works only on macOS and Linux
+    #[cfg(not(unix))]
+    Login {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        words: Vec<String>,
+    },
+    /// Add, show, change and remove the users of `honk serve`
+    #[command(subcommand)]
+    User(users::Command),
 }
 
 impl Command {
@@ -298,6 +310,7 @@ impl Command {
             Self::File(command) => is_remote(command.db()),
             Self::Schema(owner::SchemaCommand::Apply { db, .. }) => is_remote(db),
             Self::History(args) => is_remote(&args.db),
+            Self::User(command) => is_remote(command.db()),
             #[cfg(unix)]
             Self::WebView(args) => args.dbs.iter().all(|db| is_remote(db)),
             #[cfg(unix)]
@@ -316,7 +329,8 @@ fn main() -> ExitCode {
         && !matches!(
             command,
             Command::Key(key::Command::New { .. })
-                | Command::Token(_)
+                | Command::User(_)
+                | Command::Login { .. }
                 | Command::Web(_)
                 | Command::WebAccount(_)
                 | Command::WebFile { .. }
@@ -389,7 +403,7 @@ fn run(command: Command, key: &key::KeyArgs) -> Result<ExitCode> {
             }
             let params = params.map(|text| serde_json::from_str(&text)).transpose();
             let params = params.context("--params is not a JSON object")?.unwrap_or_default();
-            let view = open(&db)?.read_as(access.access().as_ref())?;
+            let view = open(&db)?.read_for(&access.sight())?;
             return print_answer(answer(&view, &query, max_rows, zone.as_deref(), &params));
         }
         Command::Pattern(args) => return pattern::run(args),
@@ -430,7 +444,10 @@ fn run(command: Command, key: &key::KeyArgs) -> Result<ExitCode> {
             let next = match target.address() {
                 Some(address) => {
                     let name = address.name();
-                    term::line(format_args!("Connected to {name}. A change is saved at once."))?;
+                    let user = target.login().map(|user| format!(" as {user}")).unwrap_or_default();
+                    term::line(format_args!(
+                        "Connected to {name}{user}. A change is saved at once."
+                    ))?;
                     shell::run(&mut target, &name, &format!("{name}> "))?
                 }
                 None => shell::run(&mut target, &db.display().to_string(), "honk> ")?,
@@ -441,13 +458,17 @@ fn run(command: Command, key: &key::KeyArgs) -> Result<ExitCode> {
             }
         }
         Command::Mcp { db, allow_writes, web_address, access } => {
-            mcp::run(open(&db)?, db, allow_writes, access.access(), web_address)?;
+            mcp::run(open(&db)?, db, allow_writes, access.sight(), web_address)?;
         }
         Command::Serve(args) => {
             serve::run(args, open_with_cache)?;
         }
         Command::Key(command) => key::run(command)?,
-        Command::Token(command) => token::run(command)?,
+        Command::User(command) => users::run(command)?,
+        #[cfg(unix)]
+        Command::Login(command) => ring::commands::run(command)?,
+        #[cfg(not(unix))]
+        Command::Login { .. } => bail!("honk login works only on macOS and Linux"),
         Command::Web(args) => web::run(args)?,
         Command::WebAccount(command) => web::accounts::run(command)?,
         #[cfg(unix)]

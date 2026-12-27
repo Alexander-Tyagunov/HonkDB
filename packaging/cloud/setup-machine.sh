@@ -83,8 +83,11 @@ test "$(curl -qs --retry 5 --retry-connrefused --noproxy '*' http://127.0.0.1:76
 header=/etc/honkdb/backup.header
 if ! test -s "$header"; then
     db=/var/lib/honkdb/main.honk
-    runuser -u honkdb -- honk token remove "$db" backup >/dev/null 2>&1 || true
-    token=$(runuser -u honkdb -- honk token add "$db" backup --role admin --no-end)
+    if runuser -u honkdb -- honk user list "$db" | grep -q '^backup '; then
+        token=$(runuser -u honkdb -- honk user token "$db" backup)
+    else
+        token=$(runuser -u honkdb -- honk user add "$db" backup --role backup --no-end)
+    fi
     case $token in hnk_*[!0-9a-z_]* | "") fail "honk gave no token" ;; hnk_*) ;; *) fail "honk gave no token" ;; esac
     printf 'Authorization: Bearer %s\n' "$token" >"$header.new"
     mv "$header.new" "$header"

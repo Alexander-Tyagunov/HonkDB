@@ -2,7 +2,7 @@
 
 use honk_store::Direction;
 
-use crate::database::{SCHEMA_TREE, damaged_schema, decode_u64};
+use crate::database::{SCHEMA_TREE, View, damaged_schema, decode_u64};
 use crate::error::InputError;
 use crate::history::{
     CHANGES_TREE, ChangeInfo, HISTORY_SLOT, LOG_KEY, Log, RUN, RecordChange, State, all_of,
@@ -11,6 +11,34 @@ use crate::history::{
 };
 use crate::record::Reader;
 use crate::{Catalog, Choices, Collection, Field, Result, Snapshot, Timestamp};
+
+impl Catalog {
+    /// Takes the notes and the names of the memory out of the line of a change. Returns `false` when
+    /// nothing else is in it.
+    pub(crate) fn hide_notes(
+        &self,
+        memory: &Collection,
+        view: &impl View,
+        change: &mut ChangeInfo,
+    ) -> Result<bool> {
+        let (tree, keys) = (view.tree(&memory.history_tree())?, all_of(change.number));
+        let mut range = tree.range(&keys.start, Some(&keys.end), Direction::Forward)?;
+        let mut notes = 0_u64;
+        while let Some(entry) = range.next_entry()? {
+            notes = notes.saturating_add(memory.entry(&entry.value()?)?.0);
+        }
+        change.records = change.records.saturating_sub(notes);
+        // A line is `renamed A to B`, or `renamed A.x to A.y` for a field.
+        let is_of_memory = |word: &str| {
+            let name = word.split_once('.').map_or(word, |(name, _)| name);
+            self.is_of_memory(memory, name)
+        };
+        let before = change.renamed.len();
+        change.renamed.retain(|line| !line.split(' ').skip(1).step_by(2).any(is_of_memory));
+        let had_more = notes > 0 || before > change.renamed.len();
+        Ok(change.records > 0 || change.schema || !had_more)
+    }
+}
 
 impl Snapshot {
     fn log(&self) -> Result<Log> {
@@ -31,13 +59,30 @@ impl Snapshot {
         while changes.len() < limit
             && let Some(entry) = range.next_entry()?
         {
-            changes.push(read_info(decode_number(entry.key())?, &entry.value()?)?);
+            let change = read_info(decode_number(entry.key())?, &entry.value()?)?;
+            changes.extend(self.shown(change)?);
         }
         Ok(changes)
     }
 
     /// The log line of one change.
     pub fn change(&self, number: u64) -> Result<ChangeInfo> {
+        let change = self.line(number)?;
+        match self.shown(change)? {
+            Some(change) => Ok(change),
+            None => Err(no_change(number, &self.log()?).into()),
+        }
+    }
+
+    /// Takes the hidden notes out of the line of a change. A change of only such notes is not there.
+    fn shown(&self, mut change: ChangeInfo) -> Result<Option<ChangeInfo>> {
+        let Some(memory) = &self.hidden else { return Ok(Some(change)) };
+        let is_there = self.catalog().hide_notes(memory, self, &mut change)?;
+        Ok(is_there.then_some(change))
+    }
+
+    /// The line as it is in the file.
+    fn line(&self, number: u64) -> Result<ChangeInfo> {
         let log = self.log()?;
         let line = self.tree(CHANGES_TREE)?.get(&number.to_be_bytes())?;
         match line.filter(|_| number >= log.first) {
@@ -70,7 +115,7 @@ impl Snapshot {
             return Ok(log.last);
         }
         // Without a change, the history begins at the last one that it lost.
-        let begin = if log.first > log.last { log.last_at } else { self.change(log.first)?.at };
+        let begin = if log.first > log.last { log.last_at } else { self.line(log.first)?.at };
         if at < begin {
             return Err(InputError::new(format!("the history begins at {begin}"))
                 .hint("use that time or a later one")
@@ -80,7 +125,7 @@ impl Snapshot {
         let (mut found, mut after) = (log.first, log.last + 1);
         while after - found > 1 {
             let middle = found + (after - found) / 2;
-            if self.change(middle)?.at <= at { found = middle } else { after = middle }
+            if self.line(middle)?.at <= at { found = middle } else { after = middle }
         }
         Ok(found)
     }

@@ -2,8 +2,8 @@
 #![no_main]
 
 use honk_core::{
-    Access, Check, Computed, Database, Field, History, QueryOptions, Role, Schedule, Snapshot,
-    Trigger, Type,
+    Access, Check, Computed, Database, Field, History, NoteRight, QueryOptions, Role, Schedule,
+    Sight, Snapshot, Trigger, Type,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -72,8 +72,19 @@ fuzz_target!(|bytes: &[u8]| {
     let mut states = Vec::new();
     for (i, request) in requests.into_iter().enumerate() {
         let before = db.read().unwrap();
-        let (name, access) = ("fuzz".to_owned(), access(i));
-        let author = changes::Author { name, is_owner: true, access, stops: Vec::new() };
+        let name = "fuzz".to_owned();
+        let sight = Sight {
+            access: access(i),
+            notes: if i % 4 < 2 { NoteRight::Write } else { NoteRight::None },
+        };
+        let author = changes::Author {
+            name,
+            is_owner: true,
+            can_set_rules: true,
+            sight,
+            stops: Vec::new(),
+            has_rights: None,
+        };
         if request.save(&db, author).is_err() {
             continue;
         }

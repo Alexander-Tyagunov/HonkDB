@@ -39,7 +39,7 @@ async fn limited(server: &Server, rule: &str) -> String {
     let (status, body) = server.send(Role::Admin, "POST", "/v1/write", &roles.to_string()).await;
     assert_eq!(status, 200, "{body}");
     let path = server.dir.join("shop.honk");
-    let secret = token::add(&path, "anna", Role::Write, Some("own"), Some(1)).unwrap();
+    let secret = users::add_app(&path, "anna", Role::Write, Some("own"), Some(1)).unwrap();
     format!("Authorization: Bearer {secret}\r\n")
 }
 

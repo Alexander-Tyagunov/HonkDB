@@ -108,7 +108,7 @@ pub use query::{
 pub use rename::Renamed;
 pub use repair::Refused;
 pub use retired::Retired;
-pub use roles::{Access, BrokenRole, Role, RoleChange};
+pub use roles::{Access, BrokenRole, NoteRight, Role, RoleChange, Sight};
 pub use rules::Rules;
 pub use schedules::{Schedule, ScheduleRun, ScheduleState};
 pub use sha256::sha256_text;

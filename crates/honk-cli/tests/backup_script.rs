@@ -108,7 +108,7 @@ fn the_backup_script_uploads_and_keeps_three_copies() {
     let place = Place::new("backup-script");
     let db = place.dir.join("main.honk");
     honk(&["new"], &db, &[]);
-    let token = honk(&["token", "add"], &db, &["backup", "--role", "admin"]);
+    let token = honk(&["user", "add"], &db, &["backup", "--role", "backup"]);
 
     let child = common::honk()
         .arg("serve")

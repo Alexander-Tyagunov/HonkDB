@@ -24,8 +24,8 @@ use std::time::{Duration, Instant};
 
 use honk_content::{Batch, Operation};
 use honk_core::{
-    AFTER_PURGE, Access, Catalog, Check, Computed, Database, Error, ErrorCode, Field, FullRecord,
-    History, InputError, JsonTexts, Replace, Result, Role, Rules, SavedAnswer, SavedNote, Schedule,
+    AFTER_PURGE, Catalog, Check, Computed, Database, Error, ErrorCode, Field, FullRecord, History,
+    InputError, JsonTexts, Replace, Result, Role, Rules, SavedAnswer, SavedNote, Schedule, Sight,
     State, Trigger, TriggerRun, Type, Writer, Zone, is_for_all,
 };
 use serde::de::Error as _;
@@ -65,10 +65,30 @@ pub struct Author {
     pub name: String,
     /// Can also remove a record for ever, and change how long the history stays.
     pub is_owner: bool,
-    /// The role that limits the changes to some records.
-    pub access: Option<Access>,
+    /// Can also save roles, triggers and scheduled actions. Over the network, this needs the signature
+    /// of a person, see [`crate::serve::confirm`].
+    pub can_set_rules: bool,
+    /// The role that limits the changes to some records, and the right for the notes.
+    pub sight: Sight,
     /// A long change stops soon after one of these is `true`.
     pub stops: Vec<Arc<AtomicBool>>,
+    /// Says if the author still has the rights from the start of the request, or `None` for the owner
+    /// of the file.
+    pub has_rights: Option<HasRights>,
+}
+
+pub type HasRights = Arc<dyn Fn() -> bool + Send + Sync>;
+
+impl Author {
+    /// Each change does this when it is its turn to write, because it can wait long for others.
+    pub fn check_rights(&self) -> Result<()> {
+        if self.has_rights.as_ref().is_none_or(|has_rights| has_rights()) {
+            return Ok(());
+        }
+        let error =
+            "the rights of this user changed before the write could start; nothing was saved";
+        Err(InputError::new(error).code(ErrorCode::NotAllowed).into())
+    }
 }
 
 #[derive(Deserialize)]
@@ -412,7 +432,7 @@ pub fn at(error: Error, i: usize) -> Error {
 
 /// Refuses a client that can only write records.
 pub fn check_schema(author: &Author) -> Result<()> {
-    if author.access.is_none() {
+    if author.sight.access.is_none() {
         return Ok(());
     }
     let error = "a client with a role can only insert, update and delete records, and write notes";
@@ -657,7 +677,15 @@ impl Change {
             _ if let Some(operation) = self.content() => {
                 return content::check_client(operation, author, is_dry);
             }
-            _ if author.access.is_some() && !self.is_for_records() => return check_schema(author),
+            _ if author.sight.access.is_some() && !self.is_for_records() => {
+                return check_schema(author);
+            }
+            _ if author.is_owner && !author.can_set_rules && !is_dry && self.is_rule() => {
+                refuse("roles, triggers and scheduled actions need the signature of a person").hint(
+                    "use honk role, honk trigger or honk schedule, on the computer of an \
+                     admin that joined with honk login",
+                )
+            }
             _ if author.is_owner => return Ok(()),
             Self::SetRoles { .. } | Self::SetRole { .. } => refuse("only the owner can set roles")
                 .hint("use honk role, or a token with the role admin"),
@@ -686,6 +714,19 @@ impl Change {
             _ => return Ok(()),
         }
         .into())
+    }
+
+    /// Says if the change gives rights, or runs later without its client.
+    fn is_rule(&self) -> bool {
+        matches!(
+            self,
+            Self::SetRoles { .. }
+                | Self::SetRole { .. }
+                | Self::SetTriggers { .. }
+                | Self::SetTrigger { .. }
+                | Self::SetSchedules { .. }
+                | Self::SetSchedule { .. }
+        )
     }
 
     /// Returns `false` when the record does not have the values any more that the client read.
@@ -732,6 +773,33 @@ impl Changes {
             Some(operation) => operation.is_long(),
             None => !change.is_for_records() && !change.is_note(),
         })
+    }
+
+    /// Says if a server needs the signature of a person for these changes.
+    #[allow(dead_code, reason = "the fuzz target does not use it")]
+    pub fn need_signature(&self) -> bool {
+        !self.dry_run && self.changes.iter().any(Change::is_rule)
+    }
+
+    /// Says if one of the changes sets or removes roles.
+    #[allow(dead_code, reason = "the fuzz target does not use it")]
+    pub fn set_roles(&self) -> bool {
+        let is_role =
+            |change: &Change| matches!(change, Change::SetRoles { .. } | Change::SetRole { .. });
+        self.changes.iter().any(is_role)
+    }
+
+    /// The roles that are in the database and that one of these changes removes.
+    #[allow(dead_code, reason = "the fuzz target does not use it")]
+    pub fn removed_roles(&self, catalog: &Catalog) -> Vec<String> {
+        let is_removed = |role: &&Role| {
+            self.changes.iter().any(|change| match change {
+                Change::SetRoles { roles } => !roles.iter().any(|new| new.name == role.name),
+                Change::SetRole { name, rule: None, .. } => *name == role.name,
+                _ => false,
+            })
+        };
+        catalog.roles.iter().filter(is_removed).map(|role| role.name.clone()).collect()
     }
 
     /// What these changes remove for ever, do to all records or permit, for the question before them. A dry run
@@ -836,7 +904,7 @@ impl Changes {
         if self.needs_vectors(db, &author)? {
             self.add_vectors(&author)?;
         }
-        let has_role = author.access.is_some();
+        let has_role = author.sight.access.is_some();
         let is_alone = self.needs_turn();
         let save = move |writer: &mut Writer<'_>| {
             let mut saved = self.count_time(|| self.apply(writer, &author, form))?;
@@ -890,7 +958,7 @@ impl Changes {
 
     /// Returns each record before and after the changes, and saves nothing.
     fn show(&self, db: &Database, author: &Author, form: Form) -> Result<String> {
-        db.dry_run_as(author.access.as_ref(), |before, writer| {
+        db.dry_run_for(&author.sight, |before, writer| {
             let saved = self.apply(writer, author, form)?;
             let state = |record| {
                 if let Some(fields) = record { State::Record(fields) } else { State::Absent }
@@ -918,7 +986,7 @@ impl Changes {
                     continue;
                 }
                 // The next id and number tell how many records there are, also the hidden ones.
-                let is_counted = old.is_none() && author.access.is_some();
+                let is_counted = old.is_none() && author.sight.access.is_some();
                 if let Some(new) = new.as_mut().filter(|_| is_counted) {
                     let counting = writer.counting_fields(collection)?;
                     new.retain(|(name, _)| !counting.contains(name));
@@ -930,7 +998,7 @@ impl Changes {
             let records = &lines.answer("records")[1..];
             let triggers = match saved.triggers.as_slice() {
                 [] => String::new(),
-                _ if author.access.is_some() => String::new(),
+                _ if author.sight.access.is_some() => String::new(),
                 runs => format!(r#""triggers":{},"#, runs_json(runs, form)),
             };
             let types = encoder.types();
@@ -1017,13 +1085,12 @@ impl<'a> Run<'a> {
         reason: Option<&str>,
         form: Form,
     ) -> Result<Self> {
+        author.check_rights()?;
         if form.is_exact {
             writer.refuse_inexact();
         }
         writer.sign(&author.name, reason);
-        if let Some(access) = &author.access {
-            writer.limit_to(access)?;
-        }
+        writer.limit_for(&author.sight)?;
         if !author.is_owner {
             writer.keep_roles();
         }
@@ -1071,7 +1138,7 @@ impl<'a> Run<'a> {
     /// Looks at the right to do a change that does not run any more, because an earlier one has old
     /// values. A missing right is more important. This reads no record.
     pub fn check_rest(&self, writer: &Writer<'_>, i: usize, change: &Change) -> Result<()> {
-        if self.author.access.is_some() {
+        if self.author.sight.access.is_some() {
             return self.check_right(writer, i, change);
         }
         // An earlier change could have made the collection, so its name is not an error here.
@@ -1258,7 +1325,7 @@ impl<'a> Run<'a> {
                 added.check_yes(author.is_owner, &changed).map_err(|error| at(error, i))?;
             }
         }
-        if author.access.is_none() && !saved.only_counts {
+        if author.sight.access.is_none() && !saved.only_counts {
             // They name records that a role can hide.
             saved.triggers = writer.trigger_runs().to_vec();
         }

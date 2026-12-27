@@ -28,6 +28,7 @@ use crate::key::KeyArgs;
 use crate::remote::client::{Access, Client};
 use crate::remote::{Place, RemoteArgs};
 use crate::token::{hex, random};
+use crate::users::{self, Grant, Knowledge, Rights, Role};
 use crate::web::Led;
 use crate::web::accounts::{self, Accounts};
 use crate::web::databases::MOST;
@@ -133,6 +134,9 @@ fn serve_both(
     // The accounts are always beside a database, so this file stands for one.
     private().create_new(true).open(&accounts)?;
     accounts::add(&accounts, NAME, "write", DAYS, &password)?;
+    // The owner of the file has all rights, so the notes of agents are visible too.
+    let all = Rights { grant: Grant::All(Role::Write), knowledge: Knowledge::Add };
+    users::set_rights(&accounts, NAME, all)?;
 
     let (ready, is_ready) = oneshot::channel();
     let (end, is_end) = oneshot::channel::<()>();

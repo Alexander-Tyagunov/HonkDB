@@ -15,6 +15,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use honk_core::{File, write_copy};
 use hyper::StatusCode;
 use hyper::body::Bytes;
+use rustls::pki_types::CertificateDer;
 use serde::Deserialize;
 use serde_json::Value as Json;
 use tokio::runtime::Runtime;
@@ -25,8 +26,11 @@ use super::address::Address;
 use super::lines::Lines;
 use super::tunnel::{Questions, Tunnel};
 use crate::frames::store::token_text;
+use crate::ring::file::{self, Opener};
+use crate::ring::keys::{ConfirmKey, Keys, ToSign};
 use crate::serve::stop_signal;
-use crate::web::identity::Server;
+use crate::users::people::Joining;
+use crate::web::identity::{self, Server};
 use crate::web::memory::Memory;
 use crate::web::prompt;
 use crate::web::secret::ServerToken;
@@ -37,6 +41,9 @@ use crate::{files, target};
 /// For the answers that are in the memory at one time.
 const MEMORY: usize = 1 << 30;
 
+/// Asks for a secret: the question, and another way to give it.
+type Secret = fn(&str, &str) -> Result<Zeroizing<String>>;
+
 /// The connection and the token. The token is only in the memory.
 pub struct Access {
     /// Only for `ssh://`.
@@ -44,17 +51,55 @@ pub struct Access {
     pub server: Server,
     pub token: ServerToken,
     pub address: Address,
+    /// The key of a person for signatures, when the command needs it.
+    pub signer: Option<ConfirmKey>,
+    /// The user of the key ring. Only for the person to see.
+    pub login: Option<String>,
 }
 
 impl Access {
     /// The question for the token comes after the connection, so it names a computer that `ssh` checked.
+    ///
+    /// The key ring comes first. A wrong name of a user stops here, before anything goes out.
     pub fn open(place: Place) -> Result<Self> {
-        Self::open_with(place, Questions::Terminal, |place| ask(place, prompt::secret))
+        Self::open_asking(place, prompt::secret)
     }
 
     /// The same when the standard input belongs to another process.
     pub fn open_at_terminal(place: Place) -> Result<Self> {
-        Self::open_with(place, Questions::Terminal, |place| ask(place, prompt::secret_at_terminal))
+        Self::open_asking(place, prompt::secret_at_terminal)
+    }
+
+    fn open_asking(place: Place, secret: Secret) -> Result<Self> {
+        let ring = file::place()?;
+        let entry = match place.token_file {
+            None => file::find(&ring, &place.id()?, place.login.as_deref())?,
+            Some(_) => None,
+        };
+        let Some(entry) = entry else {
+            return Self::open_with(place, Questions::Terminal, |place| ask(place, secret));
+        };
+        let certificate = entry.of.certificate()?;
+        if let Some(file) = &place.server_cert {
+            ensure!(
+                Some(identity::certificate(file)?) == certificate,
+                "the key ring has another certificate for this server. When the server has a new one: \
+                 honk login certificate"
+            );
+        }
+        let (tunnel, server) = connect(&place, certificate, Questions::Terminal)?;
+        let opener = open_ring_asking(&ring, place.signs, "Or use --token-file FILE", secret)?;
+        let signer = place.signs.then(|| entry.confirm_key(&opener)).transpose()?;
+        let token = ServerToken::new(entry.token(&opener)?).context("a key is damaged")?;
+        Ok(Self { tunnel, server, token, address: place.address, signer, login: entry.of.name })
+    }
+
+    /// For the keys of a computer that joins, or that gets new ones.
+    pub fn with_keys(link: (Option<Tunnel>, Server), place: Place, keys: &Keys) -> Result<Self> {
+        let (tunnel, server) = link;
+        let token = ServerToken::new(keys.token.clone()).context("a key is damaged")?;
+        let signer = Some(keys.confirm.clone());
+        Ok(Self { tunnel, server, token, address: place.address, signer, login: None })
     }
 
     pub fn open_with(
@@ -62,17 +107,13 @@ impl Access {
         questions: Questions,
         ask: impl FnOnce(&Place) -> Result<Zeroizing<String>>,
     ) -> Result<Self> {
-        let cert = place.server_cert.as_deref();
-        let (tunnel, server) = match &place.address {
-            Address::Ssh(host) => {
-                let tunnel = Tunnel::open(host.clone(), place.port, questions)?;
-                let server = Server::tunnel(tunnel.folder.to_path_buf(), cert)?;
-                (Some(tunnel), server)
-            }
-            Address::Socket(folder) => (None, Server::socket(folder.clone())?),
-            Address::Here(here) => (None, Server::here(here.port, cert)?),
-        };
-        if let (Address::Here(_), None) = (&place.address, cert) {
+        let certificate = place.server_cert.as_deref().map(identity::certificate).transpose()?;
+        if let (Address::Here(here), None) = (&place.address, &certificate) {
+            ensure!(
+                !here.has_tls,
+                "https:// needs --server-cert FILE, the certificate of the server, when this computer \
+                 did not join it with honk login add"
+            );
             // Also for a script, which can run while the server is stopped.
             eprintln!(
                 "The token goes to the program at this computer, port {}. Nothing proves that it is \
@@ -80,19 +121,45 @@ impl Access {
                 place.port
             );
         }
+        let (tunnel, server) = connect(&place, certificate, questions)?;
         let text = match &place.token_file {
             Some(file) => token_text(file)?,
             None => ask(&place)?,
         };
         let token = ServerToken::new(text).context("this is not a token of honk serve")?;
-        Ok(Self { tunnel, server, token, address: place.address })
+        Ok(Self { tunnel, server, token, address: place.address, signer: None, login: None })
     }
 }
 
-fn ask(
+/// Finds the way to a server. For `ssh://`, the connection is there after this.
+pub fn connect(
     place: &Place,
-    secret: impl FnOnce(&str, &str) -> Result<Zeroizing<String>>,
-) -> Result<Zeroizing<String>> {
+    certificate: Option<CertificateDer<'static>>,
+    questions: Questions,
+) -> Result<(Option<Tunnel>, Server)> {
+    Ok(match &place.address {
+        Address::Ssh(host) => {
+            let tunnel = Tunnel::open(host.clone(), place.port, questions)?;
+            let server = Server::tunnel(tunnel.folder.to_path_buf(), certificate)?;
+            (Some(tunnel), server)
+        }
+        Address::Socket(folder) => (None, Server::socket(folder.clone())?),
+        Address::Here(here) => (None, Server::here(here.port, certificate)?),
+    })
+}
+
+/// Asks for the password of the key ring and opens it.
+pub fn open_ring(path: &Path, signs: bool, other: &str) -> Result<Opener> {
+    open_ring_asking(path, signs, other, prompt::secret)
+}
+
+fn open_ring_asking(path: &Path, signs: bool, other: &str, secret: Secret) -> Result<Opener> {
+    let password = secret("Password of your key ring", other)?;
+    let ring = file::load(path)?.context("the key ring is gone")?;
+    ring.open(path, &password, signs)
+}
+
+fn ask(place: &Place, secret: Secret) -> Result<Zeroizing<String>> {
     let Place { address, port, server_cert, .. } = place;
     let (place, proof) = match address {
         Address::Ssh(host) => {
@@ -170,7 +237,7 @@ impl Client {
         let is_waiting = Arc::new(AtomicBool::new(false));
         let unknown = format!(
             "nobody knows if the change is saved, because there is no complete answer. Look before you \
-             try again: honk history {}",
+             try again: honk history {0}, or for a user: honk user list {0}",
             access.address
         );
         let (waits, text) = (Arc::clone(&is_waiting), unknown.clone());
@@ -198,11 +265,63 @@ impl Client {
 
     /// Sends one request. The error is for the person; `Refused` is for the text of a query.
     pub fn ask(&mut self, call: Call, body: &[u8]) -> Result<Answered> {
-        let (may_go, room) = (|| self.goes_out(call), self.memory.room(0));
-        let work = self.upstream.send(call, &self.access.token, body, room, &may_go);
-        let answer = self.runtime.block_on(work);
-        let answer = self.came_back(answer)?;
+        self.ask_signed(call, body, None)
+    }
+
+    fn ask_signed(&mut self, call: Call, body: &[u8], signature: Option<&str>) -> Result<Answered> {
+        let answer = self.exchange(call, body, signature)?;
         self.read(call, &answer)
+    }
+
+    fn exchange(&mut self, call: Call, body: &[u8], signature: Option<&str>) -> Result<Answer> {
+        let (may_go, room) = (|| self.goes_out(call), self.memory.room(0));
+        // A computer that joins has no token yet.
+        let token = (call != Call::Join).then_some(&self.access.token);
+        let work = self.upstream.send_signed(call, (token, signature), body, room, &may_go);
+        let answer = self.runtime.block_on(work);
+        self.came_back(answer)
+    }
+
+    /// Sends a request with the signature of the person. Without the key for it, the server says what
+    /// is missing.
+    pub fn sign(&mut self, call: Call, body: &[u8]) -> Result<Answered> {
+        let Some(signer) = self.access.signer.clone() else { return self.ask(call, body) };
+        let to_sign: ToSign = serde_json::from_str(&self.get(Call::Sign, b"")?)
+            .context("the database server gave nothing to sign")?;
+        let (method, path) = call.address();
+        let signature = signer.sign(&to_sign, method, path, body)?;
+        self.ask_signed(call, body, Some(&signature))
+    }
+
+    /// Joins with a one-time password, and returns the answer.
+    pub fn join(&mut self, joining: &Joining) -> Result<Json> {
+        let body = Zeroizing::new(serde_json::to_vec(joining)?);
+        let answer = self.exchange(Call::Join, &body, None)?;
+        if answer.status == StatusCode::OK {
+            return serde_json::from_slice(&answer.body).context("the server gave a wrong answer");
+        }
+        // Here, 401 is about the one-time password and not about a token.
+        let whole = serde_json::from_slice::<Whole>(&answer.body);
+        let parts = whole.with_context(|| format!("the server answered {}", answer.status))?.error;
+        Err(Refused { json: String::new(), parts }.into_error())
+    }
+
+    /// Uses new keys from now on.
+    pub fn set_keys(&mut self, keys: &Keys) -> Result<()> {
+        self.access.token = ServerToken::new(keys.token.clone()).context("a key is damaged")?;
+        self.access.signer = Some(keys.confirm.clone());
+        Ok(())
+    }
+
+    /// Says if the server knows the token, or an error when there is no answer.
+    pub fn is_known(&mut self) -> Result<bool> {
+        let answer = self.exchange(Call::Info, b"", None)?;
+        ensure!(
+            matches!(answer.status, StatusCode::OK | StatusCode::UNAUTHORIZED),
+            "the database server answered {}",
+            answer.status
+        );
+        Ok(answer.status == StatusCode::OK)
     }
 
     /// Runs directly before the first byte of a request.
@@ -245,7 +364,8 @@ impl Client {
 
     /// The same for a body that is a text already, and for a load.
     pub fn save_text(&mut self, call: Call, body: &[u8], is_dry: bool) -> Result<target::Answered> {
-        Ok(match self.ask(call, body)? {
+        let answered = if is_dry { self.ask(call, body) } else { self.sign(call, body) };
+        Ok(match answered? {
             Err(mut refused) if refused.parts.message.contains("unknown variant `") => {
                 refused.parts.hint = Some("the server has an older version of HonkDB".into());
                 Err(refused.into())
@@ -344,6 +464,11 @@ impl Client {
         }
     }
 
+    /// The user of the key ring.
+    pub fn login(&self) -> Option<&str> {
+        self.access.login.as_deref()
+    }
+
     /// The address of the server.
     pub fn address(&self) -> &Address {
         &self.access.address
@@ -376,7 +501,10 @@ fn read(answer: &Answer) -> Result<Answered> {
         return Ok(Ok(text));
     }
     if status == StatusCode::UNAUTHORIZED {
-        bail!("the database server does not accept this token");
+        bail!(
+            "the database server does not accept this token or key. When an admin removed this \
+             computer, or nobody used it for 30 days, join again with honk login add"
+        );
     }
     let whole = serde_json::from_str::<Whole>(&text);
     let parts = whole.with_context(|| format!("the database server answered {status}"))?.error;
