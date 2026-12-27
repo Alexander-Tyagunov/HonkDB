@@ -454,9 +454,10 @@ impl<'s> WriteTxn<'s> {
         // After a failed sync, the system can forget which pages are not on the disk. A second
         // sync can then succeed without them, so this store must not write again.
         self.pages.state.commit_unknown = true;
-        file.sync()?;
+        self.pages.sync(meta.page_count)?;
         file.write(meta.slot(), meta.encode().bytes())?;
-        file.sync()?;
+        // The meta pages are there since the file was new.
+        file.sync_data()?;
         self.pages.state.commit_unknown = false;
 
         // The cache must have the new pages before a reader can find them.

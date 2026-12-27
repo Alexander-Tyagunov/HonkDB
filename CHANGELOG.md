@@ -45,6 +45,8 @@ New in the command and the server:
 - `--web-address` of `lobster mcp` and `lobster serve` turns these citations into links that open the section in the web app.
 - `lobster undo` with `ssh://HOST` says how many records it took back. The answer of the server has the number in `undone_records`, which is a
   draft. `lobster write` gives the position of an error in a line with a file too.
+- On Linux with ext4 or XFS, most small changes need two flushes of the disk and not four. The promise is the same: a write that got its answer
+  is on the disk.
 - `lobster schema apply` with `ssh://HOST` also asks before the older `set_triggers` and `set_schedules` for all records.
 
 New installers, see [Install](docs/install.md):

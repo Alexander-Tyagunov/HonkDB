@@ -10,7 +10,7 @@ mod test_dir;
 use std::collections::BTreeMap;
 
 use common::Rng;
-use disk::{Disk, Fault, Step, cut, write};
+use disk::{Disk, Fault, Safety, Step, cut};
 use lobster_store::{Direction, Feature, Store};
 use test_dir::TestDir;
 
@@ -146,18 +146,11 @@ fn content(store: &Store) -> Model {
 
 /// Calls `visit` with the number of finished steps and the bytes after a power cut there.
 fn each_cut(log: &[Step], rng: &mut Rng, mut visit: impl FnMut(usize, Disk, &mut Rng)) {
-    let (mut durable, mut pending) = (Vec::new(), Vec::new());
+    let mut safety = Safety::default();
     for (step, event) in log.iter().enumerate() {
-        match event {
-            Step::Write(offset, bytes) => pending.push((*offset, bytes.clone())),
-            Step::Sync => {
-                for (offset, bytes) in pending.drain(..) {
-                    write(&mut durable, offset, &bytes);
-                }
-            }
-        }
+        safety.step(event);
         for _ in 0..4 {
-            let bytes = cut(&durable, &pending, rng);
+            let bytes = cut(&safety.durable, &safety.pending, rng);
             visit(step + 1, Disk::new(bytes, rng.next()), rng);
         }
     }

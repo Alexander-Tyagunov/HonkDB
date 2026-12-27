@@ -18,8 +18,15 @@ pub trait Storage: Send + Sync {
     /// Writes all bytes at `offset`, and makes the storage longer when necessary.
     fn write_at(&self, buf: &[u8], offset: u64) -> io::Result<()>;
 
-    /// Returns after all earlier writes are durable.
+    /// Returns after all earlier writes are durable, and the length too.
     fn sync(&self) -> io::Result<()>;
+
+    /// Returns after all earlier writes are durable that went to bytes which the storage already had at an
+    /// earlier [`Storage::sync`]. The engine expects nothing for a longer storage. This can be faster, and
+    /// a storage that does not know a faster way does a complete sync.
+    fn sync_data(&self) -> io::Result<()> {
+        self.sync()
+    }
 
     /// Writes bytes that are there already to the same place. The bytes on the disk must not change, so
     /// a power cut during the write does no harm.
@@ -62,6 +69,16 @@ impl Storage for File {
         // A fuzz test makes thousands of commits per second and never cuts the power.
         if cfg!(fuzzing) { Ok(()) } else { self.sync_all() }
     }
+
+    /// On Linux, this is `fdatasync`. It does not wait for the time of the last change, which costs a
+    /// second write to the disk on ext4 and XFS. Other systems do a complete sync.
+    fn sync_data(&self) -> io::Result<()> {
+        if cfg!(all(target_os = "linux", not(fuzzing))) {
+            File::sync_data(self)
+        } else {
+            self.sync()
+        }
+    }
 }
 
 /// The file of a database, with its lock.
@@ -95,6 +112,10 @@ impl Storage for LockedFile {
 
     fn sync(&self) -> io::Result<()> {
         self.0.sync()
+    }
+
+    fn sync_data(&self) -> io::Result<()> {
+        Storage::sync_data(&self.0)
     }
 }
 
@@ -139,6 +160,11 @@ impl PageFile {
 
     pub(crate) fn sync(&self) -> Result<()> {
         Ok(self.0.sync()?)
+    }
+
+    /// See [`Storage::sync_data`].
+    pub(crate) fn sync_data(&self) -> Result<()> {
+        Ok(self.0.sync_data()?)
     }
 }
 

@@ -1,14 +1,15 @@
 //! Opening a database file and starting transactions.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::cache::Cache;
+use crate::cache::{Cache, IdMap};
 use crate::feature::Features;
 use crate::file::{self, PageFile, Storage, sync_parent};
 use crate::freelist::Freelist;
 use crate::meta::{Meta, OLD_VERSION};
-use crate::page::{MAX_RESERVED, PAGE_SIZE};
+use crate::page::{MAX_RESERVED, PAGE_SIZE, PageId};
 use crate::pages::Disk;
 use crate::snapshot::Snapshots;
 use crate::txn::{ReadTxn, WriteTxn};
@@ -53,6 +54,40 @@ pub(crate) struct WriterState {
     pub(crate) commit_unknown: bool,
     /// `false` until this store knows that the commit it opened survives a power cut.
     is_durable: bool,
+    pub(crate) places: Places,
+}
+
+/// The places in the file that a complete sync made durable. A commit that writes to another place makes
+/// the file longer, or fills a hole in it, and needs a complete sync.
+#[derive(Default)]
+pub(crate) struct Places {
+    /// All known places are before this page.
+    end: PageId,
+    /// The pages before `end` that perhaps nobody wrote. A transaction can drop a new page before its
+    /// commit, and the page is then free and has no place on the disk.
+    unknown: HashSet<PageId>,
+}
+
+impl Places {
+    /// For a file that was there. Each free page can be a hole.
+    fn of_file(meta: &Meta, free: &Freelist) -> Self {
+        let pending = free.pending.iter().flat_map(|batch| &batch.pages);
+        let unknown = free.reusable.iter().chain(pending).copied().collect();
+        Self { end: meta.page_count, unknown }
+    }
+
+    pub(crate) fn has_all(&self, mut pages: impl Iterator<Item = PageId>) -> bool {
+        pages.all(|id| id < self.end && !self.unknown.contains(&id))
+    }
+
+    /// After a complete sync of a commit that wrote `pages`.
+    pub(crate) fn add<T>(&mut self, pages: &IdMap<T>, page_count: u64) {
+        for id in pages.keys() {
+            self.unknown.remove(id);
+        }
+        self.unknown.extend((self.end..page_count).filter(|id| !pages.contains_key(id)));
+        self.end = self.end.max(page_count);
+    }
 }
 
 impl Store {
@@ -130,7 +165,13 @@ impl Store {
             is_complete,
             is_old_format: meta.version == OLD_VERSION,
             first_features: meta.features,
-            writer: Mutex::new(WriterState { free, meta, commit_unknown: false, is_durable }),
+            writer: Mutex::new(WriterState {
+                free,
+                meta,
+                commit_unknown: false,
+                is_durable,
+                places: Places::default(),
+            }),
         })))
     }
 
@@ -163,7 +204,9 @@ impl Store {
     fn keep_opened_commit(&self, state: &mut WriterState) -> Result<()> {
         state.commit_unknown = true;
         self.0.disk.file.write_again(state.meta.slot())?;
+        // A complete sync: nobody knows how the file came here. A copy can still be only in the memory.
         self.0.disk.file.sync()?;
+        state.places = Places::of_file(&state.meta, &state.free);
         state.commit_unknown = false;
         state.is_durable = true;
         Ok(())
