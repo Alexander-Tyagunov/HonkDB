@@ -349,6 +349,16 @@ impl<'s> Workspace<'s> {
         Ok(())
     }
 
+    /// Makes the pages of [`Self::flush`] durable.
+    pub(crate) fn sync(&mut self, page_count: u64) -> Result<()> {
+        if self.state.places.has_all(self.dirty.keys().copied()) {
+            return self.disk.file.sync_data();
+        }
+        self.disk.file.sync()?;
+        self.state.places.add(&self.dirty, page_count);
+        Ok(())
+    }
+
     /// Moves the private pages to the shared cache. Old content of reused ids is replaced.
     pub(crate) fn share(&mut self) {
         for (id, page) in self.dirty.drain() {

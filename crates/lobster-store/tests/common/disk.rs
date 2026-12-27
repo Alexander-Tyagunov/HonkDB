@@ -1,5 +1,6 @@
 //! A disk in memory that can fail and lose its power.
 
+use std::collections::HashSet;
 use std::io;
 use std::sync::{Arc, Mutex};
 
@@ -15,6 +16,8 @@ const SECTOR: usize = 512;
 pub enum Step {
     Write(usize, Vec<u8>),
     Sync,
+    /// A sync that says nothing about sectors that no complete sync had before.
+    SyncData,
 }
 
 /// What an injected failure does.
@@ -31,14 +34,55 @@ pub enum Fault {
 struct State {
     /// What the system shows to a program.
     view: Vec<u8>,
-    /// What survives a power cut.
-    durable: Vec<u8>,
-    /// The writes since the last sync.
-    pending: Vec<(usize, Vec<u8>)>,
+    safety: Safety,
     log: Vec<Step>,
     /// The fault, and the number of operations of its kind before it.
     fault: Option<(Fault, usize)>,
     seed: u64,
+}
+
+/// The bytes of a disk that are safe, and the writes that are not safe yet.
+#[derive(Clone, Default)]
+pub struct Safety {
+    pub durable: Vec<u8>,
+    pub pending: Vec<(usize, Vec<u8>)>,
+    /// The sectors that were in a write before a complete sync.
+    known: HashSet<usize>,
+}
+
+impl Safety {
+    fn new(durable: Vec<u8>) -> Self {
+        let known = (0..durable.len().div_ceil(SECTOR)).collect();
+        Self { durable, pending: Vec::new(), known }
+    }
+
+    /// Does one step on the disk.
+    pub fn step(&mut self, step: &Step) {
+        match step {
+            Step::Write(offset, bytes) => self.pending.push((*offset, bytes.clone())),
+            Step::Sync => {
+                for (offset, bytes) in std::mem::take(&mut self.pending) {
+                    let sectors = offset / SECTOR..(offset + bytes.len()).div_ceil(SECTOR);
+                    self.known.extend(sectors);
+                    write(&mut self.durable, offset, &bytes);
+                }
+            }
+            // This is less than Linux promises. There, a longer file and a new place are safe too, but
+            // early versions had errors, so the engine must not need it.
+            Step::SyncData => {
+                for (offset, bytes) in std::mem::take(&mut self.pending) {
+                    for (i, sector) in bytes.chunks(SECTOR).enumerate() {
+                        let at = offset + i * SECTOR;
+                        if self.known.contains(&(at / SECTOR)) {
+                            write(&mut self.durable, at, sector);
+                        } else {
+                            self.pending.push((at, sector.to_vec()));
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// A clone is the same disk.
@@ -48,7 +92,8 @@ pub struct Disk(Arc<Mutex<State>>);
 impl Disk {
     /// A disk that starts with these bytes.
     pub fn new(bytes: Vec<u8>, seed: u64) -> Self {
-        let state = State { view: bytes.clone(), durable: bytes, seed, ..State::default() };
+        let state =
+            State { view: bytes.clone(), safety: Safety::new(bytes), seed, ..State::default() };
         Self(Arc::new(Mutex::new(state)))
     }
 
@@ -62,10 +107,8 @@ impl Disk {
         self.0.lock().unwrap().fault.take().is_some()
     }
 
-    /// The bytes that are safe, and the writes that are not safe yet.
-    pub fn unsafe_state(&self) -> (Vec<u8>, Vec<(usize, Vec<u8>)>) {
-        let state = self.0.lock().unwrap();
-        (state.durable.clone(), state.pending.clone())
+    pub fn safety(&self) -> Safety {
+        self.0.lock().unwrap().safety.clone()
     }
 
     pub fn steps(&self) -> usize {
@@ -79,7 +122,7 @@ impl Disk {
     /// The bytes after a power cut at this moment.
     pub fn cut(&self, rng: &mut Rng) -> Vec<u8> {
         let state = self.0.lock().unwrap();
-        cut(&state.durable, &state.pending, rng)
+        cut(&state.safety.durable, &state.safety.pending, rng)
     }
 }
 
@@ -127,8 +170,24 @@ impl State {
 
     fn write(&mut self, offset: usize, bytes: &[u8]) {
         write(&mut self.view, offset, bytes);
-        self.pending.push((offset, bytes.to_vec()));
-        self.log.push(Step::Write(offset, bytes.to_vec()));
+        self.log(Step::Write(offset, bytes.to_vec()));
+    }
+
+    fn log(&mut self, step: Step) {
+        self.safety.step(&step);
+        self.log.push(step);
+    }
+
+    fn sync(&mut self, step: Step) -> io::Result<()> {
+        if self.is_fault(Fault::Sync) {
+            let pending = std::mem::take(&mut self.safety.pending);
+            let mut rng = Rng(self.seed | 1);
+            self.safety.durable = cut(&self.safety.durable, &pending, &mut rng);
+            self.seed = rng.next();
+            return Err(failure());
+        }
+        self.log(step);
+        Ok(())
     }
 }
 
@@ -164,18 +223,10 @@ impl Storage for Disk {
     }
 
     fn sync(&self) -> io::Result<()> {
-        let mut state = self.0.lock().unwrap();
-        let pending = std::mem::take(&mut state.pending);
-        if state.is_fault(Fault::Sync) {
-            let mut rng = Rng(state.seed | 1);
-            state.durable = cut(&state.durable, &pending, &mut rng);
-            state.seed = rng.next();
-            return Err(failure());
-        }
-        for (offset, bytes) in pending {
-            write(&mut state.durable, offset, &bytes);
-        }
-        state.log.push(Step::Sync);
-        Ok(())
+        self.0.lock().unwrap().sync(Step::Sync)
+    }
+
+    fn sync_data(&self) -> io::Result<()> {
+        self.0.lock().unwrap().sync(Step::SyncData)
     }
 }

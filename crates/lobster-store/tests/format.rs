@@ -28,7 +28,7 @@ fn file() -> Vec<u8> {
     put(&store, "a");
     put(&store, "b");
     put(&store, "c");
-    disk.unsafe_state().0
+    disk.safety().durable
 }
 
 fn newest(file: &[u8]) -> usize {
@@ -126,7 +126,7 @@ fn an_unknown_optional_feature_ends_with_the_first_commit() {
     assert!(
         matches!(&disk.log()[0], Step::Write(at, bytes) if *at == slot * PAGE_SIZE && *bytes == same)
     );
-    let after = disk.unsafe_state().0;
+    let after = disk.safety().durable;
     let slot = newest(&after);
     let text = String::from_utf8_lossy(&after[slot * PAGE_SIZE..][..PAGE_SIZE]).into_owned();
     assert!(text.contains("choices") && !text.contains("sketches"));
@@ -176,7 +176,7 @@ fn format_1_stays_until_a_rebuild() {
     drop(txn);
     put(&store, "d");
     put(&store, "e");
-    let old = disk.unsafe_state().0;
+    let old = disk.safety().durable;
     for slot in [0, 1] {
         assert_eq!(old[slot * PAGE_SIZE + VERSION], 1);
         assert!(old[slot * PAGE_SIZE + FEATURES..][..100].iter().all(|byte| *byte == 0));
