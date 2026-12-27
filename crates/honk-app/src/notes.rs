@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use eframe::egui::{Align, Frame, Label, Layout, Margin, RichText, Ui};
 use egui_phosphor::regular as icon;
-use honk_core::{Note, Recall};
+use honk_core::{Note, Recall, Vector};
 
 use crate::app::Action;
 use crate::cited::{plain, plain_line};
@@ -42,6 +42,13 @@ impl About {
             (None, _) => "the whole database".into(),
         }
     }
+}
+
+/// The meaning of a text, from the model in this program. The command and the server use the same one, so
+/// an agent and this app find the same notes.
+pub fn vector_of(text: &str) -> Option<Vector> {
+    let values = honk_meaning::meaning(text)?;
+    Some(Vector { model: honk_meaning::MODEL.to_owned(), values })
 }
 
 /// Who can read a note, by the rights that the engine enforces today.

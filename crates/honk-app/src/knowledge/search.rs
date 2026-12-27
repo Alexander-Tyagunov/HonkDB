@@ -3,6 +3,7 @@
 use honk_core::{By as How, Found, Step};
 
 use super::*;
+use crate::notes::vector_of;
 
 /// The time that a question can take.
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -164,8 +165,10 @@ impl Knowledge {
             let snapshot = db.read().map_err(|error| error.to_string())?;
             let file = snapshot.file().ok_or("A question needs a database file.")?;
             let (about, record) = start.unzip();
+            let text = Some(text).filter(|text| !text.trim().is_empty());
             let wanted = Recall {
-                text: Some(text).filter(|text| !text.trim().is_empty()),
+                vector: text.as_deref().and_then(vector_of),
+                text,
                 about,
                 record,
                 steps: true,

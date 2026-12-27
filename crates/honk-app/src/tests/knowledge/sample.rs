@@ -211,7 +211,9 @@ pub(super) fn learn(db: &Database, count: usize) {
                     ..NewNote::default()
                 }
             };
-            ids.push(writer.remember(&new, true)?.id);
+            // The model needs some milliseconds for each, so a large sample has only some.
+            let vector = if n < 400 { vector_of(&new.text_for_vector()) } else { None };
+            ids.push(writer.remember(&NewNote { vector, ..new }, true)?.id);
         }
         Ok(())
     })

@@ -258,7 +258,12 @@ pub fn nav(ui: &mut Ui, icon: &str, name: &str, number: &str, selected: bool) ->
     let p = palette(ui);
     let size = vec2(ui.available_width(), CONTROL);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, name));
+    response.widget_info(|| {
+        let mut info = WidgetInfo::selected(Role::Button, true, selected, name);
+        // A screen reader says the text at the end of the line too.
+        info.current_text_value = Some(number.to_owned()).filter(|number| !number.is_empty());
+        info
+    });
     let hover = fade(ui.ctx(), response.id, response.hovered() || response.has_focus());
     let on = fade(ui.ctx(), response.id.with("on"), selected);
     let painter = ui.painter();

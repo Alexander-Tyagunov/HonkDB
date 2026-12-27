@@ -40,7 +40,7 @@ impl Knowledge {
                     self.show_answer(ui, graph, snapshot);
                 });
             });
-            self.show_key(ui, area);
+            self.show_key(ui, area, graph);
             let place = Rect::from_min_max(
                 pos2(area.right() - WIDTH - 14.0, area.top() + 14.0),
                 pos2(area.right() - 14.0, area.bottom() - 62.0),
@@ -187,7 +187,7 @@ impl Knowledge {
     }
 
     /// Says what the things and the places mean.
-    pub(super) fn show_key(&mut self, ui: &mut Ui, area: Rect) {
+    pub(super) fn show_key(&mut self, ui: &mut Ui, area: Rect, graph: &Graph) {
         // The dots get dark behind the text.
         let mut shade = eframe::egui::Mesh::default();
         for (x, y, strength) in
@@ -221,11 +221,18 @@ impl Knowledge {
                     ui.add_space(8.0);
                 }
             });
-            ui.label(note(
+            let step = graph.line_step();
+            let text = if step > 1 {
+                let count = with_separators(&graph.links.len().to_string());
+                format!(
+                    "There are {count} links. The picture has a line for 1 of {step}. Select a note to see its links in the panel."
+                )
+            } else {
                 "A note stands halfway between its own place in the collection and the middle of the notes and \
-                 records linked to it.",
-                p,
-            ));
+                 records linked to it."
+                    .into()
+            };
+            ui.label(note(text, p));
         });
         let corner =
             Rect::from_min_size(pos2(area.right() - 48.0, area.bottom() - 46.0), Vec2::splat(34.0));

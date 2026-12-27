@@ -88,6 +88,7 @@ New in the desktop app:
 - **Knowledge** shows the notes of agents as a graph in 3D and as a list, with their links and the records that they are about. A question shows the notes that an agent
   gets, in their order. A record and a table show which notes there are, and you can add, correct and delete one, see
   [the memory](docs/memory.md#see-and-correct-the-notes-in-the-desktop-app). It works for a database file, and not yet over SSH.
+  The app has the same small model as the command, so it is 23 MB larger too, and its questions find the same notes.
 - When a crash stopped an export, its part `FILE.part` stays and stops the next export to that file. The error now says so, and what to do.
 - The app has a new look: a quiet warm gray in place of the dark purple, one sheet for the content, and red only on the main button and on the
   answer of a chart. Exported pages have the same colors.

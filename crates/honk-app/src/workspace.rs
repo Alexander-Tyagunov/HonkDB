@@ -191,6 +191,11 @@ impl Workspace {
         self.record.as_ref().is_none_or(RecordPanel::is_ready)
     }
 
+    #[cfg(test)]
+    pub fn is_note_ready(&self) -> bool {
+        self.note.as_ref().is_none_or(|form| form.is_ready())
+    }
+
     /// Reads the data again after a change.
     pub fn reload(&mut self) {
         if let Some(cloud) = self.db.cloud() {

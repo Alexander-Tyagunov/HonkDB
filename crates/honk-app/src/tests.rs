@@ -84,7 +84,7 @@ impl Shop {
             let dialog = dialog && workspace.export.as_ref().is_none_or(ExportView::is_ready);
             let dialog = dialog && workspace.add_field.as_ref().is_none_or(AddField::is_ready);
             let dialog = dialog && workspace.rename.as_ref().is_none_or(Rename::is_ready);
-            let dialog = dialog && workspace.is_record_ready();
+            let dialog = dialog && workspace.is_record_ready() && workspace.is_note_ready();
             let dialog = dialog && workspace.share.as_ref().is_none_or(ShareView::is_ready);
             let dialog =
                 dialog && workspace.history.delete.as_ref().is_none_or(DeleteHistory::is_ready);

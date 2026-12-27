@@ -13,6 +13,7 @@ repository.workspace = true
 honk-core.workspace = true
 honk-import.workspace = true
 honk-docs.workspace = true
+honk-meaning.workspace = true
 honk-plot.workspace = true
 honk-views.workspace = true
 anyhow.workspace = true

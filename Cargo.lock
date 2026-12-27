@@ -1937,6 +1937,7 @@ dependencies = [
  "honk-core",
  "honk-docs",
  "honk-import",
+ "honk-meaning",
  "honk-plot",
  "honk-store",
  "honk-views",

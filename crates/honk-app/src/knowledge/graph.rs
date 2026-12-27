@@ -20,6 +20,8 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// About this many dots are for the notes, and also for the links.
 const DOTS: usize = 150_000;
 const STARS: usize = 420;
+/// The most links that have a line. More lines would cover each other, and need much memory.
+const LINES: usize = 250_000;
 /// The largest error of a place, in the unit of the clouds, where a note has a radius of 0.2.
 const ERROR: f64 = 0.001;
 const NOTE: f64 = 0.20;
@@ -265,19 +267,27 @@ impl Graph {
         self.nodes.len() + self.links.len()
     }
 
+    /// Each link with a position that this number divides has a line. It is 1 up to [`LINES`] links.
+    pub fn line_step(&self) -> usize {
+        self.links.len().div_ceil(LINES).max(1)
+    }
+
     fn make_dots(&self, scale: f64) -> Vec<Dot> {
         let small = self.nodes.len() - self.first_note;
-        let for_note = (DOTS / small.max(1)).clamp(5, 220);
-        let for_link = (DOTS / self.links.len().max(1)).clamp(2, 260);
+        let Share { for_cloud, for_note, for_record, for_link } =
+            Share::new(self.first_note, small, self.links.len());
         // With few notes, the dots are finer.
         let unit = (0.0105 * (scale / 0.2).powf(0.35)).clamp(0.0016, 0.0105) as f32;
         let mut dots = Vec::new();
         let mut random = Random(0x9E37_79B9_7F4A_7C15);
         for (n, node) in self.nodes.iter().enumerate() {
             let (count, size) = match node.kind {
-                Kind::Cloud => (((node.radius * 4_600.0) as usize).clamp(500, 7_000), unit * 0.42),
+                Kind::Cloud => (
+                    ((node.radius * 4_600.0) as usize).clamp(500, 7_000).min(for_cloud),
+                    unit * 0.42,
+                ),
                 Kind::Note => (for_note, unit * 0.36),
-                Kind::Record => ((for_note / 2).max(4), unit * 0.36),
+                Kind::Record => (for_record, unit * 0.36),
             };
             // Few dots need more size for the same light.
             let size = size.max(node.radius * 0.42 / (count as f32).sqrt());
@@ -297,7 +307,7 @@ impl Graph {
                 dots.push([at[0], at[1], at[2], size, n as f32, light as f32, 0.0, part]);
             }
         }
-        for (l, (a, b)) in self.links.iter().enumerate() {
+        for (l, (a, b)) in self.links.iter().enumerate().step_by(self.line_step()) {
             let (a, b) = (&self.nodes[*a as usize], &self.nodes[*b as usize]);
             let curve = Curve::between(a, b);
             let count = ((curve.length / (unit * 1.5)) as usize).clamp(2, for_link);
@@ -319,6 +329,26 @@ impl Graph {
             dots.push(star);
         }
         dots
+    }
+}
+
+/// The most dots of each thing. With `n` things, `n * max(DOTS / n, k) <= max(DOTS, n * k)`. A memory has at
+/// most 100,000 notes with 8 links and 8 cited records, so all dots together are at most 2.5 million, with
+/// 32 bytes each, and the stars.
+struct Share {
+    for_cloud: usize,
+    for_note: usize,
+    for_record: usize,
+    for_link: usize,
+}
+
+impl Share {
+    fn new(clouds: usize, small: usize, links: usize) -> Self {
+        let for_note = (DOTS / small.max(1)).clamp(5, 220);
+        // A memory has at most 100,000 notes, and all others are records.
+        let for_record = if small > 2 * DOTS { 1 } else { (for_note / 2).max(4) };
+        let for_link = (DOTS / links.clamp(1, LINES)).clamp(2, 260);
+        Self { for_cloud: (3 * DOTS / clouds.max(1)).max(5), for_note, for_record, for_link }
     }
 }
 
@@ -401,5 +431,33 @@ impl Random {
         self.0 ^= self.0 << 25;
         self.0 ^= self.0 >> 27;
         (self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11) as f64 / (1_u64 << 53) as f64
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_dots_have_a_limit_for_each_memory() {
+        let mut most = 0;
+        for notes in [0, 1, 99, 3_000, 29_999, 30_001, 99_999, 100_000] {
+            for records in [0, 1, notes, 2 * notes, 5 * notes, 9 * notes] {
+                for links in [0, 1, notes, 249_999, 250_000, 250_001, 500_001, 17 * notes] {
+                    for clouds in [1, 10, 1_000, notes.max(1)] {
+                        let links = links.min(17 * notes);
+                        let share = Share::new(clouds, notes + records, links);
+                        let lines = links.div_ceil(links.div_ceil(LINES).max(1));
+                        assert!(lines <= LINES);
+                        let dots = clouds * share.for_cloud.min(7_000)
+                            + notes * share.for_note
+                            + records * share.for_record
+                            + lines * share.for_link;
+                        most = most.max(dots);
+                    }
+                }
+            }
+        }
+        assert!(most <= 2_500_000, "{most}");
     }
 }

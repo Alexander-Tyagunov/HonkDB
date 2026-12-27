@@ -7,13 +7,14 @@ use eframe::egui::{Key, Label, Margin, RichText, ScrollArea, TextEdit, Ui};
 use egui_phosphor::regular as icon;
 use honk_core::{Database, Error, ErrorCode, NewNote, Note, Recall, RecordRef, Value};
 
-use super::{ALSO, About, SOURCE, TIMEOUT, readers};
+use super::{ALSO, About, SOURCE, TIMEOUT, readers, vector_of};
 use crate::app::Action;
 use crate::cited::{plain_line, remove_hidden};
 use crate::data::Snapshot;
 use crate::grid::{self, record_name};
 use crate::history::BY;
 use crate::schema::Answer;
+use crate::task::{CHANGE_FAULT, Task, finished};
 use crate::theme::{note, palette, title};
 use crate::ui::{Look, button, dialog, picker, problem};
 
@@ -49,6 +50,8 @@ pub struct NoteForm {
     /// The dialog took signs out that nobody can see.
     is_cleaned: bool,
     asks_delete: bool,
+    /// The model needs a moment for a long text, so the window does not wait for it.
+    saving: Option<Task<Result<(), String>>>,
     error: Option<String>,
 }
 
@@ -65,6 +68,7 @@ impl NoteForm {
             is_cleaned: false,
             is_pinned: false,
             asks_delete: false,
+            saving: None,
             error: None,
         }
     }
@@ -100,8 +104,22 @@ impl NoteForm {
         }
     }
 
+    #[cfg(test)]
+    pub fn is_ready(&self) -> bool {
+        self.saving.is_none()
+    }
+
     pub fn show(&mut self, ui: &Ui, db: &Database, snapshot: &Snapshot) -> Answer {
         let mut answer = Answer::Open;
+        match finished(&mut self.saving) {
+            Some(Ok(())) => {
+                let message = format!("Saved the note {}", plain_line(self.topic.trim()));
+                return Answer::Created(vec![Action::Changed(message)]);
+            }
+            Some(Err(error)) => self.error = Some(error),
+            None => {}
+        }
+        let is_saving = self.saving.is_some();
         dialog(ui.ctx(), "note").show(ui.ctx(), |ui| {
             ui.set_width(520.0);
             let name = match (&self.old, self.role()) {
@@ -113,7 +131,7 @@ impl NoteForm {
             ui.add_space(4.0);
             let most = (ui.ctx().content_rect().height() - 220.0).max(120.0);
             ScrollArea::vertical().id_salt("parts").max_height(most).show(ui, |ui| {
-                self.show_fields(ui, snapshot);
+                ui.add_enabled_ui(!is_saving, |ui| self.show_fields(ui, snapshot));
             });
             self.clean();
             if self.is_cleaned {
@@ -127,6 +145,11 @@ impl NoteForm {
             }
             ui.add_space(12.0);
             ui.horizontal(|ui| {
+                if is_saving {
+                    ui.spinner();
+                    ui.label("Saving the note");
+                    return;
+                }
                 if self.asks_delete {
                     self.ask_delete(ui, db, snapshot, &mut answer);
                     return;
@@ -136,7 +159,7 @@ impl NoteForm {
                     button(ui, icon::CHECK, "Save the note", Look::Main)
                 });
                 if save.inner.on_disabled_hover_text("A note needs a name and a text").clicked() {
-                    self.save(db, &mut answer);
+                    self.save(ui, db);
                 }
                 if button(ui, "", "Cancel", Look::Ghost).clicked() {
                     answer = Answer::Cancelled;
@@ -146,7 +169,8 @@ impl NoteForm {
                 }
             });
         });
-        if ui.input(|i| i.key_pressed(Key::Escape)) && matches!(answer, Answer::Open) {
+        let is_escape = ui.input(|i| i.key_pressed(Key::Escape));
+        if is_escape && !is_saving && matches!(answer, Answer::Open) {
             answer = Answer::Cancelled;
         }
         answer
@@ -253,24 +277,25 @@ impl NoteForm {
             until: old.and_then(|old| old.until),
             pinned: Some(self.is_pinned),
             replaces: old.filter(|_| self.role().is_none()).map(|old| old.version),
-            // A vector would have the meaning of the old text.
-            ..NewNote::default()
+            vector: None,
         }
     }
 
-    fn save(&mut self, db: &Database, answer: &mut Answer) {
-        let new = self.new_note();
-        let saved = db.change(move |writer| {
-            writer.sign(BY, None);
-            writer.remember(&new, true)
-        });
-        match saved {
-            Ok(_) => {
-                let message = format!("Saved the note {}", plain_line(self.topic.trim()));
-                *answer = Answer::Created(vec![Action::Changed(message)]);
+    fn save(&mut self, ui: &Ui, db: &Database) {
+        self.error = None;
+        let (mut new, db) = (self.new_note(), db.clone());
+        let task = Task::start(ui.ctx(), move || {
+            // The other writers do not wait for the model. The engine refuses a wrong text.
+            if new.check_texts().is_ok() {
+                new.vector = vector_of(&new.text_for_vector());
             }
-            Err(error) => self.error = Some(explain(&error)),
-        }
+            let saved = db.change(move |writer| {
+                writer.sign(BY, None);
+                writer.remember(&new, true).map(|_| ())
+            });
+            saved.map_err(|error| explain(&error))
+        });
+        self.saving = Some(task.on_fault(CHANGE_FAULT));
     }
 
     fn ask_delete(&mut self, ui: &mut Ui, db: &Database, snapshot: &Snapshot, answer: &mut Answer) {

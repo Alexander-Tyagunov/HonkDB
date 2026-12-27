@@ -4,7 +4,7 @@ use honk_core::{Access, By, NewNote, Recall, RecordRef, Role as DbRole, Timestam
 
 use super::*;
 use crate::data::Snapshot;
-use crate::notes::{NoteForm, Spot};
+use crate::notes::{NoteForm, Spot, vector_of};
 
 mod sample;
 use sample::learn;
@@ -90,7 +90,9 @@ fn the_arrow_keys_go_through_the_list() {
 fn an_answer_has_the_notes_and_the_order_of_a_recall() {
     let mut shop = open("knowledge-answer", 40);
     let db = shop.ui.state_mut().workspace().database().clone();
-    let wanted = Recall { text: Some(QUESTION.into()), ..Recall::default() };
+    // An agent gets the vector from the server.
+    let vector = vector_of(QUESTION);
+    let wanted = Recall { text: Some(QUESTION.into()), vector, ..Recall::default() };
     let expected = db.read().unwrap().recall(&wanted).unwrap();
     assert!(expected.notes.len() > 2);
     search(&mut shop, QUESTION);
@@ -98,12 +100,36 @@ fn an_answer_has_the_notes_and_the_order_of_a_recall() {
     for (i, note) in expected.notes.iter().enumerate() {
         assert!(shop.has(&format!("{}   {}", i + 1, note.topic)), "{}", note.topic);
     }
-    // The reason is the one of the engine: the first note always has a word of the question.
+    // The first reason is the one of the engine.
     let steps = db.read().unwrap().recall(&Recall { steps: true, ..wanted }).unwrap().steps;
-    assert_eq!(steps[0].by, By::Words);
+    let reason = match steps[0].by {
+        By::Words => "has the words",
+        By::Meaning => "near in meaning",
+        other => panic!("{other:?}"),
+    };
+    let name = format!("1   {}", expected.notes[0].topic);
+    let first = shop.ui.get_by_label(&name);
+    assert_eq!(first.value().as_deref(), Some(reason));
     // Another text ends the answer.
     search(&mut shop, " x");
     assert!(!shop.has("An agent gets these notes"));
+}
+
+#[test]
+fn a_question_finds_a_note_of_the_dialog_by_its_meaning() {
+    let mut shop = Shop::new("knowledge-meaning");
+    shop.go(Action::ShowNotes { collection: "customers".into(), id: 3 });
+    shop.click("Add a note");
+    type_into(&mut shop, "Name", "payment");
+    type_into(&mut shop, "Note", "Pays each invoice late.");
+    shop.click("Save the note");
+    shop.click("Knowledge");
+    shop.settle();
+    // They have no common word.
+    search(&mut shop, "does this customer settle bills on time?");
+    shop.click("Show what an agent gets");
+    let first = shop.ui.get_by_label("1   payment");
+    assert_eq!(first.value().as_deref(), Some("near in meaning"));
 }
 
 #[test]
