@@ -10,6 +10,7 @@
 //! Nothing listens until the owner starts the second program.
 
 mod port;
+mod share;
 mod stream;
 #[cfg(test)]
 mod tests;

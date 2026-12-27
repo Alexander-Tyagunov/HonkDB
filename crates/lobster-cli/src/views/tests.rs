@@ -115,6 +115,10 @@ async fn the_port_shows_a_page_under_its_rules_and_all_else_is_one_answer() {
     assert!(head.starts_with("HTTP/1.1 200") && !head.contains(PAGE), "{head}");
     let long = format!("GET /{id} HTTP/1.1\r\nHost: a\r\nX: {}\r\n\r\n", "a".repeat(1 << 20));
     assert!(!stand.send(&long).await.contains(PAGE));
+    assert!(
+        stand.page().await.ends_with(PAGE),
+        "the port goes on after a request that is too long"
+    );
 }
 
 #[tokio::test]
@@ -195,6 +199,19 @@ async fn all_readers_together_get_a_part_of_the_line() {
     // 256 KiB in each second, and the first page needs no wait.
     let least = Duration::from_millis(200 * 1000 / 256) * u32::try_from(shown - 1).unwrap();
     assert!(start.elapsed() >= least, "{shown} pages in {:?}", start.elapsed());
+}
+
+#[tokio::test]
+async fn answers_without_a_page_are_a_part_of_the_line_too() {
+    let stand = Stand::open("views-missing").await;
+    stand.shelf.write(&stand.id, &label(60), &"a".repeat(200 << 10)).unwrap();
+    let missing = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        stand.get("/x").await
+    };
+    // The two pages need more than a second of the line, and a request waits for one.
+    let (_, _, missing) = tokio::join!(stand.page(), stand.page(), missing);
+    assert!(missing.starts_with("HTTP/1.1 503"), "{missing}");
 }
 
 #[test]
