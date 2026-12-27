@@ -7,6 +7,7 @@
 mod atoms;
 mod change_type;
 mod changes;
+mod check;
 mod definition;
 mod draft;
 mod file;
@@ -17,20 +18,26 @@ mod image;
 mod operation;
 mod path;
 mod place;
+mod preview;
+mod public;
 mod publish;
+mod read;
 mod render;
 mod restore;
 mod rich;
+mod schema;
 mod store;
 mod template;
 mod values;
 mod version;
 
 pub use atoms::json_for_page;
+pub use check::{Report, check};
 pub use definition::{BlockType, Definition, Head, Kind, MAX_DEFINITION, Setting, Slot};
 pub use draft::Batch;
 pub use operation::*;
 pub use path::{FIRST_PAGE, MEDIA, address, check_path};
+pub use read::{Ask, answer};
 pub use render::{Document, MAX_BLOCKS, MAX_PAGE, Page, Picture, PublicBlock, Site};
 pub use store::{
     BLOCKS, DOCUMENTS, FILES, MAX_LEVELS, PUBLIC_FILES, PUBLISHED, SITE, TYPES, VERSIONS, create,

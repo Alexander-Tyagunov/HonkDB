@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use serde_json::{Value as Json, json};
+use serde_json::{Map, Value as Json, json};
 
 use crate::render::PublicBlock;
 
@@ -52,6 +52,37 @@ pub(crate) fn between(old: &[PublicBlock], new: &[PublicBlock]) -> Json {
         }
     }
     out
+}
+
+/// The values that are different in the blocks of both documents, with the value before and now. It
+/// stops at `room` bytes, and `left_out` has the number of the other blocks.
+pub(crate) fn settings(old: &[PublicBlock], new: &[PublicBlock], room: usize) -> Json {
+    let before: HashMap<u64, &PublicBlock> = old.iter().map(|block| (block.id, block)).collect();
+    let (mut out, mut size, mut left_out) = (Map::new(), 0, 0);
+    for block in new {
+        let Some(was) = before.get(&block.id).filter(|was| was.settings != block.settings) else {
+            continue;
+        };
+        let mut lines = Map::new();
+        let gone = was.settings.keys().filter(|name| !block.settings.contains_key(*name));
+        for name in block.settings.keys().chain(gone) {
+            let (was, now) = (was.settings.get(name), block.settings.get(name));
+            if was != now {
+                lines.insert(name.clone(), json!({ "before": was, "now": now }));
+            }
+        }
+        let lines = Json::Object(lines);
+        size += lines.to_string().len();
+        if size > room {
+            left_out += 1;
+        } else {
+            out.insert(block.id.to_string(), lines);
+        }
+    }
+    if left_out > 0 {
+        out.insert("left_out".to_owned(), left_out.into());
+    }
+    out.into()
 }
 
 /// The ids of a longest part whose positions only become larger, in O(n log n): `ends[k]` is the entry

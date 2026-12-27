@@ -128,14 +128,8 @@ impl Writer<'_> {
 
     /// The ids of all records. It does not look at the rights of a client.
     pub fn all_content_ids(&self, collection: &str) -> Result<Vec<u64>> {
-        let collection = self.catalog.collection(collection)?;
-        let tree = self.txn.tree(&collection.records_tree())?;
-        let mut range = tree.range(&[], None, Direction::Forward)?;
-        let mut ids = Vec::new();
-        while let Some(entry) = range.next_entry()? {
-            self.change.work.tick()?;
-            ids.push(keys::id_of(entry.key()).ok_or_else(damaged_schema)?);
-        }
+        let ids = all_ids(self, self.catalog.collection(collection)?)?;
+        self.change.work.step(ids.len() * size_of::<u64>())?;
         Ok(ids)
     }
 
@@ -189,6 +183,11 @@ impl Snapshot {
         ids_with(self, collection, collection.field(field)?, value)
     }
 
+    /// The ids of all records.
+    pub fn all_content_ids(&self, collection: &str) -> Result<Vec<u64>> {
+        all_ids(self, self.readable(collection)?)
+    }
+
     /// Finds a collection whose records the client can all read.
     fn readable(&self, name: &str) -> Result<&Collection> {
         let collection = self.catalog().collection(name)?;
@@ -199,6 +198,16 @@ impl Snapshot {
         }
         Ok(collection)
     }
+}
+
+fn all_ids(view: &impl View, collection: &Collection) -> Result<Vec<u64>> {
+    let tree = view.tree(&collection.records_tree())?;
+    let mut range = tree.range(&[], None, Direction::Forward)?;
+    let mut ids = Vec::new();
+    while let Some(entry) = range.next_entry()? {
+        ids.push(keys::id_of(entry.key()).ok_or_else(damaged_schema)?);
+    }
+    Ok(ids)
 }
 
 fn ids_with(

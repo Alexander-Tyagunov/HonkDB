@@ -102,6 +102,11 @@ impl Batch {
         Err(changed(&error).into())
     }
 
+    /// Nobody could read this document before this request, so no `seen` is too old for it.
+    pub(crate) fn is_new(&mut self, document: u64, revision: u64) {
+        self.revisions.insert(document, (0, revision));
+    }
+
     pub(crate) fn forget_count(&mut self, document: u64) {
         self.counts.remove(&document);
     }
@@ -126,7 +131,7 @@ impl Batch {
         }
         let values = [Value::Str(new.path.as_str().into()), Value::Int(1)];
         let id = writer.write_content(DOCUMENTS, |w| w.insert(DOCUMENTS, None, &values))?;
-        self.revisions.insert(id, (0, 1));
+        self.is_new(id, 1);
         let mut added = Vec::new();
         self.insert(writer, id, None, &new.block, 1, &mut added)?;
         Ok(json!({ "document": id, "path": new.path, "revision": 1, "blocks": added }))

@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use honk_core::{
-    Database, ErrorCode, Field, InputError, Protection, Result, Snapshot, Type, Value, Values,
-    Writer, cut,
+    Database, ErrorCode, Field, File, InputError, Protection, Result, Snapshot, Type, Value,
+    Values, Writer, cut,
 };
 use serde_json::{Map, Value as Json};
 
@@ -132,6 +132,9 @@ pub(crate) trait Source {
     fn check_read(&self, collection: &str) -> Result<()>;
     fn record(&mut self, collection: &str, id: u64) -> Result<Option<Values>>;
     fn ids(&mut self, collection: &str, field: &str, value: &Value<'_>) -> Result<Vec<u64>>;
+    /// The ids of all records.
+    fn all(&mut self, collection: &str) -> Result<Vec<u64>>;
+    fn file(&mut self, file: &File) -> Result<Vec<u8>>;
 }
 
 impl Source for Writer<'_> {
@@ -145,6 +148,14 @@ impl Source for Writer<'_> {
 
     fn ids(&mut self, collection: &str, field: &str, value: &Value<'_>) -> Result<Vec<u64>> {
         self.content_ids(collection, field, value)
+    }
+
+    fn all(&mut self, collection: &str) -> Result<Vec<u64>> {
+        self.all_content_ids(collection)
+    }
+
+    fn file(&mut self, file: &File) -> Result<Vec<u8>> {
+        self.content_file(file)
     }
 }
 
@@ -161,6 +172,14 @@ impl Source for &Snapshot {
 
     fn ids(&mut self, collection: &str, field: &str, value: &Value<'_>) -> Result<Vec<u64>> {
         self.content_ids(collection, field, value)
+    }
+
+    fn all(&mut self, collection: &str) -> Result<Vec<u64>> {
+        self.all_content_ids(collection)
+    }
+
+    fn file(&mut self, file: &File) -> Result<Vec<u8>> {
+        self.content(file)
     }
 }
 
@@ -349,11 +368,6 @@ impl Draft {
     pub(crate) fn at(from: &mut impl Source, path: &str) -> Result<Option<Self>> {
         let ids = from.ids(DOCUMENTS, "path", &Value::Str(path.into()))?;
         Ok(ids.first().map(|id| Self::find(from, *id)).transpose()?.flatten())
-    }
-
-    /// The number of its blocks. It reads no block.
-    pub(crate) fn count(&self, from: &mut impl Source) -> Result<usize> {
-        Ok(from.ids(BLOCKS, "document", &Value::Int(self.id.cast_signed()))?.len())
     }
 
     /// All blocks: each parent before its children, and the children in their order.

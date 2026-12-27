@@ -274,6 +274,7 @@ mod tests {
             parts.extend(samples::jpeg_segment(0xFE, SECRET));
             parts.extend(samples::jpeg_segment(0xE0, b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0"));
             let mut jpeg = samples::jpeg(40, 30, &parts);
+            jpeg.truncate(jpeg.len() - b"pixels\xFF\xD9".len());
             jpeg.extend(b"\x12\xFF\0\x34\xFF\xD0\x56\xFF\xD9");
             jpeg.extend(SECRET);
             let public = read_file(&jpeg).unwrap();

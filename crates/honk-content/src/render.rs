@@ -113,6 +113,11 @@ impl Document {
         &self.blocks
     }
 
+    /// The pictures, by the id in the values.
+    pub fn media(&self) -> &BTreeMap<u64, Picture> {
+        &self.media
+    }
+
     fn kind(&self, block: usize) -> &BlockType {
         // `new` made sure of the key.
         &self.types[&self.blocks[block].kind]

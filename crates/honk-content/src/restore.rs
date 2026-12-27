@@ -32,7 +32,7 @@ impl Batch {
         let mut documents: HashSet<String> =
             version.documents.iter().map(|entry| entry.sha256.clone()).collect();
         // The other versions, and all that they use.
-        let last = writer.all_content_ids(VERSIONS)?;
+        let last = writer.all(VERSIONS)?;
         for id in last.into_iter().filter(|id| *id != version.id) {
             for entry in Version::get(writer, id)?.documents {
                 documents.remove(&entry.sha256);
@@ -55,7 +55,7 @@ impl Batch {
         }
         // A type or a file can be a part of a document that stays.
         if !(types.is_empty() && files.is_empty()) {
-            for id in writer.all_content_ids(PUBLISHED)? {
+            for id in writer.all(PUBLISHED)? {
                 let values = writer.record(PUBLISHED, id)?;
                 let body = values.as_ref().and_then(|values| json_of(values.get(1)?));
                 let Some(body) = body.and_then(|json| serde_json::from_value::<Body>(json).ok())
@@ -122,6 +122,9 @@ impl Batch {
             }
         };
         let revision = self.touch(writer, draft.id)?;
+        if draft.path.is_none() {
+            self.is_new(draft.id, revision);
+        }
         let body = body(writer, &entry.sha256)?;
         let private: HashMap<u64, Map<String, Json>> =
             old.iter().map(|block| (block.id, block.settings.clone())).collect();

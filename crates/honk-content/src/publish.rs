@@ -6,105 +6,29 @@
 //! time. The SHA-256 of a version is the one of the list of its documents, so it says exactly what
 //! goes out.
 
-use std::collections::btree_map::Entry as Place;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
-use honk_core::{ErrorCode, File, InputError, Result, Timestamp, Value, Writer, sha256_text};
+use honk_core::{ErrorCode, InputError, Result, Timestamp, Value, Writer, sha256_text};
 use serde_json::{Value as Json, json};
 
 use crate::changes;
-use crate::definition::{Kind, public, wrong};
-use crate::draft::{Batch, check_ids, known, name_of, to_text};
-use crate::file::read_file;
+use crate::definition::wrong;
+use crate::draft::{Batch, check_ids, to_text};
 use crate::operation::{GoBack, Publish};
-use crate::render::{Document, Picture, PublicBlock};
+use crate::public::{Made, Ready, in_place, make};
 use crate::store::{
     BLOCKS, DOCUMENTS, Draft, FILES, PUBLIC_FILES, PUBLISHED, SITE, SITE_ID, Source, TYPES,
-    VERSIONS, damaged, missing, number_of,
+    VERSIONS, missing,
 };
 use crate::values;
-use crate::version::{Body, Entry, Facts, Version, body, check_version, live, published};
+use crate::version::{Entry, Facts, Version, body, check_version, live, published};
 
 /// The most bytes of the name of a version.
 const MAX_LABEL: usize = 200;
 /// The most names in an error or an answer.
 const MAX_SHOWN: usize = 20;
 
-/// A document that a publish made from a draft.
-struct Made {
-    text: String,
-    sha256: String,
-    facts: Facts,
-    body: Body,
-    files: Vec<Ready>,
-}
-
-/// A picture or a font without its private data.
-#[derive(Clone)]
-struct Ready {
-    picture: Picture,
-    /// The SHA-256 of the file that an editor uploaded.
-    source: String,
-    file: File,
-}
-
 impl Batch {
-    /// Makes the public content of a draft. It checks all blocks again, because a type can be another
-    /// one since the write, and a picture can be gone.
-    fn make(&mut self, writer: &mut Writer<'_>, draft: &Draft) -> Result<Made> {
-        let blocks = draft.blocks(writer)?;
-        let (mut kinds, mut names) = (BTreeMap::new(), BTreeMap::new());
-        let (mut media, mut files) = (BTreeMap::new(), Vec::new());
-        let mut documents = BTreeSet::new();
-        let mut out = Vec::with_capacity(blocks.len());
-        for block in blocks {
-            let stored = self.types.get(writer, block.kind)?;
-            let settings = &stored.block.definition.settings;
-            let context = |error: InputError| error.context(format_args!("block {}", block.id));
-            let checked = known(settings, &block.settings);
-            values::check(settings, &checked, &mut |_, _| Ok(())).map_err(context)?;
-            let settings_out = public(settings, &checked);
-            let mut pictures = Vec::new();
-            values::references(settings, &settings_out, &mut |kind, id| match kind {
-                Kind::Media => pictures.push(id),
-                _ => {
-                    documents.insert(id);
-                }
-            });
-            for id in pictures {
-                if let Place::Vacant(place) = media.entry(id) {
-                    let ready = picture(writer, id)
-                        .map_err(|error| in_place(error, &format!("block {}", block.id)))?;
-                    place.insert(ready.picture.clone());
-                    files.push(ready);
-                }
-            }
-            names.insert(stored.block.name.clone(), stored.sha256.clone());
-            out.push(PublicBlock {
-                id: block.id,
-                kind: stored.block.name.clone(),
-                parent: block.parent,
-                slot: block.slot,
-                settings: settings_out,
-            });
-            kinds.insert(stored.block.name.clone(), stored.block);
-        }
-        let body = Body { types: names, media, blocks: out };
-        let document = Document::new(kinds, body.blocks.clone(), body.media.clone())?;
-        let root = &document.root().definition;
-        let (is_page, has_template) = (root.head.is_some(), root.template.is_some());
-        let facts = Facts {
-            blocks: body.blocks.len(),
-            bytes: if has_template { document.own_size()? } else { 0 },
-            shows: if has_template { document.uses() } else { Vec::new() },
-            names: documents.into_iter().collect(),
-            is_page,
-            is_part: has_template && !is_page,
-        };
-        let text = to_text(&body)?;
-        Ok(Made { sha256: sha256_text(text.as_bytes()), text, facts, body, files })
-    }
-
     pub(crate) fn publish(&mut self, writer: &mut Writer<'_>, change: &Publish) -> Result<Json> {
         for collection in [TYPES, DOCUMENTS, BLOCKS, FILES] {
             writer.check_read(collection)?;
@@ -139,7 +63,8 @@ impl Batch {
                 shown.push(json!({ "document": id, "path": old.path, "change": "removed" }));
                 continue;
             };
-            let new = self.make(writer, &draft).map_err(|error| in_place(error, &path))?;
+            let new =
+                make(&mut self.types, writer, &draft).map_err(|error| in_place(error, &path))?;
             shown.push(match old {
                 None => json!({ "document": id, "path": path, "change": "new", "blocks": new.facts.blocks }),
                 Some(old) if old.sha256 == new.sha256 && old.path == path => {
@@ -282,48 +207,9 @@ fn insert_published(
     writer.write_content(PUBLISHED, |w| w.insert(PUBLISHED, None, &values)).map(drop)
 }
 
-/// Reads and checks a file for the site.
-fn picture(writer: &mut Writer<'_>, id: u64) -> Result<Ready> {
-    let values = writer.record(FILES, id)?;
-    let values = values.ok_or_else(|| missing(format!("{FILES} has no record {id}")))?;
-    let Some(Value::File(file)) = values.get(1) else {
-        return Err(wrong(format!("{FILES} {id} has no file")).into());
-    };
-    let alt = name_of(values.get(2));
-    let source = file.sha256_text();
-    // The same file always gives the same public one, so a publish does not read all pictures again.
-    if let Some(known) =
-        writer.ids(PUBLIC_FILES, "source", &Value::Str(source.as_str().into()))?.first()
-    {
-        let values = writer.record(PUBLIC_FILES, *known)?.unwrap_or_default();
-        let [sha256, _, Value::File(file), ending, width, height] = values.as_slice() else {
-            return Err(damaged("a public file").into());
-        };
-        let size = |value| number_of(value).and_then(|size| u32::try_from(size).ok()).unwrap_or(0);
-        let (sha256, ending) = (name_of(Some(sha256)), name_of(Some(ending)));
-        let (width, height) = (size(width), size(height));
-        let picture = Picture { sha256, ending, width, height, alt };
-        return Ok(Ready { picture, source, file: (**file).clone() });
-    }
-    let public = read_file(&writer.content_file(file)?)
-        .map_err(|error| in_place(error, &format!("{FILES} {id}")))?;
-    let (ending, width, height) = (public.ending.to_owned(), public.width, public.height);
-    let name = format!("file.{ending}");
-    let file = File::new(&name, Some(public.media_type), public.content)?;
-    let picture = Picture { sha256: file.sha256_text(), ending, width, height, alt };
-    Ok(Ready { picture, source, file })
-}
-
 fn other_version(now: Option<u64>) -> InputError {
     let now = now.map_or("none yet".to_owned(), |id| id.to_string());
     InputError::new(format!("visitors see another version now: {now}"))
         .code(ErrorCode::RecordChanged)
         .hint("read the list of the versions, and look at the changes again")
-}
-
-fn in_place(error: honk_core::Error, place: &str) -> honk_core::Error {
-    match error {
-        honk_core::Error::Input(error) => error.context(place).into(),
-        other => other,
-    }
 }

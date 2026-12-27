@@ -167,6 +167,27 @@ impl PublicTypes {
         let document = Document::new(types, body.blocks.clone(), body.media.clone())?;
         Ok((body, document))
     }
+
+    /// Reads a document and all that its page shows. The publish made sure that they are not too large.
+    pub fn with_shown(
+        &mut self,
+        snapshot: &Snapshot,
+        entries: &[Entry],
+        id: u64,
+    ) -> Result<BTreeMap<u64, Arc<Document>>> {
+        let (mut documents, mut next) = (BTreeMap::new(), vec![id]);
+        while let Some(id) = next.pop() {
+            if documents.contains_key(&id) {
+                continue;
+            }
+            let entry = entries.iter().find(|entry| entry.id == id);
+            let entry = entry.ok_or_else(|| damaged("a document of a version is missing"))?;
+            let (_, document) = self.document(snapshot, &entry.sha256)?;
+            next.extend(document.uses());
+            documents.insert(id, Arc::new(document));
+        }
+        Ok(documents)
+    }
 }
 
 /// Checks the documents of a version together.
@@ -191,15 +212,15 @@ pub(crate) fn check_version(
         let hint = "publish both of them: one has another path in its draft";
         return Err(wrong(error).hint(hint).into());
     }
-    let mut all: HashMap<u64, (&Entry, Facts)> = HashMap::with_capacity(entries.len());
+    let mut all: HashMap<u64, (&str, Facts)> = HashMap::with_capacity(entries.len());
     for entry in entries {
         let facts = match made.get(&entry.sha256) {
             Some(made) => made.clone(),
             None => part(writer, &entry.sha256, 2)?,
         };
-        all.insert(entry.id, (entry, facts));
+        all.insert(entry.id, (entry.path.as_str(), facts));
     }
-    for (entry, facts) in all.values() {
+    for (path, facts) in all.values() {
         for id in &facts.names {
             let error = match all.get(id) {
                 None => format!("document {id} is not on the site"),
@@ -209,19 +230,20 @@ pub(crate) fn check_version(
                 Some(_) => continue,
             };
             let hint = "publish it too, or remove it from the page";
-            return Err(wrong(error).context(&entry.path).hint(hint).into());
+            return Err(wrong(error).context(path).hint(hint).into());
         }
     }
     sizes(&all)
 }
 
-fn sizes(all: &HashMap<u64, (&Entry, Facts)>) -> Result<()> {
+/// Checks the size of each page, and that no documents show each other in a circle.
+pub(crate) fn sizes(all: &HashMap<u64, (&str, Facts)>) -> Result<()> {
     // `None` for a document whose parts are not done, so a second visit is a circle.
     let mut done: HashMap<u64, Option<(usize, usize)>> = HashMap::with_capacity(all.len());
     for start in all.keys() {
         let mut stack = vec![(*start, 0)];
         while let Some((id, next)) = stack.pop() {
-            let Some((entry, facts)) = all.get(&id) else { continue };
+            let Some((path, facts)) = all.get(&id) else { continue };
             if next == 0 && done.contains_key(&id) {
                 continue;
             }
@@ -231,7 +253,7 @@ fn sizes(all: &HashMap<u64, (&Entry, Facts)>) -> Result<()> {
                 match done.get(shown) {
                     Some(None) => {
                         let error = "the documents show each other in a circle";
-                        return Err(wrong(error).context(&entry.path).into());
+                        return Err(wrong(error).context(path).into());
                     }
                     Some(Some(_)) => {}
                     None => stack.push((*shown, 0)),
@@ -244,10 +266,10 @@ fn sizes(all: &HashMap<u64, (&Entry, Facts)>) -> Result<()> {
                 // Each number is at most the limit here, so this never becomes too large.
                 (blocks, bytes) = (blocks + more, bytes + larger);
                 if blocks > MAX_BLOCKS {
-                    return Err(too_many().context(&entry.path).into());
+                    return Err(too_many().context(path).into());
                 }
                 if bytes > MAX_PAGE {
-                    return Err(too_large().context(&entry.path).into());
+                    return Err(too_large().context(path).into());
                 }
             }
             done.insert(id, Some((blocks, bytes)));
