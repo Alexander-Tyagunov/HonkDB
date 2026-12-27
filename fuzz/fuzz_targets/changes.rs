@@ -77,8 +77,14 @@ fuzz_target!(|bytes: &[u8]| {
             access: access(i),
             notes: if i % 4 < 2 { NoteRight::Write } else { NoteRight::None },
         };
-        let author =
-            changes::Author { name, is_owner: true, can_set_rules: true, sight, stops: Vec::new() };
+        let author = changes::Author {
+            name,
+            is_owner: true,
+            can_set_rules: true,
+            sight,
+            stops: Vec::new(),
+            has_rights: None,
+        };
         if request.save(&db, author).is_err() {
             continue;
         }
