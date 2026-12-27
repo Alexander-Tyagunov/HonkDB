@@ -2,7 +2,7 @@
 
 First make the machine, its disk and the storage for backups, with the guide of your cloud:
 [AWS](deploy-aws.md), [Google Cloud](deploy-gcp.md) or [Azure](deploy-azure.md). Then do the steps here.
-They are the same for each cloud.
+They are the same for each cloud. On Google Cloud, [one command](deploy-gcp.md#one-command) does most of it for you.
 
 You get one small Linux machine with a separate encrypted disk, and a checked backup in the storage of the cloud each
 hour. LobsterDB runs directly on the machine as a service of the system, from its Debian package. The server is open to
@@ -206,7 +206,14 @@ install -d -o lobsterdb -g lobsterdb -m 700 /srv/lobster/tls
 install -o lobsterdb -g lobsterdb -m 400 "$live/fullchain.pem" "$live/privkey.pem" /srv/lobster/tls/
 ```
 
-Write this line as root into `/etc/lobsterdb/server.conf`, with your name after `--host`:
+If you used [one command](deploy-gcp.md#one-command) on Google Cloud, the server can connect only to its own machine. Remove this limit first:
+
+```bash
+sudo rm /etc/systemd/system/lobsterdb.service.d/50-only-local.conf && sudo systemctl daemon-reload
+```
+
+Write this line as root into `/etc/lobsterdb/server.conf`, with your name after `--host`. If the file has a line `LOBSTERDB_OPTIONS=` already, add these
+options to its end:
 
 ```sh
 LOBSTERDB_OPTIONS=--listen 0.0.0.0:7600 --host db.example.com --tls-cert /srv/lobster/tls/fullchain.pem --tls-key /srv/lobster/tls/privkey.pem
