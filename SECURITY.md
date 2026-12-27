@@ -32,7 +32,7 @@ repository. Please do not open a public issue. Add the file or the query that ca
 
 The workspace forbids `unsafe` code. The storage engine uses only the Rust standard library.
 Release builds stop on an integer overflow. On Unix, only the owner can read a new database or
-export. The app has no web view, does not use the network and never executes the content of a file.
+export. The app has no browser engine, does not use the network and never executes the content of a file.
 
 ### Patterns
 
@@ -161,13 +161,13 @@ Only `lobster serve`, `lobster web`, `lobster frames` and `lobster views` use th
 ### A database on another computer
 
 `ssh://HOST` in the place of a database file starts the `ssh` of the system. LobsterDB has no SSH code of its own. The web app of
-`lobster panel ssh://HOST` still works only for browsers on the same computer.
+`lobster web-view ssh://HOST` still works only for browsers on the same computer.
 
 - **SSH proves the computer, and not the server on it.** The check of the host key is always on, also when `~/.ssh/config` turns
   it off. Without a terminal, an unknown key is an error. A program that takes the port of the server on that computer gets the token.
   With `--server-cert`, only the server with this certificate gets it, and there is no way back to a connection without TLS.
 - **The token is only in the memory.** No file has it, also not encrypted, and it is in no argument, variable, message or log.
-  The folder of the panel has a password that ends with the process. An `admin` token does not work with the panel, but the other commands accept it.
+  The folder of the Web view has a password that ends with the process. An `admin` token does not work with the Web view, but the other commands accept it.
 - **A change goes out one time.** When its answer does not arrive, the command says that the change can be saved or not, also after a
   signal, and never sends it again. A change that removes data for ever, or an action with `where true`, asks first and names the computer.
 - **The operation `run` gives no new right.** It is for a client that can write all records. A client with a role of the database is

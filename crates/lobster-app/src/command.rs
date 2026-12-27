@@ -30,7 +30,7 @@ pub enum Command {
     Indexes,
     Zone,
     /// Opens the web app for this database.
-    Panel,
+    WebView,
     Close,
 }
 
@@ -46,7 +46,7 @@ impl Command {
                 | Self::NewField
                 | Self::Indexes
                 | Self::Zone
-                | Self::Panel
+                | Self::WebView
         )
     }
 }
@@ -271,7 +271,7 @@ fn find(catalog: &Catalog, open: Option<&str>, text: &str, is_reduced: bool) -> 
         entry(icon::QUESTION, "Help".into(), Some(Command::Go(View::Help))),
         entry(icon::PLUS, "New collection".into(), Some(Command::NewCollection)),
         entry(icon::GLOBE, "Time zone".into(), Some(Command::Zone)),
-        entry(icon::BROWSER, "Open admin panel".into(), Some(Command::Panel)),
+        entry(icon::BROWSER, "Open Web view".into(), Some(Command::WebView)),
         entry(icon::MOON, THEME.into(), None),
         entry(icon::WIND, motion.into(), None),
         entry(icon::SIGN_OUT, "Close database".into(), Some(Command::Close)),

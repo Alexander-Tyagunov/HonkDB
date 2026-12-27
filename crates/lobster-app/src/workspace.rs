@@ -22,7 +22,6 @@ use crate::history::HistoryView;
 use crate::import::Import;
 use crate::indexes::Indexes;
 use crate::live::{self, LiveViews};
-use crate::panel::Programs;
 use crate::plot::PlotView;
 use crate::query::QueryView;
 use crate::record::RecordPanel;
@@ -34,6 +33,7 @@ use crate::share::{self, ShareView};
 use crate::theme::{note, palette, shadow};
 use crate::ui::{Look, button, heading, icon_button, is_narrow, menu, nav, problem, tabs};
 use crate::values::Values;
+use crate::web_view::Programs;
 use crate::zones::Zones;
 
 mod sidebar;
@@ -222,7 +222,7 @@ impl Workspace {
             Action::Changed(_)
             | Action::Saved(_)
             | Action::Purged(_)
-            | Action::Panel
+            | Action::WebView
             | Action::Close
             | Action::Reload
             | Action::Reconnect(_)
@@ -443,20 +443,20 @@ impl Workspace {
                 }
             }
             Command::Zone => self.zones = Some(Zones::default()),
-            Command::Panel => return self.open_panel(),
+            Command::WebView => return self.open_web_view(),
             Command::Close => return Some(Action::Close),
         }
         None
     }
 
-    /// The panel closes the database here, so edits must be saved or discarded before.
-    fn open_panel(&mut self) -> Option<Action> {
+    /// The Web view closes the database here, so edits must be saved or discarded before.
+    fn open_web_view(&mut self) -> Option<Action> {
         match &mut self.record {
             Some(panel) if panel.is_editing() => {
                 panel.warn_unsaved();
                 None
             }
-            _ => Some(Action::Panel),
+            _ => Some(Action::WebView),
         }
     }
 

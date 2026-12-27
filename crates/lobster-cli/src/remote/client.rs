@@ -24,13 +24,13 @@ use super::Place;
 use super::lines::Lines;
 use super::tunnel::{Questions, Tunnel};
 use crate::frames::store::token_text;
-use crate::panel::hangup;
 use crate::serve::stop_signal;
 use crate::web::identity::Server;
 use crate::web::memory::Memory;
 use crate::web::prompt;
 use crate::web::secret::ServerToken;
 use crate::web::upstream::{Answer, Call, NewFile, NoAnswer, Opened, Replaces, Upstream};
+use crate::web_view::hangup;
 use crate::{files, target};
 
 /// For the answers that are in the memory at one time.

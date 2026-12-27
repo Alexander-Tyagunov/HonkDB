@@ -30,7 +30,6 @@ mod live;
 mod markdown;
 mod mascot;
 mod paint;
-mod panel;
 mod plates;
 mod plot;
 mod plot_controls;
@@ -61,6 +60,7 @@ mod theme;
 mod ui;
 mod unlock;
 mod values;
+mod web_view;
 mod workspace;
 mod zones;
 

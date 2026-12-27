@@ -1,4 +1,4 @@
-// `lobster panel` in Chrome: one command opens a database, and its start page signs the person in.
+// `lobster web-view` in Chrome: one command opens a database, and its start page signs the person in.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -8,7 +8,7 @@ import path from "node:path";
 import { after, afterEach, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
 
-import { chrome, end, panel, PASSWORD, shop, sleep } from "./chrome.mjs";
+import { chrome, end, PASSWORD, shop, sleep, webView } from "./chrome.mjs";
 import { until } from "./parts/covers.mjs";
 
 let data;
@@ -17,36 +17,36 @@ const programs = [];
 
 before(async () => {
   data = await shop();
-  // The panel needs the database for itself.
+  // The Web view needs the database for itself.
   await data.server.stop();
   browser = await chrome();
 });
 after(end);
-// A panel that a failed test left would keep the database.
+// A Web view that a failed test left would keep the database.
 afterEach(async () => {
   for (const program of programs.splice(0)) await program.stop();
 });
 
 async function open() {
-  const program = await panel(data.dir, "shop.lobster");
+  const program = await webView(data.dir, "shop.lobster");
   programs.push(program);
   return program;
 }
 
 const read = (name) => fs.readFileSync(path.join(data.dir, name), "utf8");
-const isPanel = (page) => until(async () => /Signed in as panel/.test((await page.text("#who")) ?? ""), "the panel");
+const isWebView = (page) => until(async () => /Signed in as web-view/.test((await page.text("#who")) ?? ""), "the Web view");
 
 /** Follows the start page, as the browser does for a person. */
 async function follow(page, { start }) {
   await page.goto(pathToFileURL(start).href);
-  await until(() => page.run(() => location.protocol === "http:"), "the address of the panel");
+  await until(() => page.run(() => location.protocol === "http:"), "the address of the Web view");
 }
 
 test("the start page signs the person in, and leaves no password in the address", async () => {
   const [tokens, accounts] = [read("shop.lobster.tokens"), read("shop.lobster.web-accounts")];
   const program = await open();
   const { ok, start, link, name, password } = program.found;
-  assert.deepEqual([ok, name, link.includes(password)], [true, "panel", false]);
+  assert.deepEqual([ok, name, link.includes(password)], [true, "web-view", false]);
   assert.equal(fs.statSync(start).mode & 0o777, 0o600);
   assert.equal(fs.statSync(path.dirname(start)).mode & 0o777, 0o700);
   const args = execFileSync("ps", ["-ww", "-o", "args=", "-p", String(program.child.pid)], { encoding: "utf8" });
@@ -54,7 +54,7 @@ test("the start page signs the person in, and leaves no password in the address"
 
   const page = await browser.open("about:blank", await browser.newContext());
   await follow(page, program.found);
-  await isPanel(page);
+  await isWebView(page);
   const seen = await page.run(() => [location.href, history.length, document.documentElement.outerHTML]);
   assert.equal(seen[0], link);
   assert.equal(await page.run(() => history.state), null);
@@ -67,7 +67,7 @@ test("the start page signs the person in, and leaves no password in the address"
   // The account can write. The password of a real account does not work here.
   const status = await page.run(async () => {
     const { call } = await import("/session.js");
-    const answer = await call("/api/write", { changes: [{ op: "insert", collection: "customers", record: { name: "Panel" } }] })
+    const answer = await call("/api/write", { changes: [{ op: "insert", collection: "customers", record: { name: "Web view" } }] })
       .catch((error) => ({ error: `${error.status} ${error.message}` }));
     return answer.error ?? "saved";
   });
@@ -84,7 +84,7 @@ test("the start page signs the person in, and leaves no password in the address"
 
   // The start page again: in the same browser, the session goes on.
   await page.goto(pathToFileURL(start).href);
-  await isPanel(page);
+  await isWebView(page);
   assert.equal(await page.run(() => location.href), link);
 
   // The other program is gone, so its end of the pipe closes.
@@ -101,17 +101,17 @@ test("a link in a tab with the sign-in form signs in, and a wrong password shows
   const program = await open();
   const { link, password } = program.found;
   const page = await browser.open("about:blank", await browser.newContext());
-  await page.goto(`${link}#panel=${"0".repeat(32)}`);
+  await page.goto(`${link}#web-view=${"0".repeat(32)}`);
   await until(async () => /not correct/.test((await page.text("#error")) ?? ""), "the error");
   assert.equal(await page.run(() => location.href), link);
-  await page.run((password) => void (location.hash = `panel=${password}`), password);
-  await isPanel(page);
+  await page.run((password) => void (location.hash = `web-view=${password}`), password);
+  await isWebView(page);
   assert.equal(await page.run(() => location.href), link);
   // A session that runs stays.
-  await page.run(() => void (location.hash = "panel=other"));
+  await page.run(() => void (location.hash = "web-view=other"));
   await sleep(300);
   assert.equal(await page.run(() => location.href), link);
-  await isPanel(page);
+  await isWebView(page);
 });
 
 test("each way to stop it removes the folder and frees the database", async () => {
@@ -129,22 +129,22 @@ test("each way to stop it removes the folder and frees the database", async () =
 /** Runs the command to its end. It must fail, and tell the reason as JSON. */
 function refusal(db, options) {
   try {
-    data.run(["panel", db, "--app"], "", options);
+    data.run(["web-view", db, "--app"], "", options);
   } catch (error) {
     assert.equal(error.status, 1);
     const answer = JSON.parse(error.stdout.toString());
     assert.equal(answer.ok, false);
     return answer.error;
   }
-  throw new Error("the panel started");
+  throw new Error("the Web view started");
 }
 
-test("a second panel fails, and the first one goes on", async () => {
+test("a second Web view fails, and the first one goes on", async () => {
   const program = await open();
   assert.match(refusal("shop.lobster"), /open|use/);
   const page = await browser.open("about:blank", await browser.newContext());
   await follow(page, program.found);
-  await isPanel(page);
+  await isWebView(page);
 });
 
 test("a missing database and a long temporary folder give an error", async () => {
@@ -160,7 +160,7 @@ test("a crash during writes and an upload frees the database, and keeps it whole
   const program = await open();
   const page = await browser.open("about:blank", await browser.newContext());
   await follow(page, program.found);
-  await isPanel(page);
+  await isWebView(page);
   await page.run(async () => {
     const { call } = await import("/session.js");
     const save = (n) => call("/api/write", { changes: [{ op: "insert", collection: "customers", record: { name: `Crash ${n}` } }] });

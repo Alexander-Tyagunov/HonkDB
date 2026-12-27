@@ -35,11 +35,11 @@ use tokio::task::JoinSet;
 
 use super::stream::Stream;
 use crate::log;
-use crate::panel::input_end;
 use crate::serve::limits::network;
 use crate::serve::tls::Tls;
 use crate::term::line;
 use crate::web::user;
+use crate::web_view::input_end;
 
 /// All connections. Each one has at most one page and the buffer of a request in the memory.
 const MOST: usize = 256;

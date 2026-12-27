@@ -101,8 +101,8 @@ impl Workspace {
                 }
                 ui.add_space(8.0);
             }
-            if is_file && nav(ui, icon::BROWSER, "Admin panel", "", false) {
-                actions.extend(self.open_panel());
+            if is_file && nav(ui, icon::BROWSER, "Open Web view", "", false) {
+                actions.extend(self.open_web_view());
             }
             if nav(ui, icon::QUESTION, "Help", "", self.view == View::Help)
                 && self.view != View::Help

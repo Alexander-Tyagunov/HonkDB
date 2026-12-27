@@ -23,8 +23,8 @@ use tokio::signal::unix::{SignalKind, signal};
 
 use super::host::Host;
 use crate::folder::Folder;
-use crate::panel::{START_PAGE, input_end};
 use crate::web::identity::SOCKET;
+use crate::web_view::{START_PAGE, input_end};
 
 const LOOK: Duration = Duration::from_millis(50);
 /// `ssh` can end the program of a `ProxyCommand` in this time.

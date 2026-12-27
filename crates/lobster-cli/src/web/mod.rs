@@ -152,7 +152,7 @@ pub fn refuse_root() -> Result<()> {
     user::check_start()
 }
 
-/// The web app for `lobster panel`, on a port that the system selects. `show` gets the address when a
+/// The web app for `lobster web-view`, on a port that the system selects. `show` gets the address when a
 /// browser can open it.
 #[cfg(unix)]
 pub async fn run_here(

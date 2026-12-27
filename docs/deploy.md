@@ -148,7 +148,7 @@ Now `http://127.0.0.1:7600` on your computer is the server. In another terminal:
 curl -q --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/describe -H @"$HOME/.lobster/cloud.header"
 ```
 
-[The server](server.md) shows the requests and how to connect an agent. For a person, no tunnel is necessary: `lobster panel ssh://HOST`
+[The server](server.md) shows the requests and how to connect an agent. For a person, no tunnel is necessary: `lobster web-view ssh://HOST`
 and `lobster shell ssh://HOST` [make their own](server.md#use-it-from-your-computer-over-ssh).
 
 ## 4. Back up each hour

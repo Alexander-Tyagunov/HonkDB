@@ -1,7 +1,7 @@
-//! The admin panel: the web app for the database that was open here.
+//! The Web view: the web app for the database that was open here.
 //!
 //! One program at a time can have the file open. The app thus closes the database, and
-//! `lobster panel` has it until the person selects Stop. That program also stops when its input
+//! `lobster web-view` has it until the person selects Stop. That program also stops when its input
 //! closes, so it never keeps the file after the end of this app.
 
 use std::fs;
@@ -22,13 +22,13 @@ use crate::ui::{Look, button, card, problem};
 
 /// A query of this app can still have the file open for this time.
 const LAST_QUERY: Duration = Duration::from_secs(10);
-/// The panel finishes its last request, which can take 45 seconds.
+/// The program finishes its last request, which can take 45 seconds.
 const LAST_REQUEST: Duration = Duration::from_secs(60);
 /// The answer is one short line. More comes from another program.
 const LONGEST_ANSWER: u64 = 64 * 1024;
-const ENDED: &str = "The admin panel stopped, so the database is open here again.";
+const ENDED: &str = "The Web view stopped, so the database is open here again.";
 
-/// The programs that the panel needs. The tests have others.
+/// The programs that the Web view needs. The tests have others.
 #[derive(Clone)]
 pub struct Programs {
     pub lobster: PathBuf,
@@ -45,7 +45,7 @@ impl Default for Programs {
     }
 }
 
-pub struct Panel {
+pub struct WebView {
     pub path: PathBuf,
     browser: fn(&Path) -> io::Result<()>,
     starting: Option<Task<Result<(Server, ChildStdout), String>>>,
@@ -56,7 +56,7 @@ pub struct Panel {
     stopping: Option<Task<()>>,
     /// The program stopped, and nobody asked for it.
     has_ended: bool,
-    /// Why there is no panel, or no page.
+    /// Why there is no Web view, or no page.
     error: Option<String>,
 }
 
@@ -81,8 +81,8 @@ struct Access {
 /// The app must open the database again, and show this message.
 pub struct Closed(pub Option<String>);
 
-impl Panel {
-    /// Starts the panel. The caller has closed the database.
+impl WebView {
+    /// Starts the Web view. The caller has closed the database.
     pub fn start(ui: &Ui, path: PathBuf, programs: &Programs) -> Self {
         let (lobster, database) = (programs.lobster.clone(), path.clone());
         let starting = Task::start(ui.ctx(), move || start(&lobster, &database));
@@ -134,7 +134,7 @@ impl Panel {
             ui.set_max_width(560.0);
             let Some(access) = self.server.as_ref().map(|server| server.access.clone()) else {
                 if let Some(error) = &self.error {
-                    ui.label(title("The admin panel did not start", 24.0));
+                    ui.label(title("The Web view did not start", 24.0));
                     problem(ui, error);
                     ui.add_space(10.0);
                     if button(ui, icon::ARROW_LEFT, "Back to the database", Look::Main).clicked() {
@@ -142,14 +142,14 @@ impl Panel {
                     }
                 } else {
                     let is_starting = self.starting.is_some();
-                    let text = if is_starting { "The admin panel starts" } else { "It stops" };
+                    let text = if is_starting { "The Web view starts" } else { "It stops" };
                     ui.label(title(text, 24.0));
                     ui.label(muted(&name));
                     ui.spinner();
                 }
                 return;
             };
-            ui.label(title("The admin panel is open", 24.0));
+            ui.label(title("The Web view is open", 24.0));
             ui.label(muted(&name));
             ui.add_space(8.0);
             ui.label(
@@ -223,7 +223,7 @@ fn stop(mut child: Child) {
 fn start(lobster: &Path, database: &Path) -> Result<(Server, ChildStdout), String> {
     wait_until_free(database)?;
     let mut child = Command::new(lobster)
-        .arg("panel")
+        .arg("web-view")
         // A relative path can start with a hyphen.
         .arg(std::path::absolute(database).map_err(|e| e.to_string())?)
         .arg("--app")
@@ -263,7 +263,7 @@ fn read_answer(output: ChildStdout) -> Result<(Access, ChildStdout), String> {
     // The program prints one line, so the reader has no bytes after it.
     let mut reader = BufReader::new(output.take(LONGEST_ANSWER));
     let mut line = String::new();
-    reader.read_line(&mut line).map_err(|e| format!("The admin panel gave no answer: {e}"))?;
+    reader.read_line(&mut line).map_err(|e| format!("The Web view gave no answer: {e}"))?;
     Ok((parse(&line)?, reader.into_inner().into_inner()))
 }
 
@@ -282,7 +282,7 @@ fn parse(line: &str) -> Result<Access, String> {
     {
         return Ok(access);
     }
-    let unknown = "The admin panel gave no answer that this app knows. Install LobsterDB again.";
+    let unknown = "The Web view gave no answer that this app knows. Install LobsterDB again.";
     Err(text("error").unwrap_or_else(|| unknown.into()))
 }
 
@@ -323,7 +323,7 @@ mod tests {
 
     #[test]
     fn an_answer_has_all_parts_or_gives_its_error() {
-        let good = r#"{"ok":true,"start":"/a/open.html","link":"http://a.localhost:9/","name":"panel","password":"p\"q"}"#;
+        let good = r#"{"ok":true,"start":"/a/open.html","link":"http://a.localhost:9/","name":"web-view","password":"p\"q"}"#;
         assert_eq!(parse(good).ok().unwrap().password, "p\"q");
         let error = |line| parse(line).err().unwrap();
         assert_eq!(error(r#"{"ok":false,"error":"It is busy."}"#), "It is busy.");

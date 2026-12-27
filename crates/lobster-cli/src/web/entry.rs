@@ -207,7 +207,7 @@ impl App {
             }
             Change::Fixed => {
                 let message = "This account has no password that you can change. It ends with \
-                               lobster panel.";
+                               lobster web-view.";
                 return Err(Reply::error(StatusCode::BAD_REQUEST, message));
             }
             Change::Done => true,

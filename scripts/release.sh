@@ -51,7 +51,7 @@ dmg() {
     short=$(git rev-parse --short=8 "$commit")
     sed "s/@COMMIT@/$short/" packaging/macos/Credits.rtf >"$contents/Resources/Credits.rtf"
     plutil -lint "$contents/Info.plist"
-    # "Open admin panel" in the app starts the program beside it, so both must come from one commit.
+    # "Open Web view" in the app starts the program beside it, so both must come from one commit.
     "$contents/MacOS/lobster" --version | grep -qF "$commit" || fail "lobster is not from this commit"
     # The inner program first: the signature of the bundle covers it.
     codesign --force --sign - "$contents/MacOS/lobster"

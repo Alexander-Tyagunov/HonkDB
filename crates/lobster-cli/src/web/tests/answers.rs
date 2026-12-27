@@ -144,7 +144,7 @@ async fn a_page_does_not_get_the_list_of_the_rules() {
     }
 }
 
-/// The panel and the web app cannot run a line of LobsterQuery that changes data.
+/// The Web view and the web app cannot run a line of LobsterQuery that changes data.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_cannot_run_an_action() {
     let web = Web::start().await;

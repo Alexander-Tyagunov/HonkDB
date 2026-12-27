@@ -428,7 +428,7 @@ on macOS and Linux with these commands:
 | `lobster describe ssh://HOST` | shows the collections, fields, links and indexes |
 | `lobster export ssh://HOST QUERY -o FILE` | writes a file on your computer |
 | `lobster history ssh://HOST` | shows who changed what. The token needs the role `write` |
-| `lobster panel ssh://HOST` | opens [the web app](web.md#open-a-database-on-another-computer) in your browser |
+| `lobster web-view ssh://HOST` | opens [the web app](web.md#open-a-database-on-another-computer) in your browser |
 | `lobster import ssh://HOST FILE` | imports a file of your computer |
 | `lobster file put`, `file get` | saves a file in a record, or writes it to your computer |
 | `lobster undo`, `zone`, `field`, `collection`, `schema apply`, `memory` | do the same as with a file |
@@ -484,7 +484,7 @@ start page. It asks for these values:
 
 You can read records, charts, plots, queries and the history, and export them to a file on your computer. With the role `write`, you
 can also add, change and delete records. For all other changes, such as an import, a new field, a file in a record or an undo, use
-`lobster panel ssh://HOST`. Some things are different from a file:
+`lobster web-view ssh://HOST`. Some things are different from a file:
 
 - The app asks no question of `ssh`. Your key must work without a password, or be in the agent of your system. Connect one time in
   a terminal first, so that your computer knows the key of the other one.

@@ -23,8 +23,6 @@ mod memory;
 mod names;
 mod notes;
 mod owner;
-#[cfg(unix)]
-mod panel;
 mod pattern;
 mod pool;
 mod remote;
@@ -42,6 +40,8 @@ mod values;
 mod views;
 mod visible;
 mod web;
+#[cfg(unix)]
+mod web_view;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -225,12 +225,12 @@ enum Command {
     #[cfg(unix)]
     #[command(hide = true)]
     AppLink(remote::link::Args),
-    /// Open a database in the browser of this computer, without an account
+    /// Open the Web view of a database: the web app in the browser of this computer, without an account
     #[cfg(unix)]
-    Panel(panel::Args),
+    WebView(web_view::Args),
     /// Works only on macOS and Linux
     #[cfg(not(unix))]
-    Panel {
+    WebView {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
         words: Vec<String>,
     },
@@ -292,7 +292,7 @@ impl Command {
             Self::Schema(owner::SchemaCommand::Apply { db, .. }) => is_remote(db),
             Self::History(args) => is_remote(&args.db),
             #[cfg(unix)]
-            Self::Panel(args) => is_remote(&args.db),
+            Self::WebView(args) => is_remote(&args.db),
             #[cfg(unix)]
             Self::AppLink(_) => true,
             _ => false,
@@ -417,9 +417,9 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Web(args) => web::run(args)?,
         Command::WebAccount(command) => web::accounts::run(command)?,
         #[cfg(unix)]
-        Command::Panel(args) => return panel::run(&args, open_with_cache),
+        Command::WebView(args) => return web_view::run(&args, open_with_cache),
         #[cfg(not(unix))]
-        Command::Panel { .. } => bail!("lobster panel works only on macOS and Linux"),
+        Command::WebView { .. } => bail!("lobster web-view works only on macOS and Linux"),
         #[cfg(unix)]
         Command::Frames(command) => frames::run(command)?,
         #[cfg(not(unix))]
