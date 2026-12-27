@@ -234,7 +234,6 @@ test("another person who signs in at another tab finds nothing", async () => {
 });
 
 test("a removed account, a new password and another role leave only a number", async () => {
-  const tokens = path.join(data.dir, "shop.honk.users");
   const ways = {
     dora: () => data.run(["web-account", "remove", "shop.honk", "dora"]),
     async emil() {
@@ -243,13 +242,7 @@ test("a removed account, a new password and another role leave only a number", a
       await other.wait("#who");
       await newPassword(other, PASSWORD, `${PASSWORD} and more`);
     },
-    fred() {
-      const text = fs.readFileSync(tokens, "utf8");
-      const next = text.replace(/("name":\s*"fred",\s*"role":\s*)"write"/, '$1"read"');
-      assert.notEqual(next, text);
-      fs.writeFileSync(`${tokens}.next`, next, { mode: 0o600 });
-      fs.renameSync(`${tokens}.next`, tokens);
-    },
+    fred: () => data.run(["user", "change", "shop.honk", "fred", "--role", "read"]),
   };
   for (const [name, change] of Object.entries(ways)) {
     const all = await start(name);
