@@ -220,7 +220,7 @@ impl Cloud {
     }
 
     /// As if this collection has a field with a type of a later version.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn add_unknown_field(&self, collection: &str) {
         let mut state = self.state();
         Arc::make_mut(&mut state.schema).with_unknown.insert(collection.to_owned());
