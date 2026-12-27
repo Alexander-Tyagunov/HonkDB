@@ -31,6 +31,9 @@ t "no other file" "$(get alive | grep -c 'not available')" 1
 t "the user of the port cannot change a page" "$(as $unit "echo x >$pages/$id.view" && echo changed)" ""
 t "and cannot open the database" "$(as $unit "cat /var/lib/lobsterdb/main.lobster" | wc -c)" 0
 t "the port is only on this computer" "$(ss -Hltn 'sport = 7720' 2>/dev/null | awk '{print $4}')" "127.0.0.1:7720"
+# A connection of a reader has the rules of the socket, and not the ones of the service.
+t "the socket refuses the address with the login of the machine" \
+    "$(systemctl show $unit.socket -p IPAddressDeny | grep -c '169\.254\.0\.0/16')" 1
 
 systemctl start lobsterdb
 

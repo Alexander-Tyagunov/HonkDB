@@ -35,6 +35,7 @@ SystemCallFilter=~bind listen connect sendto sendmsg sendmmsg socket io_uring_se
 SystemCallErrorNumber=EPERM
 SystemCallArchitectures=native
 RestrictAddressFamilies=AF_UNIX
+# This is for connections that the program would open. For those of readers, only the line in lobsterdb-views.socket works.
 IPAddressDeny=169.254.0.0/16 fd00:ec2::254 fd20:ce::254 168.63.129.16
 InaccessiblePaths=/var/lib/lobsterdb /var/lib/lobsterdb-backup -/etc/lobsterdb -/run/lobsterdb-key
 
