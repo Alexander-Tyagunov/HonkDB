@@ -274,6 +274,9 @@ the machine: `gcloud storage cp gs://$BUCKET/NAME .`
 
 ## Open it to other computers
 
+For charts that people read without an account, do not open port 7600. Use the port for live views, see
+[Show live views to other people](deploy.md#show-live-views-to-other-people).
+
 Only for step 6 of [deploy.md](deploy.md). Make the address of the machine
 [static](https://docs.cloud.google.com/compute/docs/ip-addresses/configure-static-external-ip-address). Port 80
 is open to all addresses, but only for the certificate. Port 7600 is open only for your own address. For more computers,

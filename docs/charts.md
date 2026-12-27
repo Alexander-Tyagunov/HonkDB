@@ -11,6 +11,9 @@ database  <-- reads, one token --  the program  -->  folder  -- your copy -->  y
 not check its readers. So it makes each page as if everybody could open it. Everybody who opens a page can read, copy and
 keep its numbers.
 
+**For most cases, [live views](live-views.md) are simpler:** the machine of the database shows them itself, at a port that has no way to the data, and
+the apps have a list of them. Use this page when no reader may reach the machine of the database at all.
+
 It works on Linux and macOS, and not on Windows. For a chart in a website on the same computer, with a 3D view that a
 reader can turn, see [Live frames](frames.md).
 

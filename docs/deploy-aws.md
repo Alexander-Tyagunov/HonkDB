@@ -367,6 +367,9 @@ the machine: `aws s3 cp s3://$BUCKET/backups/NAME .`
 
 ## Open it to other computers
 
+For charts that people read without an account, do not open port 7600. Use the port for live views, see
+[Show live views to other people](deploy.md#show-live-views-to-other-people).
+
 Only for step 6 of [deploy.md](deploy.md#6-open-it-to-other-computers). For a machine from [one command](#one-command), first get
 [its names](#connect-to-it). An
 [Elastic IP](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/elastic-ip-addresses-eip.html) is a fixed

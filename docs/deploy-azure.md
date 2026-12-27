@@ -211,6 +211,9 @@ Continue with step 4 of [deploy.md](deploy.md). To restore, copy a backup with y
 
 ## Open it to other computers
 
+For charts that people read without an account, do not open port 7600. Use the port for live views, see
+[Show live views to other people](deploy.md#show-live-views-to-other-people).
+
 Only for step 6 of [deploy.md](deploy.md). The address of the machine is fixed, because it is of the type
 Standard ([addresses](https://learn.microsoft.com/en-us/azure/virtual-network/ip-services/public-ip-addresses)).
 Port 80 is open to all addresses, but only for the certificate. Port 7600 is open only for your own address. For more

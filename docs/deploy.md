@@ -266,6 +266,20 @@ the backup. [Before you use a newer version](backup.md#before-you-use-a-newer-ve
 The images of Debian on Google Cloud ([details](https://docs.cloud.google.com/compute/docs/images/os-details)) and of Ubuntu install security updates of the
 system by themselves. A new kernel needs a restart of the machine, and the server starts again by itself.
 
+## Show live views to other people
+
+A [live view](live-views.md) is a chart that people open with a link and without an account. The machine of the database shows it at a port of its own,
+**7720**, so you need no second machine. This port is closed after the installation. Port 7600 does not have to be open for it.
+
+1. Permit the token of the person who publishes, see [Who can publish](live-views.md#who-can-publish).
+2. [Switch the port on](live-views.md#switch-it-on). It is then open only on the machine itself.
+3. Select [how readers reach it](live-views.md#let-other-people-reach-it): a tunnel, a proxy on the machine, or a load balancer of your cloud.
+4. In the firewall of the cloud, open only what this way needs: nothing more for a tunnel, port 443 for a proxy, and port 7720 only for the
+   addresses of the load balancer. Do not open port 7720 for all addresses.
+
+The program for this port was tested on Ubuntu 24.04 with x86-64. It was **not tested on ARM and not with Debian 12**, which our guide for Google Cloud
+uses. Before you open the port there, look if the program runs: `curl --noproxy 127.0.0.1 http://127.0.0.1:7720/healthz` must show `ok`.
+
 ## How long it takes
 
 A database of 0.9 GB with 6 million records, on an Apple silicon Mac:
