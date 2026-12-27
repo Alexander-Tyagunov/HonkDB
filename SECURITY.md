@@ -64,9 +64,10 @@ Only `honk serve`, `honk web`, `honk frames` and `honk views` use the network. [
 - The limit of connections does not protect a port from programs on the same computer: they have more than one address, so they can
   take all connections of the port without a token. The port then gives no answer until they end. A socket has 64 connections that no port can take.
   Nobody has tested this with many addresses of other computers yet. Do that before you open a server to a network that you do not trust.
-- Each request except `/healthz` and `/readyz` needs a token with a role. A token has 256 random
+- Each request except `/healthz`, `/readyz` and `/v1/join` needs a token of a [user](#people-and-apps) with a role. A token has 256 random
   bits, an end date, and only its SHA-256 is in a file. The server looks for the hash, so the time of
-  an answer tells nothing about a token. A removed token stops at its next request. An address that
+  an answer tells nothing about a token. A removed token stops at its next request. A write that waited for others looks at its rights again
+  before it starts, and a long request each second. An address that
   sends many wrong tokens must wait, and the log has one line for many of them.
 - TLS 1.2 and 1.3 come from `rustls` with `aws-lc-rs`. A client that supports it gets a key exchange
   that a quantum computer cannot break (X25519MLKEM768).
@@ -93,6 +94,36 @@ Only `honk serve`, `honk web`, `honk frames` and `honk views` use the network. [
   can still change the database and the copies on the same machine, but the service closes the addresses where a machine in a cloud gets its login, and it cannot open the token of
   the backup. The backup sends its token only while the server says that it has its port, so another program there does not get it. `--backup-group-read` works only with a folder that others cannot open. The backup moves each copy to a folder of its own, checks there that it is a normal file, and gives it a name. All
   programs on the machine share its identity in the cloud, see [the limits](docs/install.md#back-up-each-hour).
+
+### People and apps
+
+`DB.users` has the people and the apps, and only the user of the server can read it. [People and apps](docs/users.md) shows the commands.
+
+- **There is no default password.** A new database has no user. The owner of the file makes the first admin, who joins with a one-time password of
+  120 random bits. The file has only its SHA-256. It works one time, for 24 hours, and only to join. Many wrong ones must wait. When somebody else used it first, the
+  person gets an error that says so, and the log of the server has the first use.
+- **The server never gets the password of a person.** The password opens the key ring on the computer of the person: Argon2id, then AES-256-GCM for each key. A database that
+  somebody took over learns no password and no key for another database.
+- **A one-time password goes only to a server that proved itself**, with the certificate from `--server-cert` or with the user behind a socket. `http://` is refused.
+- **A stolen token cannot give rights.** A change of users, roles, triggers and scheduled actions needs an Ed25519 signature of a person who is an admin. The
+  signature covers the method, the address, the body, the server and a value that works one time for two minutes. An app has no such key.
+- **Somebody can always manage the users.** The program refuses the change that takes away the last admin without a last day. The look and the change are one step
+  under the lock of the file.
+- **A file that is damaged, or has two meanings, refuses all users.** Two users cannot have names that differ only in upper and lower case.
+- **The right to the notes of agents is separate, and nobody has it at first**, except an admin. Without it, the memory has no name in the schema, in an error, in a query or
+  in the history.
+- **Wrong passwords for the key ring wait**, for all programs of the computer together. This does not stop an attacker who copied the file: there, only the password and Argon2id
+  protect it. `honk login password` makes a copy useless, because the servers get new keys.
+
+A client without the right to the notes, and one with a role of the database, can still learn that others work: `state` in an answer is another one after each change of
+the database. The number of a change, which clients without a role get, also counts the changes of the notes.
+
+**What we compare with a model.** `serve/tests/steps.rs` runs 1,500 random requests of admins, people, apps and removed users, and compares the list and the
+rights of each key that ever existed with a small model after each one. `serve/tests/twins.rs` sends the same requests on each address to two databases that differ only in hidden
+data, and each answer must be the same. Both are tests and not proofs of the program.
+
+**Not protected:** a program with the rights of your user can read the keys while the key ring is open. `root` on the computer of the server can change `DB.users`.
+A copy of `DB.users` from an earlier time brings back removed users.
 
 ### The web app
 
@@ -187,7 +218,8 @@ Only `honk serve`, `honk web`, `honk frames` and `honk views` use the network. [
 - **The operation `run` gives no new right.** It is for a client that can write all records. A client with a role of the database is
   refused before the server reads the action. The tools for agents and the web app do not have it. It has the limits of a scheduled
   action, is the only change of its request, and its text is in no log.
-- **Only an `admin` token saves a trigger, a scheduled action or a role, or runs a scheduled action.** The operations for one entry
+- **Only a person with the role `admin` saves a trigger, a scheduled action or a role, or runs a scheduled action.** The token of the admin is
+  not enough, see [People and apps](#people-and-apps). The operations for one entry
   have the rules of the ones for a complete list, and a request without a rule removes nothing. The command shows the old and the new rule of a
   role before it saves, and the server refuses the change when the role has another rule by then. The tools for agents and the web app do not have them.
 - **The address cannot become an option or a command.** The parts have only letters, digits, dots, `-` and `_`, and start with a letter or a
@@ -592,7 +624,7 @@ A client with a role can still learn this:
 - What a trigger writes into the records of the client. Triggers and scheduled actions have the rights
   of the database.
 
-The name of a token is the result of `me()`. Only the owner of the file can make a token.
+The name of a user is the result of `me()`. Only the owner of the file and an admin can make a user.
 
 It does not stop an attack that fills your network. Let only the addresses in that you need. With less than
 512 MiB of memory, there is one place for queries and one for files, so one client can still delay the
@@ -663,7 +695,6 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
 - **The server trusts the clock of the computer.** When the clock is set back, a token whose last day is over works again until the clock is right.
   When it jumps forward, scheduled actions run early, so one that deletes old records can delete newer ones, and the history loses its old changes too
   soon. This is an open point for a later version.
-- **An export checks its token only at the start.** When you remove the token, an export that runs already goes on to its end. This is an open point too.
 - **The history is not a proof.** A person who can write the file can change the history too.
 - A program with the rights of your user, and a fault in the operating system or in the graphics
   driver, are out of scope.

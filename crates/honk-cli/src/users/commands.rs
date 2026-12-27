@@ -257,7 +257,11 @@ pub fn run(command: Command) -> Result<()> {
     let mut out = term::out();
     match (&done.token, &done.password, &done.user) {
         (Some(token), ..) => {
-            eprintln!("This is the only time that you see this token. An older one stopped:");
+            let older = match &order {
+                Order::Token { .. } => ". The older one stopped",
+                _ => "",
+            };
+            eprintln!("This is the only time that you see this token{older}:");
             writeln!(out, "{token}")?;
         }
         (_, Some(password), _) => {
@@ -289,7 +293,7 @@ fn line(user: &Shown) -> String {
     };
     let person = if user.person { "  person" } else { "" };
     let publish = if user.publish { "  can publish live views" } else { "" };
-    let used = user.used.as_ref().map(|used| format!("  used {used}")).unwrap_or_default();
+    let used = user.used.as_ref().map(|used| format!("  used or made {used}")).unwrap_or_default();
     let mut text = format!(
         "{}  {}{person}  {end}{used}{knowledge}{publish}",
         user.name,
@@ -298,7 +302,7 @@ fn line(user: &Shown) -> String {
     for computer in &user.computers {
         let used = computer.used.as_deref().unwrap_or_default();
         let ended = if computer.has_ended { "  must join again" } else { "" };
-        text.push_str(&format!("\n  computer {}  used {used}{ended}", computer.name));
+        text.push_str(&format!("\n  computer {}  used or made {used}{ended}", computer.name));
     }
     if let Some(until) = &user.can_join_until {
         text.push_str(&format!("\n  one-time password until {until}"));

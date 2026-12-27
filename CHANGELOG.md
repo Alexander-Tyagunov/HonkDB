@@ -19,11 +19,18 @@ New in HonkQuery:
 
 New in the command and the server:
 
+- **People and apps in place of tokens:** `honk user` replaces `honk token`, and `DB.users` replaces `DB.tokens`. A person joins with a one-time password
+  and signs in with one password for all databases (`honk login`). An app has a token, as before. See [People and apps](docs/users.md).
+  There is no way to take over old tokens: make new ones with `honk user add`.
+- A token alone cannot change users, roles, triggers and scheduled actions any more. This needs a person with the role `admin`, whose computer signs the change.
+- The notes of agents are hidden until an admin gives the right with `--knowledge use` or `add`.
+- The role `backup` can make a backup and read the metrics, and nothing else.
+- A write that waits for others is refused when its user was removed in this time. Before, it could still be saved.
 - `honk pattern` and `POST /v1/pattern` explain a pattern in words, and try it on texts and on all values of a field. They change nothing.
   The address of the server is a draft.
 - **Live views**: charts as web pages that update themselves, for people without an account, see [live views](docs/live-views.md). `honk serve --views` makes
   the pages, and `honk views serve` shows them at a port of its own, so the port of the database stays closed. An `admin` token can publish, and
-  others after `honk token publish`. With the Debian package, the port is closed until you switch it on.
+  others after `honk user publish`. With the Debian package, the port is closed until you switch it on.
   In the desktop app and the web app, **Live view** in the export of a plot publishes it, and **Live views** has the list of all of them.
 - `packaging/cloud/create-gcp.sh` makes a machine for HonkDB in Google Cloud with one command: the Debian package, a separate disk, a private
   network and a backup each hour. It shows what it makes and asks first, and it never deletes anything.
@@ -174,7 +181,7 @@ New in the commands:
   the line `new fields`. The app shows these fields and the roles that can use them, and waits for a yes. It asks again,
   and saves nothing, when all rows of a large file give another type than the first 5,000.
 - `honk field rename` and `honk collection rename` give another name. They show what changes, and ask first.
-- `honk token add` tells when the database does not have the role, or when it cannot look.
+- `honk user add` tells when the database does not have the role, or when it cannot look.
 - `honk repair --remove` keeps the names of the computed fields that it removes, and tells when the list of old names is full.
 - `honk serve` shows a warning when it runs as `root`.
 - An import with `update by` in the command and the app says how many files of records it replaced.

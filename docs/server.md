@@ -51,7 +51,8 @@ server before it sends a token. Use the socket when other people have an account
 
 ## Tokens
 
-Each client sends a token: `Authorization: Bearer hnk_...`
+Each app sends a token: `Authorization: Bearer hnk_...` A person uses the keys of their computer and no token. [People and apps](users.md) shows
+how to make the first admin, add a person, and give and remove rights.
 
 Make a folder for tokens that only you can open:
 
@@ -86,10 +87,13 @@ curl -q --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/describe -H @"$HOME/.honk/s
 | --- | --- |
 | `read` | describe the database and query it |
 | `write` | also add, change and delete records, and add collections and indexes |
-| `admin` | also make a backup, read the metrics, remove a record for ever and set how long the history stays |
+| `admin` | also make a backup, read the metrics, remove a record for ever and set how long the history stays. An app needs a last day for this role |
+| `backup` | only make a backup and read the metrics |
+
+The notes of agents are hidden until you give [the right to them](users.md#notes-of-agents), for example with `--knowledge use`.
 
 For a client that must not see everything, make a role of the database. The server has the file open, so stop it first,
-or use an `admin` token with [`ssh://HOST`](#use-it-from-your-computer-over-ssh) or with the operation `set_role`:
+or change it as an admin with your [key ring](users.md#your-key-ring) and [`ssh://HOST`](#use-it-from-your-computer-over-ssh) or with the operation `set_role`:
 
 ```bash
 honk role shop.honk sales 'read orders'
@@ -125,8 +129,8 @@ Then use the name of the role when you make the token, for example `--role sales
 with `--no-end`. `honk user list` shows the names, and `honk user remove` stops a token at
 its next request. These commands work while the server runs, and also when all tokens are lost.
 
-The tokens are in `shop.honk.users` and not in the database. That file has only the SHA-256 of
-each token. Backups do not have the tokens, so make new ones after a restore on another computer.
+The users are in `shop.honk.users` and not in the database. That file has only the SHA-256 of
+each token. Backups do not have the users, so make new ones [after a restore](users.md#after-a-restore) on another computer.
 
 ## An encrypted database
 

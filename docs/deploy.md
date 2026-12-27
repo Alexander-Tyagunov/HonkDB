@@ -122,7 +122,8 @@ screen, not in the history of the shell and not in the arguments of a program:
 (umask 077 && set -C && f=~/.honk/cloud.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(ssh HOST 'cd / && sudo -u honkdb honk user add /var/lib/honkdb/main.honk laptop --role read')" && case "$token" in *[^0-9a-z_]*) false ;; hnk_*) printf 'Authorization: Bearer %s\n' "$token" > "$f" ;; *) false ;; esac || { echo "No token was saved." >&2; false; })
 ```
 
-The token can read the complete database, and ends after 90 days. [Tokens](server.md#tokens) shows the other roles.
+The token can read the complete database, and ends after 90 days. [Tokens](server.md#tokens) shows the other roles, and
+[People and apps](users.md) how a person joins without a token.
 
 If the command says `No token was saved.`, look for the reason:
 

@@ -43,7 +43,7 @@ Each password makes a new salt and thus a new key, so a key encrypts only one va
 
 It also replaces the token of the server:
 
-1. `DB.tokens` gets a second token with the same name, role and last day.
+1. `DB.users` gets a second token with the same name, role and last day.
 2. `DB.web-accounts` changes in one step (a new file, `fsync`, rename). It has the new token under the new password.
 3. The old token goes away.
 
