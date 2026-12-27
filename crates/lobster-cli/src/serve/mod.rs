@@ -354,7 +354,7 @@ async fn serve(
     Ok(last)
 }
 
-/// The server of `lobster panel`: only on a socket, with tokens from another place.
+/// The server of `lobster web-view`: only on a socket, with tokens from another place.
 #[cfg(unix)]
 pub struct Private {
     db: Database,

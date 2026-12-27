@@ -308,10 +308,10 @@ fn a_change_is_in_the_next_answer() {
     change(&db, owner, move |w| w.undo(last).map(drop)).unwrap();
     assert_eq!(topics(&of_sales()), ["menu"]);
     // This note is over without a write.
-    let soon = Timestamp::from_micros(Timestamp::now().micros() + 60_000);
+    let soon = Timestamp::from_micros(Timestamp::now().micros() + 2_000_000);
     save(NewNote { until: soon, ..plain("today", "soup for two") });
     assert_eq!(of_sales().notes.len(), 2);
-    std::thread::sleep(std::time::Duration::from_millis(80));
+    std::thread::sleep(std::time::Duration::from_millis(2_100));
     assert_eq!(topics(&of_sales()), ["menu"]);
 }
 

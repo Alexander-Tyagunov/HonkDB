@@ -1,4 +1,4 @@
-//! `lobster panel`: one command that opens a database in the web app, for a person at this computer.
+//! `lobster web-view`: one command that opens a database in the web app, for a person at this computer.
 //!
 //! The database server and the web app run in this one process. Thus the system frees the database when
 //! the process ends, also after a crash. The server listens only on a socket in a private folder. The
@@ -13,7 +13,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::thread;
 use std::time::Duration;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use lobster_core::Database;
 use lobster_views::files::private;
 use tokio::sync::oneshot;
@@ -28,7 +28,7 @@ use crate::web::identity::Server;
 use crate::{log, serve, web};
 
 /// The name of the account. The history shows it.
-const NAME: &str = "panel";
+const NAME: &str = "web-view";
 const DAYS: u16 = 365;
 pub const START_PAGE: &str = "open.html";
 
@@ -126,13 +126,15 @@ fn serve_both(
 /// the start page opens nothing after the end of this process.
 fn serve_remote(args: &Args, place: Place, is_told: &mut bool) -> Result<()> {
     web::refuse_root()?;
+    place.needs_ssh()?;
     if args.app && place.token_file.is_none() {
         bail!("--app with ssh:// needs --token-file, because it asks nothing");
     }
-    let host = place.host.to_string();
     let mut client = Client::new(Access::open(place)?)?;
     client.check_role("A browser")?;
-    let Access { mut tunnel, server, token } = client.into_access();
+    let host = client.address().name();
+    let Access { tunnel, server, token, .. } = client.into_access();
+    let mut tunnel = tunnel.context("there is no connection of ssh")?;
     let password = Zeroizing::new(hex(&random::<16>()?));
     let accounts = Accounts::held(NAME, &token, &password)?;
     drop(token);
@@ -193,7 +195,7 @@ fn tell(line: &serde_json::Value) -> Result<()> {
 /// program, because each user of the computer can see these.
 fn start_page(folder: &Path, address: &str, password: &str) -> Result<PathBuf> {
     let path = folder.join(START_PAGE);
-    let link = Zeroizing::new(format!("{address}#panel={password}"));
+    let link = Zeroizing::new(format!("{address}#web-view={password}"));
     let page = Zeroizing::new(format!(
         "<!doctype html>\n<meta charset=\"utf-8\">\n<title>LobsterDB</title>\n\
          <meta name=\"referrer\" content=\"no-referrer\">\n\
@@ -273,7 +275,7 @@ mod tests {
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!((mode(&folder), mode(&page)), (0o700, 0o600));
         let text = fs::read_to_string(&page).unwrap();
-        assert!(text.contains("replace(\"http://a.localhost:1/#panel=secret\")"), "{text}");
+        assert!(text.contains("replace(\"http://a.localhost:1/#web-view=secret\")"), "{text}");
         let path = folder.to_path_buf();
         drop(folder);
         assert!(!path.exists());

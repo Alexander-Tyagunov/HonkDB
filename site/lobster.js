@@ -1,11 +1,11 @@
-// The mascot as a solid model. The shapes are those of assets/mascot/night-rider.svg: each one becomes
-// a plate with a thickness and a cut edge, and the plates lie over each other.
+// The mascot as a cloud of dots. The shapes are those of assets/mascot/night-rider.svg: each one is a plate at its
+// own distance, and a dot takes the place and the color of the plate that is in front.
 
 const NIGHT = "#33264d", SHADE = "#231937", SAND = "#f3dfb8", STRAW = "#cfa76a";
 const RED = "#ff4b2e", SHELL = "#c42a22", BLUE = "#4c7bf3", DEEP = "#2f55c4";
 
-/** The parts that move on their own. The shader has one matrix for each, and the eyes move with the body and shine. */
-export const PART = { body: 0, antennas: 1, claw: 2, scarf: 3, eyes: 4 };
+/** The parts that move on their own. The shader has one matrix for each. */
+export const PART = { body: 0, antennas: 1, claw: 2, scarf: 3 };
 
 const HAT = { turn: 7, about: [270, 200], move: [14, 4] };
 const CLAW = { turn: -12, about: [0, 0], move: [494, 476], scale: [-0.84, 0.84] };
@@ -16,7 +16,7 @@ const circle = (x, y, r) =>
   `C${x + r},${y + r * 0.55} ${x + r * 0.55},${y + r} ${x},${y + r} ` +
   `C${x - r * 0.55},${y + r} ${x - r},${y + r * 0.55} ${x - r},${y}Z`;
 
-// [path, color, back, front, options]. Back and front are distances toward the viewer.
+// [path, color, back, front, options]. Back and front are distances toward the viewer, and the front has the dots.
 const PLATES = [
   ["M350,470 C400,512 460,510 490,470", RED, -16, 14, { width: 34 }],
   ["M250,190 C190,70 100,40 22,72", SHELL, -34, -22, { width: 12, part: PART.antennas }],
@@ -26,8 +26,8 @@ const PLATES = [
   ["M170,220 C160,300 190,400 292,460 C330,440 404,380 420,316 C424,280 400,240 384,216Z", SHELL, -40, 0],
   ["M156,226 H396 C410,250 420,276 424,304 L300,332 L156,306Z", NIGHT, -34, 12],
   ["M170,226 H396 L408,262 Q280,280 170,243Z", SHADE, 12, 14],
-  ["M232,262 L304,284 C294,308 244,306 232,262Z", SAND, 10, 18, { part: PART.eyes }],
-  ["M394,262 L344,284 C352,302 388,300 394,262Z", SAND, 10, 18, { part: PART.eyes }],
+  ["M232,262 L304,284 C294,308 244,306 232,262Z", SAND, 10, 18],
+  ["M394,262 L344,284 C352,302 388,300 394,262Z", SAND, 10, 18],
   ["M154,300 Q290,334 428,300 C428,372 392,438 312,488 C214,452 162,384 154,300Z", BLUE, -30, 30],
   ["M154,300 Q200,312 250,316 C240,390 270,450 312,488 C214,452 162,384 154,300Z", DEEP, 26, 34],
   ["M330,352 L337.8,372.2 L358,380 L337.8,387.8 L330,408 L322.2,387.8 L302,380 L322.2,372.2Z", SAND, 28, 37],
@@ -49,7 +49,6 @@ const PLATES = [
 /** Where the claw meets the arm, and the antennas and the scarf meet the head. */
 export const JOINT = { antennas: [270, 190], claw: [492, 474], scarf: [172, 334] };
 
-const EDGE = 2.6; // the width of the cut edge
 const STEPS = 12; // points on each curve
 
 /** The points of a path with the commands M L H V C Q Z in absolute numbers. */
@@ -112,86 +111,58 @@ function place([x, y], { turn, about, move, scale = [1, 1] }) {
   return [(scale[0] < 0 ? -px : px) + move[0], py + move[1]];
 }
 
-const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+const SIZE = 512, LEFT = 60; // the drawing, and the room around it for the claw and the hat
+/** The sides of the shape in `lobster`, in units of the drawing. */
+export const SHAPE = SIZE + 2 * LEFT;
+const linear = (hex) => [1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255) ** 2.2);
 
-function clean(ring) {
-  const out = ring.filter((p, i) => {
-    const q = ring[(i + 1) % ring.length];
-    return Math.hypot(p[0] - q[0], p[1] - q[1]) > 0.05;
-  });
-  const area = out.reduce((sum, p, i) => {
-    const q = out[(i + 1) % out.length];
-    return sum + p[0] * q[1] - q[0] * p[1];
-  }, 0);
-  return area < 0 ? out.reverse() : out;
-}
-
-/** Cuts a simple polygon into triangles, one ear after the other. */
-function triangles(ring) {
-  const left = ring.map((_, i) => i), out = [];
-  const inside = (p, a, b, c) => cross(a, b, p) >= 0 && cross(b, c, p) >= 0 && cross(c, a, p) >= 0;
-  while (left.length > 3) {
-    const at = left.findIndex((_, k) => {
-      const i = left.at(k - 1), j = left[k], l = left[(k + 1) % left.length];
-      const [a, b, c] = [ring[i], ring[j], ring[l]];
-      return cross(a, b, c) > 0 && !left.some((m) => m !== i && m !== j && m !== l && inside(ring[m], a, b, c));
-    });
-    const k = Math.max(at, 0); // a flat remainder has no ear, and any cut of it is good
-    out.push(left.at(k - 1), left[k], left[(k + 1) % left.length]);
-    left.splice(k, 1);
-  }
-  return [...out, ...left];
-}
-
-/** Moves each corner to the inside. */
-function inset(ring, by) {
-  return ring.map((p, i) => {
-    const a = ring.at(i - 1), b = ring[(i + 1) % ring.length];
-    const n = normal(a, p), m = normal(p, b);
-    const x = n[0] + m[0], y = n[1] + m[1], length = Math.max(Math.hypot(x, y), 0.7);
-    return [p[0] - (x / length) * by, p[1] - (y / length) * by];
-  });
-}
-
-/** The direction from an edge to the outside, in a ring that `clean` has turned. */
-function normal(a, b) {
-  const x = b[1] - a[1], y = a[0] - b[0], length = Math.hypot(x, y) || 1;
-  return [x / length, y / length];
-}
-
-const linear = (hex) =>
-  [1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255) ** 2.2);
-
-/** Position, normal, color and part of each corner: 10 numbers. The middle is 0, and y goes up. */
-export function lobster() {
-  const out = [];
-  for (const [path, hex, back, front, { width, part = PART.body, at } = {}] of PLATES) {
+/**
+ * `dots` has position, color and part of each dot: 7 numbers. The middle is 0, and y goes up.
+ * `shape` has one byte for each unit of the drawing, from the lowest line, and is 255 where the lobster is.
+ */
+export function lobster(apart) {
+  const width = SHAPE, seen = new Int16Array(width * width).fill(-1);
+  const plates = PLATES.map(([path, hex, , front, { width: line, part = PART.body, at } = {}]) => {
     let ring = points(path);
-    if (width) ring = outline(ring, width);
+    if (line) ring = outline(ring, line);
     if (at) ring = ring.map((p) => place(p, at));
-    ring = clean(ring);
-    const color = linear(hex), face = inset(ring, EDGE);
-    const put = ([x, y], z, [nx, ny, nz]) => out.push(x - 256, 256 - y, z, nx, -ny, nz, ...color, part);
-    const quad = (a, b, za, c, d, zc, n, m) => {
-      put(a, za, n), put(b, za, m), put(d, zc, m);
-      put(a, za, n), put(d, zc, m), put(c, zc, n);
-    };
-    for (const i of triangles(face)) put(face[i], front, [0, 0, 1]);
-    // An edge between two short pieces of a curve gets one soft normal, and a corner stays sharp.
-    const soft = (i, n) => {
-      const other = normal(ring.at(i - 1), ring[i % ring.length]);
-      const next = normal(ring[i % ring.length], ring[(i + 1) % ring.length]);
-      if (other[0] * next[0] + other[1] * next[1] < 0.7) return n;
-      const x = other[0] + next[0], y = other[1] + next[1], length = Math.hypot(x, y);
-      return [x / length, y / length];
-    };
-    ring.forEach((a, i) => {
-      const j = (i + 1) % ring.length, b = ring[j], n = normal(a, b);
-      const na = soft(i, n), nb = soft(j, n);
-      quad(a, b, back, a, b, front - EDGE, [...na, 0], [...nb, 0]);
-      const up = ([x, y]) => [x * 0.7, y * 0.7, 0.7];
-      quad(a, b, front - EDGE, face[i], face[j], front, up(na), up(nb));
-    });
+    return { ring, front, part, color: linear(hex) };
+  });
+  // The plate in front is the last one at its place.
+  plates.map((plate, i) => [plate, i]).sort(([a], [b]) => a.front - b.front).forEach(([{ ring }, i]) => {
+    for (let y = 0; y < width; y++) {
+      const cuts = [];
+      ring.forEach(([ax, ay], k) => {
+        const [bx, by] = ring[(k + 1) % ring.length], line = y - LEFT + 0.5;
+        if (ay <= line !== by <= line) cuts.push([ax + ((line - ay) / (by - ay)) * (bx - ax), by > ay ? 1 : -1]);
+      });
+      cuts.sort((a, b) => a[0] - b[0]);
+      let turns = 0;
+      cuts.forEach(([x, turn], k) => {
+        turns += turn;
+        if (turns && k + 1 < cuts.length) {
+          seen.fill(i, y * width + Math.max(Math.round(x + LEFT), 0), y * width + Math.min(Math.round(cuts[k + 1][0] + LEFT), width));
+        }
+      });
+    }
+  });
+  const out = [];
+  let chance = 7;
+  const random = () => (chance = (chance * 16807) % 2147483647) / 2147483647;
+  for (let y = 0; y < width; y += apart) {
+    for (let x = 0; x < width; x += apart) {
+      const px = x + random() * apart, py = y + random() * apart;
+      const plate = plates[seen[Math.floor(py) * width + Math.floor(px)]];
+      if (!plate) continue;
+      const u = px - LEFT - SIZE / 2, v = SIZE / 2 - (py - LEFT);
+      // A round body gives the flat drawing depth when it turns.
+      const round = 70 * Math.sqrt(Math.max(1 - (u / 300) ** 2, 0));
+      out.push(u, v, plate.front + round, ...plate.color, plate.part);
+    }
   }
-  return new Float32Array(out);
+  const shape = new Uint8Array(width * width);
+  seen.forEach((plate, i) => {
+    if (plate >= 0) shape[(width - 1 - Math.floor(i / width)) * width + (i % width)] = 255;
+  });
+  return { dots: new Float32Array(out), shape };
 }

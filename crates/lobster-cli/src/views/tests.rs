@@ -115,6 +115,10 @@ async fn the_port_shows_a_page_under_its_rules_and_all_else_is_one_answer() {
     assert!(head.starts_with("HTTP/1.1 200") && !head.contains(PAGE), "{head}");
     let long = format!("GET /{id} HTTP/1.1\r\nHost: a\r\nX: {}\r\n\r\n", "a".repeat(1 << 20));
     assert!(!stand.send(&long).await.contains(PAGE));
+    assert!(
+        stand.page().await.ends_with(PAGE),
+        "the port goes on after a request that is too long"
+    );
 }
 
 #[tokio::test]
@@ -195,6 +199,39 @@ async fn all_readers_together_get_a_part_of_the_line() {
     // 256 KiB in each second, and the first page needs no wait.
     let least = Duration::from_millis(200 * 1000 / 256) * u32::try_from(shown - 1).unwrap();
     assert!(start.elapsed() >= least, "{shown} pages in {:?}", start.elapsed());
+}
+
+/// As behind a proxy, all come from this computer.
+#[tokio::test]
+async fn requests_with_wrong_names_leave_places_and_traffic_for_the_readers() {
+    let stand = Arc::new(Stand::open("views-missing").await);
+    let start = Instant::now();
+    let end = start + Duration::from_secs(3);
+    let mut strangers = tokio::task::JoinSet::new();
+    for _ in 0..320 {
+        let stand = Arc::clone(&stand);
+        strangers.spawn(async move {
+            let mut count = [0; 2];
+            while Instant::now() < end {
+                let answer = stand.get("/x").await;
+                count[0] += usize::from(answer.starts_with("HTTP/1.1 404"));
+                count[1] += usize::from(answer.starts_with("HTTP/1.1 503"));
+            }
+            count
+        });
+    }
+    let mut shown = 0;
+    for _ in 0..8 {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        shown += usize::from(stand.page().await.ends_with(PAGE));
+    }
+    let counts = strangers.join_all().await;
+    let [missing, busy] = [0, 1].map(|i| counts.iter().map(|count| count[i]).sum::<usize>());
+    assert!(shown >= 6, "{shown} of 8 pages");
+    // A quarter of 256 KiB in each second, two seconds of it at the start, and one more answer.
+    let bytes = (missing - 1) * lobster_plot::empty_live_page(60).unwrap().len();
+    let most = (start.elapsed().as_secs_f64() + 2.0) * f64::from(64 << 10);
+    assert!(busy > 0 && bytes as f64 <= most, "{missing} answers, {busy} times busy");
 }
 
 #[test]

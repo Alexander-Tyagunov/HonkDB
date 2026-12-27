@@ -10,13 +10,12 @@
 //! A page is for everybody who knows its name and reaches this port. Who that is, the owner decides
 //! with the network. All refusals are one equal answer, so nobody learns which names were in use.
 
-use std::collections::HashMap;
 use std::convert::Infallible;
-use std::net::{IpAddr, SocketAddr, TcpListener as StdListener};
+use std::net::{SocketAddr, TcpListener as StdListener};
 use std::os::fd::AsFd;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use http_body_util::Full;
@@ -30,21 +29,16 @@ use lobster_plot::{empty_live_page, page_policy};
 use lobster_views::{Id, Label, Shelf};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 
+use super::share::{Place, Shares};
 use super::stream::Stream;
 use crate::log;
-use crate::panel::input_end;
-use crate::serve::limits::network;
 use crate::serve::tls::Tls;
 use crate::term::line;
 use crate::web::user;
+use crate::web_view::input_end;
 
-/// All connections. Each one has at most one page and the buffer of a request in the memory.
-const MOST: usize = 256;
-/// The connections of one network, so that one reader cannot take all places.
-const MOST_OF_ONE: usize = 64;
 const MOST_HEAD: usize = 8 << 10;
 /// For the handshake, the request and the complete answer. Then the connection ends in any case.
 const TIME: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
@@ -55,8 +49,6 @@ const ROOM_TIME: Duration = Duration::from_millis(100);
 const LOOK_AGAIN: Duration = Duration::from_secs(60);
 /// Files are small, so few threads read them.
 const THREADS: usize = 4;
-/// A request waits this long for its part of the traffic, and then gets "busy".
-const TRAFFIC_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 /// An empty page asks again after this time.
 const EMPTY_MINUTES: u32 = 60;
 
@@ -155,32 +147,9 @@ fn serve(args: &Args) -> Result<()> {
 pub struct Port {
     shelf: Shelf,
     tls: Option<Tls>,
-    places: Arc<Semaphore>,
-    networks: Mutex<HashMap<IpAddr, usize>>,
-    bytes_per_second: f64,
-    /// The time when the traffic of all earlier answers is over.
-    is_free: Mutex<Instant>,
+    shares: Arc<Shares>,
     /// The answer to all that is not there.
     nothing: Bytes,
-}
-
-/// The place of one connection. It is free again at its end.
-struct Place {
-    port: Arc<Port>,
-    network: IpAddr,
-    _permit: OwnedSemaphorePermit,
-}
-
-impl Drop for Place {
-    fn drop(&mut self) {
-        let mut all = self.port.networks.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(count) = all.get_mut(&self.network) {
-            *count -= 1;
-            if *count == 0 {
-                all.remove(&self.network);
-            }
-        }
-    }
 }
 
 impl Port {
@@ -188,10 +157,7 @@ impl Port {
         Ok(Self {
             shelf,
             tls,
-            places: Arc::new(Semaphore::new(MOST)),
-            networks: Mutex::default(),
-            bytes_per_second: f64::from(kib_per_second) * 1024.0,
-            is_free: Mutex::new(Instant::now()),
+            shares: Arc::new(Shares::new(kib_per_second)),
             nothing: empty_live_page(EMPTY_MINUTES)?.into(),
         })
     }
@@ -216,17 +182,16 @@ impl Port {
                 tokio::time::sleep(ROOM_TIME).await;
                 continue;
             };
-            let Some(place) = self.enter(from.ip()) else { continue };
+            let Some(place) = self.shares.enter(from.ip()) else { continue };
             let own = Arc::clone(self);
             connections.spawn(async move {
-                let _place = place;
                 let work = async {
                     let stream = Stream(stream);
                     match own.tls.as_ref().map(Tls::acceptor) {
-                        None => own.connection(stream).await,
+                        None => own.connection(stream, &place).await,
                         Some(acceptor) => {
                             if let Ok(stream) = acceptor.accept(stream).await {
-                                own.connection(stream).await;
+                                own.connection(stream, &place).await;
                             }
                         }
                     }
@@ -236,24 +201,14 @@ impl Port {
         }
     }
 
-    /// Gives a place, or `None` when there is none for this network. A proxy on this computer brings
-    /// the readers of all networks.
-    fn enter(self: &Arc<Self>, from: IpAddr) -> Option<Place> {
-        let permit = Arc::clone(&self.places).try_acquire_owned().ok()?;
-        let network = network(from);
-        let mut all = self.networks.lock().unwrap_or_else(PoisonError::into_inner);
-        let count = all.entry(network).or_default();
-        if *count >= MOST_OF_ONE && !from.to_canonical().is_loopback() {
-            return None;
-        }
-        *count += 1;
-        Some(Place { port: Arc::clone(self), network, _permit: permit })
-    }
-
     /// One request, and then the end. An error is a client that went away or that sent no HTTP.
-    async fn connection<T: AsyncRead + AsyncWrite + Unpin>(self: &Arc<Self>, stream: T) {
+    async fn connection<T: AsyncRead + AsyncWrite + Unpin>(
+        self: &Arc<Self>,
+        stream: T,
+        place: &Place,
+    ) {
         let service =
-            service_fn(|request| async { Ok::<_, Infallible>(self.answer(request).await) });
+            service_fn(|request| async { Ok::<_, Infallible>(self.answer(request, place).await) });
         let _ = http1::Builder::new()
             .timer(TokioTimer::new())
             .header_read_timeout(HEAD_TIME)
@@ -265,47 +220,35 @@ impl Port {
     }
 
     /// Never reads the body of a request.
-    async fn answer<B>(self: &Arc<Self>, request: Request<B>) -> Response<Body> {
+    async fn answer<B>(self: &Arc<Self>, request: Request<B>, place: &Place) -> Response<Body> {
         let is_read = matches!(*request.method(), Method::GET | Method::HEAD);
         let path = request.uri().path();
-        if !is_read || request.uri().query().is_some() {
-            return self.nothing();
+        let path = path.strip_prefix('/').filter(|_| is_read && request.uri().query().is_none());
+        if path == Some("healthz") && self.shelf.is_alive() {
+            return healthy();
         }
-        if path == "/healthz" {
-            return if self.shelf.is_alive() { healthy() } else { self.nothing() };
+        let found = match path.and_then(Id::read) {
+            Some(id) => self.find(id).await,
+            None => None,
+        };
+        let has_room = match &found {
+            Some((_, page)) => place.wait_for_traffic(page.len()).await,
+            None => self.shares.has_room_for_missing(self.nothing.len()),
+        };
+        if !has_room {
+            return busy();
         }
-        let Some(id) = path.strip_prefix('/').and_then(Id::read) else { return self.nothing() };
+        found.and_then(|(label, page)| shown(&label, page)).unwrap_or_else(|| self.nothing())
+    }
+
+    /// The reason for `None` can help an attacker, and the owner sees the state of a view in the app.
+    async fn find(self: &Arc<Self>, id: Id) -> Option<(Label, Vec<u8>)> {
         let own = Arc::clone(self);
         let read = move || {
             ensure!(own.shelf.is_alive(), "the database server gives no sign");
             own.shelf.read(&id)
         };
-        // The reason can help an attacker, and the owner sees the state of a view in the app.
-        match tokio::task::spawn_blocking(read).await {
-            Ok(Ok((label, page))) => {
-                if !self.wait_for_traffic(page.len()).await {
-                    return busy();
-                }
-                shown(&label, page).unwrap_or_else(|| self.nothing())
-            }
-            _ => self.nothing(),
-        }
-    }
-
-    /// Waits until the earlier answers had their time. Returns `false` when too many are before this one.
-    async fn wait_for_traffic(&self, bytes: usize) -> bool {
-        let now = Instant::now();
-        let start = {
-            let mut free = self.is_free.lock().unwrap_or_else(PoisonError::into_inner);
-            let start = now.max(*free);
-            if start - now > TRAFFIC_TIME {
-                return false;
-            }
-            *free = start + Duration::from_secs_f64(bytes as f64 / self.bytes_per_second);
-            start
-        };
-        tokio::time::sleep_until(start.into()).await;
-        true
+        tokio::task::spawn_blocking(read).await.ok()?.ok()
     }
 
     fn nothing(&self) -> Response<Body> {

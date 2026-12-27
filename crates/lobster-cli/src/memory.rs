@@ -7,7 +7,7 @@ use lobster_core::Database;
 use serde_json::json;
 
 use crate::remote::RemoteArgs;
-use crate::remote::host::is_remote;
+use crate::remote::address::is_remote;
 use crate::target::Target;
 use crate::values::Form;
 #[cfg(unix)]

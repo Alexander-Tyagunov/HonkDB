@@ -1,43 +1,30 @@
-//! The left side of the window: the database, the views and the collections.
+//! The left side of the window: the database, its views, and all databases with their collections.
 
-use std::ops::Range;
-
-use eframe::egui::{
-    Align, Align2, FontId, Frame, Layout, Margin, Panel, Popup, Role, ScrollArea, Sense, Ui,
-    UiBuilder, WidgetInfo, pos2, vec2,
-};
+use eframe::egui::{Align2, FontId, Popup, Role, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 use egui_phosphor::regular as icon;
 
 use super::{View, Workspace};
 use crate::app::Action;
 use crate::command::Command;
 use crate::data::Snapshot;
-use crate::grid::with_separators;
 use crate::help;
 use crate::live;
 use crate::mascot;
 use crate::theme::{icons, palette, strong};
-use crate::ui::{CONTROL, HOVER, Look, button, caption, icon_button, nav};
+use crate::tree::{Pick, Shown, Tree, sidebar};
+use crate::ui::{HOVER, Look, button, end_of_line, nav};
 
 const ICON: f32 = 22.0;
-/// With more collections, the window builds only the ones on the screen. With fewer, a person can go through
-/// all of them with the Tab key.
-const MANY: usize = 500;
 
 impl Workspace {
     pub(super) fn show_sidebar(
         &mut self,
         ui: &mut Ui,
         snapshot: &Snapshot,
+        databases: &Tree,
         actions: &mut Vec<Action>,
     ) {
-        // The buttons of the window are at the top left on macOS.
-        let top = if cfg!(target_os = "macos") { 46 } else { 14 };
-        let margin = Margin { left: 10, right: 10, top, bottom: 12 };
-        let panel = Panel::left("collections").default_size(220.0).size_range(190.0..=360.0);
-        let panel = panel.show_separator_line(false).frame(Frame::new().inner_margin(margin));
-        panel.show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
+        sidebar(ui, |ui| {
             if let Some(command) = self.show_database(ui, snapshot) {
                 actions.extend(self.obey(command, snapshot));
             }
@@ -69,25 +56,18 @@ impl Workspace {
                 actions.push(Action::Reload);
             }
             ui.add_space(16.0);
-            ui.horizontal(|ui| {
-                ui.add_space(9.0);
-                caption(ui, "Collections");
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if is_file && icon_button(ui, icon::PLUS, "New collection").clicked() {
-                        self.new_collection.get_or_insert_default();
-                    }
-                });
-            });
             let is_old = self.db.file().is_some_and(lobster_core::Database::is_old_format);
-            let height = (ui.available_height() - if is_old { 108.0 } else { 70.0 }).max(60.0);
-            let area = ScrollArea::vertical().max_height(height).auto_shrink([false, false]);
-            let count = snapshot.catalog().collections.len();
-            if count > MANY {
-                area.show_rows(ui, CONTROL, count, |ui, rows| {
-                    self.show_collections(ui, snapshot, rows);
-                });
-            } else {
-                area.show(ui, |ui| self.show_collections(ui, snapshot, 0..count));
+            let collection = self.records.as_ref().filter(|_| self.view.is_collection());
+            let shown = Shown { snapshot, collection: collection.map(|r| r.collection.as_str()) };
+            match databases.show(ui, if is_old { 108.0 } else { 70.0 }, Some(&shown)) {
+                Some(Pick::Collection(key, name)) if databases.is_shown(key) => {
+                    self.open_collection(name);
+                }
+                Some(Pick::NewCollection) => {
+                    self.new_collection.get_or_insert_default();
+                }
+                Some(pick) => actions.push(Action::Database(pick)),
+                None => {}
             }
             ui.add_space(10.0);
             let hint = "Writes the file again, so that it can have choices, rules and a history. \
@@ -101,8 +81,8 @@ impl Workspace {
                 }
                 ui.add_space(8.0);
             }
-            if is_file && nav(ui, icon::BROWSER, "Admin panel", "", false) {
-                actions.extend(self.open_panel());
+            if is_file && nav(ui, icon::BROWSER, "Open Web view", "", false) {
+                actions.extend(self.open_web_view());
             }
             if nav(ui, icon::QUESTION, "Help", "", self.view == View::Help)
                 && self.view != View::Help
@@ -144,17 +124,8 @@ impl Workspace {
             let short = self.file_name.strip_suffix(".lobster").unwrap_or(&self.file_name);
             inside.text(at, Align2::LEFT_CENTER, short, font, p.ink);
         } else {
-            // The end of an address says whose computer it is, so the start goes away.
             let (user, host) = self.file_name.split_once('@').unwrap_or(("", &self.file_name));
-            let line = |mut text: &str, font: FontId, color| loop {
-                let sign = if text.len() < host.len() { "…" } else { "" };
-                let line = painter.layout_no_wrap(format!("{sign}{text}"), font.clone(), color);
-                if line.size().x <= clip.right() - at.x || text.len() < 2 {
-                    break line;
-                }
-                text = &text[1..];
-            };
-            let host_line = line(host, font, p.ink);
+            let host_line = end_of_line(painter, host, &font, p.ink, clip.right() - at.x);
             let up = if user.is_empty() { 0.0 } else { 7.0 };
             inside.galley(at - vec2(0.0, up + host_line.size().y / 2.0), host_line, p.ink);
             let small = FontId::proportional(11.0);
@@ -176,20 +147,5 @@ impl Workspace {
             nav(ui, icon::SIGN_OUT, "Close database", "", false).then_some(Command::Close)
         });
         shown?.inner
-    }
-
-    fn show_collections(&mut self, ui: &mut Ui, snapshot: &Snapshot, rows: Range<usize>) {
-        for collection in &snapshot.catalog().collections[rows] {
-            let count = snapshot.count(collection).ok();
-            let shown = self.records.as_ref().map(|r| r.collection.as_str());
-            let selected = shown == Some(collection.name.as_str()) && self.view.is_collection();
-            let number = count.map(|n| with_separators(&n.to_string())).unwrap_or_default();
-            if nav(ui, "", &collection.name, &number, selected) {
-                self.select(collection.name.clone());
-                if !self.view.is_collection() {
-                    self.view = View::Records;
-                }
-            }
-        }
     }
 }

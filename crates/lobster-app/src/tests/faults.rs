@@ -125,7 +125,7 @@ fn the_start_page_says_a_fault() {
         if !std::mem::replace(&mut is_asked, true) {
             theme::install(ui.ctx());
             set_fault(ui.ctx(), true);
-            start.open(ui, path.clone());
+            *start = Start::of_file(ui, path.clone());
         }
         assert!(start.show(ui, Path::new("")).is_none());
     };

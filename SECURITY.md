@@ -32,7 +32,7 @@ repository. Please do not open a public issue. Add the file or the query that ca
 
 The workspace forbids `unsafe` code. The storage engine uses only the Rust standard library.
 Release builds stop on an integer overflow. On Unix, only the owner can read a new database or
-export. The app has no web view, does not use the network and never executes the content of a file.
+export. The app has no browser engine, does not use the network and never executes the content of a file.
 
 ### Patterns
 
@@ -158,16 +158,30 @@ Only `lobster serve`, `lobster web`, `lobster frames` and `lobster views` use th
 - **When it stops, an open page says so** and sends nothing more. The page asks for no password, because another program
   can have the port.
 
+### A server on the same computer
+
+`unix:DIR`, `http://127.0.0.1:7600` or `https://127.0.0.1:7600` in the place of a database file connects a command with a server on this computer.
+
+- **At a socket, the system proves the user of the server** before the token goes out, as for `lobster web`. With `https://`, only the
+  server with the certificate of `--server-cert` gets the token.
+- **Limit: `http://` has no proof.** Another user of the computer can take the port while the server is stopped, and gets the token. The command says
+  so each time, also with `--token-file`. Use a socket when other people have an account.
+- **A token never goes to a network without a check.** `http://` and `https://` accept only `127.0.0.1` and `localhost`, which the command does not
+  look up. Another name, a user or a password in the address is an error, and no error repeats the address.
+- **A change to another database carries nothing over.** `.open` and `.new` close the first one and start the program again, so the second one
+  asks for its own token and key.
+- **The shell gives no right.** `.create`, `.add` and `.rename` are operations of `/v1/write`, and the server checks the token for each.
+
 ### A database on another computer
 
 `ssh://HOST` in the place of a database file starts the `ssh` of the system. LobsterDB has no SSH code of its own. The web app of
-`lobster panel ssh://HOST` still works only for browsers on the same computer.
+`lobster web-view ssh://HOST` still works only for browsers on the same computer.
 
 - **SSH proves the computer, and not the server on it.** The check of the host key is always on, also when `~/.ssh/config` turns
   it off. Without a terminal, an unknown key is an error. A program that takes the port of the server on that computer gets the token.
   With `--server-cert`, only the server with this certificate gets it, and there is no way back to a connection without TLS.
 - **The token is only in the memory.** No file has it, also not encrypted, and it is in no argument, variable, message or log.
-  The folder of the panel has a password that ends with the process. An `admin` token does not work with the panel, but the other commands accept it.
+  The folder of the Web view has a password that ends with the process. An `admin` token does not work with the Web view, but the other commands accept it.
 - **A change goes out one time.** When its answer does not arrive, the command says that the change can be saved or not, also after a
   signal, and never sends it again. A change that removes data for ever, or an action with `where true`, asks first and names the computer.
 - **The operation `run` gives no new right.** It is for a client that can write all records. A client with a role of the database is
@@ -203,6 +217,14 @@ The desktop app uses the same connection. It has no code for a network, and star
 - **The token goes through the pipe one time.** The field for it has no undo, and its memory gets empty after the use. The app shows it
   nowhere and saves neither the token nor the path of its file. **Limit:** the system and the library for the window can have copies in the memory,
   for example of the clipboard. An `admin` token does not work.
+- **Several databases are open next to each other, and stay apart.** Each has its own connection, its own token or key in the memory, and its own
+  number, which the app never gives two times. A click, a result and an edit go to the number of the database, and not to a place in the list.
+  An undo in a query brings back no text of another database. A test makes random steps in a window with three databases and compares each state
+  with a model. **Limit:** all of them are in the memory of one program, so a defect that reads its memory reaches all that are open.
+- **The list of databases has only places**: paths, addresses, ports and certificates. The type of an entry has no field for a password, a token or
+  a file with one, and a list with another field is an error. Only the person can read the file (mode 600). An address from it gets the
+  same check as one that a person types, and the app connects to nothing and opens no file before a click. **Limit:** a program of the same person can change the
+  list, and also the databases themselves.
 - **A very large answer does not stop the window.** It has at most 100,000 rows and 2,000 columns, and a line in a table shows at most
   500 characters of a value.
 - **The values for a query go apart from its text.** So a value under **Values and time zone** cannot change what the query does.
@@ -489,8 +511,11 @@ computer of the database. So it has nothing worth taking:
 - **A page keeps its rules.** The website that can show it and its last moment are in the file of the page. The header forbids scripts, forms and
   other addresses. A page that is a link, too large or from another user does not go out.
 - **It shows nothing without the server.** When the server gives no sign for one hour, or a sign from the future, all pages are gone.
-- **One reader cannot take all places.** There are 256 connections, and 64 for one network. After 30 seconds, each one ends. All
-  readers together get 1 MiB in a second, because a public port can cost traffic. The program writes no request to its log.
+- **One reader cannot take all places.** There are 256 connections, and 64 for one network. After 30 seconds, each one ends. All readers
+  together get 1 MiB in a second, because a public port can cost traffic, and one network gets at most a quarter of it after a start of
+  512 KiB. Behind a proxy or a load balancer, the port cannot tell its readers apart, so set limits there. Answers without a page get at
+  most a quarter too, and never wait. The short answers have no limit of traffic: `busy`, `/healthz` and the refusal of a request that is
+  not HTTP. The program writes no request to its log.
 
 With the Debian package, systemd keeps the program apart from the database. **The port is closed until root enables `lobsterdb-views.socket`**, and then
 it is open only on this computer:

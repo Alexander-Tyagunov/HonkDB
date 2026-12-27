@@ -9,6 +9,7 @@ use lobster_core::Catalog;
 
 use crate::cited::{Citation, CitedQuery, NO_RECORD};
 use crate::theme::{appear, icons, is_motion_reduced, medium, palette, reduce_motion, shadow};
+use crate::tree::Tree;
 use crate::workspace::View;
 
 /// What a person can select in the menu.
@@ -30,8 +31,12 @@ pub enum Command {
     Indexes,
     Zone,
     /// Opens the web app for this database.
-    Panel,
+    WebView,
     Close,
+    /// Shows another database of the app, and opens it when it is closed.
+    Database(u64),
+    /// Shows the page that opens and creates databases.
+    AddDatabase,
 }
 
 impl Command {
@@ -46,7 +51,7 @@ impl Command {
                 | Self::NewField
                 | Self::Indexes
                 | Self::Zone
-                | Self::Panel
+                | Self::WebView
         )
     }
 }
@@ -87,6 +92,7 @@ impl CommandMenu {
         catalog: &Catalog,
         open: Option<&str>,
         has_file: bool,
+        databases: &Tree,
     ) -> Option<Command> {
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K)) {
             if self.text.is_some() { self.text = None } else { self.open() }
@@ -96,7 +102,7 @@ impl CommandMenu {
             self.text = None;
             return Some(Command::CitedQuery(query));
         }
-        let mut entries = find(catalog, open, &text, is_motion_reduced(ctx));
+        let mut entries = find(catalog, open, databases, &text, is_motion_reduced(ctx));
         entries
             .retain(|entry| has_file || !entry.command.as_ref().is_some_and(Command::needs_file));
         if has_file && cfg!(windows) {
@@ -228,7 +234,13 @@ fn change_look(ctx: &Context, name: &str) {
 }
 
 /// The entries that have all the words of the text.
-fn find(catalog: &Catalog, open: Option<&str>, text: &str, is_reduced: bool) -> Vec<Entry> {
+fn find(
+    catalog: &Catalog,
+    open: Option<&str>,
+    databases: &Tree,
+    text: &str,
+    is_reduced: bool,
+) -> Vec<Entry> {
     let entry = |icon, name: String, command| Entry { icon, name, command };
     if Citation::is_in(text) {
         let entry = |it: Citation| {
@@ -262,6 +274,12 @@ fn find(catalog: &Catalog, open: Option<&str>, text: &str, is_reduced: bool) -> 
             entry(icon::LIGHTNING, format!("Faster searches in {open}"), Some(Command::Indexes)),
         ]);
     }
+    for database in &databases.all {
+        if !databases.is_shown(database.key) {
+            let name = format!("Go to the database {}", database.name);
+            all.push(entry(icon::DATABASE, name, Some(Command::Database(database.key))));
+        }
+    }
     let motion = if is_reduced { MOTION_ON } else { MOTION };
     all.extend([
         entry(icon::TERMINAL_WINDOW, "Write a query".into(), Some(Command::Go(View::Query))),
@@ -271,9 +289,10 @@ fn find(catalog: &Catalog, open: Option<&str>, text: &str, is_reduced: bool) -> 
         entry(icon::QUESTION, "Help".into(), Some(Command::Go(View::Help))),
         entry(icon::PLUS, "New collection".into(), Some(Command::NewCollection)),
         entry(icon::GLOBE, "Time zone".into(), Some(Command::Zone)),
-        entry(icon::BROWSER, "Open admin panel".into(), Some(Command::Panel)),
+        entry(icon::BROWSER, "Open Web view".into(), Some(Command::WebView)),
         entry(icon::MOON, THEME.into(), None),
         entry(icon::WIND, motion.into(), None),
+        entry(icon::FILE_PLUS, "Add a database".into(), Some(Command::AddDatabase)),
         entry(icon::SIGN_OUT, "Close database".into(), Some(Command::Close)),
     ]);
     let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();

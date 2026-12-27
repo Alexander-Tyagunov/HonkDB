@@ -1,4 +1,4 @@
-//! The requests of a command to the server at the other end of the tunnel.
+//! The requests of a command to a server, on this computer or at the other end of the tunnel.
 //!
 //! The other computer can be a wrong one, or somebody can have changed its server. So its answers have
 //! limits, and no text of it controls the terminal, see [`crate::term`].
@@ -21,16 +21,17 @@ use tokio::runtime::Runtime;
 use zeroize::Zeroizing;
 
 use super::Place;
+use super::address::Address;
 use super::lines::Lines;
 use super::tunnel::{Questions, Tunnel};
 use crate::frames::store::token_text;
-use crate::panel::hangup;
 use crate::serve::stop_signal;
 use crate::web::identity::Server;
 use crate::web::memory::Memory;
 use crate::web::prompt;
 use crate::web::secret::ServerToken;
 use crate::web::upstream::{Answer, Call, NewFile, NoAnswer, Opened, Replaces, Upstream};
+use crate::web_view::hangup;
 use crate::{files, target};
 
 /// For the answers that are in the memory at one time.
@@ -38,9 +39,11 @@ const MEMORY: usize = 1 << 30;
 
 /// The connection and the token. The token is only in the memory.
 pub struct Access {
-    pub tunnel: Tunnel,
+    /// Only for `ssh://`.
+    pub tunnel: Option<Tunnel>,
     pub server: Server,
     pub token: ServerToken,
+    pub address: Address,
 }
 
 impl Access {
@@ -49,33 +52,51 @@ impl Access {
         Self::open_with(place, Questions::Terminal, ask)
     }
 
-    /// `ask` gets the computer, the port and the certificate.
     pub fn open_with(
         place: Place,
         questions: Questions,
-        ask: impl FnOnce(&str, u16, Option<&Path>) -> Result<Zeroizing<String>>,
+        ask: impl FnOnce(&Place) -> Result<Zeroizing<String>>,
     ) -> Result<Self> {
-        let Place { host, port, token_file, server_cert } = place;
-        let name = host.to_string();
-        let tunnel = Tunnel::open(host, port, questions)?;
-        let server = Server::tunnel(tunnel.folder.to_path_buf(), server_cert.as_deref())?;
-        let text = match token_file {
-            Some(file) => token_text(&file)?,
-            None => ask(&name, port, server_cert.as_deref())?,
+        let cert = place.server_cert.as_deref();
+        let (tunnel, server) = match &place.address {
+            Address::Ssh(host) => {
+                let tunnel = Tunnel::open(host.clone(), place.port, questions)?;
+                let server = Server::tunnel(tunnel.folder.to_path_buf(), cert)?;
+                (Some(tunnel), server)
+            }
+            Address::Socket(folder) => (None, Server::socket(folder.clone())?),
+            Address::Here(here) => (None, Server::here(here.port, cert)?),
+        };
+        if let (Address::Here(_), None) = (&place.address, cert) {
+            // Also for a script, which can run while the server is stopped.
+            eprintln!(
+                "The token goes to the program at this computer, port {}. Nothing proves that it is \
+                 lobster serve. A socket or a certificate does.",
+                place.port
+            );
+        }
+        let text = match &place.token_file {
+            Some(file) => token_text(file)?,
+            None => ask(&place)?,
         };
         let token = ServerToken::new(text).context("this is not a token of lobster serve")?;
-        Ok(Self { tunnel, server, token })
+        Ok(Self { tunnel, server, token, address: place.address })
     }
 }
 
-fn ask(host: &str, port: u16, cert: Option<&Path>) -> Result<Zeroizing<String>> {
-    if cert.is_none() {
-        eprintln!(
-            "The token goes to the program at port {port} of {host}. SSH proves the computer, and not \
-             the program."
-        );
+fn ask(place: &Place) -> Result<Zeroizing<String>> {
+    let Place { address, port, server_cert, .. } = place;
+    let (place, proof) = match address {
+        Address::Ssh(host) => {
+            (format!("{host}, port {port}"), "SSH proves the computer, and not the program there.")
+        }
+        Address::Here(_) => (format!("this computer, port {port}"), ""),
+        Address::Socket(folder) => (folder.display().to_string(), ""),
+    };
+    if server_cert.is_none() && !proof.is_empty() {
+        eprintln!("The token goes to the program at {place}. {proof}");
     }
-    prompt::secret(&format!("Token for {host}, port {port}"), "Use --token-file FILE")
+    prompt::secret(&format!("Token for {place}"), "Use --token-file FILE")
 }
 
 pub struct Client {
@@ -141,8 +162,8 @@ impl Client {
         let is_waiting = Arc::new(AtomicBool::new(false));
         let unknown = format!(
             "nobody knows if the change is saved, because there is no complete answer. Look before you \
-             try again: lobster history ssh://{}",
-            access.tunnel.host()
+             try again: lobster history {}",
+            access.address
         );
         let (waits, text) = (Arc::clone(&is_waiting), unknown.clone());
         // The question for the token took over the signals, and the runtime never gives them back. The
@@ -315,19 +336,26 @@ impl Client {
         }
     }
 
+    /// The address of the server.
+    pub fn address(&self) -> &Address {
+        &self.access.address
+    }
+
     /// Ends this client, so that another runtime can use the connection.
     pub fn into_access(self) -> Access {
         self.access
     }
 }
 
-fn explain(tunnel: &mut Tunnel, error: anyhow::Error) -> anyhow::Error {
-    // The end of `ssh` and the end of its socket do not come at one time.
-    for _ in 0..4 {
-        if tunnel.is_over() {
-            return tunnel.lost();
+fn explain(tunnel: &mut Option<Tunnel>, error: anyhow::Error) -> anyhow::Error {
+    if let Some(tunnel) = tunnel {
+        // The end of `ssh` and the end of its socket do not come at one time.
+        for _ in 0..4 {
+            if tunnel.is_over() {
+                return tunnel.lost();
+            }
+            thread::sleep(Duration::from_millis(50));
         }
-        thread::sleep(Duration::from_millis(50));
     }
     error.context("there is no good answer from the database server")
 }

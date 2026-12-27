@@ -8,10 +8,10 @@ records and change them, ask queries, see charts, import and export files, and t
 For a database that only you use, on your own computer:
 
 ```bash
-lobster panel shop.lobster
+lobster web-view shop.lobster
 ```
 
-This opens the web app in your browser and signs you in as `panel`. This account can read and change the complete
+This opens the **Web view**: the web app in your browser, for this one database. It signs you in as `web-view`. This account can read and change the complete
 database. Stop the command with Ctrl-C. While it runs, no other program can open the database, and the desktop app can't either.
 
 The command needs no `lobster serve` and no account. The tokens and the accounts of the database do not work here, and their
@@ -31,7 +31,7 @@ If several people use the database, or programs need it at the same time, see [S
 When `lobster serve` runs on another computer, for example in a private network of a cloud, and you can reach it with `ssh`:
 
 ```bash
-lobster panel ssh://HOST
+lobster web-view ssh://HOST
 ```
 
 The web app runs on your computer, and its requests go through SSH to the server. The command asks for a
@@ -47,10 +47,10 @@ at the history before you make it again.
 
 ## Start it from the desktop app
 
-Open the database in the desktop app and select **Open admin panel**. The web app opens in your browser and signs you in. The database is
+Open the database in the desktop app and select **Open Web view**. The web app opens in your browser and signs you in. This database is
 closed in the desktop app until you select **Stop** there. This also stops when you close the desktop app.
 
-An encrypted database cannot do this yet. Close it in the app and use `lobster panel`.
+An encrypted database cannot do this yet. Close it in the app and use `lobster web-view`.
 
 ## Start it
 
@@ -244,8 +244,8 @@ A [live view](live-views.md) is a chart as a web page that updates itself. Other
 **Stop** takes the page away at once, for everybody.
 
 Your account can publish after the owner permits it with [`lobster token publish`](live-views.md#who-can-publish). Without this
-right, you see the list and cannot change it. With `lobster panel` and a file on your computer, you are the owner. The links then
-work only on this computer, while the command that **Live views** shows runs in a terminal. The numbers stay new while the panel is open.
+right, you see the list and cannot change it. With `lobster web-view` and a file on your computer, you are the owner. The links then
+work only on this computer, while the command that **Live views** shows runs in a terminal. The numbers stay new while the Web view is open.
 
 ### Export
 
@@ -348,7 +348,7 @@ cargo build -p lobster-cli
 ```
 
 ```bash
-node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,messages,marks,owners,covered,plots,records,edit,files,pictures,late-files,place,collection,helpers,rules,pattern,new-fields,panel,help}.mjs
+node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,messages,marks,owners,covered,plots,records,edit,files,pictures,late-files,place,collection,helpers,rules,pattern,new-fields,web-view,help}.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library. When a run ends, also after an

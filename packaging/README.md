@@ -139,14 +139,14 @@ Use example data only, and a test folder in place of Applications:
 5. After a rename of a field, the older version refuses the file and names `changed_schema`. The copy from before opens.
 6. `lobster serve` and `lobster web` run from inside the app. An import of an Excel file works in the web app: for this,
    `lobster` starts itself a second time.
-7. `lobster` is beside the program of the app in `Contents/MacOS`, because the button "Open admin panel" looks there.
+7. `lobster` is beside the program of the app in `Contents/MacOS`, because the button "Open Web view" looks there.
    Both have a signature and come from the same commit.
 8. The button works from Applications, also for a database in Documents: it opens the browser, and the person is signed
    in without typing. The password is not in the address after that, and not in the list of processes (`ps -axww`).
 9. **Stop** ends both servers, removes the temporary account, and the app opens the database again.
-10. After a crash of the app (`kill -KILL`), no `lobster` process of the panel is left, and the app can open the
+10. After a crash of the app (`kill -KILL`), no `lobster` process of the Web view is left, and the app can open the
     database.
-11. The panel answers only on this computer, and another user cannot open the folder of its socket.
+11. The Web view answers only on this computer, and another user cannot open the folder of its socket.
 
 ## The app and a server on one Mac
 

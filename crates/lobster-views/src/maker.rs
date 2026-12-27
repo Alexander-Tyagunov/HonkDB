@@ -201,7 +201,9 @@ impl Maker {
     /// after a change of a person.
     fn look(&self) -> Result<()> {
         let _turn = locked(&self.keeping);
-        let result = self.take_away();
+        // A panic is on the standard error already.
+        let result = catch_unwind(AssertUnwindSafe(|| self.take_away()))
+            .unwrap_or_else(|_| Err(anyhow!("the program has a defect. Its log has the place")));
         if result.is_err() {
             // First this, so that no reading on its way puts a page back.
             *locked(&self.known) = None;

@@ -38,6 +38,24 @@ can replace the app in Applications, and `sudo` would then start the replacement
 
 For a database on another computer, the app starts the `ssh` of your system, see [In the desktop app](server.md#in-the-desktop-app).
 
+### Several databases in one window
+
+**Databases** on the left side has all your databases with their collections, for example one for each of your apps.
+
+| You want | Do this |
+| --- | --- |
+| Add a database, or create one | Select **Add a database**, the plus next to **Databases**. You can choose several files at one time, or drop them on the window |
+| Go to another one | Select it or one of its collections, or type its name in **Go to** |
+| Close it, so that another program can open the file | Select **Close it** in its menu with three dots. It stays in the list |
+| Take it out of the list | Select **Remove from the list** in the same menu. The app deletes no database |
+
+- Several databases can be open at the same time. Each one keeps its own page, query and edits while you look at another one.
+- After its next start, the app shows the list and opens nothing. Select a database to open it. An encrypted one asks for its password each time, and one
+  on another computer for its token.
+- A database with an edit that is not saved does not close. The app shows you the edit.
+- The list has only the paths of the files, and the address, the port and the certificate of the other computers. It has no password and no
+  token. It is in `~/Library/Application Support/LobsterDB` on a Mac, in `~/.config/LobsterDB` on Linux, and in `%APPDATA%\LobsterDB` on Windows.
+
 **One program at a time can open a database.** Close the file in the app before you start `lobster serve` with it, and
 stop the server before you open the file in the app. When the file is in use, the app says so and changes nothing.
 
@@ -48,9 +66,9 @@ turn off Gatekeeper.
 
 To remove it, delete the app and the link in `/usr/local/bin`. Your databases stay where you saved them.
 
-### The admin panel
+### The Web view
 
-Open a database in the app, and select **Open admin panel**. The app closes the database and opens [the web app](web.md)
+Open a database in the app, and select **Open Web view**. The app closes this database and opens [the web app](web.md)
 in your browser, and you are signed in. Only this computer can reach it. To end it, select **Stop** in the app. The app
 then opens the database again. [Start it from the desktop app](web.md#start-it-from-the-desktop-app) has the details.
 
@@ -60,7 +78,7 @@ then opens the database again. [Start it from the desktop app](web.md#start-it-f
 is not always open: after some changes, the older version cannot open a file any more. See
 [Before you use a newer version](backup.md#before-you-use-a-newer-version).
 
-1. Close the app with Command-Q. Stop `lobster panel`, `lobster serve` and `lobster web` with Control-C, if they run.
+1. Close the app with Command-Q. Stop `lobster web-view`, `lobster serve` and `lobster web` with Control-C, if they run.
 2. Copy each database that you need, while no program uses it.
 3. Compare the checksum of the new disk image as above, and open it.
 4. Drag **LobsterDB** to **Applications**, and select **Replace**.
@@ -104,7 +122,7 @@ time. [Tokens](server.md#tokens) shows how to write it to a file and not to the 
 sudo -u lobsterdb lobster token add /var/lib/lobsterdb/main.lobster laptop --role read
 ```
 
-From your own computer, `lobster panel ssh://HOST` opens the database in your browser, and `lobster shell ssh://HOST` asks
+From your own computer, `lobster web-view ssh://HOST` opens the database in your browser, and `lobster shell ssh://HOST` asks
 queries, see [Use it from your computer over SSH](server.md#use-it-from-your-computer-over-ssh). A program needs a tunnel:
 
 ```bash

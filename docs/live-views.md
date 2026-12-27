@@ -46,8 +46,8 @@ their state. You can change, stop and remove them there.
 
 | Your database | Where you control its live views | Who shows the pages |
 | --- | --- | --- |
-| A file on your computer | The desktop app, or `lobster panel` | The app, after **Show them on this computer**, while it is open. With `lobster panel`, a command in a terminal |
-| On a server | Its web app, or `lobster panel ssh://HOST` | The machine of the database, at its port for live views |
+| A file on your computer | The desktop app, or `lobster web-view` | The app, after **Show them on this computer**, while it is open. With `lobster web-view`, a command in a terminal |
+| On a server | Its web app, or `lobster web-view ssh://HOST` | The machine of the database, at its port for live views |
 | On a server, from your computer | The desktop app, after **Connect to a cloud database** | The machine of the database, also when your computer is off |
 
 The desktop app and `ssh://HOST` do not accept an `admin` token. Use a token with the role `read` or `write` that [can publish](#who-can-publish).
@@ -195,4 +195,6 @@ The page has no script. A browser lets a page load itself again only with `allow
 - The settings of the views and the names that you confirmed are in `shop.lobster.views` beside the database. This file is not encrypted, and
   not in a backup. It keeps the name of a record that you purge, see [after a purge](after-purge.md).
 - All readers together get at most 1 MiB in a second, because public traffic can cost money. `--kib-per-second` changes this.
+  One network gets at most a quarter of it, after a start of 512 KiB. Each address of a load balancer counts as one network, so give a larger number
+  there when readers see `busy`. A proxy on the same machine has no such limit.
 - [Security](../SECURITY.md#live-views) has the protection and its limits.
