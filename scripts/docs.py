@@ -94,7 +94,7 @@ def page_id(path):
     return str(path.with_suffix("").as_posix()).lower()
 
 
-def for_agent(text, path, known):
+def for_agent(text, path, known, page_id=page_id):
     """Changes links to addresses, and leaves out pictures, which an agent cannot see here."""
 
     def change(match):
@@ -115,8 +115,8 @@ def for_agent(text, path, known):
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
 
 
-def sections(path, title, known):
-    """The page in parts, at each heading of level 2 or 3."""
+def sections(path, title, known, page_id=page_id, limit=True):
+    """The page in parts, at each heading of level 2 or 3. The website gives other names, and has pages without a limit."""
     text = path.read_text("utf-8")
     all_lines = text.splitlines()
     starts = [h for h in headings(text) if h[1] <= 3]
@@ -126,17 +126,17 @@ def sections(path, title, known):
     for i, (number, level, name, address) in enumerate(starts):
         end = starts[i + 1][0] - 1 if i + 1 < len(starts) else len(all_lines)
         above = {k: v for k, v in above.items() if k < level} | {level: LINK.sub(r"\2", name)}
-        body = for_agent("\n".join(all_lines[number:end]), path, known)
+        body = for_agent("\n".join(all_lines[number:end]), path, known, page_id)
         # A heading with only other headings below it has no text.
         if not body:
             continue
         place = [title] + [above[k] for k in sorted(above) if k > 1]
         # The change of links looks at one line, so a link with a line break in it would keep its file name.
-        broken = re.search(r"\]\([^()\s]*\.md[)#]", body)
+        broken = re.search(r"\]\((?!https:)[^()\s]*\.md[)#]", body)
         if broken:
             raise Wrong(f"{path.relative_to(ROOT)}:{number}: write the link '{broken[0]}' in one line")
         size = len(body.encode())
-        if size > MAX_SECTION:
+        if limit and size > MAX_SECTION:
             raise Wrong(f"{path.relative_to(ROOT)}:{number}: '{name}' has {size} bytes. Divide it")
         yield {
             "address": page if level == 1 else f"{page}#{address}",

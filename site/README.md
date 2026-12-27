@@ -1,6 +1,6 @@
 # The website
 
-One page that explains LobsterDB, and the documents. It is plain HTML, CSS and JavaScript, with no library.
+One page that explains LobsterDB, a page with the SDKs and tools, and the documents. It is plain HTML, CSS and JavaScript, with no library.
 Nothing publishes it.
 
 ```bash
@@ -12,16 +12,32 @@ python3 scripts/site.py serve
   people who ask their system for less motion, and for computers with little memory, few cores or no WebGL 2.
 - `main.js` moves the scene with the scroll. It draws only when something changes. After 40 slow frames it lowers
   the quality, and after three times it shows the pictures.
-- `scene.js` draws the blocks. `lobster.js` makes a solid model from the shapes of
+- `scene.js` draws the dots. `lobster.js` makes the lobster of dots from the shapes of
   `assets/mascot/night-rider.svg`.
-- `orders.bin` has the total, the status and the country of the 31,500 orders of `lobster demo`. So each block is
-  a real order of the demo shop, and the volume of a tower is its revenue.
+- `orders.bin` has the total, the status and the country of the 31,500 orders of `lobster demo`. So each dot is a
+  real order of the demo shop. Its height in the mountains is its total: the orders and the places are both sorted,
+  so the largest order gets the highest place. The height of a column is the revenue of the country.
+- `copy.js` adds the buttons that copy an example.
 - `_headers` has the security headers.
 - `docs.css` is for the documents. Their pages are not in this folder: `scripts/site_docs.py` makes them from
-  `docs/agent/docs.json`, so they have the text and the addresses of the help in the apps. They have no JavaScript.
+  `docs/`, with the text and the addresses of the help in the apps. The website also has the HTTP API, the SDKs and
+  the list of changes.
+- `docs.js` is the search in the documents. It loads all sections at the first search and looks at every one, so
+  it misses no section that has all of the words. The documents work without it.
+- `pages/` has the text of `tools.html` and `404.html`, and the links at the end of each page.
 
-`python3 scripts/site.py build FOLDER` writes the complete website to a new folder. Publish that folder, because
-the links to the documents lead nowhere in `site/`. It also has `llms.txt` and `docs/docs.json` for agents.
+`python3 scripts/site.py build FOLDER https://example.com` writes the complete website for that address to a new
+folder. Publish that folder, because the links to the documents lead nowhere in `site/`. With the address, the pages
+have a preview picture for chats, there is a `sitemap.xml`, and the links have no `.html`, because Cloudflare sends
+visitors to the short address anyway. Without the address, the pages work too.
+
+For agents, the folder has `llms.txt`, `llms-full.txt`, `docs/docs.json` and each page as Markdown.
+
+## When the repositories become public
+
+`PRIVATE` in `scripts/site_docs.py` holds the start of the addresses that visitors cannot open. The pages show their
+text without a link. Empty this line when the repositories are public. Then correct the sentences in `index.html` and
+`pages/tools.html` that say that something is private or has no release.
 
 ## The host must send the headers
 
@@ -57,7 +73,9 @@ Before a commit that changes the page, the demo shop or a query of the page:
 python3 scripts/site.py check target/release/lobster
 ```
 
-It runs the queries of the page and compares each number. It compares the policy, the headers, the links to other
+Before each release, `python3 scripts/site.py links` opens the addresses of other sites and lists the dead ones.
+
+The check runs the queries of the page and compares each number. It compares the policy, the headers, the links to other
 sites and the files in `site/` with fixed lists in the script. So a new file needs a new line there. The page can
 use only the elements and attributes on a list, and no comments, because Python and a browser can disagree on where a
 comment ends.
@@ -73,7 +91,9 @@ with a careful review of the change.
 
 The times in the table come from [docs/release-ready.md](../docs/release-ready.md).
 
-The still pictures `img/step-*.webp` are photos of the scene without its text. Take them again when the scene changes.
+The still pictures `img/step-*.webp` are photos of the scene without its text, and `img/social.jpg` is the preview for
+chats. Take them again when the scene changes. `img/app-*.webp` are parts of the pictures that `take_screenshots`
+makes, see `CLAUDE.md`.
 
 ## The fonts
 

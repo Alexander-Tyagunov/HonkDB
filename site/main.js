@@ -1,5 +1,7 @@
 // Starts the scene when the page may move, and draws only when something changes.
 
+import { copyButtons } from "./copy.js";
+
 const root = document.documentElement;
 const stage = document.querySelector(".stage");
 const canvas = stage.querySelector("canvas");
@@ -7,18 +9,14 @@ const tags = stage.querySelector(".tags");
 const steps = [...stage.querySelectorAll(".step")];
 const button = document.querySelector(".motion");
 
-const INTRO = 2.6; // seconds until all blocks stand
+const INTRO = 2.6; // seconds until all dots stand
 const CALM = 3.4; // seconds until the last movement that nobody asked for fades out
 // From good to simple. A slow computer goes down one line at a time, and then gets the pictures.
-const LEVELS = [
-  { dots: 2, shadow: 2048 },
-  { dots: 1.25, shadow: 1024 },
-  { dots: 1, shadow: 0 },
-];
+const LEVELS = [2, 1.25, 1]; // pixels of the drawing for each pixel of the page
 const SLOW = 28; // milliseconds between two frames
 
 if (root.classList.contains("moving")) start().catch(showPictures);
-copyButtons();
+copyButtons(document.querySelectorAll("pre.command"));
 motionButton();
 
 function showPictures(reason) {
@@ -35,7 +33,7 @@ async function start() {
       return answer.arrayBuffer();
     }),
   ]);
-  const scene = makeScene(canvas, new Uint8Array(bytes));
+  const scene = await makeScene(canvas, new Uint8Array(bytes));
   if (!scene) throw new Error("no fast WebGL 2");
 
   const state = {
@@ -50,14 +48,12 @@ async function start() {
   let running = false, visible = true, stopped = false, last = 0, begun = 0, slow = [];
 
   function fit() {
-    const { dots, shadow } = LEVELS[level];
-    const scale = Math.min(devicePixelRatio, dots);
+    const scale = Math.min(devicePixelRatio, LEVELS[level]);
     state.width = canvas.width = Math.round(canvas.clientWidth * scale);
     state.height = canvas.height = Math.round(canvas.clientHeight * scale);
     const style = getComputedStyle(stage), read = (name) => Number(style.getPropertyValue(name));
     state.shift = [read("--shift-x"), read("--shift-y")];
     state.room = read("--room");
-    scene.resizeMap(shadow);
     wake();
   }
 
@@ -240,24 +236,4 @@ function motionButton() {
     }
     location.reload();
   };
-}
-
-function copyButtons() {
-  for (const block of document.querySelectorAll("pre.command")) {
-    const copy = document.createElement("button"), code = block.querySelector("code");
-    copy.type = "button";
-    copy.textContent = "Copy";
-    copy.setAttribute("aria-label", `Copy: ${code.textContent}`);
-    copy.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(code.textContent);
-        copy.textContent = "Copied";
-      } catch {
-        getSelection().selectAllChildren(code);
-        copy.textContent = "Selected";
-      }
-      setTimeout(() => (copy.textContent = "Copy"), 1600);
-    });
-    block.append(copy);
-  }
 }

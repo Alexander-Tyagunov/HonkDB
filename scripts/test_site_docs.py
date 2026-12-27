@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests of scripts/site_docs.py: python3 scripts/test_site_docs.py"""
 
+import json
+import re
 import sys
 import unittest
 
@@ -35,8 +37,38 @@ class Pages(unittest.TestCase):
     def test_each_link_of_the_documents_leads_somewhere(self):
         files = site_docs.pages(START)
         self.assertIn(b'<h2 id="follow-a-link">Follow a link</h2>', files["docs/query-guide.html"])
-        self.assertIn(b"](docs/query-guide.html)", files["llms.txt"])
-        self.assertNotIn(b".md)", files["llms.txt"])
+        self.assertIn(b"](docs/query-guide.md)", files["llms.txt"])
+        self.assertNotIn(b".html)", files["llms.txt"])
+
+    def test_an_agent_gets_each_page_as_markdown(self):
+        files = site_docs.pages(START, "https://example.com")
+        pages = {name for name in files if name.startswith("docs/") and name.endswith(".html")} - {"docs/index.html"}
+        for name in pages:
+            text = files[name.replace(".html", ".md")].decode()
+            self.assertTrue(text.startswith("# "), name)
+            for link in re.findall(r"\]\(([a-z-]+\.md)", text):
+                self.assertIn(f"docs/{link}", files, name)
+        self.assertIn(b"](https://example.com/docs/query-guide.md)", files["llms.txt"])
+        whole = files["llms-full.txt"].decode()
+        self.assertEqual(len(re.findall("^# ", re.sub("(?ms)^( *`{3,}).*?^\\1$", "", whole), re.M)), len(pages) + 1)
+
+    def test_no_page_leads_to_a_private_repository(self):
+        for name, data in site_docs.pages(START).items():
+            if name.endswith((".html", ".md")):
+                self.assertNotRegex(data.decode(), f'(href="|\\]\\(){site_docs.PRIVATE}', name)
+
+    def test_the_search_has_each_section_and_plain_words(self):
+        files = site_docs.pages(START)
+        rows = json.loads(files["docs/search.json"])
+        for address, _, _ in rows:
+            page, _, heading = address.partition("#")
+            self.assertIn(f"docs/{page}", files)
+            if heading:
+                self.assertIn(f'id="{heading}"'.encode(), files[f"docs/{page}"])
+        self.assertEqual(site_docs.plain("| a | b |\n| --- | --- |\n| `c` | [d](e) |\n```sh\nf | g\n```"), "a b c d f g")
+
+    def test_an_empty_header_is_a_cell(self):
+        self.assertIn("<tr><td></td><th>b</th></tr>", self.text("| | b |\n| --- | --- |\n| c | d |"))
 
     def test_a_link_to_nothing_is_an_error(self):
         page = '<a href="b.html#x">a</a>'
