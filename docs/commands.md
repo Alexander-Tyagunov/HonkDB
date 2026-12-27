@@ -259,6 +259,7 @@ you can read the section and compare. `--json` prints what the agent gets.
 | `lobster web-account remove DB NAME` | removes the person and the token of this person |
 | `lobster frames start` | shows the published plots to the pages of a website on this computer |
 | `lobster frames publish NAME` | checks a prepared plot, shows it, asks, and publishes it. [Live frames](frames.md) has the other commands |
+| `lobster views serve --from DIR` | sends the finished pages of live views to readers, on `127.0.0.1:7720`. It has no way to the database |
 | `lobster charts add NAME` | checks a prepared plot, shows what goes out, asks, and adds it. [Charts](charts.md) has the other commands |
 | `lobster charts write --to DIR` | keeps the pages of all charts up to date in this folder, and opens no port |
 

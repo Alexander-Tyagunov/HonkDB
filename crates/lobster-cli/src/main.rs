@@ -40,6 +40,8 @@ mod term;
 mod test_dir;
 mod token;
 mod values;
+#[cfg(unix)]
+mod views;
 mod visible;
 mod web;
 
@@ -252,6 +254,16 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
         words: Vec<String>,
     },
+    /// Show live views of a database to other people, at a port that has no way to the data
+    #[cfg(unix)]
+    #[command(subcommand)]
+    Views(views::Command),
+    /// Works only on macOS and Linux
+    #[cfg(not(unix))]
+    Views {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        words: Vec<String>,
+    },
     /// Keep charts up to date as finished web pages in a folder, for another computer or a cloud
     #[cfg(unix)]
     #[command(subcommand)]
@@ -315,6 +327,7 @@ fn main() -> ExitCode {
                 | Command::WebFile { .. }
                 | Command::Frames { .. }
                 | Command::Charts { .. }
+                | Command::Views { .. }
         );
     #[cfg(unix)]
     let needs_key = needs_key && !matches!(command, Command::SshGuard(_));
@@ -424,6 +437,10 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Frames(command) => frames::run(command)?,
         #[cfg(not(unix))]
         Command::Frames { .. } => bail!("lobster frames works only on macOS and Linux"),
+        #[cfg(unix)]
+        Command::Views(command) => views::run(&command)?,
+        #[cfg(not(unix))]
+        Command::Views { .. } => bail!("lobster views works only on macOS and Linux"),
         #[cfg(unix)]
         Command::Charts(command) => charts::run(command)?,
         #[cfg(not(unix))]

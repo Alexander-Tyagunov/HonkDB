@@ -23,6 +23,8 @@ EnvironmentFile=-/etc/lobsterdb/server.conf
 ExecStart=/usr/bin/lobster serve /var/lib/lobsterdb/main.lobster --backup-dir /var/lib/lobsterdb-backup/new --backup-group-read $LOBSTERDB_OPTIONS
 # The server puts a copy into "new" only when an admin token asks for it. lobsterdb-backup.service takes it from there.
 ReadWritePaths=/var/lib/lobsterdb-backup/new
+# With the option --views, the server puts the finished pages of live views here. It never reads them.
+ReadWritePaths=-/run/lobsterdb-views
 InaccessiblePaths=/var/lib/lobsterdb-backup/copies -/etc/lobsterdb
 # A machine in a cloud gets its login at these addresses, and the server needs none. The last one also sends the health
 # checks of a load balancer of Azure. For those, add IPAddressAllow=168.63.129.16 with "systemctl edit lobsterdb".

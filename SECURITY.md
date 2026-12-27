@@ -55,7 +55,7 @@ export. The app has no web view, does not use the network and never executes the
 
 ## The server
 
-Only `lobster serve`, `lobster web`, `lobster frames` and `lobster charts` use the network. `lobster charts` listens on no port. [docs/server.md](docs/server.md) has all limits.
+Only `lobster serve`, `lobster web`, `lobster frames`, `lobster views` and `lobster charts` use the network. `lobster charts` listens on no port. [docs/server.md](docs/server.md) has all limits.
 
 - It listens on `127.0.0.1`, and takes the same port on `[::1]`, or it does not start. It also does not start when another program answers on that port. Another address needs TLS, or a flag that says what is wrong with it.
 - A port on this computer does not tell a client who answers: when the server does not run, another user of the computer can take
@@ -445,6 +445,38 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
 - A token with the role `write` can change the values in the records, and the frame then shows the new values.
 - The name `frames.localhost` is tested only in Chrome.
 - A program of the same user can read the token of each frame.
+
+### The port for live views
+
+`lobster views serve` sends finished pages to readers. It is the only program of LobsterDB whose port can be for everybody, and it runs on the
+computer of the database. So it has nothing worth taking:
+
+- **It has no way to the data.** It knows no token and no key, opens no connection, and reads only the folder with the pages. `lobster serve`
+  writes this folder and never reads it. A reader never starts a query.
+- **A stranger gets only a page whose name they know.** The name has 128 random bits. All other requests get one equal answer, also those with a
+  parameter or with another method. There is no list. The network decides who reaches the port, and the program does not know its readers.
+- **A page keeps its rules.** The website that can show it and its last moment are in the file of the page. The header forbids scripts, forms and
+  other addresses. A page that is a link, too large or from another user does not go out.
+- **It shows nothing without the server.** When the server gives no sign for one hour, or a sign from the future, all pages are gone.
+- **One reader cannot take all places.** There are 256 connections, and 64 for one network. After 30 seconds, each one ends. All
+  readers together get 1 MiB in a second, because a public port can cost traffic. The program writes no request to its log.
+
+With the Debian package, systemd keeps the program apart from the database. **The port is closed until root enables `lobsterdb-views.socket`**, and then
+it is open only on this computer:
+
+- The program has a user of its own, who cannot open the database, its settings and its backups, and cannot change a page.
+- systemd opens the port. The program has no network of its own.
+- **A connection of a reader still belongs to the network of the machine**, and `connect` can point it at the database server or at the address where a
+  cloud gives the login of the machine. So the calls `connect`, `sendto`, `sendmsg`, `sendmmsg` and `socket` are refused, and those of `io_uring`. The
+  program sends with `write`.
+- **It cannot take the port of the database server** while that one restarts, because `bind` and `listen` are refused too.
+- It has 256 MiB of memory and a small part of the processors. When the memory of the machine is full, it ends before the database.
+
+What this does not protect:
+
+- **Without systemd, nothing keeps the program apart**, for example on macOS or when you start it yourself. It then accepts only an address of this computer.
+- Who takes over the program can see all published pages and send wrong ones, also with a script, until it ends.
+- The processor, the network line and the kernel of the machine are shared. Only a provider can stop a very large flood.
 
 ### Charts as files
 

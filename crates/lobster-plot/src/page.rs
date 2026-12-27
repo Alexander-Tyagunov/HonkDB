@@ -74,8 +74,9 @@ pub fn empty_live_page(minutes: u32) -> Result<String> {
     out.finish()
 }
 
-/// The rules of the page for a browser.
-fn page_policy() -> String {
+/// The rules of each page for a browser. A server can send them too, with more of them after a semicolon.
+#[must_use]
+pub fn page_policy() -> String {
     format!("default-src 'none'; style-src 'sha256-{STYLE_HASH}'")
 }
 

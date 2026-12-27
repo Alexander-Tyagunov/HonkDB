@@ -13,4 +13,5 @@ Description: small database in one file, with a server for programs and agents
  for data needs a token.
  .
  A backup each hour and a service for the key of an encrypted database are
- there too. Both are off until you write their settings.
+ there too. Both are off until you write their settings. So is the port that
+ shows live views to other people.
