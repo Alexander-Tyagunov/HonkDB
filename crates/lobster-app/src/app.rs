@@ -1,4 +1,4 @@
-//! The window: the start screen or an open database.
+//! The window: the databases of the person, and one of them or the start screen.
 
 use std::path::Path;
 
@@ -7,12 +7,16 @@ use lobster_plot::Plot;
 
 use crate::cited::{Citation, CitedQuery};
 use crate::cloud::Place;
+use crate::data::Database;
+use crate::entry::{self, Entry, Screen, absolute, known};
+use crate::known::{Known, List};
 use crate::panel::{Closed, Panel, Programs};
 use crate::share::{self, Picture};
 use crate::shot;
-use crate::start::Start;
+use crate::start::{Done, Start};
 use crate::task::{FILE_FAULT, Task, finished};
 use crate::theme::{palette, shadow};
+use crate::tree::{self, Pick, Tree};
 use crate::values::Values;
 use crate::workspace::Workspace;
 
@@ -26,19 +30,17 @@ const RECOVERED: &str = "One part of this file is damaged, and the app uses the 
                          your disk.";
 
 pub struct App {
-    screen: Screen,
+    databases: Vec<Entry>,
+    /// The place of the database that the window shows. `None` is the start screen.
+    shown: Option<usize>,
+    start: Start,
+    list: List,
+    last_key: u64,
     /// A short message and the time when it goes away.
     notice: Option<(String, f64)>,
     /// A picture of a chart on its way to a file.
     saving: Option<Task<Result<String, String>>>,
     pub programs: Programs,
-}
-
-enum Screen {
-    Start(Start),
-    Open(Box<Workspace>),
-    /// The admin panel has the database.
-    Panel(Box<Panel>),
 }
 
 /// What a view asks the window to do.
@@ -71,6 +73,8 @@ pub enum Action {
     Changed(String),
     /// Like `Changed`, but the text has the steps after a purge and stays longer.
     Purged(String),
+    /// Something in the list of all databases.
+    Database(Pick),
     /// Closes the database here, and opens the admin panel for it.
     Panel,
     /// Closes the database.
@@ -87,93 +91,129 @@ impl App {
     /// Makes the app. It opens the database at `path` when there is one.
     pub fn new(path: Option<&Path>) -> Self {
         let mut app = Self {
-            screen: Screen::Start(Start::default()),
+            databases: Vec::new(),
+            shown: None,
+            start: Start::default(),
+            list: List::default(),
+            last_key: 0,
             notice: None,
             saving: None,
             programs: Programs::default(),
         };
         if let Some(path) = path {
-            app.screen = match lobster_core::Database::open(path) {
+            let screen = match lobster_core::Database::open(path) {
                 Ok(db) => {
                     // The clock of the window starts at zero.
                     app.notice = db.is_recovered().then(|| (RECOVERED.into(), WARNING_TIME));
                     Screen::Open(Box::new(Workspace::new(db.into(), path)))
                 }
-                Err(error) => Screen::Start(Start::with_error(path, &error)),
+                Err(error) => Screen::Opening(Box::new(Start::with_error(path, &error))),
             };
+            app.add(Known::File(absolute(path)), screen);
         }
         app
     }
 
+    /// Shows the databases of this list too, and keeps it up to date. None of them opens by itself: an open file
+    /// is not free for other programs.
+    pub fn with_list(mut self, list: List) -> Self {
+        self.list = list;
+        let own = std::mem::take(&mut self.databases);
+        match self.list.read() {
+            Ok(all) => {
+                for known in all {
+                    self.add(known, Screen::Closed);
+                }
+            }
+            Err(error) => self.notice = Some((error, WARNING_TIME)),
+        }
+        self.shown = None;
+        for entry in own {
+            let is_open = matches!(entry.screen, Screen::Open(_));
+            let known = entry.known.clone();
+            self.add(entry.known, entry.screen);
+            if is_open && let Err(error) = self.list.add(&known) {
+                self.notice = Some((error, WARNING_TIME));
+            }
+        }
+        self
+    }
+
+    /// Shows this database. One that is in the list already keeps its place there.
+    fn add(&mut self, known: Known, screen: Screen) {
+        self.last_key += 1;
+        let entry = Entry { key: self.last_key, known, screen, is_expanded: true };
+        let at = self.databases.iter().position(|one| one.known.is_same(&entry.known));
+        let at = at.unwrap_or(self.databases.len());
+        if at < self.databases.len() {
+            self.databases[at] = entry;
+        } else {
+            self.databases.push(entry);
+        }
+        self.shown = Some(at);
+    }
+
+    /// Opens a file, or shows it when it is open.
+    fn open_file(&mut self, ui: &Ui, path: &Path) {
+        let known = Known::File(absolute(path));
+        match self.databases.iter().position(|one| one.known.is_same(&known)) {
+            Some(at) => self.show_database(ui, at),
+            None => {
+                let start = Start::of_file(ui, absolute(path));
+                self.add(known, Screen::Opening(Box::new(start)));
+            }
+        }
+    }
+
+    /// Shows a database of the list, and opens it when it is closed.
+    fn show_database(&mut self, ui: &Ui, at: usize) {
+        let entry = &mut self.databases[at];
+        if matches!(entry.screen, Screen::Closed) {
+            entry.screen = Screen::Opening(Box::new(match &entry.known {
+                Known::File(path) => Start::of_file(ui, path.clone()),
+                Known::Cloud(place) => Start::connect_again(place.clone()),
+            }));
+            entry.is_expanded = true;
+        }
+        self.shown = Some(at);
+    }
+
     pub fn show(&mut self, ui: &mut Ui) {
-        match &mut self.screen {
-            Screen::Start(start) => {
-                if let Some((db, path)) = start.show(ui, &self.programs.lobster) {
-                    if db.file().is_some_and(lobster_core::Database::is_recovered) {
-                        let until = ui.input(|i| i.time) + WARNING_TIME;
-                        self.notice = Some((RECOVERED.into(), until));
-                    }
-                    self.screen = Screen::Open(Box::new(Workspace::new(db, &path)));
-                }
-            }
-            Screen::Open(workspace) => {
-                for action in workspace.show(ui, &self.programs) {
-                    match action {
-                        Action::Close => {
-                            self.screen = Screen::Start(Start::default());
-                            break;
-                        }
-                        Action::Reconnect(place) => {
-                            self.screen = Screen::Start(Start::connect_again(place));
-                            break;
-                        }
-                        Action::Reload => workspace.reload(),
-                        Action::Panel if workspace.is_encrypted() => {
-                            self.notice =
-                                Some((NO_PANEL.into(), ui.input(|i| i.time) + NOTICE_TIME));
-                        }
-                        Action::Panel => {
-                            let path = workspace.path().to_owned();
-                            // This closes the database, because the panel needs the file alone.
-                            self.screen = Screen::Start(Start::default());
-                            let panel = Panel::start(ui, path, &self.programs);
-                            self.screen = Screen::Panel(Box::new(panel));
-                            break;
-                        }
-                        Action::Upgrade => {
-                            let path = workspace.path().to_owned();
-                            // This closes the database, because an upgrade needs the file alone.
-                            self.screen = Screen::Start(Start::default());
-                            if let Screen::Start(start) = &mut self.screen {
-                                start.upgrade(ui, path);
-                            }
-                            break;
-                        }
-                        Action::Changed(message) => {
-                            let until = ui.input(|i| i.time) + NOTICE_TIME;
-                            self.notice = Some((message, until));
-                            workspace.reload();
-                        }
-                        Action::Saved(message) => {
-                            self.notice = Some((message, ui.input(|i| i.time) + NOTICE_TIME));
-                        }
-                        Action::Purged(message) => {
-                            let until = ui.input(|i| i.time) + WARNING_TIME;
-                            self.notice = Some((message, until));
-                            workspace.query.forget();
-                            workspace.reload();
-                        }
-                        other => workspace.go(ui.ctx(), other),
+        self.open_dropped(ui);
+        self.follow(ui);
+        let tree = entry::tree(&self.databases, self.shown);
+        if let Some(at) = self.shown {
+            let entry = &mut self.databases[at];
+            if let Screen::Open(workspace) = &mut entry.screen {
+                let actions = workspace.show(ui, &self.programs, entry.key, &tree);
+                let key = entry.key;
+                for action in actions {
+                    self.act(ui, action);
+                    // The rest was about the database that was here before.
+                    if self.shown.is_none_or(|at| self.databases[at].key != key) {
+                        break;
                     }
                 }
+            } else {
+                self.show_sidebar(ui, &tree);
+                // The list can have changed the place.
+                self.show_other(ui);
             }
-            Screen::Panel(panel) => {
-                if let Some(Closed(message)) = panel.show(ui) {
-                    let until = ui.input(|i| i.time) + NOTICE_TIME;
-                    self.notice = message.map(|message| (message, until));
-                    let mut start = Start::default();
-                    start.open(ui, panel.path.clone());
-                    self.screen = Screen::Start(start);
+        } else {
+            if !tree.all.is_empty() {
+                self.show_sidebar(ui, &tree);
+            }
+            if self.shown.is_none()
+                && let Some(done) = self.start.show(ui, &self.programs.lobster)
+            {
+                self.start = Start::default();
+                match done {
+                    Done::Open(db, path) => self.add_open(ui, db, &path),
+                    Done::Files(paths) => {
+                        for path in paths {
+                            self.open_file(ui, &path);
+                        }
+                    }
                 }
             }
         }
@@ -182,6 +222,225 @@ impl App {
         if !shot::is_on(ui.ctx()) {
             self.show_notice(ui);
         }
+    }
+
+    /// Adds a database that is open. It takes the place of an earlier connection to the same one, but not
+    /// the edits there that are not saved.
+    fn add_open(&mut self, ui: &Ui, db: Database, path: &Path) {
+        let known = known(&db, path);
+        if let Some(at) = self.databases.iter().position(|one| one.known.is_same(&known)) {
+            self.close(at);
+            if !matches!(self.databases[at].screen, Screen::Closed) {
+                return;
+            }
+        }
+        self.add(known, Screen::Closed);
+        if let Some(at) = self.shown {
+            self.opened(ui, at, db, path);
+        }
+    }
+
+    fn show_sidebar(&mut self, ui: &mut Ui, tree: &Tree) {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, palette(ui).window);
+        if let Some(pick) = tree::sidebar(ui, |ui| tree.show(ui, 0.0, None)) {
+            self.pick(ui, pick);
+        }
+    }
+
+    /// The page of a database that is not open here.
+    fn show_other(&mut self, ui: &mut Ui) {
+        let Some(at) = self.shown else { return };
+        let entry = &mut self.databases[at];
+        let (mut done, mut closed) = (None, None);
+        ui.push_id(entry.key, |ui| match &mut entry.screen {
+            Screen::Opening(start) => done = start.show(ui, &self.programs.lobster),
+            Screen::Panel(panel) => closed = panel.show(ui),
+            Screen::Closed | Screen::Open(_) => {}
+        });
+        if let Some(closed) = closed {
+            self.panel_closed(ui, at, closed);
+        } else if let Some(Done::Open(db, path)) = done {
+            self.opened(ui, at, db, &path);
+        } else if let Screen::Opening(start) = &self.databases[at].screen
+            && start.is_over()
+        {
+            self.databases[at].screen = Screen::Closed;
+            self.shown = None;
+        }
+    }
+
+    /// Follows the work for the databases that the window does not show.
+    fn follow(&mut self, ui: &Ui) {
+        for at in 0..self.databases.len() {
+            match &mut self.databases[at].screen {
+                Screen::Opening(start) => {
+                    if let Some(Done::Open(db, path)) = start.poll() {
+                        self.opened(ui, at, db, &path);
+                    }
+                }
+                Screen::Panel(panel) => {
+                    if let Some(closed) = panel.poll(ui) {
+                        self.panel_closed(ui, at, closed);
+                    }
+                }
+                Screen::Closed | Screen::Open(_) => {}
+            }
+        }
+    }
+
+    fn opened(&mut self, ui: &Ui, at: usize, db: Database, path: &Path) {
+        if db.file().is_some_and(lobster_core::Database::is_recovered) {
+            self.tell(ui, RECOVERED, WARNING_TIME);
+        }
+        let entry = &mut self.databases[at];
+        // The person can correct the address in the question for the token.
+        let known = known(&db, path);
+        let old = std::mem::replace(&mut entry.known, known.clone());
+        entry.screen = Screen::Open(Box::new(Workspace::new(db, path)));
+        let removed = if old.is_same(&known) { Ok(()) } else { self.list.remove(&old) };
+        if let Err(error) = removed.and_then(|()| self.list.add(&known)) {
+            self.tell(ui, error, WARNING_TIME);
+        }
+    }
+
+    fn panel_closed(&mut self, ui: &Ui, at: usize, Closed(message): Closed) {
+        if let Some(message) = message {
+            self.tell(ui, message, NOTICE_TIME);
+        }
+        let entry = &mut self.databases[at];
+        if let Known::File(path) = &entry.known {
+            entry.screen = Screen::Opening(Box::new(Start::of_file(ui, path.clone())));
+        }
+    }
+
+    /// Does what a view of the shown database asks for. An earlier action can have closed it.
+    fn act(&mut self, ui: &Ui, action: Action) {
+        let Some(at) = self.shown else { return };
+        let entry = &mut self.databases[at];
+        let Screen::Open(workspace) = &mut entry.screen else { return };
+        let path = workspace.path().to_owned();
+        match action {
+            Action::Database(pick) => self.pick(ui, pick),
+            Action::Close => self.close(at),
+            Action::Reconnect(place) => {
+                entry.screen = Screen::Opening(Box::new(Start::connect_again(place)));
+            }
+            Action::Reload => workspace.reload(),
+            Action::Panel if workspace.is_encrypted() => self.tell(ui, NO_PANEL, NOTICE_TIME),
+            Action::Panel => {
+                // This closes the database, because the panel needs the file alone.
+                entry.screen = Screen::Closed;
+                entry.screen = Screen::Panel(Box::new(Panel::start(ui, path, &self.programs)));
+            }
+            Action::Upgrade => {
+                // This closes the database, because an upgrade needs the file alone.
+                entry.screen = Screen::Closed;
+                entry.screen = Screen::Opening(Box::new(Start::upgrade(ui, path)));
+            }
+            Action::Changed(message) => {
+                workspace.reload();
+                self.tell(ui, message, NOTICE_TIME);
+            }
+            Action::Saved(message) => self.tell(ui, message, NOTICE_TIME),
+            Action::Purged(message) => {
+                workspace.query.forget();
+                workspace.reload();
+                self.tell(ui, message, WARNING_TIME);
+            }
+            other => workspace.go(ui.ctx(), other),
+        }
+    }
+
+    fn pick(&mut self, ui: &Ui, pick: Pick) {
+        ui.ctx().request_repaint();
+        let key = match &pick {
+            Pick::Add => {
+                self.shown = None;
+                return;
+            }
+            // Only the view of a database can do this.
+            Pick::NewCollection => return,
+            Pick::Show(key)
+            | Pick::Expand(key)
+            | Pick::Collection(key, _)
+            | Pick::Close(key)
+            | Pick::Forget(key) => *key,
+        };
+        // It is gone when an earlier action of this frame removed it.
+        let Some(at) = self.databases.iter().position(|one| one.key == key) else { return };
+        match pick {
+            Pick::Show(_) => self.show_database(ui, at),
+            Pick::Expand(_) => {
+                let entry = &mut self.databases[at];
+                entry.is_expanded = !entry.is_expanded;
+            }
+            Pick::Collection(_, name) => {
+                self.show_database(ui, at);
+                if let Screen::Open(workspace) = &mut self.databases[at].screen {
+                    workspace.open_collection(name);
+                }
+            }
+            Pick::Close(_) => self.close(at),
+            Pick::Forget(_) => self.forget(ui, at),
+            Pick::Add | Pick::NewCollection => {}
+        }
+    }
+
+    /// Closes a database and takes it from the list. Its file stays.
+    fn forget(&mut self, ui: &Ui, at: usize) {
+        self.close(at);
+        if !matches!(self.databases[at].screen, Screen::Closed) {
+            return;
+        }
+        let entry = self.databases.remove(at);
+        self.shown = match self.shown {
+            Some(shown) if shown == at => None,
+            Some(shown) if shown > at => Some(shown - 1),
+            shown => shown,
+        };
+        if let Err(error) = self.list.remove(&entry.known) {
+            self.tell(ui, error, WARNING_TIME);
+        }
+    }
+
+    /// Closes a database, which stays in the list. One with edits that are not saved comes to the front.
+    fn close(&mut self, at: usize) {
+        match &mut self.databases[at].screen {
+            Screen::Open(workspace) => {
+                if !workspace.can_close() {
+                    self.shown = Some(at);
+                    return;
+                }
+            }
+            // The panel must stop first.
+            Screen::Panel(_) => return,
+            Screen::Closed | Screen::Opening(_) => {}
+        }
+        self.databases[at].screen = Screen::Closed;
+        if self.shown == Some(at) {
+            self.shown = None;
+        }
+    }
+
+    /// Opens the databases that the person drops on the window. The other files are for an import.
+    fn open_dropped(&mut self, ui: &Ui) {
+        let mut paths = Vec::new();
+        ui.input_mut(|input| {
+            input.raw.dropped_files.retain(|file| {
+                let is_ours = file.path().extension().is_some_and(|end| end == "lobster");
+                if is_ours {
+                    paths.push(file.path().to_owned());
+                }
+                !is_ours
+            });
+        });
+        for path in paths {
+            self.open_file(ui, &path);
+        }
+    }
+
+    fn tell(&mut self, ui: &Ui, message: impl Into<String>, time: f64) {
+        self.notice = Some((message.into(), ui.input(|i| i.time) + time));
     }
 
     /// Writes the picture of a chart when the window gives it.
@@ -227,12 +486,12 @@ impl App {
 
     #[cfg(test)]
     pub fn is_open(&self) -> bool {
-        matches!(self.screen, Screen::Open(_))
+        self.shown.is_some_and(|at| matches!(self.databases[at].screen, Screen::Open(_)))
     }
 
     #[cfg(all(test, unix))]
     pub fn panel(&self) -> Option<&Panel> {
-        match &self.screen {
+        match &self.databases[self.shown?].screen {
             Screen::Panel(panel) => Some(panel),
             _ => None,
         }
@@ -240,7 +499,8 @@ impl App {
 
     #[cfg(test)]
     pub fn workspace(&mut self) -> &mut Workspace {
-        match &mut self.screen {
+        let at = self.shown.expect("a database is shown");
+        match &mut self.databases[at].screen {
             Screen::Open(workspace) => workspace,
             _ => panic!("no database is open"),
         }

@@ -8,6 +8,7 @@ use std::net::TcpStream;
 use std::process::Command;
 
 use super::*;
+use crate::known::{Known, List};
 use crate::panel::Programs;
 
 #[path = "../../../lobster-cli/tests/common/dir.rs"]
@@ -268,6 +269,43 @@ fn a_connection_that_does_not_open_says_why() {
     remote.click("Cancel");
     remote.far.is_clean();
     remote.wait("Create a demo shop");
+}
+
+#[test]
+fn a_cloud_database_stands_next_to_a_file_and_the_list_has_no_token() {
+    let mut remote = Remote::new("app-both");
+    let path = remote.shop.dir.join("bakery.lobster");
+    drop(Database::create_with_history(&path).unwrap());
+    let file = remote.shop.dir.join("databases.json");
+    let list = List::at(file.clone());
+    list.add(&Known::File(path)).unwrap();
+    let programs = remote.shop.ui.state().programs.clone();
+    remote.shop.ui = harness(App::new(None).with_list(list), Theme::Light);
+    remote.shop.ui.state_mut().programs = programs.clone();
+    remote.shop.ui.run_steps(5);
+    remote.click("Add a database");
+    remote.connect("read");
+    remote.shop.open_listed("bakery");
+    assert!(remote.shop.has("Import a file"));
+    // Its collections stay in the list, and a click goes back to it.
+    remote.click("customers");
+    let name = remote.far_value("customers | sort id | take 1 | select name");
+    remote.wait(&name);
+    assert!(!remote.shop.has("Import a file"));
+
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains(PLACE) && !text.contains("lob_"), "{text}");
+    for role in ["read", "write"] {
+        assert!(!text.contains(&remote.token(role)), "{text}");
+    }
+    // After the next start, the person gives the token again.
+    remote.shop.ui = harness(App::new(None).with_list(List::at(file)), Theme::Light);
+    remote.shop.ui.state_mut().programs = programs;
+    remote.shop.ui.run_steps(5);
+    remote.click(PLACE);
+    assert!(remote.shop.has_input(PLACE) && remote.shop.has("Token"));
+    remote.click("Cancel");
+    assert!(remote.shop.has("Create a demo shop"));
 }
 
 #[test]

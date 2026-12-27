@@ -14,6 +14,7 @@ use std::thread;
 use std::time::Duration;
 
 use eframe::egui::Context;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use zeroize::Zeroizing;
 
@@ -32,7 +33,8 @@ const LAST_TEXT: Duration = Duration::from_secs(3);
 const LOOK: Duration = Duration::from_millis(50);
 
 /// Where a database is.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Place {
     /// The address for `ssh`, for example `anna@db.example.com`.
     pub host: String,

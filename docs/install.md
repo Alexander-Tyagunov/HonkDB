@@ -38,6 +38,24 @@ can replace the app in Applications, and `sudo` would then start the replacement
 
 For a database on another computer, the app starts the `ssh` of your system, see [In the desktop app](server.md#in-the-desktop-app).
 
+### Several databases in one window
+
+**Databases** on the left side has all your databases with their collections, for example one for each of your apps.
+
+| You want | Do this |
+| --- | --- |
+| Add a database, or create one | Select **Add a database**, the plus next to **Databases**. You can choose several files at one time, or drop them on the window |
+| Go to another one | Select it or one of its collections, or type its name in **Go to** |
+| Close it, so that another program can open the file | Select **Close it** in its menu with three dots. It stays in the list |
+| Take it out of the list | Select **Remove from the list** in the same menu. The app deletes no database |
+
+- Several databases can be open at the same time. Each one keeps its own page, query and edits while you look at another one.
+- After its next start, the app shows the list and opens nothing. Select a database to open it. An encrypted one asks for its password each time, and one
+  on another computer for its token.
+- A database with an edit that is not saved does not close. The app shows you the edit.
+- The list has only the paths of the files, and the address, the port and the certificate of the other computers. It has no password and no
+  token. It is in `~/Library/Application Support/LobsterDB` on a Mac, in `~/.config/LobsterDB` on Linux, and in `%APPDATA%\LobsterDB` on Windows.
+
 **One program at a time can open a database.** Close the file in the app before you start `lobster serve` with it, and
 stop the server before you open the file in the app. When the file is in use, the app says so and changes nothing.
 
@@ -50,7 +68,7 @@ To remove it, delete the app and the link in `/usr/local/bin`. Your databases st
 
 ### The admin panel
 
-Open a database in the app, and select **Open admin panel**. The app closes the database and opens [the web app](web.md)
+Open a database in the app, and select **Open admin panel**. The app closes this database and opens [the web app](web.md)
 in your browser, and you are signed in. Only this computer can reach it. To end it, select **Stop** in the app. The app
 then opens the database again. [Start it from the desktop app](web.md#start-it-from-the-desktop-app) has the details.
 

@@ -473,7 +473,7 @@ Some things to know:
 ### In the desktop app
 
 On macOS and Linux, the desktop app opens the same database in its own windows: select **Connect to a cloud database** on the
-start page. It asks for these values:
+start page or under **Add a database**. It asks for these values:
 
 | Field | Value |
 | --- | --- |
@@ -497,6 +497,8 @@ can also add, change and delete records. For all other changes, such as an impor
 - When no answer comes to a change, the app says that nobody knows if it was saved. It never sends the change again. Load the
   record again before you try once more.
 - When the connection ends, the data that you see stays. **Connect again** asks for the token again, because the app keeps no token.
+- The app keeps the address, the port and the certificate in [its list of databases](install.md#several-databases-in-one-window), so
+  after its next start you give only the token.
 - An app from the Finder does not have the `PATH` of your terminal. When `~/.ssh/config` has a `ProxyCommand`, write its program with the
   full path.
 

@@ -203,6 +203,14 @@ The desktop app uses the same connection. It has no code for a network, and star
 - **The token goes through the pipe one time.** The field for it has no undo, and its memory gets empty after the use. The app shows it
   nowhere and saves neither the token nor the path of its file. **Limit:** the system and the library for the window can have copies in the memory,
   for example of the clipboard. An `admin` token does not work.
+- **Several databases are open next to each other, and stay apart.** Each has its own connection, its own token or key in the memory, and its own
+  number, which the app never gives two times. A click, a result and an edit go to the number of the database, and not to a place in the list.
+  An undo in a query brings back no text of another database. A test makes random steps in a window with three databases and compares each state
+  with a model. **Limit:** all of them are in the memory of one program, so a defect that reads its memory reaches all that are open.
+- **The list of databases has only places**: paths, addresses, ports and certificates. The type of an entry has no field for a password, a token or
+  a file with one, and a list with another field is an error. Only the person can read the file (mode 600). An address from it gets the
+  same check as one that a person types, and the app connects to nothing and opens no file before a click. **Limit:** a program of the same person can change the
+  list, and also the databases themselves.
 - **A very large answer does not stop the window.** It has at most 100,000 rows and 2,000 columns, and a line in a table shows at most
   500 characters of a value.
 - **The values for a query go apart from its text.** So a value under **Values and time zone** cannot change what the query does.

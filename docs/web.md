@@ -47,7 +47,7 @@ at the history before you make it again.
 
 ## Start it from the desktop app
 
-Open the database in the desktop app and select **Open admin panel**. The web app opens in your browser and signs you in. The database is
+Open the database in the desktop app and select **Open admin panel**. The web app opens in your browser and signs you in. This database is
 closed in the desktop app until you select **Stop** there. This also stops when you close the desktop app.
 
 An encrypted database cannot do this yet. Close it in the app and use `lobster panel`.
