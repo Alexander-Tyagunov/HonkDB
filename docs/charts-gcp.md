@@ -10,6 +10,9 @@ this page has run in a real project.** They were compared with the official docu
 script for the copy, with a folder in place of the bucket, and the certificate of step 3 with the script for the backup and a
 stand-in for `gcloud`.
 
+If [one command](deploy-gcp.md#one-command) made the machine of the database, its network and service account have other names. Write those in the commands
+here, see the table there.
+
 Do all steps in one terminal, because they use these names. Bucket names are unique in all of Google Cloud:
 
 ```bash
@@ -81,8 +84,9 @@ sudo install -d -o lobsterdb -g lobsterdb -m 700 /srv/lobster/tls
 sudo openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 -subj /CN=lobster.internal -addext subjectAltName=DNS:lobster.internal -keyout /srv/lobster/tls/privkey.pem -out /srv/lobster/tls/fullchain.pem && sudo sh -c 'chown lobsterdb:lobsterdb /srv/lobster/tls/*.pem && chmod 400 /srv/lobster/tls/*.pem'
 ```
 
-Write this line as root into `/etc/lobsterdb/server.conf`. If the file has a line `LOBSTERDB_OPTIONS=` already, replace it. The firewall lets in only the
-second machine:
+Write this line as root into `/etc/lobsterdb/server.conf`. If the file has a line `LOBSTERDB_OPTIONS=` already, add
+these options to its end. On a machine from [one command](deploy-gcp.md#one-command), first remove the limit as in
+[step 6 of deploy.md](deploy.md#6-open-it-to-other-computers). The firewall lets in only the second machine:
 
 ```sh
 LOBSTERDB_OPTIONS=--listen 0.0.0.0:7600 --host lobster.internal --tls-cert /srv/lobster/tls/fullchain.pem --tls-key /srv/lobster/tls/privkey.pem
