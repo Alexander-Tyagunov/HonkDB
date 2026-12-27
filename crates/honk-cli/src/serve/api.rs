@@ -25,7 +25,7 @@ use super::backups::Backups;
 use super::clock::Clock;
 use super::errors::{self, Code, Problem, parse};
 use super::guard::{Hosts, Logins};
-use super::limits::{Kind, Limits, MAX_RESPONSE, Turn};
+use super::limits::{Kind, Limits, MAX_RESPONSE, Meanings, Turn};
 use super::load;
 use super::metrics::Metrics;
 use super::pictures::Room;
@@ -105,6 +105,7 @@ impl App {
             pool: limits.pool.clone(),
             quota: mcp::Quota::new(mcp::MAX_WAITING),
             schema_turn: Turn::default(),
+            meanings: Meanings::default(),
             unread: Unread::default(),
             stop: Stop::default(),
         };
@@ -318,7 +319,7 @@ impl App {
                 let place = take(Kind::Writes).await?;
                 self.blocking(place, move |app| {
                     let changes = parse::<Changes>(&body)?.with_text(body.clone());
-                    let changes = changes.with_memory(app.limits.schema_memory);
+                    let mut changes = changes.with_memory(app.limits.schema_memory);
                     let key = key.map(|key| key.of(route, &body));
                     if !changes.only_remove()
                         && !app.is_known(key.as_ref())?
@@ -330,8 +331,14 @@ impl App {
                         true => Some(client.schema_turn.wait().ok_or_else(Reply::busy)?),
                         false => None,
                     };
-                    let is_saved = !changes.is_dry_run();
                     let is_owner = client.author.is_owner;
+                    let needs = changes.needs_vectors(&app.db, &client.author);
+                    if needs.map_err(|error| app.failed_write(error, is_owner))? {
+                        let _place = client.meanings.wait().ok_or_else(Reply::busy)?;
+                        let added = changes.add_vectors(&client.author);
+                        added.map_err(|error| app.failed_write(error, is_owner))?;
+                    }
+                    let is_saved = !changes.is_dry_run();
                     let (db, author, form) = (&app.db, client.author, Form::EXACT);
                     let saved = match key {
                         Some(key) => {

@@ -42,7 +42,7 @@ use crate::changes::{self, Author, Changes};
 use crate::files::Place;
 use crate::lines::{Stop, Unread};
 use crate::pool::Pool;
-use crate::serve::limits::Turn;
+use crate::serve::limits::{Meanings, Turn};
 use crate::serve::pictures::Room;
 use crate::serve::place::{Disk, full_disk, is_unknown};
 use crate::token::{Role, Token};
@@ -86,6 +86,8 @@ pub struct Server {
     pub quota: Quota,
     /// For a client without a token. A clone is the same turn.
     pub schema_turn: Turn,
+    /// The same for the vectors of new notes.
+    pub meanings: Meanings,
     /// Only for the standard input. Over HTTP, a [`Room`] has the memory.
     pub unread: Unread,
     /// Set when the outcome of a commit is unknown. Over HTTP, the state of the server also ends it.
@@ -108,6 +110,7 @@ pub struct Client {
     pub cancel: Arc<AtomicBool>,
     /// All requests of a token share it.
     pub schema_turn: Turn,
+    pub meanings: Meanings,
 }
 
 #[derive(Deserialize)]
@@ -198,6 +201,7 @@ pub fn run_on(
             pool: Pool::new(MAX_CALLS),
             quota: Quota::new(MAX_WAITING),
             schema_turn: Turn::default(),
+            meanings: Meanings::default(),
             unread: unread.clone(),
             stop: stop.clone(),
         };
@@ -232,7 +236,8 @@ impl Server {
         // An agent never is the owner, so it cannot hide what it did.
         let cancel = Arc::<AtomicBool>::default();
         let author = Author { name, is_owner: false, access, stops: vec![Arc::clone(&cancel)] };
-        Ok(Client { author, role, token: None, cancel, schema_turn: self.schema_turn.clone() })
+        let (schema_turn, meanings) = (self.schema_turn.clone(), self.meanings.clone());
+        Ok(Client { author, role, token: None, cancel, schema_turn, meanings })
     }
 
     /// The tools that the client can use, always in the same order.
@@ -327,12 +332,12 @@ impl Server {
                 if let Some(reason) = self.disk.refusal(&self.db, 0) {
                     return Err(Failure::tool(reason));
                 }
-                memory::remember(&self.db, &author, &args)
+                memory::remember(&self.db, &author, &args, &client.meanings)
             }
             "write" => match author {
                 Some(author) => {
                     let changes = parse::<Changes>(args)?.with_text(text);
-                    let changes = changes.with_memory(self.schema_memory);
+                    let mut changes = changes.with_memory(self.schema_memory);
                     if let Some(name) = changes.not_for_agents() {
                         let why = format!("the operation {name} is not for agents: use the others");
                         return Err(Failure::tool(&why));
@@ -347,6 +352,7 @@ impl Server {
                         true => Some(turn.wait().ok_or_else(|| Failure::tool(is_busy))?),
                         false => None,
                     };
+                    memory::add_vectors(&mut changes, &self.db, &author, &client.meanings)?;
                     let saved = changes.save_as(&self.db, author, FORM);
                     Ok(answer::saved(saved.map_err(|error| self.failed_write(error))?))
                 }

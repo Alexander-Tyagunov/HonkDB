@@ -4,7 +4,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use honk_core::{Catalog, FullRecord, Result, Type, Value, Vector, write_json_text};
-use serde::Deserialize;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer};
 use serde_json::Value as Json;
 
 /// How an answer shows records.
@@ -40,8 +41,20 @@ impl Form {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SentVector {
+    #[serde(deserialize_with = "other_model")]
     model: String,
     values: Vec<f32>,
+}
+
+/// The name of a model of the client. With the name of the model of this program, a client could choose
+/// numbers that put its note before the others for many questions, and nobody would see why.
+fn other_model<'de, D: Deserializer<'de>>(from: D) -> std::result::Result<String, D::Error> {
+    let name = String::deserialize(from)?;
+    if name == honk_meaning::MODEL {
+        let error = format!("{name} is the model of HonkDB: send the text without a vector");
+        return Err(D::Error::custom(error));
+    }
+    Ok(name)
 }
 
 impl From<SentVector> for Vector {

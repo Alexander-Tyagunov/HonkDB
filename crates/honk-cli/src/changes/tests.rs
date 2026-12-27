@@ -175,7 +175,10 @@ fn a_note_gets_a_vector_before_the_writer() {
 #[test]
 fn a_request_has_a_limit_for_the_notes_that_need_a_vector() {
     let (db, _dir) = items();
-    assert_too_large(notes(101, "x").save(&db, author()));
+    let started = Instant::now();
+    assert_too_large(notes(21, &"word ".repeat(500)).save(&db, author()));
+    // It counts before the first calculation.
+    assert!(started.elapsed() < Duration::from_millis(500));
     assert!(db.read().unwrap().memory().is_none());
     // Without the right to write notes, a client gets no work done.
     let access = Some(Access { role: "guest".into(), user: "g".into() });
@@ -186,7 +189,7 @@ fn a_request_has_a_limit_for_the_notes_that_need_a_vector() {
     .unwrap();
     let guest = Author { is_owner: false, access, ..author() };
     let started = Instant::now();
-    let Err(Error::Input(error)) = notes(101, &"word ".repeat(500)).save(&db, guest) else {
+    let Err(Error::Input(error)) = notes(21, &"word ".repeat(500)).save(&db, guest) else {
         panic!("a guest cannot write")
     };
     assert_eq!(error.code, ErrorCode::NotAllowed, "{error}");
@@ -195,6 +198,14 @@ fn a_request_has_a_limit_for_the_notes_that_need_a_vector() {
     let stops = vec![Arc::new(AtomicBool::new(true))];
     let started = Instant::now();
     let gone = Author { stops, ..author() };
-    assert!(notes(100, &"word ".repeat(500)).save(&db, gone).is_err());
+    assert!(notes(20, &"word ".repeat(500)).save(&db, gone).is_err());
     assert!(started.elapsed() < Duration::from_secs(1) && models(&db).is_empty());
+}
+
+#[test]
+fn a_client_cannot_use_the_name_of_the_own_model() {
+    let vector = json!({ "model": honk_meaning::MODEL, "values": [1.0, 0.5] });
+    let note = json!([{ "op": "remember", "topic": "a", "text": "x", "vector": vector }]);
+    let error = serde_json::from_value::<Changes>(json!({ "changes": note })).err().unwrap();
+    assert!(error.to_string().contains("is the model of HonkDB"), "{error}");
 }

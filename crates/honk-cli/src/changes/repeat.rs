@@ -119,7 +119,9 @@ impl Changes {
         if self.dry_run {
             return self.show(db, &author, form).map(Once::New);
         }
-        self.add_vectors(db, &author)?;
+        if self.needs_vectors(db, &author)? {
+            self.add_vectors(&author)?;
+        }
         let has_role = author.access.is_some();
         let is_alone = self.needs_turn();
         commit(db, is_alone, move |writer: &mut Writer<'_>| {

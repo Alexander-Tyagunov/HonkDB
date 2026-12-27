@@ -9,8 +9,8 @@ use honk_core::{
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
-use super::Author;
 use super::values::{self, Form, SentVector};
+use super::{Author, Change, Changes};
 
 /// A note as the client sends it, see [`NewNote`].
 #[derive(Deserialize)]
@@ -43,44 +43,55 @@ pub struct Sent {
 }
 
 /// The most notes of one request that get a vector from the model of this program. Each one needs up to
-/// 0.12 seconds.
-const MAX_VECTORS: usize = 100;
+/// 0.12 seconds, and a slow computer needs more.
+const MAX_VECTORS: usize = 20;
 
-/// Gives a vector to each note that the client sent without one. It runs before the writer, because the
-/// other writers would wait. A note that the writer refuses gets none.
-pub fn add_vectors<'a>(
-    notes: impl Iterator<Item = &'a mut Sent>,
-    db: &Database,
-    author: &Author,
-) -> Result<()> {
-    let mut notes = notes.filter(|note| note.vector.is_none()).peekable();
-    if notes.peek().is_none() {
-        return Ok(());
-    }
-    // The first note of the owner makes the memory.
-    let can_make = author.access.is_none() && author.is_owner;
-    if !can_make && !db.read_as(author.access.as_ref())?.can_remember() {
-        return Ok(());
-    }
-    for (i, note) in notes.enumerate() {
-        if i == MAX_VECTORS {
+impl Changes {
+    /// Returns `true` when [`Changes::add_vectors`] has work. The server then waits for a place first. A
+    /// client that cannot write a note gets no work done, and too many notes are an error before the first.
+    pub fn needs_vectors(&self, db: &Database, author: &Author) -> Result<bool> {
+        let needs =
+            |change: &&Change| matches!(change, Change::Remember(note) if note.vector.is_none());
+        let count = self.changes.iter().filter(needs).count();
+        if count == 0 || self.dry_run || self.has_vectors {
+            return Ok(false);
+        }
+        // The first note of the owner makes the memory.
+        let can_make = author.access.is_none() && author.is_owner;
+        if !can_make && !db.read_as(author.access.as_ref())?.can_remember() {
+            return Ok(false);
+        }
+        if count > MAX_VECTORS && !self.has_no_limits {
             let error = format!("one request has at most {MAX_VECTORS} notes without a vector");
             let error = InputError::new(error).code(ErrorCode::WriteTooLarge);
             return Err(error.hint("send the others in the next request").into());
         }
-        // The client can go away, or the server can stop.
-        if author.stops.iter().any(|stop| stop.load(Ordering::Relaxed)) {
-            let error = InputError::new("the change was stopped, and nothing was saved");
-            return Err(error.code(ErrorCode::Canceled).into());
-        }
-        let (topic, text, also) = (note.topic.clone(), note.text.clone(), note.also.clone());
-        let new = NewNote { topic, text, also, ..NewNote::default() };
-        if new.check_texts().is_ok() {
-            let also = new.also.as_deref().unwrap_or_default();
-            note.own_vector = values::vector_of(&format!("{}. {} {also}", new.topic, new.text));
-        }
+        Ok(true)
     }
-    Ok(())
+
+    /// Gives a vector to each note that the client sent without one. It runs before the writer, because the
+    /// other writers would wait. A note that the writer refuses gets none.
+    pub fn add_vectors(&mut self, author: &Author) -> Result<()> {
+        for change in &mut self.changes {
+            let Change::Remember(note) = change else { continue };
+            if note.vector.is_some() {
+                continue;
+            }
+            // The client can go away, or the server can stop.
+            if author.stops.iter().any(|stop| stop.load(Ordering::Relaxed)) {
+                let error = InputError::new("the change was stopped, and nothing was saved");
+                return Err(error.code(ErrorCode::Canceled).into());
+            }
+            let (topic, text, also) = (note.topic.clone(), note.text.clone(), note.also.clone());
+            let new = NewNote { topic, text, also, ..NewNote::default() };
+            if new.check_texts().is_ok() {
+                let also = new.also.as_deref().unwrap_or_default();
+                note.own_vector = values::vector_of(&format!("{}. {} {also}", new.topic, new.text));
+            }
+        }
+        self.has_vectors = true;
+        Ok(())
+    }
 }
 
 impl Sent {

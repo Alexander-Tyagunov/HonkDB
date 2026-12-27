@@ -621,7 +621,7 @@ which can be in one list with others and in a dry run:
 
 - `remember` needs `topic` and `text`. `also`, `about`, `space`, `source`, `pinned`, `until`, `links`, `record`, `cites`, `vector` and `replaces` are optional. `until` is a date or a timestamp.
   An empty or blank text in one of them is `400 invalid_value`. Leave it out, or send `null`.
-- `vector` is `{"model": "NAME", "values": [0.12, -0.5, ...]}` with 1 to 4,096 numbers from a model of the client. Without it, [the small model of HonkDB](../memory.md#the-meaning-of-a-text) makes one. A request with more than 100 such notes is `422 write_too_large`. No answer has a vector.
+- `vector` is `{"model": "NAME", "values": [0.12, -0.5, ...]}` with 1 to 4,096 numbers from a model of the client. The name of the model must not be `all-MiniLM-L6-v2`. Without it, [the small model of HonkDB](../memory.md#the-meaning-of-a-text) makes one. A request with more than 20 such notes is `422 write_too_large`. No answer has a vector.
 - `links` is a list of at most 8 ids of other notes. A note that is gone, or that the client cannot get, is `404 record_not_found`.
 - `record` is the id of a record of the collection in `about`. The note is then only about this record. `cites` is a list of at most 8 records, such as
   `"orders/17"`. A record that is gone, or that the client cannot read, is `404 record_not_found`.

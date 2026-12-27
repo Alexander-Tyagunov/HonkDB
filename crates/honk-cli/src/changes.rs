@@ -85,6 +85,9 @@ pub struct Changes {
     /// See [`Changes::with_memory`].
     #[serde(skip)]
     max_memory: Option<u64>,
+    /// See [`Changes::add_vectors`].
+    #[serde(skip)]
+    has_vectors: bool,
     /// The time of the runs until now.
     #[serde(skip)]
     spent: Cell<Duration>,
@@ -761,7 +764,9 @@ impl Changes {
         if self.dry_run {
             return self.show(db, &author, form);
         }
-        self.add_vectors(db, &author)?;
+        if self.needs_vectors(db, &author)? {
+            self.add_vectors(&author)?;
+        }
         let has_role = author.access.is_some();
         let is_alone = self.needs_turn();
         let save = move |writer: &mut Writer<'_>| {
@@ -771,14 +776,6 @@ impl Changes {
         };
         let (saved, defaults) = commit(db, is_alone, save)?;
         Ok(saved.json(&defaults, form, has_role))
-    }
-
-    fn add_vectors(&mut self, db: &Database, author: &Author) -> Result<()> {
-        let notes = self.changes.iter_mut().filter_map(|change| match change {
-            Change::Remember(note) => Some(note),
-            _ => None,
-        });
-        notes::add_vectors(notes, db, author)
     }
 
     /// The member of a saved answer that tells the steps after a purge, or nothing.

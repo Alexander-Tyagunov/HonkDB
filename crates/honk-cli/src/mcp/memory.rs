@@ -11,6 +11,7 @@ use serde_json::{Value as Json, json};
 use super::answer::{MAX_ANSWER, short};
 use super::{FORM, Failure, parse};
 use crate::changes::{Author, Changes};
+use crate::serve::limits::Meanings;
 use crate::{error_json, notes, values, visible};
 
 /// How many notes with a similar topic an agent sees after it saves one.
@@ -57,9 +58,30 @@ pub fn change(op: &str, mut args: JsonObject) -> Result<Changes, Failure> {
     parse(changes)
 }
 
+/// Gives the new notes their vectors, when the client has a place for this work.
+pub fn add_vectors(
+    changes: &mut Changes,
+    db: &Database,
+    author: &Author,
+    meanings: &Meanings,
+) -> Result<(), Failure> {
+    if changes.needs_vectors(db, author)? {
+        let is_busy = "the server is busy with other notes, and nothing was saved: try again";
+        let _place = meanings.wait().ok_or_else(|| Failure::tool(is_busy))?;
+        changes.add_vectors(author)?;
+    }
+    Ok(())
+}
+
 /// Saves the note of `args`.
-pub fn remember(db: &Database, author: &Author, args: &JsonObject) -> Result<String, Failure> {
-    let changes = change("remember", args.clone())?;
+pub fn remember(
+    db: &Database,
+    author: &Author,
+    args: &JsonObject,
+    meanings: &Meanings,
+) -> Result<String, Failure> {
+    let mut changes = change("remember", args.clone())?;
+    add_vectors(&mut changes, db, author, meanings)?;
     let text = |name: &str| args.get(name).and_then(Json::as_str).map(str::to_owned);
     let near = |request: notes::Request| -> honk_core::Result<Recalled> {
         let record = args.get("record").and_then(values::id::of);
