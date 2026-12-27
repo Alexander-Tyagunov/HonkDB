@@ -4,7 +4,7 @@ Each command of `lobster`, with its options. `lobster help COMMAND` shows the sa
 `lobster --version` shows the version and the commit of the source. In the examples, `shop.lobster` is the shop that
 `lobster demo shop.lobster` makes.
 
-Many commands also take `ssh://HOST` in the place of `DB`, for a server on another computer, see [Use it from your computer over SSH](server.md#use-it-from-your-computer-over-ssh).
+Many commands also take the address of a server in the place of `DB`: `ssh://HOST` for [another computer](server.md#use-it-from-your-computer-over-ssh), and `unix:DIR` or `http://127.0.0.1:7600` for [this computer](server.md#use-it-on-the-same-computer).
 
 One program at a time can have a database open. While the app, `lobster mcp` or `lobster serve` has it, other commands
 stop with an error. Only the commands for [tokens and accounts](#serve-it) and `lobster web` also work while the server
@@ -63,13 +63,45 @@ of changed records, and `change` is the number for `lobster undo`. In `lobster s
 | `--reason TEXT` | tells the others in the history why |
 | `--yes` | does not ask before a change of all records, `where true`. A script needs it |
 
+## Use the shell
+
+`lobster shell DB` stays open and runs each line that you type. `DB` is a file or the address of a server:
+
+```text
+lobster> .create tasks title: string, required, state: choice [new, done] = new, due: date
+made the collection tasks with 3 fields
+lobster> insert tasks { title: "Call Ada" }
+1 record changed. To take it back, write: .undo 3
+lobster> tasks | where state = "new"
+```
+
+| Line | Effect |
+| --- | --- |
+| a [query](lobsterquery.md) | shows at most 100 rows |
+| `insert`, `update` or `delete` | [changes records](#change-records) and saves at once |
+| `.create NAME FIELD: TYPE, ...` | makes a collection |
+| `.add COLLECTION FIELD: TYPE, ...` | adds fields to a collection |
+| `.rename COLLECTION TO` | gives a collection [another name](fields.md#rename-a-field-or-a-collection) |
+| `.rename COLLECTION.FIELD TO` | gives a field another name |
+| `.schema` | shows the collections and their fields |
+| `.undo N` | takes back what the change N did to records. It cannot take back `.create`, `.add` or `.rename` |
+| `.help`, `.quit` | shows this list, or leaves |
+
+A field has the form in which `.schema` shows it. After the [type](fields.md) come `= VALUE` for the default of a new record, and
+then `indexed`, `unique` or `required`, each after a comma. `.create` and `.add` do not know automatic numbers and calculated fields.
+
+`.add` and `.create` ask when a role gets something new, and `.rename` always asks. No command removes a collection or a field.
+
+With a file, you can do everything. With a server, [your token](server.md#tokens) decides: `read` only shows data, and `write` can also change
+records and collections. The role of a database cannot use the lines that change something. The server checks this, and not the shell.
+
 ## Ask
 
 | Command | Effect |
 | --- | --- |
 | `lobster describe DB` | shows the collections, fields, links and indexes |
 | `lobster query DB QUERY` | runs one [query](lobsterquery.md) and prints JSON |
-| `lobster shell DB` | runs queries and [changes](#change-records) that you type. `.schema` shows the collections, `.undo N` takes a change back, and `.quit` leaves |
+| `lobster shell DB` | runs [the lines that you type](#use-the-shell) |
 | `lobster pattern PATTERN [TEXT...]` | explains a [pattern](lobsterquery.md#patterns) in words, and tries it on the texts. It changes nothing |
 
 | Option of `query` | Effect |

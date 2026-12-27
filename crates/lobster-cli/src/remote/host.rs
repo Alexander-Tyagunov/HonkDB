@@ -21,16 +21,27 @@ pub struct Host {
     pub port: Option<u16>,
 }
 
-/// Also for an address with an error, which must not become the name of a file.
-pub fn is_remote(db: &Path) -> bool {
-    let start = db.as_os_str().as_encoded_bytes().get(..SCHEME.len());
-    start.is_some_and(|start| start.eq_ignore_ascii_case(SCHEME.as_bytes()))
+/// Also for an address with an error.
+pub fn is_ssh(db: &Path) -> bool {
+    starts_with(db, SCHEME)
+}
+
+pub fn starts_with(db: &Path, scheme: &str) -> bool {
+    let start = db.as_os_str().as_encoded_bytes().get(..scheme.len());
+    start.is_some_and(|start| start.eq_ignore_ascii_case(scheme.as_bytes()))
+}
+
+/// Reads the port of an address.
+pub fn port(text: &str) -> Result<u16> {
+    let is_number = text.bytes().all(|b| b.is_ascii_digit());
+    let number = text.parse().ok().filter(|port| is_number && *port != 0);
+    number.context("the port must be a number from 1 to 65535. Write IPv6 in [ ]")
 }
 
 impl Host {
     /// `None` is a path. No error repeats the text, because it can have a password.
     pub fn read(db: &Path) -> Result<Option<Self>> {
-        if !is_remote(db) {
+        if !is_ssh(db) {
             return Ok(None);
         }
         let text = db.to_str().and_then(|text| text.get(SCHEME.len()..));
@@ -66,12 +77,7 @@ impl Host {
                 (part(name, "computer")?, port)
             }
         };
-        let port = port.map(|port| {
-            let is_number = port.bytes().all(|b| b.is_ascii_digit());
-            let number = port.parse().ok().filter(|port| is_number && *port != 0);
-            number.context("the port must be a number from 1 to 65535. Write IPv6 in [ ]")
-        });
-        Ok(Some(Self { user, name, port: port.transpose()? }))
+        Ok(Some(Self { user, name, port: port.map(self::port).transpose()? }))
     }
 
     /// The argument of `ssh` for the user and the computer.

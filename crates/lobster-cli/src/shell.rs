@@ -1,17 +1,22 @@
-//! The interactive shell, for a file or a server on another computer.
+//! The interactive shell, for a file or for a server on this computer or another one.
+//!
+//! The shell has no rights of its own. A file belongs to the person who can open it, and a server refuses
+//! what the token does not permit.
 
 use std::io::{self, Write};
 use std::ops::Range;
 
-use anyhow::Result;
-use lobster_core::{Database, Error, QueryOptions, is_for_all};
+use anyhow::{Context, Result, bail, ensure};
+use lobster_core::{Error, QueryOptions, Zone, is_for_all};
 use rustyline::DefaultEditor;
 use rustyline::error::ReadlineError;
 use serde_json::{Value as Json, json};
 
-use crate::target::{self, Answered};
+#[cfg(unix)]
+use crate::remote::commands;
+use crate::target::Target;
 use crate::values::Form;
-use crate::{describe, field, table, term};
+use crate::{describe, field, new_fields, owner, table, term};
 
 pub const MAX_ROWS: usize = 100;
 const HELP: &str = "\
@@ -21,43 +26,17 @@ Write a change, and it is saved at once:
   insert orders { customer: 7, total: 12.50 }
   update orders where id = 7 set status = \"paid\"
   delete orders where id = 7
+Make and change collections, with the fields as .schema shows them:
+  .create tasks title: string, required, due: date, customer: link customers
+  .add tasks done: bool, note: string
+  .rename tasks.note text
+  .rename tasks jobs
 .undo N  take back the change N  .schema  show the collections
 .help    show this text          .quit    leave";
 
-/// Where the data come from.
-pub trait Source {
-    fn schema(&mut self) -> Result<String>;
-
-    /// Prints the rows, or the error in the query. An error of this function ends the shell.
-    fn query(&mut self, query: &str) -> Result<()>;
-
-    /// Saves the body of a `/v1/write`. An error of this function ends the shell, because nobody knows
-    /// then if the change is saved.
-    fn save(&mut self, body: &Json) -> Result<Answered>;
-}
-
-impl Source for &Database {
-    fn schema(&mut self) -> Result<String> {
-        Ok(describe::text(&self.read()?, true)?)
-    }
-
-    fn query(&mut self, query: &str) -> Result<()> {
-        let options = QueryOptions { max_rows: MAX_ROWS, ..QueryOptions::default() };
-        match Database::query(self, query, &options) {
-            Ok(result) => table::print(&result, &mut term::out())?,
-            Err(Error::Input(error)) => print_error(query, error.span.clone(), &error)?,
-            Err(error) => writeln!(term::out(), "error: {error}")?,
-        }
-        Ok(())
-    }
-
-    fn save(&mut self, body: &Json) -> Result<Answered> {
-        target::save_here(self, body, Form::default())
-    }
-}
-
 /// Runs until the person leaves. `name` is the name of the database for its questions.
-pub fn run(source: &mut impl Source, name: &str, prompt: &str) -> Result<()> {
+pub fn run(target: &mut Target, name: &str, prompt: &str) -> Result<()> {
+    let zone = target.zone()?;
     term::line(format_args!("LobsterDB shell. Write .help for help."))?;
     let mut editor = DefaultEditor::new()?;
     loop {
@@ -72,24 +51,135 @@ pub fn run(source: &mut impl Source, name: &str, prompt: &str) -> Result<()> {
             continue;
         }
         editor.add_history_entry(line)?;
-        match line {
+        let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        let rest = rest.trim();
+        match word {
             ".quit" | ".exit" => return Ok(()),
             ".help" => writeln!(term::out(), "{HELP}")?,
-            ".schema" => write!(term::out(), "{}", source.schema()?)?,
-            line if line.split_whitespace().next() == Some(".undo") => {
-                match line[".undo".len()..].trim().parse::<u64>() {
-                    Ok(change) => save(source, "", &json!({ "op": "undo", "change": change }))?,
-                    Err(_) => term::line(format_args!("error: write the number, as in .undo 17"))?,
-                }
+            ".schema" => write!(term::out(), "{}", schema(target)?)?,
+            ".undo" => match rest.parse::<u64>() {
+                Ok(change) => save(target, "", &json!({ "op": "undo", "change": change }))?,
+                Err(_) => term::line(format_args!("error: write the number, as in .undo 17"))?,
+            },
+            ".create" => show(create(target, rest))?,
+            ".add" => show(add(target, rest))?,
+            ".rename" => show(rename(target, rest))?,
+            word if word.starts_with('.') => {
+                term::line(format_args!(
+                    "error: there is no command {word}. Write .help for help"
+                ))?;
             }
-            line if is_action(line) => match agrees(line, name, false) {
-                Ok(true) => save(source, line, &json!({ "op": "run", "action": line }))?,
+            _ if is_action(line) => match agrees(line, name, false) {
+                Ok(true) => save(target, line, &json!({ "op": "run", "action": line }))?,
                 Ok(false) => term::line(format_args!("nothing was changed"))?,
                 Err(error) => term::line(format_args!("error: {error}"))?,
             },
-            query => source.query(query)?,
+            _ => query(target, line, zone)?,
         }
     }
+}
+
+/// Prints why a command changed nothing. When nobody knows if it did, the text says so, and the next
+/// request shows if the connection is lost.
+fn show(result: Result<()>) -> io::Result<()> {
+    match result {
+        Ok(()) => Ok(()),
+        Err(error) => term::line(format_args!("error: {error:#}")),
+    }
+}
+
+fn schema(target: &mut Target) -> Result<String> {
+    match target {
+        Target::File(db) => Ok(describe::text(&db.read()?, true)?),
+        #[cfg(unix)]
+        Target::Remote(client) => commands::describe(client),
+    }
+}
+
+/// Prints the rows, or the error in the query. An error of this function ends the shell.
+#[cfg_attr(not(unix), allow(unused_variables, reason = "a file knows its zone"))]
+fn query(target: &mut Target, query: &str, zone: Zone) -> Result<()> {
+    match target {
+        Target::File(db) => {
+            let options = QueryOptions { max_rows: MAX_ROWS, ..QueryOptions::default() };
+            match db.query(query, &options) {
+                Ok(result) => table::print(&result, &mut term::out())?,
+                Err(Error::Input(error)) => print_error(query, error.span.clone(), &error)?,
+                Err(error) => term::line(format_args!("error: {error}"))?,
+            }
+        }
+        #[cfg(unix)]
+        Target::Remote(client) => match commands::rows(client, query, MAX_ROWS, zone)? {
+            Ok(result) => table::print(&result, &mut term::out())?,
+            Err(refusal) => print_error(query, refusal.place, &refusal.error)?,
+        },
+    }
+    Ok(())
+}
+
+/// `.create tasks title: string, required, due: date`
+fn create(target: &mut Target, text: &str) -> Result<()> {
+    let (name, fields) = name_and_fields(text, ".create tasks title: string, due: date")?;
+    let count = fields.as_array().map_or(0, Vec::len);
+    let change = json!({ "op": "create_collection", "collection": name, "fields": fields });
+    // A role that did not work can work again with the new name.
+    agree_and_send(target, &change, "lobster schema apply --yes")?;
+    let s = if count == 1 { "" } else { "s" };
+    term::line(format_args!("made the collection {name} with {count} field{s}"))?;
+    Ok(())
+}
+
+/// `.add tasks done: bool`
+fn add(target: &mut Target, text: &str) -> Result<()> {
+    let (name, fields) = name_and_fields(text, ".add tasks done: bool")?;
+    // The yes is the answer to the question.
+    let change = json!({
+        "op": "add_fields", "collection": name, "fields": fields, "roles_can_use": true,
+    });
+    let answer = agree_and_send(target, &change, "lobster field add --roles-can-use")?;
+    for field in fields.as_array().into_iter().flatten() {
+        let field = field["name"].as_str().unwrap_or_default();
+        term::line(format_args!("added the field {field} to {name}"))?;
+    }
+    field::note_links(&answer, name)
+}
+
+/// `.rename tasks jobs` or `.rename tasks.note text`
+fn rename(target: &mut Target, text: &str) -> Result<()> {
+    let words: Vec<_> = text.split_whitespace().collect();
+    let [from, to] = words[..] else {
+        bail!(
+            "write the old and the new name, as in .rename tasks jobs, or .rename tasks.note text"
+        )
+    };
+    let (change, option) = match from.split_once('.') {
+        Some((collection, field)) => {
+            let change = json!({
+                "op": "rename_field", "collection": collection, "field": field, "to": to,
+            });
+            (change, "lobster field rename --yes")
+        }
+        None => {
+            let change = json!({ "op": "rename_collection", "collection": from, "to": to });
+            (change, "lobster collection rename --yes")
+        }
+    };
+    field::RenameOptions::default().run(target, change, to, option)
+}
+
+fn name_and_fields<'t>(text: &'t str, example: &str) -> Result<(&'t str, Json)> {
+    let parts = text.split_once(char::is_whitespace);
+    let parts = parts.filter(|(name, _)| !name.ends_with([':', ',']));
+    let (name, fields) =
+        parts.with_context(|| format!("write a name and fields, as in {example}"))?;
+    Ok((name, serde_json::to_value(new_fields::read(fields)?)?))
+}
+
+/// Tries the change, asks when a role gets something new, and saves it.
+fn agree_and_send(target: &mut Target, change: &Json, option: &str) -> Result<Json> {
+    let tried = target.send(change, true, Form::EXACT)?;
+    ensure!(field::agree_to_answer(&tried, false, option)?, "nothing was changed");
+    target.send(change, false, Form::EXACT)
 }
 
 /// Returns `true` for `insert`, `update` or `delete` with the name of a collection after it. A
@@ -109,8 +199,9 @@ pub fn agrees(action: &str, name: &str, has_yes: bool) -> Result<bool> {
     field::ask(&text, "Continue?", "lobster write --yes")
 }
 
-fn save(source: &mut impl Source, text: &str, change: &Json) -> Result<()> {
-    match source.save(&json!({ "changes": [change] }))? {
+/// An error of this function ends the shell, because nobody knows then if the change is saved.
+fn save(target: &mut Target, text: &str, change: &Json) -> Result<()> {
+    match target.save(&json!({ "changes": [change] }), Form::default())? {
         Ok(answer) => {
             let answer: Json = serde_json::from_str(&answer)?;
             let done = match answer["ran"][0]["writes"].as_u64() {
@@ -123,6 +214,9 @@ fn save(source: &mut impl Source, text: &str, change: &Json) -> Result<()> {
                     term::line(format_args!("{done}. To take it back, write: .undo {change}"))?;
                 }
                 None => term::line(format_args!("{done}"))?,
+            }
+            if answer["schema_kept"] == true {
+                term::line(format_args!("{}", owner::SCHEMA_STAYS))?;
             }
         }
         Err(refusal) => print_error(text, refusal.place, &refusal.error)?,

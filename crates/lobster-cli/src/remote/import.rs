@@ -55,7 +55,7 @@ pub fn run(
         ready.map_err(|_| anyhow::anyhow!("the import made changes that are not correct"))?;
     if let Some(field) = &ready.file {
         bail!(
-            "over ssh://, an import cannot change the files in '{field}' of old records. Drop this \
+            "through a server, an import cannot change the files in '{field}' of old records. Drop this \
              column, and use lobster file put"
         );
     }
@@ -64,7 +64,7 @@ pub fn run(
     if !is_only_indexes {
         let body = json!({ "changes": structure, "dry_run": true });
         let tried: Json = serde_json::from_str(&save(client, &body)?)?;
-        if !field::agree_to_answer(&tried, roles_can_use)? {
+        if !field::agree_to_answer(&tried, roles_can_use, "--roles-can-use")? {
             bail!("nothing was imported");
         }
     }

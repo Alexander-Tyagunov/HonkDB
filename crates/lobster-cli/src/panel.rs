@@ -13,7 +13,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::thread;
 use std::time::Duration;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use lobster_core::Database;
 use lobster_views::files::private;
 use tokio::sync::oneshot;
@@ -126,13 +126,15 @@ fn serve_both(
 /// the start page opens nothing after the end of this process.
 fn serve_remote(args: &Args, place: Place, is_told: &mut bool) -> Result<()> {
     web::refuse_root()?;
+    place.needs_ssh()?;
     if args.app && place.token_file.is_none() {
         bail!("--app with ssh:// needs --token-file, because it asks nothing");
     }
-    let host = place.host.to_string();
     let mut client = Client::new(Access::open(place)?)?;
     client.check_role("A browser")?;
-    let Access { mut tunnel, server, token } = client.into_access();
+    let host = client.address().name();
+    let Access { tunnel, server, token, .. } = client.into_access();
+    let mut tunnel = tunnel.context("there is no connection of ssh")?;
     let password = Zeroizing::new(hex(&random::<16>()?));
     let accounts = Accounts::held(NAME, &token, &password)?;
     drop(token);

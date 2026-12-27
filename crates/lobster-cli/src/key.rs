@@ -60,8 +60,8 @@ impl KeyArgs {
     pub fn refuse(&self) -> Result<()> {
         if self.key_file.is_some() || self.password_file.is_some() {
             bail!(
-                "--key-file and --password-file are for a file on this computer. The server on the \
-                 other one has its database open already"
+                "--key-file and --password-file are for a file on this computer. A server \
+                 has its database open already"
             );
         }
         Ok(())

@@ -34,6 +34,10 @@ New in the command and the server:
 - `lobster shell` and the new command `lobster write` change records with a line of LobsterQuery, such as
   `update orders where id = 7 set status = "paid"`, in a file and with `ssh://HOST`, see
   [Change records](docs/commands.md#change-records). In `/v1/write`, this is the operation `run`, which is a draft.
+- `lobster shell` makes and changes collections: `.create tasks title: string, required`, `.add` and `.rename`, see
+  [Use the shell](docs/commands.md#use-the-shell).
+- `unix:DIR`, `http://127.0.0.1:7600` and `https://127.0.0.1:7600` in the place of the database file work with a server on the same computer. The
+  shell and the other commands for `ssh://HOST` use them, see [Use it on the same computer](docs/server.md#use-it-on-the-same-computer).
 - `set_trigger`, `set_schedule` and `set_role` in `/v1/write` change one entry and keep the others, and `run_schedule` runs a scheduled action
   now. `GET /v1/rules` lists the triggers, scheduled actions and roles. All of these are drafts, see [One trigger, schedule or role](docs/fields.md#one-trigger-schedule-or-role).
 - The desktop app opens a database on another computer over SSH, on macOS and Linux: **Connect to a cloud database**. It reads
