@@ -1,6 +1,6 @@
 //! From the settings of a view to its numbers, on one snapshot.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -12,13 +12,14 @@ use lobster_plot::{
     shape_of_large_groups, short_name,
 };
 
-use crate::view::keys;
 use crate::{Confirmed, Draft, Preview};
 
 /// The time for all queries of one page.
 const TIME: Duration = Duration::from_secs(10);
 /// The rows of a preview.
 const SAMPLE: usize = 50;
+/// All names and formulas that an owner confirmed.
+const MOST_CONFIRMED: usize = 64 << 10;
 
 /// Why there are no numbers.
 #[derive(Debug)]
@@ -219,4 +220,22 @@ impl Reading {
             confirmed,
         })
     }
+}
+
+impl Confirmed {
+    pub(crate) fn check_size(&self) -> anyhow::Result<()> {
+        let size = serde_json::to_vec(self)?.len();
+        anyhow::ensure!(
+            size <= MOST_CONFIRMED,
+            "the names of the groups are too long for a live view"
+        );
+        Ok(())
+    }
+}
+
+fn keys(names: &[Vec<(&str, &str)>; 2]) -> GroupNames {
+    let keys = |names: &Vec<(&str, &str)>| -> BTreeSet<String> {
+        names.iter().map(|(key, _)| (*key).to_owned()).collect()
+    };
+    names.each_ref().map(keys)
 }

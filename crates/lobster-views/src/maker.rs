@@ -442,3 +442,9 @@ impl Maker {
 }
 
 type Made = (Arc<Catalog>, String, usize);
+
+impl View {
+    fn is_over(&self) -> bool {
+        self.last_day.is_some_and(|day| day < Date::today().days())
+    }
+}

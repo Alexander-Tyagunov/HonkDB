@@ -12,13 +12,14 @@ use lobster_core::{Date, sync_parent};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use lobster_views::files::lock;
 use lobster_views::{is_hex, origin};
 
 use super::kept::Kept;
 use super::prepared::{Prepared, Shows};
 pub use super::store::Id;
 use super::store::{Store, read_own, remove_if_there, token_text, write_new};
-use crate::token::{hash, hex, lock, random, replace_with};
+use crate::token::{hash, hex, random, replace_with};
 use crate::web::secret::ServerToken;
 
 const FORMAT: u32 = 1;

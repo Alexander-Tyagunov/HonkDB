@@ -211,7 +211,7 @@ fn a_change_of_the_password_does_not_use_an_exchanged_file() {
         }),
     ];
     for (kind, exchange) in kinds {
-        let lock = token::lock(&file).unwrap();
+        let lock = lobster_views::files::lock(&file).unwrap();
         let path = db.clone();
         let change =
             thread::spawn(move || Accounts::of(&path).change_password("anna", PASSWORD, NEW));

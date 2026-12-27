@@ -13,14 +13,13 @@ use std::sync::{Mutex, PoisonError};
 use anyhow::{Context, Result, anyhow, bail};
 use aws_lc_rs::aead::{AES_256_GCM, Aad, Nonce, RandomizedNonceKey};
 use clap::Subcommand;
+use lobster_views::files::open_own;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::password::{self, Work};
 use super::secret::ServerToken;
 use crate::token::{self, Role, Stamp, hex, random};
-
-pub use lobster_views::files::{open_own, open_usual};
 
 const FORMAT: u32 = 1;
 

@@ -18,9 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::term;
 
-pub use lobster_views::files::{
-    Stamp, lock, private, read, replace, replace_with, stamp, with_suffix,
-};
+pub use lobster_views::files::{Stamp, read, replace, replace_with, stamp, with_suffix};
 pub use lobster_views::{hex, random};
 
 /// It lets a person, and a program that looks for leaked secrets, see what a token is.
@@ -421,8 +419,6 @@ impl Tokens {
 mod tests {
     #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
-    use std::time::{Duration, Instant};
-
     use super::*;
 
     #[test]
@@ -492,6 +488,7 @@ mod tests {
     #[test]
     fn only_a_usual_file_can_be_the_lock_file() {
         use std::os::unix::fs::symlink;
+        use std::time::{Duration, Instant};
 
         let dir = crate::test_dir::TestDir::new("lock");
         let db = dir.join("a.lobster");

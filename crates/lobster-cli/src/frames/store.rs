@@ -10,9 +10,8 @@ use zeroize::Zeroizing;
 
 pub use lobster_views::Id;
 pub use lobster_views::files::remove_if_there;
+use lobster_views::files::{open_own, private};
 
-use crate::token::private;
-use crate::web::accounts::open_own;
 use crate::web::identity::check_owner;
 
 /// More bytes are not a definition or a token.

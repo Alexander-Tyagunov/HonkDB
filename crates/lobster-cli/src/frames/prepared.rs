@@ -8,12 +8,12 @@ use anyhow::{Context, Result, bail, ensure};
 use lobster_plot::cloud::{Layout, ring_axes};
 use lobster_plot::settings::{LAYOUTS, find};
 use lobster_plot::{FRAME_OF_POINTS, Kind, PREPARED_FORMAT, Plot, REFRESH};
+use lobster_views::files::open_usual;
 use lobster_views::{Settings, origin};
 use serde::{Deserialize, Serialize};
 
 use crate::names;
 use crate::term::is_hidden;
-use crate::web::accounts::open_usual;
 use crate::web::plot_form::Of;
 
 const MOST_BYTES: u64 = 64 << 10;

@@ -132,7 +132,7 @@ Use an address of the machine in its private network, and never the one of the i
 sudo systemctl edit lobsterdb-views.socket
 ```
 
-```ini
+```text
 [Socket]
 ListenStream=
 ListenStream=10.0.0.7:7720
@@ -145,7 +145,7 @@ key of the database server. systemd gives the files to the program:
 sudo systemctl edit lobsterdb-views.service
 ```
 
-```ini
+```text
 [Service]
 LoadCredential=cert:/etc/lobsterdb-views/cert
 LoadCredential=key:/etc/lobsterdb-views/key

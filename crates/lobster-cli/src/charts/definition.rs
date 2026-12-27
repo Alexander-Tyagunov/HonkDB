@@ -11,13 +11,14 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 use lobster_core::{Date, sync_parent};
 use lobster_plot::GroupNames;
+use lobster_views::files::lock;
 use serde::{Deserialize, Serialize};
 
 use crate::frames::kept::Kept;
 use crate::frames::prepared::Shows;
 use crate::frames::reader::Rights;
 use crate::frames::store::{Id, Store, read_own, remove_if_there, token_text, write_new};
-use crate::token::{lock, replace_with};
+use crate::token::replace_with;
 use crate::web::identity::Server;
 use crate::web::secret::ServerToken;
 

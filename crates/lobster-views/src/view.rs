@@ -1,9 +1,9 @@
 //! What an owner publishes, and what a program tells about it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, ensure};
-use lobster_core::{Date, is_invisible};
+use lobster_core::is_invisible;
 use lobster_plot::{GroupNames, LinkNames, Plot, Source};
 use serde::{Deserialize, Serialize};
 
@@ -27,8 +27,6 @@ pub const RECOMMENDED_DAYS: u16 = 365;
 /// With a shorter time, two readings can tell what one new record added.
 const LONG_MINUTES: u32 = 60;
 const MOST_TITLE: usize = 120;
-/// All names and formulas that an owner confirmed.
-const MOST_CONFIRMED: usize = 64 << 10;
 
 /// The settings of a view.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -102,14 +100,6 @@ pub struct Confirmed {
     pub links: LinkNames,
     /// The computed fields of the chart, with their formulas.
     pub formulas: BTreeMap<String, String>,
-}
-
-impl Confirmed {
-    pub(crate) fn check_size(&self) -> Result<()> {
-        let size = serde_json::to_vec(self)?.len();
-        ensure!(size <= MOST_CONFIRMED, "the names of the groups are too long for a live view");
-        Ok(())
-    }
 }
 
 /// The numbers that readers would see now, for the owner.
@@ -187,12 +177,6 @@ pub struct View {
     pub stopped: Option<String>,
 }
 
-impl View {
-    pub(crate) fn is_over(&self) -> bool {
-        self.last_day.is_some_and(|day| day < Date::today().days())
-    }
-}
-
 /// What a view does now.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -248,11 +232,4 @@ pub struct Listing {
 /// Control characters and all that a person cannot see, which can show a text in another way.
 pub fn is_hidden(c: char) -> bool {
     c.is_control() || is_invisible(c)
-}
-
-pub(crate) fn keys(names: &[Vec<(&str, &str)>; 2]) -> GroupNames {
-    let keys = |names: &Vec<(&str, &str)>| -> BTreeSet<String> {
-        names.iter().map(|(key, _)| (*key).to_owned()).collect()
-    };
-    names.each_ref().map(keys)
 }

@@ -15,13 +15,14 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
 use lobster_core::Database;
+use lobster_views::files::private;
 use tokio::sync::oneshot;
 use zeroize::Zeroizing;
 
 use crate::folder::Folder;
 use crate::remote::client::{Access, Client};
 use crate::remote::{Place, RemoteArgs};
-use crate::token::{hex, private, random};
+use crate::token::{hex, random};
 use crate::web::accounts::{self, Accounts};
 use crate::web::identity::Server;
 use crate::{log, serve, web};

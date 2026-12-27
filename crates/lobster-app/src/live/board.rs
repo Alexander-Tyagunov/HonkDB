@@ -71,6 +71,10 @@ impl Board {
         self.act::<Done>(act).map(|done| done.id)
     }
 
+    #[cfg_attr(
+        not(unix),
+        expect(clippy::needless_pass_by_value, reason = "only the views of a file keep it")
+    )]
     fn act<T: DeserializeOwned>(&self, act: Act) -> Result<T, Lost> {
         let answer: Json = match self {
             #[cfg(unix)]

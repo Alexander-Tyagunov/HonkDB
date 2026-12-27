@@ -40,6 +40,7 @@ const WIDTH: f32 = 560.0;
 
 pub struct LiveViews {
     db: Database,
+    #[cfg_attr(not(unix), expect(dead_code, reason = "only Unix has the views of a file"))]
     path: PathBuf,
     board: Option<Result<Board, String>>,
     listing: Option<Listing>,
@@ -102,7 +103,7 @@ fn embedding(link: &str, title: &str) -> String {
 
 impl LiveViews {
     pub fn new(db: &Database, path: &Path) -> Self {
-        let mut views = Self {
+        let views = Self {
             db: db.clone(),
             path: path.to_owned(),
             board: None,
@@ -120,6 +121,8 @@ impl LiveViews {
             #[cfg(unix)]
             starting: None,
         };
+        #[cfg(unix)]
+        let mut views = views;
         // Their pages are up to date from the start.
         #[cfg(unix)]
         if db.file().is_some() && lobster_views::has_views(path) {
