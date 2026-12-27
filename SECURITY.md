@@ -199,6 +199,9 @@ The desktop app uses the same connection. It has no code for a network, and star
 - **The token goes through the pipe one time.** The field for it has no undo, and its memory gets empty after the use. The app shows it
   nowhere and saves neither the token nor the path of its file. **Limit:** the system and the library for the window can have copies in the memory,
   for example of the clipboard. An `admin` token does not work.
+- **A very large answer does not stop the window.** It has at most 100,000 rows and 2,000 columns, and a line in a table shows at most
+  500 characters of a value.
+- **The values for a query go apart from its text.** So a value under **Values and time zone** cannot change what the query does.
 - **Texts of `ssh` and of the server are plain text.** They have no link and no format, and a sign that nobody can see gets a code.
 - **The address of the other computer is always in the window.** When it is too long, its start goes away and never its end.
 - **A change never replaces the one of another person without a question.** It sends the values that the person saw, and the server
