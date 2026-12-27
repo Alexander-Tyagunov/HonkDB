@@ -543,9 +543,12 @@ lobster restore shop-20261223T055451Z.lobster shop.lobster --replace
 This checks the backup before it changes anything, and keeps the earlier database as
 `shop.lobster.before-restore`.
 
-## The container
+## Docker for local development
 
-The image has only the program, runs as user 65532 and keeps its data in `/data`:
+Use Docker to try the server on your own computer, or to develop a program with it. **For production, install the server on the machine as a service**:
+see [Ubuntu and Debian](install.md#ubuntu-and-debian), and [Install in a cloud](deploy.md).
+
+There is no public image. This one has only the program, runs as user 65532 and keeps its data in `/data`:
 
 ```bash
 docker build --build-arg LOBSTER_COMMIT="$(git rev-parse HEAD)" -t lobsterdb .

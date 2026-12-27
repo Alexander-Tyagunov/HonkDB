@@ -1,1 +1,5 @@
-{}
+{
+  "deploy#1-build-the-image-and-copy-it": "deploy#1-build-the-package-and-copy-it",
+  "deploy-gcp#6-copy-the-image-and-connect": "deploy-gcp#6-copy-the-package-and-connect",
+  "server#the-container": "server#docker-for-local-development"
+}

@@ -72,20 +72,23 @@ only exactly one certificate. After each renewal, you must copy the new one, or 
 database, a certificate of your own is simpler. On the machine of the database:
 
 ```bash
-sudo install -d -o 65532 -g 65532 -m 700 /srv/lobster/tls
+sudo install -d -o lobsterdb -g lobsterdb -m 700 /srv/lobster/tls
 ```
 
 ```bash
-sudo openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 -subj /CN=lobster.internal -addext subjectAltName=DNS:lobster.internal -keyout /srv/lobster/tls/privkey.pem -out /srv/lobster/tls/fullchain.pem && sudo chown 65532:65532 /srv/lobster/tls/*.pem && sudo chmod 400 /srv/lobster/tls/*.pem
+sudo openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 -subj /CN=lobster.internal -addext subjectAltName=DNS:lobster.internal -keyout /srv/lobster/tls/privkey.pem -out /srv/lobster/tls/fullchain.pem && sudo sh -c 'chown lobsterdb:lobsterdb /srv/lobster/tls/*.pem && chmod 400 /srv/lobster/tls/*.pem'
 ```
 
-Then remove the container with `sudo docker rm -f lobster`, and start it again with these changes to the command in step 2 of
-[deploy.md](deploy.md):
+Open the settings of the server with `sudo systemctl edit lobsterdb`. Replace the line `ExecStart=/usr/bin/lobster ...` with this one. The empty line
+`ExecStart=` before it must stay. The firewall lets in only the second machine:
 
-- `-p 7600:7600` and not `-p 127.0.0.1:7600:7600`. The firewall lets in only the second machine
-- also `-v /srv/lobster/tls:/tls:ro`
-- also `--host lobster.internal`
-- `--tls-cert /tls/fullchain.pem --tls-key /tls/privkey.pem` and not `--without-tls`
+```text
+ExecStart=/usr/bin/lobster serve /var/lib/lobsterdb/main.lobster --backup-dir /srv/lobster/backups --listen 0.0.0.0:7600 --host lobster.internal --tls-cert /srv/lobster/tls/fullchain.pem --tls-key /srv/lobster/tls/privkey.pem
+```
+
+```bash
+sudo systemctl restart lobsterdb; systemctl status lobsterdb --no-pager
+```
 
 The backup must use TLS too. Give the name to the machine itself:
 

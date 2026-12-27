@@ -51,6 +51,7 @@ New installers, see [Install](docs/install.md):
 
 - A disk image for a Mac with an Apple processor has the app and the command. A Debian package installs the server as a service on Ubuntu and
   Debian. There is no public download yet: `scripts/release.sh build` makes both files.
+- The [guides for a cloud](docs/deploy.md) install this package directly on the machine, as a service. Docker is only for local development.
 
 New in the web app:
 

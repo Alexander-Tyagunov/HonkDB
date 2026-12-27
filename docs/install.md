@@ -6,8 +6,8 @@ computer, see [Releases](releases.md#make-a-release).
 | You want | Use |
 | --- | --- |
 | The app and the command on a Mac | the disk image |
-| A server on a Linux machine, also in a cloud | the Debian package |
-| A server in a container | the [Docker image](deploy.md) |
+| A server for production, on a Linux machine | the Debian package. [Install in a cloud](deploy.md) has all steps for AWS, Google Cloud and Azure |
+| A server to try or to develop with, in Docker | [an image that you build](server.md#docker-for-local-development) |
 
 ## Mac with an Apple processor
 
@@ -168,14 +168,13 @@ because the next restore stops when the first one is still there. See [Restore](
 
 ### Back up each hour
 
-The package has no backup of its own. The files in `deploy/` of the source make one each hour and copy it to the storage of a cloud. They are
-written for [the server in a container](deploy.md#4-back-up-each-hour), so the package needs other settings. We tested these on Debian 12 on
-Google Cloud, on 26 December 2026: one backup by hand, one from the timer and a restore.
+The package has no backup of its own. The files in `deploy/` of the source make one each hour and copy it to the storage of a cloud. They need the
+settings below for the user of the package. We tested these on Debian 12 on Google Cloud, on 26 December 2026: one backup by hand, one from the timer and a restore.
 
 **The server and the backup are the same user here, `lobsterdb`.** So somebody who takes over the server can perhaps also use the
-backup and its login for the cloud. The guide with the container separates them better. For real data on a server that
-other computers can reach, use that guide. In both, this login must only be able
-to add files to the storage, and not to read or delete them: see [Google Cloud](deploy-gcp.md#2-the-identity-of-the-machine).
+backup and its login for the cloud. The package has no better separation yet. For real data, keep the port closed to other computers and connect
+[over SSH](server.md#use-it-from-your-computer-over-ssh). The login must only be able to add files to the storage, and not to read or delete them: see
+[Google Cloud](deploy-gcp.md#2-the-identity-of-the-machine). Azure has no such role, see [its limit](deploy-azure.md#2-the-machine).
 
 The disk needs five times the size of the database. Make the folders first, because the server does not start without them. Both must be on one disk:
 
@@ -240,7 +239,8 @@ upload() { gcloud storage cp --quiet "$1" gs://my-lobster-backups-4711; }
 ```
 
 `gcloud` writes its settings into the home folder, which the backup cannot open here. `CLOUDSDK_CONFIG` gives it another folder, and `/tmp`
-belongs to this service alone. The tools of AWS and Azure can need the same. We did not test them with the package.
+belongs to this service alone. The guides for [AWS](deploy-aws.md#6-the-upload) and [Azure](deploy-azure.md#5-the-upload) have the file for their
+tools. We did not test them on a machine there.
 
 Try it. It must say `uploaded main-….lobster`. Look for the file in the storage, and then start the timer:
 

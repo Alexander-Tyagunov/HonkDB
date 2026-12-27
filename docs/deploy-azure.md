@@ -1,8 +1,11 @@
 # Azure: the machine, the disk and the backups
 
 This guide makes one virtual machine with a managed disk, and a storage account for backups. Then
-[deploy.md](deploy.md) installs the server on it. These commands cost money from the first hour, see
-[Cost](#cost). They were compared with the official documents on 2026-12-23, but did not run.
+[deploy.md](deploy.md) installs the server directly on it, as a service. These commands cost money from the first hour, see
+[Cost](#cost).
+
+**Nobody has tried this guide on Azure yet.** The commands were compared with the official documents on 2026-12-23. The steps of
+[deploy.md](deploy.md) ran on Ubuntu 24.04, but not on Azure. The upload with the Azure CLI as the user of the backup never ran.
 
 Why not Container Apps or Container Instances: their only lasting storage is Azure Files, a network disk
 ([Container Apps](https://learn.microsoft.com/en-us/azure/container-apps/storage-mounts),
@@ -69,10 +72,10 @@ az vm create --resource-group $RG --name lobster --location $LOCATION --image Ca
 ([vm create](https://learn.microsoft.com/en-us/cli/azure/vm)). The answer has `publicIpAddress`. The SSH name is
 `ubuntu@` and this address.
 
-**A limit of this guide:** each program on the machine can use the identity of the machine, also a program in a container.
-So someone who takes over a container can read and replace the backups, and read the key of step 8. Microsoft names
-[rules of a local firewall](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service) against
-this, but this guide has no rule that was tested. Run no other containers on this machine.
+**A limit of this guide:** each program on the machine can use the
+[identity of the machine](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service).
+So someone who takes over such a program can read and replace the backups, and read the key of step 8. The settings of the server in
+[Back up each hour](install.md#back-up-each-hour) close the address of the identity for LobsterDB. Run no other programs on this machine.
 
 ## 3. The data disk
 
@@ -91,10 +94,10 @@ sudo mkfs.ext4 $DISK && sudo mkdir -p /srv/lobster
 ```
 
 ```bash
-echo "UUID=$(sudo blkid -s UUID -o value $DISK) /srv/lobster ext4 defaults,nofail 0 2" | sudo tee -a /etc/fstab && sudo mount -a
+echo "UUID=$(sudo blkid -s UUID -o value $DISK) /srv/lobster ext4 defaults,nofail 0 2" | sudo tee -a /etc/fstab && sudo systemctl daemon-reload && sudo mount -a
 ```
 
-Now do steps 1 to 3 of [deploy.md](deploy.md).
+Now do steps 1 to 3 of [deploy.md](deploy.md). Build with `ONLY="linux-amd64"`, and write `amd64` for `arm64` in the command that copies the package.
 
 ## 4. The storage for backups
 
@@ -197,12 +200,17 @@ Write `/etc/lobster/backup.conf` as root, for example with `sudo nano`, and with
 
 ```sh
 BACKUP_DIR=/srv/lobster/backups
+export AZURE_CONFIG_DIR=/tmp/azure
 upload() {
     az login --identity --output none
     az storage blob upload --account-name mylobster4711 --container-name backups \
         --name "${1##*/}" --file "$1" --auth-mode login --only-show-errors --output none
 }
 ```
+
+The Azure CLI writes its login into the home folder, which the backup cannot open.
+[`AZURE_CONFIG_DIR`](https://learn.microsoft.com/en-us/cli/azure/azure-cli-configuration) gives it another folder, and `/tmp` belongs to this
+service alone.
 
 Without `--overwrite`, the command never replaces a backup
 ([upload](https://learn.microsoft.com/en-us/cli/azure/storage/blob)).
@@ -263,6 +271,7 @@ On the machine, write `/etc/lobster/key.conf` as root, with the name of your vau
 ([secret](https://learn.microsoft.com/en-us/cli/azure/keyvault/secret)). The Azure CLI is from step 5:
 
 ```sh
+export AZURE_CONFIG_DIR=/tmp/azure
 load() {
     az login --identity --output none &&
         az keyvault secret show --vault-name mylobster4711-key --name lobster-key --query value --output tsv
