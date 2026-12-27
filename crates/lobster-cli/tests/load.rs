@@ -24,8 +24,23 @@ use common::{Server, TestDir};
 #[ignore = "it needs minutes"]
 fn the_server_holds_under_load() {
     let seconds = env::var("LOAD_SECONDS").map_or(20, |text| text.parse().unwrap());
-    let time = Duration::from_secs(seconds);
-    let dir = TestDir::new("load");
+    load("load", Duration::from_secs(5), Duration::from_secs(seconds), 100, 20);
+}
+
+/// The large tests of this file run by hand only. These two small runs of the same code are in each run
+/// of all tests, so that a change of the server cannot break the large ones without a word.
+#[test]
+fn the_test_of_the_load_still_works() {
+    load("small-load", Duration::from_millis(100), Duration::from_millis(300), 4, 1);
+}
+
+#[test]
+fn the_test_of_many_values_still_works() {
+    many_values("few-values", 1);
+}
+
+fn load(name: &str, short: Duration, time: Duration, clients: u64, heavy_clients: u64) {
+    let dir = TestDir::new(name);
     let db = dir.join("shop.lobster");
     lobster(&["demo"], &db, &[]);
     let token = lobster(&["token", "add"], &db, &["load", "--role", "admin"]);
@@ -42,12 +57,12 @@ fn the_server_holds_under_load() {
     let heavy = |_: u64| {
         ("/v1/query", r#"{"query":"items | sort -price, id","max_rows":100000}"#.to_owned())
     };
-    let short = Duration::from_secs(5);
     let before = count(&mut client());
     report("read by id, 1 client", short, &run(1, short, client, by_id));
-    let mut saved = run(100, short, client, insert);
-    report("insert, 100 clients", short, &saved);
-    report("sort of 62,941 rows, 20 clients", short, &run(20, short, client, heavy));
+    let mut saved = run(clients, short, client, insert);
+    report(&format!("insert, {clients} clients"), short, &saved);
+    let sorts = run(heavy_clients, short, client, heavy);
+    report(&format!("sort of 62,941 rows, {heavy_clients} clients"), short, &sorts);
     println!("most memory until now: {} MiB", memory(server.id(), "VmHWM"));
 
     let mixed = |i: u64| match i % 200 {
@@ -64,8 +79,8 @@ fn the_server_holds_under_load() {
         };
         (0..10).map(sample).collect::<Vec<_>>()
     });
-    let all = run(100, time, client, mixed);
-    report("all of them, 100 clients", time, &all);
+    let all = run(clients, time, client, mixed);
+    report(&format!("all of them, {clients} clients"), time, &all);
     println!("memory during this, in MiB: {:?}", samples.join().unwrap());
     println!("most memory: {} MiB", memory(server.id(), "VmHWM"));
     saved.extend(all.into_iter().filter(|(path, _)| *path == "/v1/write"));
@@ -80,16 +95,22 @@ fn the_server_holds_under_load() {
 #[test]
 #[ignore = "it needs much memory"]
 fn requests_with_many_values_stay_in_the_memory() {
-    let dir = TestDir::new("values");
+    many_values("values", env::var("LOAD_CLIENTS").map_or(40, |text| text.parse().unwrap()));
+}
+
+fn many_values(name: &str, clients: usize) {
+    let dir = TestDir::new(name);
     let db = dir.join("shop.lobster");
     lobster(&["demo"], &db, &[]);
     let tokens: Vec<_> = (0..4)
         .map(|n| lobster(&["token", "add"], &db, &[&format!("t{n}"), "--role", "write"]))
         .collect();
     let list = |n: usize| format!("[{}1]", "1,".repeat(n - 1));
-    let half = list(99_990);
-    let clients = env::var("LOAD_CLIENTS").map_or(40, |text| text.parse().unwrap());
-    let query = |params: &str| format!(r#"{{"query":"orders | take 1","params":{params}}}"#);
+    let query = |a: usize, b: usize| {
+        let (a, b) = (list(a), list(b));
+        let text = "orders | where id in $a or id in $b | take 1";
+        format!(r#"{{"query":"{text}","params":{{"a":{a},"b":{b}}}}}"#)
+    };
     let call = |tool: &str, args: &str| {
         let params = format!(r#"{{"name":"{tool}","arguments":{args}}}"#);
         format!(r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{params}}}"#)
@@ -100,16 +121,31 @@ fn requests_with_many_values_stay_in_the_memory() {
         let all = vec![change.as_str(); n].join(",");
         format!(r#"{{"dry_run":true,"changes":[{all}]}}"#)
     };
-    let two = format!(r#"{{"a":{half},"b":{half}}}"#);
-    let small = format!(r#"{{"a":{}}}"#, list(49_900));
-    let long = query(&format!(r#"{{"a":{}}}"#, list(2_000_000)));
-    for (name, path, body) in [
-        ("more values than permitted, query", "/v1/query", long.clone()),
-        ("more values than permitted, mcp", "/mcp", call("query", &long)),
-        ("the most values, query", "/v1/query", query(&two)),
-        ("the most values, mcp", "/mcp", call("query", &query(&small))),
-        ("the most values, write", "/v1/write", changes(24_000)),
-        ("the most values, write over mcp", "/mcp", call("write", &changes(6000))),
+    // The server reads all values of a request before it knows that a query cannot have so many. The last
+    // part must be in the answer, or the request does not show the memory that it needs.
+    let large = "request_too_large";
+    let too_many = "more than 10000 values";
+    for (name, path, body, status, part) in [
+        ("more values than permitted, query", "/v1/query", query(2_000_000, 1), 413, large),
+        (
+            "more values than permitted, mcp",
+            "/mcp",
+            call("query", &query(2_000_000, 1)),
+            413,
+            large,
+        ),
+        ("the most values that are read, query", "/v1/query", query(99_990, 99_990), 400, too_many),
+        (
+            "the most values that are read, mcp",
+            "/mcp",
+            call("query", &query(49_900, 1)),
+            200,
+            too_many,
+        ),
+        ("the most values, query", "/v1/query", query(5000, 5000), 200, "rows"),
+        ("the most values, mcp", "/mcp", call("query", &query(5000, 5000)), 200, "rows"),
+        ("the most values, write", "/v1/write", changes(24_000), 200, "records"),
+        ("the most values, write over mcp", "/mcp", call("write", &changes(6000)), 200, "records"),
     ] {
         // Memory that an earlier part used must not hide what this one needs.
         let (mut server, address) = start(&db);
@@ -121,9 +157,15 @@ fn requests_with_many_values_stay_in_the_memory() {
                 .map(|n| {
                     let (address, token, body) = (&address, tokens[n % 4].trim(), &body);
                     scope.spawn(move || {
-                        let status = Client::connect(address, token).status(path, body);
-                        assert!([200, 400, 413, 503].contains(&status), "{status}");
-                        status
+                        let (found, answer) = Client::connect(address, token).exchange(path, body);
+                        // One client finds a place each time.
+                        let is_busy = clients > 1 && found == 503;
+                        // A server with little memory takes only shorter requests.
+                        let is_small = env::var_os("LOAD_MEMORY").is_some() && found == 413;
+                        let is_good = found == status && answer.contains(part);
+                        let start = answer.get(..300).unwrap_or(&answer);
+                        assert!(is_good || is_busy || is_small, "{name}: {found} {start}");
+                        found
                     })
                 })
                 .collect();
@@ -153,7 +195,7 @@ fn start(db: &Path) -> (Server, String) {
     let child = common::lobster()
         .arg("serve")
         .arg(db)
-        .args(["--listen", "127.0.0.1:0"])
+        .args(["--listen", "127.0.0.1:0", "--rate", "0"])
         .envs(env::var("LOAD_ARENAS").map(|count| ("MALLOC_ARENA_MAX", count)))
         .args(env::var("LOAD_MEMORY").iter().flat_map(|mib| ["--memory", mib]))
         .stderr(Stdio::piped())
@@ -219,7 +261,7 @@ fn report(name: &str, time: Duration, times: &Times) {
 fn count(client: &mut Client) -> usize {
     let body = client.send("/v1/query", r#"{"query":"products | agg n = count()"}"#);
     let rows = body.split("\"rows\":[[").nth(1).unwrap();
-    rows.split(']').next().unwrap().parse().unwrap()
+    rows.split(']').next().unwrap().trim_matches('"').parse().unwrap()
 }
 
 struct Client {
@@ -240,10 +282,6 @@ impl Client {
         let (status, answer) = self.exchange(path, body);
         assert_eq!(status, 200, "{answer}");
         answer
-    }
-
-    fn status(&mut self, path: &str, body: &str) -> u16 {
-        self.exchange(path, body).0
     }
 
     fn exchange(&mut self, path: &str, body: &str) -> (u16, String) {
