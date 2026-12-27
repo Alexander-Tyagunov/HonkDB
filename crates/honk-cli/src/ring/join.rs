@@ -9,8 +9,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use super::file::{self, Entry, Of, Opener, Ring};
 use super::keys::Keys;
-use crate::remote::client::Client;
-use crate::remote::client::Refused;
+use crate::remote::client::{Answered, Client, Refused};
 use crate::web::upstream::Call;
 
 /// The keys for joining a server. A computer that did not finish uses its keys again, because the server
@@ -58,39 +57,79 @@ pub fn join(
     Ok(user.into())
 }
 
-/// Gives this computer new keys at one server. The old ones stop there.
-pub fn renew(client: &mut Client, ring: &Path, opener: &Opener, of: &Of) -> Result<()> {
-    if let Some(next) = entry(ring, of)?.next(opener)? {
-        if is_used(client, &next)? {
-            return change(ring, of, |entry| entry.take_next(&next, opener));
-        }
-        client.set_keys(&entry(ring, of)?.keys(opener)?)?;
-    }
-    // Without an answer to this, the ring stays as it is.
-    ensure!(
-        client.is_known()?,
-        "the server does not know this computer any more. Join again with: honk login add"
-    );
-    let next = Keys::new()?;
-    change(ring, of, |entry| entry.set_next(Some(&next), opener))?;
-    let body = serde_json::to_vec(&next.public()?)?;
-    let answered = client.sign(Call::Renew, &body);
-    let answered = answered.and_then(|answer| answer.map_err(Refused::into_error));
-    if answered.is_ok() || is_used(client, &next)? {
-        return change(ring, of, |entry| entry.take_next(&next, opener));
-    }
-    change(ring, of, |entry| entry.set_next(None, opener))?;
-    answered.map(drop)
+/// What a change of the keys needs from a server.
+pub trait Renews {
+    /// Says if the server knows these keys, or an error when there is no answer.
+    fn knows(&mut self, keys: &Keys) -> Result<bool>;
+
+    /// Gives the computer with the keys `old` the keys `new`. [`Refused`] is a clear answer: the server
+    /// did not save them. After another error, nobody knows it.
+    fn renew(&mut self, old: &Keys, new: &Keys) -> Result<Answered>;
 }
 
-/// Only the server knows if it saved the keys before an answer got lost.
-fn is_used(client: &mut Client, next: &Keys) -> Result<bool> {
-    client.set_keys(next)?;
-    client.is_known().context(
-        "nobody knows if the server has the new keys. The key ring has both: run honk login renew \
-         again",
-    )
+impl Renews for Client {
+    fn knows(&mut self, keys: &Keys) -> Result<bool> {
+        self.set_keys(keys)?;
+        self.is_known()
+    }
+
+    fn renew(&mut self, old: &Keys, new: &Keys) -> Result<Answered> {
+        self.set_keys(old)?;
+        self.sign(Call::Renew, &serde_json::to_vec(&new.public()?)?)
+    }
 }
+
+/// Gives this computer new keys at one server. The old ones stop there.
+///
+/// New keys that a request took along stay in the ring until the server has them or refuses them. The
+/// request can still be on its way, and without them nobody could use this computer after it.
+pub fn renew(server: &mut impl Renews, ring: &Path, opener: &Opener, of: &Of) -> Result<()> {
+    if let Some(next) = entry(ring, of)?.next(opener)? {
+        finish(server, (ring, opener, of), &next)?;
+    }
+    // Without an answer to this, the ring stays as it is.
+    let old = entry(ring, of)?.keys(opener)?;
+    ensure!(server.knows(&old)?, UNKNOWN);
+    let next = Keys::new()?;
+    change(ring, of, |entry| entry.set_next(Some(&next), opener))?;
+    let answered = server.renew(&old, &next);
+    if let Ok(Err(refused)) = answered {
+        change(ring, of, |entry| entry.set_next(None, opener))?;
+        return Err(refused.into_error());
+    }
+    if answered.is_ok() || server.knows(&next).context(NOBODY_KNOWS)? {
+        return change(ring, of, |entry| entry.take_next(&next, opener));
+    }
+    answered.map(drop).context(NOBODY_KNOWS)
+}
+
+/// Sends keys again whose answer did not arrive. An old copy of the ring can have them too, so the
+/// entry still needs new ones after this.
+fn finish(
+    server: &mut impl Renews,
+    (ring, opener, of): (&Path, &Opener, &Of),
+    next: &Keys,
+) -> Result<()> {
+    if !server.knows(next)? {
+        let old = entry(ring, of)?.keys(opener)?;
+        let answered = server.renew(&old, next);
+        // A refusal can mean that the first request arrived in this moment.
+        if !matches!(answered, Ok(Ok(_))) && !server.knows(next)? {
+            ensure!(server.knows(&old)?, UNKNOWN);
+            return answered?.map_err(Refused::into_error).map(drop);
+        }
+    }
+    change(ring, of, |entry| {
+        entry.take_next(next, opener)?;
+        entry.needs_new = true;
+        Ok(())
+    })
+}
+
+const UNKNOWN: &str =
+    "the server does not know this computer any more. Join again with: honk login add";
+const NOBODY_KNOWS: &str = "nobody knows if the server has the new keys. The key ring has both: run \
+                            honk login renew again";
 
 fn entry(ring: &Path, of: &Of) -> Result<Entry> {
     let ring = file::load(ring)?.context("the key ring is gone")?;

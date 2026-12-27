@@ -7,8 +7,10 @@ use std::path::{Path, PathBuf};
 use serde_json::Value as Json;
 
 use super::file::{self, Entry, Of, Ring, find, load, save};
+use super::join::{Renews, renew};
 use super::keys::Keys;
 use super::{join, tries};
+use crate::remote::client::{Answered, Parts, Refused};
 use crate::test_dir::TestDir;
 
 const PASSWORD: &str = "correct horse battery";
@@ -229,6 +231,99 @@ fn a_new_password_keeps_the_keys_and_says_that_they_are_old() {
     }
     assert!(is_same(&new.entries[1].next(&opener).unwrap().unwrap(), &next));
     assert!(new.entries[1].token(&opener).is_err(), "nobody knows which keys work");
+}
+
+/// What happens to the next request for new keys.
+enum Way {
+    Works,
+    Refuses,
+    /// The answer gets lost, and this number of other requests comes before it.
+    Late(usize),
+    /// Neither the request nor its answer arrives.
+    Lost,
+}
+
+/// A server that knows the token of one computer.
+struct Slow {
+    token: String,
+    ways: Vec<Way>,
+    /// The new keys of a request that is on its way, and the requests that come before it.
+    late: Option<(String, usize)>,
+}
+
+impl Slow {
+    fn wait(&mut self) {
+        match &mut self.late {
+            Some((token, 0)) => (self.token, self.late) = (std::mem::take(token), None),
+            Some((_, wait)) => *wait -= 1,
+            None => {}
+        }
+    }
+}
+
+impl Renews for Slow {
+    fn knows(&mut self, keys: &Keys) -> anyhow::Result<bool> {
+        self.wait();
+        Ok(self.token == *keys.token)
+    }
+
+    fn renew(&mut self, old: &Keys, new: &Keys) -> anyhow::Result<Answered> {
+        self.wait();
+        let parts = Parts { message: "no".into(), hint: None, start: None, end: None };
+        let refused = Ok(Err(Refused { json: String::new(), parts }));
+        if self.token != *old.token {
+            return refused;
+        }
+        match self.ways.remove(0) {
+            Way::Refuses => return refused,
+            Way::Works => {
+                self.token = new.token.to_string();
+                return Ok(Ok(String::new()));
+            }
+            Way::Late(wait) => self.late = Some((new.token.to_string(), wait)),
+            Way::Lost => {}
+        }
+        anyhow::bail!("no answer")
+    }
+}
+
+/// Each time, the ring must have the keys that the server knows, or that it can still get.
+#[test]
+fn new_keys_stay_in_the_ring_until_the_server_refuses_them() {
+    use Way::*;
+    let cases = [
+        (vec![Works], 1),
+        (vec![Refuses, Works], 2),
+        // The answer to the look comes after the keys.
+        (vec![Late(0)], 1),
+        // The keys arrive after the command ended. The next one finds them, and makes others.
+        (vec![Late(1), Works], 2),
+        (vec![Lost, Works, Works], 2),
+        // They arrive while the next command looks at them.
+        (vec![Late(2), Works], 2),
+        (vec![Late(3), Refuses, Works], 2),
+        (vec![Lost, Refuses, Works, Works], 3),
+    ];
+    for (i, (ways, runs)) in cases.into_iter().enumerate() {
+        let dir = TestDir::new(&format!("ring-late-{i}"));
+        let path = place(&dir);
+        let (ring, keys) = make(&path);
+        let opener = ring.open(&path, PASSWORD, true).unwrap();
+        let mut server = Slow { token: keys[0].token.to_string(), ways, late: None };
+        for run in 1..=runs {
+            let result = renew(&mut server, &path, &opener, &ring.entries[0].of);
+            let entry = load(&path).unwrap().unwrap().entries.remove(0);
+            let now = entry.keys(&opener).unwrap().token;
+            let next = entry.next(&opener).unwrap().map(|next| next.token);
+            let has = |token: &str| *now == *token || next.as_ref().is_some_and(|n| **n == *token);
+            assert!(has(&server.token), "case {i}, run {run}");
+            assert!(server.late.as_ref().is_none_or(|(late, _)| has(late)), "case {i}, run {run}");
+            assert_eq!(result.is_ok(), run == runs, "case {i}, run {run}: {result:?}");
+        }
+        let entry = load(&path).unwrap().unwrap().entries.remove(0);
+        assert!(!entry.has_next() && !entry.needs_new, "case {i}");
+        assert!(server.ways.is_empty(), "case {i}");
+    }
 }
 
 #[test]
