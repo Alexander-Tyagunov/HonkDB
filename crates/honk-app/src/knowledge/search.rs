@@ -218,13 +218,13 @@ impl Knowledge {
             let (sign, name) = match &step.found {
                 Found::Note(id) => {
                     let note = graph.node_of_note(*id).and_then(|node| graph.note(node));
-                    let topic = note.map(|note| one_line(&note.topic)).unwrap_or_default();
+                    let topic = note.map(|note| plain_line(&note.topic)).unwrap_or_default();
                     let number = step.place.map_or(String::new(), |place| (place + 1).to_string());
                     ("", format!("{number}   {topic}"))
                 }
                 Found::Record(record) => {
                     let name = record_name(snapshot, &record.collection, record.id as i64);
-                    (icon::TABLE, one_line(&name))
+                    (icon::TABLE, plain_line(&name))
                 }
             };
             let is_selected = step.node.is_some() && self.selected == step.node;

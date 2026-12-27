@@ -277,10 +277,10 @@ impl RecordPanel {
                         self.show_fields(ui, snapshot, schema, &values, &mut answer);
                         self.save_file(ui, db, id, &mut answer);
                         self.show_inbound(ui, snapshot, id, &mut answer);
-                        if let Some(file) = snapshot.file() {
+                        if snapshot.file().is_some() {
                             let name = record_name(snapshot, &self.collection, id as i64);
                             let record = (self.collection.as_str(), id, name);
-                            self.notes.show(ui, file, record, &mut answer.actions);
+                            self.notes.show(ui, snapshot, record, &mut answer.actions);
                         }
                     }
                     Ok(None) => {

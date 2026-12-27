@@ -3,7 +3,6 @@
 use honk_core::{Type, Value};
 
 use super::*;
-use crate::cited::with_codes;
 use crate::grid::Grid;
 
 const COLUMNS: [(&str, Type); 6] = [
@@ -92,10 +91,7 @@ impl Knowledge {
             } else {
                 ui.visuals_mut().override_text_color = Some(palette(ui).muted);
             }
-            let text = |text: &str| {
-                let line = one_line(&start_of(text, CELL));
-                with_codes(&line).unwrap_or(line)
-            };
+            let text = |text: &str| plain_line(&start_of(text, CELL));
             match column {
                 0 => grid::plain(ui, text(&it.topic)),
                 1 => grid::plain(ui, text(&it.text)),

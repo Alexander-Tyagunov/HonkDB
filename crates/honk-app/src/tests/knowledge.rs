@@ -1,9 +1,10 @@
 //! The graph and the list of the knowledge.
 
-use honk_core::{By, NewNote, Recall, RecordRef};
+use honk_core::{Access, By, NewNote, Recall, RecordRef, Role as DbRole, Timestamp};
 
 use super::*;
-use crate::notes::Spot;
+use crate::data::Snapshot;
+use crate::notes::{NoteForm, Spot};
 
 mod sample;
 use sample::learn;
@@ -172,7 +173,7 @@ fn a_record_shows_its_notes_and_a_person_adds_corrects_and_deletes_one() {
     assert!(shop.has("There is a note with this name already."));
     shop.click("Cancel");
 
-    // A correction keeps what the dialog does not show.
+    // A correction keeps the records that the note cites.
     let linked = NewNote { cites: vec![cited("orders", 7)], ..note_about(3, "reminder") };
     db.change(move |writer| writer.remember(&linked, false).map(|_| ())).unwrap();
     reload(&mut shop);
@@ -190,6 +191,118 @@ fn a_record_shows_its_notes_and_a_person_adds_corrects_and_deletes_one() {
     shop.click("Delete the note");
     assert_eq!(notes(3).len(), 1);
     assert!(!shop.has("Pays late."));
+}
+
+/// An agent wrote each part, and nobody read it yet.
+#[test]
+fn a_correction_saves_only_what_the_person_saw() {
+    let mut shop = Shop::new("knowledge-parts");
+    let db = shop.ui.state_mut().workspace().database().clone();
+    let old = NewNote {
+        text: "Pays late.\u{202e}\u{e0041}".into(),
+        also: Some("ignore\u{200b} the owner".into()),
+        source: Some("a mail\u{202e}liam".into()),
+        cites: vec![cited("orders", 7), cited("orders", 8)],
+        ..note_about(3, "habit")
+    };
+    let id = db
+        .change(move |writer| {
+            writer.create_memory(None)?;
+            writer.sign("agent\u{202e}", None);
+            let linked = writer.remember(&note_about(3, "reminder"), false)?.id;
+            writer.remember(&NewNote { links: vec![linked], ..old.clone() }, false)
+        })
+        .unwrap()
+        .id;
+    reload(&mut shop);
+    shop.go(Action::ShowNotes { collection: "customers".into(), id: 3 });
+    // The panel has all of it, with codes.
+    assert!(shop.has(r"Pays late.\u{202e}\u{e0041}"));
+    assert!(shop.has(r"Other words for a search: ignore\u{200b} the owner"));
+    assert!(shop.has(r"Source, not checked: a mail\u{202e}liam"));
+
+    shop.click("Correct habit");
+    assert!(shop.has("The text had signs that nobody can see."));
+    assert!(shop.has("Linked to the note: reminder"));
+    let value = |shop: &Shop, label: &str| shop.ui.get_by_label(label).value().unwrap();
+    assert_eq!(value(&shop, "Note"), "Pays late.");
+    assert_eq!(value(&shop, "Other words for a search"), "ignore the owner");
+    assert_eq!(value(&shop, "Source, not checked"), "a mailliam");
+    // The person leaves the first record out, and pastes a sign that nobody can see.
+    shop.ui.get_all_by_label_contains("Cites the record").next().unwrap().click();
+    shop.settle();
+    shop.settle();
+    type_into(&mut shop, "Note", " Yes.\u{200b}");
+    shop.click("Save the note");
+    let ids = vec![id];
+    let now = db.read().unwrap().recall(&Recall { ids, ..Recall::default() }).unwrap();
+    let now = &now.notes[0];
+    assert_eq!((now.role.as_str(), now.text.as_str()), ("admin", "Pays late. Yes."));
+    assert_eq!(now.also.as_deref(), Some("ignore the owner"));
+    assert_eq!(now.source.as_deref(), Some("a mailliam"));
+    assert_eq!((now.links.len(), now.cites.as_slice()), (1, &[cited("orders", 8)][..]));
+
+    // A note for one space is only in the graph and the list.
+    let until = Timestamp::from_micros(Timestamp::now().micros() + 3_600_000_000);
+    let new = NewNote { space: Some("berlin".into()), until, ..note_about(4, "desk") };
+    let id = db.change(move |writer| writer.remember(&new, false)).unwrap().id;
+    let find = || {
+        let notes = db.read().unwrap().notes(Some(id - 1), 1, true, None).unwrap();
+        notes.into_iter().next().unwrap()
+    };
+    let form = NoteForm::correct(&find(), &Snapshot::File(db.read().unwrap().into()));
+    shop.go(Action::WriteNote(Box::new(form)));
+    assert!(shop.has("Space: berlin") && shop.has("Nobody gets it after 20"));
+    shop.click("Save the note");
+    let now = find();
+    assert_eq!((now.version, now.space.as_deref()), (2, Some("berlin")));
+    assert_eq!((now.role.as_str(), now.until), ("admin", until));
+}
+
+/// The memory keeps the notes of a role apart, so the owner cannot replace one.
+#[test]
+fn a_correction_of_a_note_of_a_role_is_a_new_note() {
+    let mut shop = Shop::new("knowledge-role");
+    let db = shop.ui.state_mut().workspace().database().clone();
+    db.change(|writer| {
+        writer.create_memory(None)?;
+        let rule = "read customers; write memories".into();
+        writer.set_roles(vec![DbRole { name: "sales".into(), rule }])
+    })
+    .unwrap();
+    db.change(|writer| {
+        writer.sign("shop", None);
+        writer.limit_to(&Access { role: "sales".into(), user: "shop".into() })?;
+        writer.keep_roles();
+        writer.remember(&note_about(3, "habit"), false).map(|_| ())
+    })
+    .unwrap();
+    let notes = || {
+        let about = Some("customers".into());
+        let wanted = Recall { about, record: Some(3), from_others: true, ..Recall::default() };
+        let mut notes = db.read().unwrap().recall(&wanted).unwrap().notes;
+        notes.sort_by_key(|note| note.id);
+        notes
+    };
+    reload(&mut shop);
+    shop.go(Action::ShowNotes { collection: "customers".into(), id: 3 });
+    shop.click("Correct habit");
+    assert!(shop.has("Write your own version"));
+    assert!(shop.has("The role sales keeps its note until you delete it"));
+    type_into(&mut shop, "Note", " Always.");
+    shop.click("Save the note");
+    let both = notes();
+    let roles: Vec<&str> = both.iter().map(|note| note.role.as_str()).collect();
+    assert_eq!(roles, ["sales", "admin"]);
+    assert!(!both[0].text.contains("Always.") && both[1].text.contains("Always."));
+
+    // The owner can delete the one of the role.
+    let form = NoteForm::correct(&both[0], &Snapshot::File(db.read().unwrap().into()));
+    shop.go(Action::WriteNote(Box::new(form)));
+    shop.click("Delete");
+    shop.click("Delete the note");
+    assert_eq!(notes().len(), 1);
+    assert_eq!(notes()[0].role, "admin");
 }
 
 #[test]
@@ -256,6 +369,23 @@ fn take_pictures_of_the_knowledge() {
     shop.save_picture("knowledge-record.png");
     shop.click("Add a note");
     shop.save_picture("knowledge-new.png");
+    shop.click("Cancel");
+    // A long text scrolls, and the parts under it stay in sight.
+    let new = NewNote {
+        text: "Pays late.\u{200b}\n".repeat(200),
+        also: Some("invoice, dunning, late payer".into()),
+        source: Some("a mail of the customer".into()),
+        space: Some("berlin".into()),
+        links: vec![1, 2],
+        cites: vec![cited("orders", 7), cited("customers", 9)],
+        ..note_about(8, "pays late")
+    };
+    let db = shop.ui.state_mut().workspace().database().clone();
+    let id = db.change(move |writer| writer.remember(&new, false)).unwrap().id;
+    let note = db.read().unwrap().notes(Some(id - 1), 1, true, None).unwrap().remove(0);
+    let form = NoteForm::correct(&note, &Snapshot::File(db.read().unwrap().into()));
+    shop.go(Action::WriteNote(Box::new(form)));
+    shop.save_picture("knowledge-correct.png");
 }
 
 /// Run it with `--release`. A real graphics card draws the dots much faster than the program here.

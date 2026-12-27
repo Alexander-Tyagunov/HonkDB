@@ -100,7 +100,12 @@ The desktop app shows the notes of a database file. It cannot show the ones of a
   an agent gets here** starts at a record. Both are the same [recall](#how-a-recall-chooses) that an agent runs. They do not show what a model thinks, and HonkDB keeps no list of the questions.
 - **Who can read it** is on each note. A person who opens the file is its owner, and sees all notes that are not over.
 
-A note that you write or correct is a note of the owner, so an agent cannot change it.
+A note that you write or correct is a note of the owner, so an agent cannot change it, and all agents get it as your words. So the window for a correction shows every part that it saves: the
+text, the other words for a search, the source, the space, the end, the linked notes and the cited records. Clear a part or take its mark away to leave it out. The window takes out signs that nobody
+can see and says so. All other places show a code for them, such as `\u{202e}`.
+
+A client with a [role](#who-can-write-and-read) of the database has its own notes, and nobody can replace one. When you correct one, the window saves a new note of yours. The note of the role stays until
+you delete it.
 
 ## How a recall chooses
 

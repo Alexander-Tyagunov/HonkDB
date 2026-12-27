@@ -634,7 +634,8 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
   next one, and the time of a recall. **Limits:** all clients with the role `write` trust each other, so one that obeys a planted text can write a note that all others read. The `space` of a note protects nothing. The search for
   secrets in a note knows only some forms. [Memory](docs/memory.md#a-note-can-lie) tells what to do.
   The desktop app shows a note as plain text, without links and pictures, and shows the codes of signs that nobody can see. Its graph and its counts use the same check
-  of the rights as a recall, and a test compares both for each kind of client.
+  of the rights as a recall, and a test compares both for each kind of client. A note that a person corrects there gets the rights of the owner. So the window shows
+  each part that it saves, and takes out signs that nobody can see. A person can still approve a false text without reading it.
 - **A picture can have instructions for an agent.** `read_file` sends a PNG, JPEG, GIF or WebP as an image. The bytes decide
   what is a picture, and one with more than one frame gets an error. The server writes before each picture that it is data,
   but a model can still obey a text in it. The picture goes to the company that runs the model, with the place and other

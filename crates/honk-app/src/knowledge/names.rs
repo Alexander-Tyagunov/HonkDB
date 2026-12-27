@@ -67,7 +67,7 @@ impl Knowledge {
                 continue;
             }
             let place = self.answer.as_ref().and_then(|answer| answer.place_of(n));
-            let mut text = start_of(&one_line(&name(n)), NAME).into_owned();
+            let mut text = start_of(&plain_line(&name(n)), NAME).into_owned();
             if let Some(place) = place {
                 text = format!("{}  {text}", place + 1);
             }
@@ -102,7 +102,7 @@ impl Knowledge {
             }
             near.sort_by(|a, b| a.0.total_cmp(&b.0));
             for (_, n) in near.into_iter().take(NAMES) {
-                let text = start_of(&one_line(&name(n)), NAME).into_owned();
+                let text = start_of(&plain_line(&name(n)), NAME).into_owned();
                 show(n, text, FontId::proportional(11.5), ink.gamma_multiply(0.8));
             }
         }

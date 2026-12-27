@@ -1,7 +1,8 @@
 //! One note or record, with all that helps to check it.
 
 use super::*;
-use crate::cited::with_codes;
+use crate::cited::plain;
+use crate::notes::{ALSO, SOURCE};
 
 /// The most things of a group. The table has all of them.
 const MOST: usize = 50;
@@ -124,7 +125,7 @@ fn show_group(
             (None, None) => continue,
         };
         let about = it.collection.as_deref().unwrap_or_default();
-        if nav(ui, sign, &one_line(&name), about, false) {
+        if nav(ui, sign, &plain_line(&name), about, false) {
             next = Some(other);
         }
     }
@@ -142,11 +143,7 @@ fn show_thing(ui: &mut Ui, node: usize, graph: &Graph, snapshot: &Snapshot) -> O
         show_note(ui, note, snapshot);
         ui.add_space(8.0);
         let correct = button(ui, icon::PENCIL_SIMPLE, "Correct", Button::Quiet).clicked();
-        return correct.then(|| {
-            let of = note.about.as_deref().zip(note.record);
-            let name = of.map(|(of, id)| record_name(snapshot, of, id as i64));
-            Action::WriteNote(Box::new(NoteForm::correct(note, name)))
-        });
+        return correct.then(|| Action::WriteNote(Box::new(NoteForm::correct(note, snapshot))));
     }
     let Some(collection) = &it.collection else {
         ui.label(title("Whole database", 18.0));
@@ -161,7 +158,7 @@ fn show_thing(ui: &mut Ui, node: usize, graph: &Graph, snapshot: &Snapshot) -> O
         let (collection, filter) = (collection.clone(), String::new());
         return open.then_some(Action::Browse { collection, filter });
     }
-    ui.label(title(record_name(snapshot, collection, it.id as i64), 18.0));
+    ui.label(title(plain_line(&record_name(snapshot, collection, it.id as i64)), 18.0));
     ui.label(note(format!("Record {} in {collection}", it.id), p));
     ui.add_space(6.0);
     let open = button(ui, icon::TABLE, "Open the record", Button::Quiet).clicked();
@@ -171,15 +168,14 @@ fn show_thing(ui: &mut Ui, node: usize, graph: &Graph, snapshot: &Snapshot) -> O
 /// A note with all that helps to check it. Its text comes from its writer, so it is only shown.
 fn show_note(ui: &mut Ui, it: &Note, snapshot: &Snapshot) {
     let p = palette(ui);
-    ui.add(Label::new(title(one_line(&it.topic), 18.0)).wrap());
+    ui.add(Label::new(title(plain_line(&it.topic), 18.0)).wrap());
     let about = it
         .about
         .as_deref()
         .map_or("About the whole database".into(), |about| format!("About {about}"));
     ui.label(note(about, p));
     ui.add_space(6.0);
-    let text = with_codes(&it.text).unwrap_or_else(|| it.text.clone());
-    ui.add(Label::new(RichText::new(text)).wrap());
+    ui.add(Label::new(RichText::new(plain(&it.text))).wrap());
     ui.add_space(10.0);
     let zone = grid::zone(snapshot);
     let time = |time| {
@@ -196,8 +192,11 @@ fn show_note(ui: &mut Ui, it: &Note, snapshot: &Snapshot) {
         // This is no protection, so the name does not say "only".
         rows.push(("Space", space.clone()));
     }
+    if let Some(also) = &it.also {
+        rows.push((ALSO, also.clone()));
+    }
     if let Some(source) = &it.source {
-        rows.push(("Source, not checked", source.clone()));
+        rows.push((SOURCE, source.clone()));
     }
     if it.pinned {
         rows.push(("Pinned", "It comes first when an agent asks without a question".into()));
@@ -211,7 +210,7 @@ fn show_note(ui: &mut Ui, it: &Note, snapshot: &Snapshot) {
                 ui.set_width(92.0);
                 ui.label(note(name, p));
             });
-            ui.add(Label::new(RichText::new(one_line(&value)).size(12.5)).wrap());
+            ui.add(Label::new(RichText::new(plain_line(&value)).size(12.5)).wrap());
         });
     }
 }

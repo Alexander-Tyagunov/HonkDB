@@ -334,8 +334,8 @@ impl Workspace {
                 }
             }
         }
-        if let (Some(dialog), Some((db, file))) = (&mut self.note, file) {
-            match dialog.show(ui, db, file) {
+        if let (Some(dialog), Some((db, _))) = (&mut self.note, file) {
+            match dialog.show(ui, db, &snapshot) {
                 Answer::Open => {}
                 Answer::Cancelled => self.note = None,
                 Answer::Created(created) => {
