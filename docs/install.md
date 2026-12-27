@@ -75,7 +75,7 @@ database that the older version refuses.
 
 ## Ubuntu and Debian
 
-We tested this package in containers and on one real machine, with Debian 12 on Intel. It needs Ubuntu 22.04, Debian 12 or a later
+We tested this package in containers with Ubuntu, and on Google Cloud with Debian 12 on ARM. An earlier build ran there on Intel. It needs Ubuntu 22.04, Debian 12 or a later
 version, on ARM (`arm64`) or on Intel and AMD (`amd64`):
 
 ```bash

@@ -10,7 +10,7 @@ mod disk;
 use std::collections::BTreeMap;
 
 use common::Rng;
-use disk::{Disk, Fault, Step, cut, write};
+use disk::{Disk, Fault, Safety, Step, cut};
 use lobster_store::{Direction, Feature, PAGE_SIZE, Store};
 
 /// A small cache, so that most reads go to the disk.
@@ -101,26 +101,18 @@ fn recover(disk: &Disk, allowed: &[&Model], what: &str) -> (Store, Model) {
     (store, found)
 }
 
-type Pending = Vec<(usize, Vec<u8>)>;
-
 /// Repeats the steps, and gives the safe bytes and the writes that are not safe after each one.
-fn each_step(
-    (mut durable, mut pending): (Vec<u8>, Pending),
-    log: &[Step],
-    mut visit: impl FnMut(usize, &[u8], &Pending),
-) {
+fn each_step(mut safety: Safety, log: &[Step], mut visit: impl FnMut(usize, &[u8], &Pending)) {
     for (step, event) in log.iter().enumerate() {
-        match event {
-            Step::Write(offset, bytes) => pending.push((*offset, bytes.clone())),
-            Step::Sync => {
-                for (offset, bytes) in pending.drain(..) {
-                    write(&mut durable, offset, &bytes);
-                }
-            }
+        safety.step(event);
+        if matches!(event, Step::SyncData) {
+            assert!(safety.pending.is_empty(), "step {step}: a new place needs a complete sync");
         }
-        visit(step, &durable, &pending);
+        visit(step, &safety.durable, &safety.pending);
     }
 }
+
+type Pending = Vec<(usize, Vec<u8>)>;
 
 #[test]
 fn a_power_cut_at_each_step_keeps_the_last_or_the_previous_commit() {
@@ -145,7 +137,7 @@ fn a_power_cut_at_each_step_keeps_the_last_or_the_previous_commit() {
         }
         drop(reader);
 
-        each_step((Vec::new(), Vec::new()), &disk.log(), |step, durable, pending| {
+        each_step(Safety::default(), &disk.log(), |step, durable, pending| {
             // Before this, the database was not created yet.
             if step + 1 < states[0].0 {
                 return;
@@ -245,7 +237,7 @@ fn fail_once(fault: Fault, count: usize, seed: u64) {
     recover(&after, &[&model], &format!("{what}, cut after an empty commit"));
 
     // Cut the power at each step of the next commits.
-    let (start, first) = (disk.unsafe_state(), disk.steps());
+    let (start, first) = (disk.safety(), disk.steps());
     let mut states = vec![(0, model.clone())];
     for _ in 0..4 {
         commit(&store, &mut model, &mut rng).unwrap();
@@ -258,4 +250,57 @@ fn fail_once(fault: Fault, count: usize, seed: u64) {
         let disk = Disk::new(cut(durable, pending, &mut rng), rng.next());
         recover(&disk, &allowed, &format!("{what}, cut at {step} after open"));
     });
+}
+
+/// The power fails after a commit that made the file longer.
+#[test]
+fn a_longer_file_survives_a_power_cut_after_the_commit() {
+    let disk = Disk::new(Vec::new(), 1);
+    let mut store = Store::create_in(Box::new(disk.clone()), CACHE).unwrap();
+    let mut model = Model::new();
+    let (mut size, mut longer) = (0, 0);
+    for round in 0..60u32 {
+        let mut txn = store.write().unwrap();
+        let (key, value) = (round.to_be_bytes().to_vec(), vec![round as u8; 9000]);
+        txn.put("t", &key, &value).unwrap();
+        model.insert(key, value);
+        // The commit has new pages that it drops again.
+        txn.put("t", b"dropped", &vec![1; 30_000]).unwrap();
+        let (key, value) = (b"stays".to_vec(), vec![round as u8; 20_000]);
+        txn.put("t", &key, &value).unwrap();
+        model.insert(key, value);
+        txn.delete("t", b"dropped").unwrap();
+        txn.commit().unwrap();
+
+        // Nothing survives that is not safe.
+        let safe = disk.safety().durable;
+        longer += u32::from(safe.len() > size);
+        size = safe.len();
+        let what = format!("round {round}");
+        recover(&Disk::new(safe, 1), &[&model], &what);
+        // A program that starts again does not know which places are safe.
+        if round % 7 == 0 {
+            drop(store);
+            (store, _) = recover(&disk, &[&model], &what);
+        }
+    }
+    assert!(longer > 20, "only {longer} commits made the file longer");
+}
+
+/// A complete sync writes more to the disk, so most commits must not need it.
+#[test]
+fn small_commits_soon_need_no_complete_sync() {
+    let disk = Disk::new(Vec::new(), 1);
+    let store = Store::create_in(Box::new(disk.clone()), CACHE).unwrap();
+    let update = |n: u32| {
+        let mut txn = store.write().unwrap();
+        txn.put("t", b"key", &n.to_be_bytes()).unwrap();
+        txn.commit().unwrap();
+    };
+    (0..20).for_each(update);
+    let first = disk.steps();
+    (0..50).for_each(update);
+    let log = &disk.log()[first..];
+    assert!(!log.iter().any(|step| matches!(step, Step::Sync)));
+    assert_eq!(log.iter().filter(|step| matches!(step, Step::SyncData)).count(), 100);
 }

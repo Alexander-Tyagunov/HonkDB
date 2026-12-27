@@ -24,6 +24,8 @@ New in the command and the server:
 - `lobster charts` keeps charts up to date as finished web pages in a folder, see [charts](docs/charts.md). You copy the pages to a website or a
   cloud and decide there who can open them, and the database can stay in a private network. A page shows only groups of at least 5 records, and a
   new name of a group only after you confirmed it.
+- `packaging/cloud/create-gcp.sh` makes a machine for LobsterDB in Google Cloud with one command: the Debian package, a separate disk, a private
+  network and a backup each hour. It shows what it makes and asks first, and it never deletes anything.
 - `ssh://HOST` in the place of the database file works with a server on another computer: `lobster panel ssh://HOST` opens its database in your
   browser, and most other commands read and change it, for example `shell`, `query`, `import`, `undo`, `file`, `trigger` and `role`. `ssh` makes the connection, and the token stays in the memory, see
   [Use it from your computer over SSH](docs/server.md#use-it-from-your-computer-over-ssh).
@@ -45,6 +47,8 @@ New in the command and the server:
 - `--web-address` of `lobster mcp` and `lobster serve` turns these citations into links that open the section in the web app.
 - `lobster undo` with `ssh://HOST` says how many records it took back. The answer of the server has the number in `undone_records`, which is a
   draft. `lobster write` gives the position of an error in a line with a file too.
+- On Linux with ext4 or XFS, a program that saves many small changes one after the other needs less time for each. The promise is the same: a
+  write that got its answer is on the disk.
 - `lobster schema apply` with `ssh://HOST` also asks before the older `set_triggers` and `set_schedules` for all records.
 
 New installers, see [Install](docs/install.md):

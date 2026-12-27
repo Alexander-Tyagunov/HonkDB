@@ -6,7 +6,8 @@ How LobsterDB gets to a computer, and why. [docs/install.md](../docs/install.md)
 | Package | State |
 | --- | --- |
 | `macos/`: a disk image with the app and the command | built, and tested on one Mac |
-| `deb/`: a Debian package with the server, the backup and the key as services | built for arm64 and amd64, tested in containers, and for amd64 on one machine with Debian 12 |
+| `deb/`: a Debian package with the server, the backup and the key as services | built for arm64 and amd64, tested in containers, and on Google Cloud with Debian 12: an earlier build for amd64, and the one of now for arm64 |
+| `cloud/`: one command that makes a machine for LobsterDB in Google Cloud, with the Debian package | made one machine on 2026-12-27, with sample data. Since then it hides the errors of a machine that still starts, and works with the Bash of macOS. These two changes ran only in the test without a cloud |
 | `Dockerfile`: an image with the server | exists |
 | An image with the web app, for the administration | waits, see below |
 | A package for Amazon Linux and Fedora (`.rpm`) | later, with the same service |
@@ -26,7 +27,8 @@ How LobsterDB gets to a computer, and why. [docs/install.md](../docs/install.md)
 Tests 1 to 17 passed at commit `1bdbf914`, in containers: those with systemd on Ubuntu 24.04 for ARM, and those without it
 on Ubuntu 22.04 for ARM and on Debian 12 for both platforms. Tests 18 to 21 came after that. **On 2026-12-27, the
 package got the services for the backup and the key.** With a build for tests, [deb/test/service.sh](deb/test/service.sh) passed after that in containers
-with Ubuntu 22.04 and 24.04 on Intel, and so did tests 7, 11, 14 and 15 by hand on Ubuntu 24.04. **Not repeated since then:** Debian 12, ARM, another
+with Ubuntu 22.04 and 24.04 on Intel, and so did tests 7, 11, 14 and 15 by hand on Ubuntu 24.04. On Debian 12 for ARM,
+the package ran on a machine of Google Cloud, with a backup, a restore, a restart and a hard reset, but not with these tests. **Not repeated since then:** Debian 12 on Intel, these tests on ARM, another
 system language, and the image with the final build.
 Each test needs a new container or machine, with systemd if the test does not say otherwise, and example data only:
 
@@ -77,6 +79,25 @@ Each test needs a new container or machine, with systemd if the test does not sa
 
 [deb/test/service.sh](deb/test/service.sh) has the tests that need systemd, for a new container. It removes
 `/usr/sbin/policy-rc.d` there first, because the image of Ubuntu forbids that packages start services.
+
+## Tests of the setup for a cloud
+
+`cloud/create-gcp.sh` runs on the computer of the user. It makes the machine and the things around it, and starts `cloud/setup-machine.sh`
+there. That script knows no cloud: it gets a disk, the package and a function for the upload.
+
+[cloud/test_create_gcp.py](cloud/test_create_gcp.py) tests the first script with a false `gcloud`, also with a stop at each change. It needs no
+account, and `scripts/check-all.sh` runs it. Run it with Bash 3.2 too, which macOS has. It cannot find an option that the real `gcloud` refuses,
+so after a change of such a line, make one machine with example data, and delete all of it after the test.
+
+`cloud/setup-machine.sh` needs a new machine or container with systemd and an empty disk, with example data only:
+
+1. The database and the copies are on the disk, the server runs, one copy was uploaded, and the timer is on.
+2. A stop at the format of the disk, a mount, the installation, the token and the upload: a second run finishes the setup, with one token.
+3. A third run changes nothing.
+4. A disk with a file system, or with other data at its start, is refused, and stays the same.
+5. After a restart and after a hard reset of the machine, the server runs with all records.
+
+Tests 1 to 4 passed on 2026-12-27 in containers with Ubuntu 24.04 on Intel, and tests 1 and 5 on Google Cloud with Debian 12 on ARM.
 
 ## Tests of the disk image
 

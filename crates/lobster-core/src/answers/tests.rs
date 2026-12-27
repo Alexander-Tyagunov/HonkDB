@@ -8,7 +8,7 @@ mod common;
 mod disk;
 
 use common::Rng;
-use disk::{Disk, Step, cut, write};
+use disk::{Disk, Safety, cut};
 use lobster_store::Store;
 use serde_json::json;
 
@@ -487,16 +487,9 @@ fn a_power_cut_never_parts_a_write_from_its_key() {
             save(&db, key(1, i), at(i.into())).unwrap();
             saved.push(disk.steps());
         }
-        let (mut durable, mut pending) = (Vec::new(), Vec::new());
+        let mut safety = Safety::default();
         for (step, event) in disk.log().iter().enumerate() {
-            match event {
-                Step::Write(offset, bytes) => pending.push((*offset, bytes.clone())),
-                Step::Sync => {
-                    for (offset, bytes) in pending.drain(..) {
-                        write(&mut durable, offset, &bytes);
-                    }
-                }
-            }
+            safety.step(event);
             if step + 1 < saved[0] {
                 continue;
             }
@@ -505,7 +498,7 @@ fn a_power_cut_never_parts_a_write_from_its_key() {
             if done == 10 {
                 break;
             }
-            let db = open(&Disk::new(cut(&durable, &pending, &mut rng), 1));
+            let db = open(&Disk::new(cut(&safety.durable, &safety.pending, &mut rng), 1));
             assert_eq!(count(&db), answers(&db), "step {step}");
             for i in 0..done {
                 let known = db.read().unwrap().known(&key(1, i as u8), at(10)).unwrap();

@@ -1,12 +1,8 @@
 # Google Cloud: the machine, the disk and the backups
 
-This guide makes one Compute Engine machine with a Persistent Disk, and a Cloud Storage bucket for
-backups. Then [deploy.md](deploy.md) installs the server directly on it, as a service. These commands cost money from the first
-hour, see [Cost](#cost). They were compared with the official documents on 2026-12-23.
-
-On 26 December 2026 we ran LobsterDB on Google Cloud, on a machine with the image and the size of step 4: the package, the backup to a bucket and
-the connection from a Mac all worked. That trial had no separate data disk, so step 5 did not run there. Nor did the commands of this page
-run word for word, one after the other.
+One command makes a machine for LobsterDB with its disk, network and backups: [One command](#one-command). You can also do
+[the same steps by hand](#the-same-steps-by-hand). In both cases, the server runs directly on the machine, as a service. All of this costs money from
+the first hour, see [Cost](#cost).
 
 Why not Cloud Run: its files are in memory and go away with the instance
 ([contract](https://docs.cloud.google.com/run/docs/container-contract)). A mounted bucket has no file
@@ -14,9 +10,93 @@ locks ([buckets](https://docs.cloud.google.com/run/docs/configuring/services/clo
 and NFS there has none either
 ([NFS](https://docs.cloud.google.com/run/docs/configuring/services/nfs-volume-mounts)).
 
-You need the [gcloud CLI](https://docs.cloud.google.com/sdk/docs/install-sdk), signed in, and a project
-with billing. Do all steps in one terminal, because they use these names. Bucket names are unique in all
-of Google Cloud, so choose your own:
+You need the [gcloud CLI](https://docs.cloud.google.com/sdk/docs/install-sdk), signed in, and a project with billing. **Use a project only for
+LobsterDB.** Whoever has a role for the complete project, such as viewer or editor, can normally read the backups in its bucket. So can other machines
+that run as an editor. Without [a key](#encrypt-the-database), the backups are not encrypted by LobsterDB.
+
+## One command
+
+It runs on your computer, with Linux or macOS. First [build the package](deploy.md#1-build-the-package-and-copy-it) with `ONLY="linux-arm64"`, but
+do not copy it: the script does that. Then look at what it would make. With more than one build in
+`target`, write the full path of the package. This makes nothing:
+
+```bash
+packaging/cloud/create-gcp.sh shop target/release-*/lobsterdb_*_arm64.deb --project MY-PROJECT --size medium --plan
+```
+
+`shop` is the name of the database, and all names in the project start with it. Run the command again without `--plan`. It shows the same, and starts
+only after you write the name of the database:
+
+```bash
+packaging/cloud/create-gcp.sh shop target/release-*/lobsterdb_*_arm64.deb --project MY-PROJECT --size medium
+```
+
+| Option | Without it | Values |
+| --- | --- | --- |
+| `--size` | `small` | `small`: 1 processor, 4 GB. `medium`: 2 processors, 8 GB. `large`: 4 processors, 16 GB |
+| `--disk` | 20 | GB for the data, from 10. Take at least five times the size of the database, because the machine keeps three backups |
+| `--zone` | `us-central1-a` | a [zone](https://docs.cloud.google.com/compute/docs/regions-zones) that has machines of the series N4A |
+
+At the end, the server runs, the first checked backup is in the bucket, and the next ones follow each hour. The script prints the command to log in.
+Nobody can connect to the database from the internet, and SSH goes only through a proxy of Google, which checks the Google account first. It is good to
+know:
+
+- **When you have no SSH key for Google Cloud, `gcloud` makes one without a passphrase** on your computer, in `~/.ssh/google_compute_engine`.
+- **Did it stop in the middle?** Correct the cause, and run the same command with `--continue`. The script never deletes anything. It shows the
+  commands for that.
+- The server gets half of the memory of the machine. It can connect only to programs on the same machine, so somebody who takes it over cannot send data out
+  directly.
+
+Now make a token and connect, with [step 3 of deploy.md](deploy.md#3-make-a-token-and-connect). For `ssh HOST '...'` and for the tunnel, use the commands of
+[step 6](#6-copy-the-package-and-connect) here, with `shop` in place of `lobster` and with your zone. Add `--project=MY-PROJECT` when it is not the project
+that `gcloud` uses. Steps 1, 2 and 4 of deploy.md are done. The other steps there are for you too.
+The names of this setup are different from the steps by hand. Write them in each later command of this page:
+
+| Part | By hand | With `shop` |
+| --- | --- | --- |
+| Machine and network | `lobster` | `shop` |
+| Data disk | `lobster-data` | `shop-data`. On the machine, it is `google-lobster-data` in both cases |
+| Rule for SSH | `lobster-ssh` | `shop-ssh` |
+| Service account | `lobster` | `shop-db` |
+| Bucket | your own name | `shop-backups-MY-PROJECT` |
+
+**This removes all of it, with the database and all backups.** The machine and its disks are gone at once, so keep a copy first.
+Google keeps the deleted backups and their bucket for 7 more days
+([soft delete](https://docs.cloud.google.com/storage/docs/soft-delete)). Until then, they cost money, nobody can delete them for good, and somebody with enough rights in
+the project can bring them back.
+
+```bash
+gcloud compute instances delete shop --zone=us-central1-a --project=MY-PROJECT
+```
+
+```bash
+gcloud compute disks delete shop-data --zone=us-central1-a --project=MY-PROJECT
+```
+
+```bash
+gcloud compute firewall-rules delete shop-ssh --project=MY-PROJECT && gcloud compute networks delete shop --project=MY-PROJECT
+```
+
+```bash
+gcloud storage rm --recursive gs://shop-backups-MY-PROJECT --project=MY-PROJECT
+```
+
+```bash
+gcloud iam service-accounts delete shop-db@MY-PROJECT.iam.gserviceaccount.com --project=MY-PROJECT
+```
+
+If you opened the server or encrypted the database later, first delete those firewall rules and the secret too, see [Delete everything](#delete-everything).
+
+**What was tested:** on 27 December 2026, the script made one machine of the size `medium` with sample data, in about 2.5 minutes. After that, it got two small
+changes, for the errors while the machine starts and for the Bash of macOS. These ran only in a test without a cloud. The other sizes did not run.
+
+## The same steps by hand
+
+These steps use a smaller Intel machine, `e2-small`, with a Persistent Disk. The commands were compared with the official documents on
+2026-12-23. On 26 December 2026 we ran LobsterDB on such a machine: the package, the backup to a bucket and the connection from a Mac all worked. That trial had
+no separate data disk, and the commands of this page did not run word for word, one after the other.
+
+Do all steps in one terminal, because they use these names. Bucket names are unique in all of Google Cloud, so choose your own:
 
 ```bash
 export ZONE=us-central1-a REGION=us-central1 BUCKET=my-lobster-backups-4711 PROJECT=$(gcloud config get-value project)
@@ -268,16 +348,18 @@ Prices for `us-central1`, read on 2026-12-23. Look at the pages before you start
 | Part | Price |
 | --- | --- |
 | `e2-small` | [Machine prices](https://cloud.google.com/compute/vm-instance-pricing) |
+| One command: `small`, `medium`, `large` | $0.0385, $0.077 and $0.154 each hour, thus about $28, $56 and $112 each month ([N4A](https://cloud.google.com/products/compute/pricing/general-purpose), in a copy of the page from 2026-10-26) |
 | Public IPv4 address | $0.005 each hour, about $3.65 each month ([network](https://cloud.google.com/vpc/network-pricing)) |
-| Balanced disk of 20 GiB | about $0.10 for each GiB and month, thus $2 ([disks](https://cloud.google.com/compute/disks-image-pricing)), and the system disk |
+| Balanced disk of 20 GiB | about $0.10 for each GiB and month, thus $2 ([disks](https://cloud.google.com/compute/disks-image-pricing)), and the system disk. One command makes a Hyperdisk Balanced, which has its own price there |
 | Backups | about $0.02 for each GiB and month ([storage](https://cloud.google.com/storage/pricing)). With one copy each hour for 30 days, and 7 more days for deleted ones, the bucket holds about 890 copies |
 
 For a large database, these copies are the main cost: 1 GiB of data is about $18 each month. Set
-`OnCalendar=daily` in the timer, or a lower `age`.
+[another time](install.md#back-up-each-hour) in the timer, or a lower `age`.
 
 ## Delete everything
 
-**This deletes the database and all backups.** Keep a copy first.
+For a machine from [one command](#one-command), use the commands there. **This deletes the database and all backups.** Keep a copy first. Also here,
+Google [keeps the deleted backups for 7 more days](#one-command).
 
 ```bash
 gcloud compute instances delete lobster --zone=$ZONE

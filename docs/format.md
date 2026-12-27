@@ -102,9 +102,10 @@ nobody wrote it. The checksum of the engine refuses such a page when a tree uses
 ## Commit
 
 1. Write the new pages. Do not change a page that a snapshot can reach.
-2. Sync the file (`sync_all`; `F_FULLFSYNC` on macOS).
+2. Sync the file (`fsync`; `F_FULLFSYNC` on macOS). On Linux, `fdatasync` is sufficient when a complete sync had each
+   of these places before: the file is not longer, and no page fills a hole.
 3. Write the meta page.
-4. Sync the file again.
+4. Sync the file again. The place of the meta page never changes, so `fdatasync` is sufficient on Linux.
 5. Publish the commit to new readers.
 
 A crash before step 4 ends keeps the previous commit. If step 2, 3 or 4 fails, the engine refuses

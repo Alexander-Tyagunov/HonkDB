@@ -2,7 +2,7 @@
 
 First make the machine, its disk and the storage for backups, with the guide of your cloud:
 [AWS](deploy-aws.md), [Google Cloud](deploy-gcp.md) or [Azure](deploy-azure.md). Then do the steps here.
-They are the same for each cloud.
+They are the same for each cloud. On Google Cloud, [one command](deploy-gcp.md#one-command) does most of it for you.
 
 You get one small Linux machine with a separate encrypted disk, and a checked backup in the storage of the cloud each
 hour. LobsterDB runs directly on the machine as a service of the system, from its Debian package. The server is open to
@@ -104,7 +104,7 @@ sudo systemctl stop lobsterdb && sudo -u lobsterdb mv /var/lib/lobsterdb/main.lo
 (cd / && sudo -u lobsterdb lobster demo /var/lib/lobsterdb/main.lobster) && sudo systemctl start lobsterdb
 ```
 
-This guide has no settings for more speed, because we have not measured any on a cloud machine.
+No setting is necessary for speed. [Speed on Google Cloud](#speed-on-google-cloud) shows what the disk and the processors do.
 
 ## 3. Make a token and connect
 
@@ -206,7 +206,14 @@ install -d -o lobsterdb -g lobsterdb -m 700 /srv/lobster/tls
 install -o lobsterdb -g lobsterdb -m 400 "$live/fullchain.pem" "$live/privkey.pem" /srv/lobster/tls/
 ```
 
-Write this line as root into `/etc/lobsterdb/server.conf`, with your name after `--host`:
+If you used [one command](deploy-gcp.md#one-command) on Google Cloud, the server can connect only to its own machine. Remove this limit first:
+
+```bash
+sudo rm /etc/systemd/system/lobsterdb.service.d/50-only-local.conf && sudo systemctl daemon-reload
+```
+
+Write this line as root into `/etc/lobsterdb/server.conf`, with your name after `--host`. If the file has a line `LOBSTERDB_OPTIONS=` already, add these
+options to its end:
 
 ```sh
 LOBSTERDB_OPTIONS=--listen 0.0.0.0:7600 --host db.example.com --tls-cert /srv/lobster/tls/fullchain.pem --tls-key /srv/lobster/tls/privkey.pem
@@ -268,12 +275,33 @@ A database of 0.9 GB with 6 million records, on an Apple silicon Mac:
 | Restore and its check | 5 s |
 | `lobster check` | 4.5 s |
 
-On the `e2-small` of the trial below, a backup of 5.4 MB with its upload took 6.2 s, and a restore 0.6 s.
+On Google Cloud, with the sample shop of about 5 MB:
+
+| Step | `n4a-standard-2`, Hyperdisk Balanced | `e2-small`, disk of the system |
+| --- | --- | --- |
+| Backup, its check and the upload | 1.8 s | 6.2 s |
+| Restore and its check | 0.29 s | 0.6 s |
+| The server is active after a normal restart of the machine | 4.2 s | |
+| The server is active after a hard reset | 3.2 s | |
 
 A small cloud machine is slower with much data: its disk often gives only about 125 MB each second, and a backup or
 restore reads and writes the data and reads it again. Count with half a minute for 1 GB, and add the
 time to copy the file from the storage of the cloud. The largest loss is the data since the last
 upload: one hour with the timer as it is.
+
+### Speed on Google Cloud
+
+We measured this on 27 December 2026 with a small database, on a separate Hyperdisk Balanced with the 3,000 IOPS that are in its price. The machine was an
+`n4a-standard-2`, with 2 processors and 8 GB:
+
+| Work | Result |
+| --- | --- |
+| One client that saves without a pause | about 2.2 ms for each commit |
+| 100 clients that save at the same time | about 7,800 saved requests each second |
+| One client that reads a record by its id | 0.07 ms |
+
+One client that saves without a pause uses all 3,000 IOPS. With 10,000 IOPS, a commit took 0.87 ms. So for such a program, buy more IOPS before
+more processors. Many clients share a commit, and need this less. These numbers are for one trial, and not a promise for your data.
 
 ## What was tested
 
@@ -281,7 +309,8 @@ upload: one hour with the timer as it is.
 | --- | --- |
 | The package, its service, the backup by hand and from the timer with `gcloud`, a restore, a restart and a hard reset of the machine | on Google Cloud on 26 December 2026: Debian 12, `e2-small`, 31,500 orders of the sample shop. The database was on the disk of the system |
 | Steps 2, 4, 5 and 8, the settings of step 6, `dpkg -i` with the same package, and a restart of the machine | on Ubuntu 24.04 with systemd in a container on 27 December 2026, with a second disk at `/srv/lobster` and a folder in place of the cloud. Without this disk, the server did not start and the package was refused |
-| The services for the backup and the key, each with its own user | in containers with Ubuntu 22.04 and 24.04. `gcloud` started within the limits of the backup, and copied nothing. **They did not run on a machine in a cloud:** the trial above had the backup of before, with the user of the server |
+| The services for the backup and the key, each with its own user | in containers with Ubuntu 22.04 and 24.04. The key **did not run** on a machine in a cloud |
+| The package of now with a separate data disk, the backup with its own user and the upload with `gcloud`, a restore from the bucket, a restart and a hard reset | on Google Cloud on 27 December 2026: Debian 12 on ARM, `n4a-standard-2`, the same sample shop. A script did the steps, and not a person with this guide |
 | A token over SSH in step 3, and an update to a newer build | **Did not run** in this form |
 | TLS and a new certificate | Tests with a certificate made for the test. **Certbot did not run** |
 | Step 8 | The two last parts, which delete the old copies and the key, **did not run**, and no secret store of a cloud was used |

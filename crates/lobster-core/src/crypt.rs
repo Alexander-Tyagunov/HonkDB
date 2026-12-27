@@ -429,6 +429,10 @@ impl Storage for Encrypted {
         self.inner.sync()
     }
 
+    fn sync_data(&self) -> io::Result<()> {
+        self.inner.sync_data()
+    }
+
     fn write_again(&self, offset: u64, len: usize) -> io::Result<()> {
         // A new nonce would change the bytes on the disk.
         self.inner.write_again(moved(offset)?, len)
