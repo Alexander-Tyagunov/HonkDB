@@ -145,13 +145,23 @@ impl<'a> Fitting<'a> {
         let first = first_query(plot, fields)?;
         let first = first.map(|text| snapshot.query(&text, &options)).transpose()?;
         let answer = snapshot.query(&counted_query(plot, fields, first.as_ref())?, &options)?;
-        let all = shape_of_large_groups(plot, fields, first.as_ref(), &answer)?;
-        let names = keys(&all.names());
+        let draw = |names: &_| shape_of_known_groups(plot, fields, first.as_ref(), &answer, names);
+        // What the owner sees in a preview now. A name less makes Other larger, and Other can then
+        // take the place of one more name. So this ends when the plot shows all names that it may.
+        let mut seen = shape_of_large_groups(plot, fields, first.as_ref(), &answer)?;
+        let mut names = keys(&seen.names());
+        loop {
+            seen = draw(&names)?;
+            let shown = keys(&seen.names());
+            if shown == names {
+                break;
+            }
+            names = shown;
+        }
         let new_names = known.map_or(0, |known| {
             names.iter().zip(known).map(|(names, known)| names.difference(known).count()).sum()
         });
-        let known = known.unwrap_or(&names);
-        let mut shape = shape_of_known_groups(plot, fields, first.as_ref(), &answer, known)?;
+        let mut shape = known.map_or(Ok(seen), draw)?;
         shape.title = short_name(&draft.title);
         shape.keep_shown_digits();
         if !draft.is_exact {
@@ -164,9 +174,9 @@ impl<'a> Fitting<'a> {
 /// The numbers of a view.
 pub(crate) struct Reading {
     shape: Shape,
-    /// All groups with enough records.
+    /// The names that a preview shows, and no other one.
     names: GroupNames,
-    /// Those that the owner did not see.
+    /// Those that the owner did not confirm.
     pub new_names: usize,
 }
 

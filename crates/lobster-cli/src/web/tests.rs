@@ -53,6 +53,7 @@ mod roles;
 mod second_review;
 mod sign_in;
 mod stops;
+mod views;
 
 const PASSWORD: &str = "correct horse battery";
 

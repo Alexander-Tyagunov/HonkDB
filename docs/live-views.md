@@ -193,6 +193,6 @@ The page has no script. A browser lets a page load itself again only with `allow
 - The link has 128 random bits, but do not use it as a secret: it is in the code of each website that shows the page, and people pass it on.
 - With the package, the finished pages are in a folder in the memory of the machine, and not encrypted. They have only what readers see.
 - The settings of the views and the names that you confirmed are in `shop.lobster.views` beside the database. This file is not encrypted, and
-  not in a backup.
+  not in a backup. It keeps the name of a record that you purge, see [after a purge](after-purge.md).
 - All readers together get at most 1 MiB in a second, because public traffic can cost money. `--kib-per-second` changes this.
 - [Security](../SECURITY.md#live-views) has the protection and its limits.

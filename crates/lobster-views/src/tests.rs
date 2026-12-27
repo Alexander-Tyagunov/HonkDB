@@ -2,14 +2,15 @@
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use lobster_core::{Computed, Database, Field, Type, Value};
+use lobster_core::{Computed, Database, Field, Type, Value, Writer};
 use lobster_plot::settings::KINDS;
-use lobster_plot::{Bars, Kind, Measure, Plot, Source};
+use lobster_plot::{Bars, Kind, Measure, Order, Plot, Source};
 
 use crate::test_dir::TestDir;
 use crate::{
@@ -140,6 +141,62 @@ fn a_page_has_only_large_groups_with_names_that_the_owner_saw() {
     assert_eq!(shop.maker.publish(publish, None).unwrap(), id);
     shop.wait(|own| own.state == State::Shown);
     assert!(shop.page(&id).unwrap().contains("evil"));
+}
+
+#[test]
+fn an_owner_confirms_only_the_names_that_a_limit_leaves() {
+    let shop = Shop::new("views-limit");
+    let add_sale = |city: &str, seller: &str, count: usize| {
+        let values = [city.to_owned(), seller.to_owned()];
+        let add = move |writer: &mut Writer<'_>| {
+            let values = values.each_ref().map(|text| Value::Str(text.as_str().into()));
+            (0..count).try_for_each(|_| writer.insert("sales", None, &values).map(drop))
+        };
+        shop.db.change(add).unwrap();
+    };
+    let texts = ["city", "seller"].map(|name| Field::new(name, Type::String)).to_vec();
+    shop.db
+        .change(move |writer| writer.create_collection("sales", texts.clone()).map(drop))
+        .unwrap();
+    for i in 0..12 {
+        // Two of the cities and of the sellers are small.
+        let count = if i < 2 { 3 } else { 20 + i };
+        add_sale(&format!("L{i:02}"), &format!("S{i:02}"), count);
+    }
+    let own = |split: Option<&str>, limit| {
+        let source = Source::Collection("sales".into());
+        let kind = Kind::Bars(if split.is_some() { Bars::Stacked } else { Bars::Plain });
+        let (x, split) = (Some("city".into()), split.map(Into::into));
+        let plot = Plot { x, split, order: Order::Largest, limit, ..Plot::new(source, kind) };
+        Draft { collection: "sales".into(), plot: Settings::of(&plot), ..draft(Measure::Count) }
+    };
+    for split in [None, Some("seller")] {
+        for limit in [None, Some(3), Some(5)] {
+            let Preview { names, confirmed, .. } = shop.maker.preview(own(split, limit)).unwrap();
+            let shown: BTreeSet<_> = names.iter().map(String::as_str).collect();
+            // The name of a city is its key too.
+            let permitted: BTreeSet<_> =
+                confirmed.groups.iter().flatten().map(String::as_str).collect();
+            assert_eq!(shown, permitted, "{split:?} {limit:?}");
+        }
+    }
+
+    let id = shop.publish(&own(None, Some(5)));
+    assert_eq!(shop.wait(|_| true).new_names, 0, "a limit hides the other names, they are not new");
+    let page = shop.page(&id).unwrap();
+    assert!(page.contains("L11") && page.contains("L08") && !page.contains("L07"), "{page}");
+    // The largest city goes away. The records of L11 are the last ones.
+    let last = 6 + (22..=31).sum::<u64>();
+    shop.db
+        .change(move |writer| {
+            (last - 30..=last).try_for_each(|id| writer.delete("sales", id))?;
+            // Another schema makes a new reading at once.
+            writer.create_collection("other", vec![Field::new("a", Type::Int)]).map(drop)
+        })
+        .unwrap();
+    shop.wait(|own| own.new_names == 1);
+    let page = shop.page(&id).unwrap();
+    assert!(page.contains("L10") && !page.contains("L11") && !page.contains("L07"), "{page}");
 }
 
 #[test]
