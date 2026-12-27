@@ -503,10 +503,11 @@ computer of the database. So it has nothing worth taking:
 - **A page keeps its rules.** The website that can show it and its last moment are in the file of the page. The header forbids scripts, forms and
   other addresses. A page that is a link, too large or from another user does not go out.
 - **It shows nothing without the server.** When the server gives no sign for one hour, or a sign from the future, all pages are gone.
-- **One reader cannot take all places.** There are 256 connections, and 64 for one network. After 30 seconds, each one ends. All
-  readers together get 1 MiB in a second, because a public port can cost traffic, and one network gets at most a quarter of it after a start of
-  512 KiB. Behind a proxy or a load balancer, the port cannot tell its readers apart, so set limits there. Only the short answer `busy`
-  is not a part of this limit. The program writes no request to its log.
+- **One reader cannot take all places.** There are 256 connections, and 64 for one network. After 30 seconds, each one ends. All readers
+  together get 1 MiB in a second, because a public port can cost traffic, and one network gets at most a quarter of it after a start of
+  512 KiB. Behind a proxy or a load balancer, the port cannot tell its readers apart, so set limits there. Answers without a page get at
+  most a quarter too, and never wait. The short answers have no limit of traffic: `busy`, `/healthz` and the refusal of a request that is
+  not HTTP. The program writes no request to its log.
 
 With the Debian package, systemd keeps the program apart from the database. **The port is closed until root enables `lobsterdb-views.socket`**, and then
 it is open only on this computer:
