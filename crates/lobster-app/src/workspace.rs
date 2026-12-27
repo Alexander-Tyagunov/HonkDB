@@ -31,6 +31,7 @@ use crate::rules::Rules;
 use crate::schema::{Answer, NewCollection};
 use crate::share::{self, ShareView};
 use crate::theme::{note, palette, shadow};
+use crate::tree::{Pick, Tree};
 use crate::ui::{Look, button, heading, icon_button, is_narrow, menu, nav, problem, tabs};
 use crate::values::Values;
 use crate::web_view::Programs;
@@ -125,6 +126,30 @@ impl Workspace {
         }
     }
 
+    /// The collections for the list of all databases, while the window shows another one.
+    pub fn snapshot(&self) -> Option<Snapshot> {
+        self.db.read().ok()
+    }
+
+    /// Shows the records of a collection.
+    pub fn open_collection(&mut self, name: String) {
+        self.select(name);
+        if !self.view.is_collection() {
+            self.view = View::Records;
+        }
+    }
+
+    /// Returns `false` and says why when the person has edits that a close would drop.
+    pub fn can_close(&mut self) -> bool {
+        match &mut self.record {
+            Some(panel) if panel.is_editing() => {
+                panel.warn_unsaved();
+                false
+            }
+            _ => true,
+        }
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -147,6 +172,11 @@ impl Workspace {
     #[cfg(test)]
     pub fn export_to(&mut self, ctx: &Context, path: PathBuf) {
         self.export.as_mut().expect("an export is open").start(ctx, &self.db, path);
+    }
+
+    #[cfg(test)]
+    pub fn is_editing(&self) -> bool {
+        self.record.as_ref().is_some_and(RecordPanel::is_editing)
     }
 
     #[cfg(test)]
@@ -226,11 +256,19 @@ impl Workspace {
             | Action::Close
             | Action::Reload
             | Action::Reconnect(_)
+            | Action::Database(_)
             | Action::Upgrade => {}
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, programs: &Programs) -> Vec<Action> {
+    /// `key` tells this database apart from the others of the window, and `databases` has all of them.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        programs: &Programs,
+        key: u64,
+        databases: &Tree,
+    ) -> Vec<Action> {
         let snapshot = match self.db.look() {
             Ok(snapshot) => snapshot,
             Err(error) => {
@@ -244,12 +282,13 @@ impl Workspace {
         let open = self.records.as_ref().filter(|_| self.view.is_collection());
         let open = open.map(|records| records.collection.as_str());
         if let Some(command) =
-            self.menu.show(ui.ctx(), snapshot.catalog(), open, self.db.file().is_some())
+            self.menu.show(ui.ctx(), snapshot.catalog(), open, self.db.file().is_some(), databases)
         {
             actions.extend(self.obey(command, &snapshot));
         }
-        self.show_sidebar(ui, &snapshot, &mut actions);
-        self.show_sheet(ui, &snapshot, programs, &mut actions);
+        self.show_sidebar(ui, &snapshot, databases, &mut actions);
+        // Without the key, the text that an input can bring back would be the one of another database.
+        ui.push_id(key, |ui| self.show_sheet(ui, &snapshot, programs, &mut actions));
         let file = self.db.file().zip(snapshot.file());
         if let (Some(dialog), Some(db)) = (&mut self.new_collection, self.db.file()) {
             match dialog.show(ui, db, snapshot.catalog()) {
@@ -445,19 +484,15 @@ impl Workspace {
             Command::Zone => self.zones = Some(Zones::default()),
             Command::WebView => return self.open_web_view(),
             Command::Close => return Some(Action::Close),
+            Command::Database(key) => return Some(Action::Database(Pick::Show(key))),
+            Command::AddDatabase => return Some(Action::Database(Pick::Add)),
         }
         None
     }
 
     /// The Web view closes the database here, so edits must be saved or discarded before.
     fn open_web_view(&mut self) -> Option<Action> {
-        match &mut self.record {
-            Some(panel) if panel.is_editing() => {
-                panel.warn_unsaved();
-                None
-            }
-            _ => Some(Action::WebView),
-        }
+        self.can_close().then_some(Action::WebView)
     }
 
     /// Reads the list again, because another program can change it.

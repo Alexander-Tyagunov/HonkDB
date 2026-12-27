@@ -44,6 +44,9 @@ New in the command and the server:
 - The desktop app opens a database on another computer over SSH, on macOS and Linux: **Connect to a cloud database**. It reads
   records, charts, plots, queries and the history, and exports them. It adds, changes and deletes records, see
   [In the desktop app](docs/server.md#in-the-desktop-app).
+- The desktop app has several databases in one window, files and databases on other computers. **Databases** on the left side lists them with
+  their collections. **Add a database** opens or creates one, and the app shows the list again after its next start, see
+  [Several databases in one window](docs/install.md#several-databases-in-one-window).
 - A web page of a chart, a live frame and a live view say when their numbers are rounded, and how. Before, 18,646 was shown as 18,600
   without a word. The commands say it before you confirm. The numbers are the same as before.
 - `lobster docs` prints the documents of this version, or one section of them, and searches in them.

@@ -35,6 +35,7 @@ use crate::workspace::View;
 
 mod add_field;
 mod cited;
+mod databases;
 mod delete_history;
 mod edits;
 mod faults;

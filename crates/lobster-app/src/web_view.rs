@@ -99,7 +99,8 @@ impl WebView {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui) -> Option<Closed> {
+    /// Follows the program, also while the window shows another database.
+    pub fn poll(&mut self, ui: &Ui) -> Option<Closed> {
         match finished(&mut self.starting) {
             Some(Ok((server, output))) => {
                 self.server = Some(server);
@@ -119,8 +120,12 @@ impl WebView {
             self.has_ended = true;
             self.stop(ui);
         }
+        None
+    }
+
+    pub fn show(&mut self, ui: &mut Ui) -> Option<Closed> {
         let p = palette(ui);
-        ui.painter().rect_filled(ui.max_rect(), 0.0, p.base);
+        ui.painter().rect_filled(ui.available_rect_before_wrap(), 0.0, p.base);
         let frame = Frame::new().inner_margin(Margin::symmetric(72, 96));
         CentralPanel::default().frame(frame).show(ui, |ui| self.show_card(ui)).inner
     }

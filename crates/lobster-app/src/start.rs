@@ -16,10 +16,10 @@ use crate::data::Database;
 use crate::mascot;
 use crate::task::{Task, finished};
 use crate::theme::{fade, icons, medium, palette, title};
-use crate::ui::{HOVER, focus_ring, problem};
+use crate::ui::{HOVER, Look, button, focus_ring, heading, problem};
 use crate::unlock::{Answer, Unlock};
 
-type Opened = Result<(lobster_core::Database, PathBuf), Failure>;
+type Opening = Result<(lobster_core::Database, PathBuf), Failure>;
 
 /// The work can make a file, or write one again.
 const START_FAULT: &str = "An internal fault stopped this work, so a new or an upgraded file can be not complete. \
@@ -37,10 +37,20 @@ impl From<&'static str> for Failure {
     }
 }
 
+/// What the page did.
+pub enum Done {
+    /// A database is open. One on another computer has no path.
+    Open(Database, PathBuf),
+    /// The person selected these files.
+    Files(Vec<PathBuf>),
+}
+
 #[derive(Default)]
 pub struct Start {
+    /// The page is about this file or address of the list, and not about a new one.
+    one: Option<PathBuf>,
     error: Option<String>,
-    opening: Option<Task<Opened>>,
+    opening: Option<Task<Opening>>,
     /// The question for a password, and what to do after it.
     unlock: Option<(Unlock, Choice)>,
     /// The question for a database on another computer.
@@ -62,12 +72,13 @@ enum Choice {
 impl Start {
     /// Asks for the token of a place again.
     pub fn connect_again(place: Place) -> Self {
-        Self { connect: Some(Box::new(Connect::again(place))), ..Self::default() }
+        let one = Some(PathBuf::from(&place.host));
+        Self { one, connect: Some(Box::new(Connect::again(place))), ..Self::default() }
     }
 
     /// Shows why a file did not open.
     pub fn with_error(path: &Path, error: &lobster_core::Error) -> Self {
-        let mut start = Self::default();
+        let mut start = Self { one: Some(path.to_owned()), ..Self::default() };
         start.failed(path.to_owned(), Choice::Open, error);
         start
     }
@@ -85,18 +96,42 @@ impl Start {
         self.unlock = Some((Unlock::new(path, false, hint), choice));
     }
 
-    /// Returns the database when it is open. One on another computer has no path. `lobster` is the
-    /// program that connects to it.
-    pub fn show(&mut self, ui: &mut Ui, lobster: &Path) -> Option<(Database, PathBuf)> {
-        let mut opened = None;
-        if let Some(result) = finished(&mut self.opening) {
-            match result {
-                Ok((db, path)) => opened = Some((db.into(), path)),
-                Err(Failure::Known(path, choice, error)) => self.failed(path, choice, &error),
-                Err(Failure::Fault(text)) => self.error = Some(text.to_owned()),
-            }
+    /// Opens a file of the list.
+    pub fn of_file(ui: &Ui, path: PathBuf) -> Self {
+        let mut start = Self { one: Some(path.clone()), ..Self::default() };
+        start.start(ui, path, Choice::Open, None);
+        start
+    }
+
+    /// Writes a file again in the newest format, and then opens it.
+    pub fn upgrade(ui: &Ui, path: PathBuf) -> Self {
+        let mut start = Self { one: Some(path.clone()), ..Self::default() };
+        start.start(ui, path, Choice::Upgrade, None);
+        start
+    }
+
+    /// The person stopped, so there is nothing more to show.
+    pub fn is_over(&self) -> bool {
+        self.error.is_none()
+            && self.opening.is_none()
+            && self.unlock.is_none()
+            && self.connect.is_none()
+    }
+
+    /// Takes the database when it is open, also while the window shows another one.
+    pub fn poll(&mut self) -> Option<Done> {
+        match finished(&mut self.opening)? {
+            Ok((db, path)) => return Some(Done::Open(db.into(), path)),
+            Err(Failure::Known(path, choice, error)) => self.failed(path, choice, &error),
+            Err(Failure::Fault(text)) => self.error = Some(text.to_owned()),
         }
-        let window = ui.max_rect();
+        None
+    }
+
+    /// `lobster` is the program that connects to a database on another computer.
+    pub fn show(&mut self, ui: &mut Ui, lobster: &Path) -> Option<Done> {
+        let mut done = self.poll();
+        let window = ui.available_rect_before_wrap();
         ui.painter().rect_filled(window, 0.0, palette(ui).base);
         // The lobster and the actions stand in the middle of the window as one group.
         const GAP: f32 = 80.0;
@@ -112,27 +147,54 @@ impl Start {
             if let Some(connect) = &mut self.connect {
                 match connect.show(ui, lobster) {
                     Some(connect::Answer::Open(cloud)) => {
-                        opened = Some((Database::Cloud(cloud), PathBuf::new()));
+                        done = Some(Done::Open(Database::Cloud(cloud), PathBuf::new()));
                     }
                     Some(connect::Answer::Cancel) => self.connect = None,
                     None => {}
                 }
                 return;
             }
-            self.show_choices(ui);
+            if self.unlock.is_some() {
+                self.ask(ui);
+            } else if let Some(one) = self.one.clone() {
+                self.show_one(ui, one);
+            } else {
+                done = self.show_choices(ui).map(Done::Files).or(done.take());
+            }
         });
-        opened
+        done
     }
 
-    fn show_choices(&mut self, ui: &mut Ui) {
-        if self.unlock.is_some() {
-            self.ask(ui);
-            return;
+    /// The way to one file of the list, or why it did not open.
+    fn show_one(&mut self, ui: &mut Ui, path: PathBuf) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        heading(ui, &name);
+        ui.label(RichText::new(path.display().to_string()).color(palette(ui).muted));
+        ui.add_space(10.0);
+        if self.opening.is_some() {
+            ui.spinner();
         }
+        if let Some(error) = &self.error {
+            problem(ui, error);
+            ui.add_space(10.0);
+            if button(ui, icon::ARROW_CLOCKWISE, "Try again", Look::Main).clicked() {
+                self.start(ui, path, Choice::Open, None);
+            }
+        }
+    }
+
+    /// Returns the files that the person selected.
+    fn show_choices(&mut self, ui: &mut Ui) -> Option<Vec<PathBuf>> {
+        let mut files = None;
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.add_enabled_ui(self.opening.is_none(), |ui| {
             for (choice, icon, name, more) in [
-                (Choice::Open, icon::FOLDER_OPEN, "Open a database", "Choose a .lobster file"),
+                (
+                    Choice::Open,
+                    icon::FOLDER_OPEN,
+                    "Open a database",
+                    "Choose one or more .lobster files",
+                ),
                 (
                     Choice::Create,
                     icon::FILE_PLUS,
@@ -163,7 +225,7 @@ impl Start {
                     continue;
                 }
                 if show_choice(ui, icon, name, more, choice == Choice::Open) {
-                    self.choose(ui, choice);
+                    files = self.choose(ui, choice);
                 }
             }
         });
@@ -174,6 +236,7 @@ impl Start {
             ui.add_space(12.0);
             problem(ui, error);
         }
+        files
     }
 
     fn ask(&mut self, ui: &mut Ui) {
@@ -186,15 +249,18 @@ impl Start {
         }
     }
 
-    fn choose(&mut self, ui: &Ui, choice: Choice) {
+    fn choose(&mut self, ui: &Ui, choice: Choice) -> Option<Vec<PathBuf>> {
         let dialog = rfd::FileDialog::new().add_filter("LobsterDB", &["lobster"]);
         let path = match choice {
             Choice::Connect => {
                 self.error = None;
                 self.connect = Some(Box::default());
-                return;
+                return None;
             }
-            Choice::Open | Choice::Upgrade => dialog.pick_file(),
+            Choice::Open | Choice::Upgrade => {
+                self.error = None;
+                return dialog.pick_files();
+            }
             Choice::Create | Choice::CreateEncrypted => {
                 dialog.set_file_name("my-data.lobster").save_file()
             }
@@ -208,16 +274,7 @@ impl Start {
             Some(path) => self.start(ui, path, choice, None),
             None => {}
         }
-    }
-
-    /// Opens a database that the app had open before.
-    pub fn open(&mut self, ui: &Ui, path: PathBuf) {
-        self.start(ui, path, Choice::Open, None);
-    }
-
-    /// Writes the database again in the newest format, and then opens it.
-    pub fn upgrade(&mut self, ui: &Ui, path: PathBuf) {
-        self.start(ui, path, Choice::Upgrade, None);
+        None
     }
 
     fn start(&mut self, ui: &Ui, path: PathBuf, choice: Choice, secret: Option<Secret>) {

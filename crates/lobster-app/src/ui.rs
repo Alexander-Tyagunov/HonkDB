@@ -2,11 +2,12 @@
 
 use std::fmt::Debug;
 use std::hash::Hash;
+use std::sync::Arc;
 
 use eframe::egui::{
-    Align2, Color32, ComboBox, Context, CornerRadius, FontId, Frame, Id, InnerResponse, Label,
-    Margin, Mesh, Modal, Painter, Popup, Rect, RectAlign, Response, Role, Sense, Shape, Stroke,
-    StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2,
+    Align2, Color32, ComboBox, Context, CornerRadius, FontId, Frame, Galley, Id, InnerResponse,
+    Label, Margin, Mesh, Modal, Painter, Popup, Rect, RectAlign, Response, Role, Sense, Shape,
+    Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 
 use egui_phosphor::regular::CARET_DOWN;
@@ -282,6 +283,28 @@ pub fn nav(ui: &mut Ui, icon: &str, name: &str, number: &str, selected: bool) ->
         focus_ring(painter, rect, radius, p);
     }
     response.clicked()
+}
+
+/// The end of a text that is too long for its room. The end of an address says whose computer it is, so the
+/// start goes away.
+pub fn end_of_line(
+    painter: &Painter,
+    text: &str,
+    font: &FontId,
+    color: Color32,
+    room: f32,
+) -> Arc<Galley> {
+    let mut rest = text;
+    loop {
+        let sign = if rest.len() < text.len() { "…" } else { "" };
+        let line = painter.layout_no_wrap(format!("{sign}{rest}"), font.clone(), color);
+        let mut signs = rest.chars();
+        signs.next();
+        if line.size().x <= room || signs.as_str().is_empty() {
+            return line;
+        }
+        rest = signs.as_str();
+    }
 }
 
 /// The name of a view.
