@@ -17,7 +17,8 @@ that run as an editor. Without [a key](#encrypt-the-database), the backups are n
 ## One command
 
 It runs on your computer, with Linux or macOS. First [build the package](deploy.md#1-build-the-package-and-copy-it) with `ONLY="linux-arm64"`, but
-do not copy it: the script does that. Then look at what it would make. This makes nothing:
+do not copy it: the script does that. Then look at what it would make. With more than one build in
+`target`, write the full path of the package. This makes nothing:
 
 ```bash
 packaging/cloud/create-gcp.sh shop target/release-*/lobsterdb_*_arm64.deb --project MY-PROJECT --size medium --plan
@@ -59,7 +60,10 @@ The names of this setup are different from the steps by hand. Write them in each
 | Service account | `lobster` | `shop-db` |
 | Bucket | your own name | `shop-backups-MY-PROJECT` |
 
-**This removes all of it, with the database and all backups, and nobody can undo it.** Keep a copy first:
+**This removes all of it, with the database and all backups.** The machine and its disks are gone at once, so keep a copy first.
+Google keeps the deleted backups and their bucket for 7 more days
+([soft delete](https://docs.cloud.google.com/storage/docs/soft-delete)). Until then, they cost money, nobody can delete them for good, and somebody with enough rights in
+the project can bring them back.
 
 ```bash
 gcloud compute instances delete shop --zone=us-central1-a --project=MY-PROJECT
@@ -354,7 +358,8 @@ For a large database, these copies are the main cost: 1 GiB of data is about $18
 
 ## Delete everything
 
-For a machine from [one command](#one-command), use the commands there. **This deletes the database and all backups.** Keep a copy first.
+For a machine from [one command](#one-command), use the commands there. **This deletes the database and all backups.** Keep a copy first. Also here,
+Google [keeps the deleted backups for 7 more days](#one-command).
 
 ```bash
 gcloud compute instances delete lobster --zone=$ZONE
