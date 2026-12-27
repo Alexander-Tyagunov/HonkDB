@@ -167,6 +167,44 @@ async fn a_role_gives_each_client_only_its_part() {
     server.stop().await;
 }
 
+/// A publisher can write all collections of a version, but nothing brings back what is erased.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_owner_can_erase_a_version() {
+    let server = site().await;
+    let rule = "read content_types, content_documents, content_blocks, content_media; write \
+                content_versions, content_published, content_facts, content_public_media, \
+                content_site";
+    let roles = json!([{ "op": "set_roles", "roles": [{ "name": "publisher", "rule": rule }] }]);
+    assert_eq!(write(&server, Role::Admin, roles).await.0, 200);
+    let path = server.dir.join("shop.honk");
+    let secret =
+        users::add_app(&path, "publisher", Role::Write, Some("publisher"), Some(1)).unwrap();
+    for expected in [Json::Null, json!(1)] {
+        let mut publish = json!({ "op": "publish", "documents": [1], "expected": expected });
+        let body = json!({ "changes": [publish], "dry_run": true });
+        let (status, dry) = send(&server, &secret, "/v1/write", body).await;
+        assert_eq!(status, 200, "{dry}");
+        publish["sha256"] = dry["content"][0]["sha256"].clone();
+        let body = json!({ "changes": [publish] });
+        let (status, done) = send(&server, &secret, "/v1/write", body).await;
+        assert_eq!(status, 200, "{done}");
+        let title = json!([{ "op": "add_blocks", "at": { "into": 1, "slot": "main" },
+            "blocks": [{ "type": "text", "settings": { "text": "More" } }] }]);
+        assert_eq!(write(&server, Role::Write, title).await.0, 200);
+    }
+    let erase = json!([{ "op": "erase_version", "version": 1 }]);
+    let body = json!({ "changes": erase });
+    let (status, error) = send(&server, &secret, "/v1/write", body).await;
+    assert_eq!((status, &error["error"]["code"]), (403, &json!("not_allowed")), "{error}");
+    assert!(error.to_string().contains("only the owner"), "{error}");
+    let body = json!({ "changes": erase, "dry_run": true });
+    let (status, dry) = send(&server, &secret, "/v1/write", body).await;
+    assert_eq!(status, 200, "{dry}");
+    let (status, done) = write(&server, Role::Admin, erase).await;
+    assert_eq!((status, &done["content"][0]["version"]), (200, &json!(1)), "{done}");
+    server.stop().await;
+}
+
 /// All that an editor in a browser needs, with only requests: an upload, a new block with a name, a
 /// dry run, a publish, and the published file by its SHA-256.
 #[tokio::test(flavor = "multi_thread")]

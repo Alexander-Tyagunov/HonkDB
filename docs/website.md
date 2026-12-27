@@ -290,6 +290,7 @@ A token with the role `write` can change drafts. `set_type`, `delete_type`, `pub
 | Program that writes the folder | `read content_versions, content_published, content_facts, content_public_media, content_site` |
 
 A designer of types needs `write` for `content_types` too. This is as much as the right to publish: the next publish uses the new template.
+No role can use `erase_version`, because nothing brings an erased version back.
 A rule with `where` on one of these collections gives no right to the content, because a tree with hidden blocks is not a page.
 
 Only the operations change the eight collections. `insert`, `update`, `delete`, triggers, imports and undo refuse them. `content_media` is a usual collection with fixed fields.
