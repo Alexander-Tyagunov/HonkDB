@@ -155,7 +155,7 @@ fn a_wrong_address_or_certificate_gets_no_token() {
     let output = shell(&shop, &[&port, "--token-file", "read"], ".quit\n");
     assert!(text(&output.stderr).contains("Nothing proves"), "{output:?}");
     // The commands that need `ssh` or the file say so.
-    for args in [&["panel", &port][..], &["check", &port], &["backup", "unix:run", "copy"]] {
+    for args in [&["web-view", &port][..], &["check", &port], &["backup", "unix:run", "copy"]] {
         let output = shop.command(args).output().unwrap();
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert!(text(&output.stderr).contains("needs the file"), "{output:?}");
