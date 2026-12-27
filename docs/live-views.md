@@ -195,4 +195,6 @@ The page has no script. A browser lets a page load itself again only with `allow
 - The settings of the views and the names that you confirmed are in `shop.lobster.views` beside the database. This file is not encrypted, and
   not in a backup. It keeps the name of a record that you purge, see [after a purge](after-purge.md).
 - All readers together get at most 1 MiB in a second, because public traffic can cost money. `--kib-per-second` changes this.
+  One network gets at most a quarter of it, after a start of 512 KiB. Each address of a load balancer counts as one network, so give a larger number
+  there when readers see `busy`. A proxy on the same machine has no such limit.
 - [Security](../SECURITY.md#live-views) has the protection and its limits.
