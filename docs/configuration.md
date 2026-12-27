@@ -36,6 +36,7 @@ Without options, `lobster serve shop.lobster` listens only on this computer, at 
 | `--rate N` | 1000 | for another number of requests that one token can send in a second. 0 means no limit |
 | `--tls-cert FILE`, `--tls-key FILE` | no TLS | for other computers. Always give both. The server takes a new certificate without a new start |
 | `--backup-dir DIR` | the server makes no backups | for a folder that exists, best on another disk |
+| `--backup-group-read` | only the user of the server can read a backup | for a service that runs as another user and takes the copies away. The folder must give its group to new files, and others must have no right in it: `chmod 2770`. Not on Windows |
 | `--memory MIB` | the limit of the container or service, or 1024 | for more or less memory, from 256. More than 70% of the computer leaves too little for other programs |
 | `--without-tls` | the server refuses an address for other computers without TLS | **Sends tokens and data unencrypted.** Use it only when a proxy on the same computer handles TLS, and nothing else can reach this address. Do not use it to skip the setup of a certificate. See [Open it to other computers](server.md#open-it-to-other-computers) |
 | `--allow-network-disk` | the server refuses a network disk that it finds | not for data that you need: a lock or a sync can fail there without an error, and damage the file |

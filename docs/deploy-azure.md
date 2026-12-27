@@ -1,8 +1,11 @@
 # Azure: the machine, the disk and the backups
 
 This guide makes one virtual machine with a managed disk, and a storage account for backups. Then
-[deploy.md](deploy.md) installs the server on it. These commands cost money from the first hour, see
-[Cost](#cost). They were compared with the official documents on 2026-12-23, but did not run.
+[deploy.md](deploy.md) installs the server directly on it, as a service. These commands cost money from the first hour, see
+[Cost](#cost).
+
+**Nobody has tried this guide on Azure yet.** The commands were compared with the official documents on 2026-12-23. The steps of
+[deploy.md](deploy.md) ran on Ubuntu 24.04, but not on Azure. The upload with the Azure CLI as the user of the backup never ran.
 
 Why not Container Apps or Container Instances: their only lasting storage is Azure Files, a network disk
 ([Container Apps](https://learn.microsoft.com/en-us/azure/container-apps/storage-mounts),
@@ -69,10 +72,13 @@ az vm create --resource-group $RG --name lobster --location $LOCATION --image Ca
 ([vm create](https://learn.microsoft.com/en-us/cli/azure/vm)). The answer has `publicIpAddress`. The SSH name is
 `ubuntu@` and this address.
 
-**A limit of this guide:** each program on the machine can use the identity of the machine, also a program in a container.
-So someone who takes over a container can read and replace the backups, and read the key of step 8. Microsoft names
-[rules of a local firewall](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service) against
-this, but this guide has no rule that was tested. Run no other containers on this machine.
+**A limit of this guide:** each program on the machine can use the
+[identity of the machine](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service).
+So someone who takes over such a program can read and replace the backups, and read the key of step 8. The package closes the address of the
+identity for the server of LobsterDB, and the [second address](https://learn.microsoft.com/en-us/azure/virtual-network/what-is-ip-address-168-63-129-16) of
+Azure for the agent of the machine. The health checks of a load balancer come from there too, see
+[Ubuntu and Debian](install.md#ubuntu-and-debian). Run no other programs on
+this machine.
 
 ## 3. The data disk
 
@@ -91,10 +97,10 @@ sudo mkfs.ext4 $DISK && sudo mkdir -p /srv/lobster
 ```
 
 ```bash
-echo "UUID=$(sudo blkid -s UUID -o value $DISK) /srv/lobster ext4 defaults,nofail 0 2" | sudo tee -a /etc/fstab && sudo mount -a
+echo "UUID=$(sudo blkid -s UUID -o value $DISK) /srv/lobster ext4 defaults,nofail 0 2" | sudo tee -a /etc/fstab && sudo systemctl daemon-reload && sudo mount -a
 ```
 
-Now do steps 1 to 3 of [deploy.md](deploy.md).
+Now do steps 1 to 3 of [deploy.md](deploy.md). Build with `ONLY="linux-amd64"`, and write `amd64` for `arm64` in the command that copies the package.
 
 ## 4. The storage for backups
 
@@ -187,16 +193,9 @@ sudo apt-get update && sudo apt-get install -y azure-cli
 `noble` is Ubuntu 24.04. With `Signed-By`, `apt` accepts from this source only lists that this key signed, and it compares
 each package with the checksum in the list. This does not protect you from a wrong key, so compare the fingerprint.
 
-Make the folder for the settings, which only root can open:
-
-```bash
-sudo install -d -o root -g root -m 700 /etc/lobster
-```
-
-Write `/etc/lobster/backup.conf` as root, for example with `sudo nano`, and with the name of your account:
+Write `/etc/lobsterdb/backup.conf` as root, for example with `sudo nano`, and with the name of your account:
 
 ```sh
-BACKUP_DIR=/srv/lobster/backups
 upload() {
     az login --identity --output none
     az storage blob upload --account-name mylobster4711 --container-name backups \
@@ -259,7 +258,7 @@ The machine can only read:
 az role assignment create --role "Key Vault Secrets User" --assignee-object-id $(az vm show --resource-group $RG --name lobster --query identity.principalId --output tsv) --assignee-principal-type ServicePrincipal --scope $VAULT
 ```
 
-On the machine, write `/etc/lobster/key.conf` as root, with the name of your vault
+On the machine, write `/etc/lobsterdb/key.conf` as root, with the name of your vault
 ([secret](https://learn.microsoft.com/en-us/cli/azure/keyvault/secret)). The Azure CLI is from step 5:
 
 ```sh
@@ -299,7 +298,7 @@ read on 2026-12-23. Look at the [calculator](https://azure.microsoft.com/pricing
 | Backups | $0.0208 for each GB and month. With one copy each hour for 30 days, and 14 more days for deleted ones, there are about 1,060 copies |
 
 For a large database, these copies are the main cost: 1 GB of data is about $22 each month. Set
-`OnCalendar=daily` in the timer, or fewer days in `policy.json`.
+[another time](install.md#back-up-each-hour) in the timer, or fewer days in `policy.json`.
 
 ## Delete everything
 

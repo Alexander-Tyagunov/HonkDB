@@ -21,6 +21,7 @@ use serde::Deserialize;
 use tokio::sync::watch;
 
 use super::State;
+use super::backups::Backups;
 use super::clock::Clock;
 use super::errors::{self, Code, Problem, parse};
 use super::guard::{Hosts, Logins};
@@ -66,7 +67,7 @@ pub struct App {
     state_key: Option<hmac::Key>,
     pub limits: Limits,
     pub(super) metrics: Metrics,
-    backup_dir: Option<PathBuf>,
+    backups: Option<Backups>,
     mcp: StreamableHttpService<mcp::Server, LocalSessionManager>,
     pub state: watch::Sender<State>,
     /// The result of the last look at the disk. It is one independent value, so the order of
@@ -83,7 +84,7 @@ impl App {
         path: PathBuf,
         tokens: Tokens,
         limits: Limits,
-        backup_dir: Option<PathBuf>,
+        backups: Option<Backups>,
         web: Option<WebAddress>,
     ) -> Self {
         let mut disk = Disk::new(path.clone());
@@ -114,7 +115,7 @@ impl App {
             .disable_allowed_hosts();
         let mcp = StreamableHttpService::new(move || Ok(server.clone()), Arc::default(), config);
         let metrics = Metrics::default();
-        if let Some(at) = backup_dir.as_deref().and_then(|dir| newest_backup(dir, &path)) {
+        if let Some(at) = backups.as_ref().and_then(|backups| backups.newest(&stem(&path))) {
             metrics.backup_done(at);
         }
         let state = watch::Sender::new(State::Running);
@@ -130,7 +131,7 @@ impl App {
             state_key: hmac::Key::generate(hmac::HMAC_SHA256, &SystemRandom::new()).ok(),
             limits,
             metrics,
-            backup_dir,
+            backups,
             mcp,
             state,
             is_ready,
@@ -548,10 +549,11 @@ impl App {
 
     /// The server makes the name, so a client cannot choose a place on the disk.
     fn backup(&self) -> Step<Reply> {
-        let Some(dir) = &self.backup_dir else {
+        let Some(backups) = &self.backups else {
             let message = "the server has no directory for backups, start it with --backup-dir";
             return Err(Reply::error(Code::NO_BACKUP_DIR, message));
         };
+        let dir = backups.dir();
         // When the database is on the same disk, a full one would also stop its commits.
         let needed = self.db.usage().bytes / 4 * 5;
         if place::free_space(dir).is_some_and(|free| free < needed) {
@@ -561,9 +563,11 @@ impl App {
         let time = Timestamp::now().to_string();
         let time: String = time.chars().filter(char::is_ascii_alphanumeric).collect();
         let name = format!("{}-{time}.lobster", stem(&self.path));
-        let report = self.db.backup_within(dir.join(&name), Some(BACKUP_RULES));
+        let report =
+            self.db.backup_within(dir.join(&name), Some(BACKUP_RULES), |copy| backups.finish(copy));
         let report = report.map_err(|error| self.failed(error))?;
         self.metrics.backup_done(SystemTime::now());
+        backups.remember(&stem(&self.path));
         let answer = serde_json::json!({ "file": name, "records": report.records });
         Ok(Reply::json(answer.to_string()))
     }
@@ -583,16 +587,4 @@ pub(super) fn target(parts: &Parts) -> Step<files::Target> {
 
 fn stem(path: &Path) -> String {
     path.file_stem().map_or_else(|| "database".into(), |name| name.to_string_lossy().into_owned())
-}
-
-fn newest_backup(dir: &Path, db: &Path) -> Option<SystemTime> {
-    let start = format!("{}-", stem(db));
-    let files = std::fs::read_dir(dir).ok()?.filter_map(Result::ok);
-    let ours = files.filter(|file| {
-        let name = file.file_name();
-        let name = name.to_string_lossy();
-        // A backup that is not complete has another end.
-        name.starts_with(&start) && name.ends_with(".lobster")
-    });
-    ours.filter_map(|file| file.metadata().ok()?.modified().ok()).max()
 }

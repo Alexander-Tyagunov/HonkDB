@@ -51,6 +51,12 @@ New installers, see [Install](docs/install.md):
 
 - A disk image for a Mac with an Apple processor has the app and the command. A Debian package installs the server as a service on Ubuntu and
   Debian. There is no public download yet: `scripts/release.sh build` makes both files.
+- The Debian package has a [backup each hour](docs/install.md#back-up-each-hour) and a service that gets the key of an encrypted database at the start. Each has
+  a user of its own, and both are off until you write their settings in `/etc/lobsterdb`. The scripts `deploy/lobster-backup.sh` and
+  `deploy/lobster-key.sh` for a container are gone.
+- `lobster serve` tells systemd when it has its port, for a service with `Type=notify`.
+- `lobster serve --backup-group-read` lets the group of the folder read each finished backup.
+- The [guides for a cloud](docs/deploy.md) install this package directly on the machine, as a service. Docker is only for local development.
 
 New in the web app:
 
@@ -65,6 +71,7 @@ New in the web app:
 
 New in the desktop app:
 
+- When a crash stopped an export, its part `FILE.part` stays and stops the next export to that file. The error now says so, and what to do.
 - The app has a new look: a quiet warm gray in place of the dark purple, one sheet for the content, and red only on the main button and on the
   answer of a chart. Exported pages have the same colors.
 - **Rules**, **Rename**, **New field** and **Faster searches** of a collection are in the menu with three dots beside **Add record**, and **Delete**

@@ -23,8 +23,7 @@ program has it open, a normal copy is good.
 
 When a server has the file open, the command cannot use it. The server makes the copy itself, and other people
 continue to work: see [the server](server.md#backups). For a machine in a cloud, there is
-[a script for each hour](deploy.md#4-back-up-each-hour), also for
-[the Debian package](install.md#back-up-each-hour).
+[a script for each hour](install.md#back-up-each-hour).
 
 ## How often
 

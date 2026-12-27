@@ -95,7 +95,11 @@ fn warn_of_readers(file: &Path) {
     #[cfg(unix)]
     if let Ok(data) = std::fs::metadata(file)
         && data.is_file()
-        && std::os::unix::fs::PermissionsExt::mode(&data.permissions()) & 0o077 != 0
+        && let mode = std::os::unix::fs::PermissionsExt::mode(&data.permissions())
+        && mode & 0o077 != 0
+        // Another user gave the file to this one through a group, as the service for the key does.
+        && !(mode & 0o037 == 0
+            && std::os::unix::fs::MetadataExt::uid(&data) != rustix::process::geteuid().as_raw())
     {
         eprintln!("warning: other users can read {0}. Use: chmod 600 {0}", file.display());
     }

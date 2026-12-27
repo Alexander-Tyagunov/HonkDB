@@ -307,7 +307,7 @@ impl PrivateFolder {
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
         let made = builder.create(&path);
-        made.map_err(|e| format!("Cannot create {}: {e}", path.display()))?;
+        made.map_err(|e| not_made(&path, &e))?;
         Ok(Self(path))
     }
 
@@ -335,6 +335,18 @@ fn part_of(path: &Path) -> PathBuf {
     PathBuf::from(part)
 }
 
+/// The app does not know who made the earlier part, so only a person can delete it.
+fn not_made(part: &Path, error: &io::Error) -> String {
+    let part = part.display();
+    if error.kind() == io::ErrorKind::AlreadyExists {
+        return format!(
+            "Cannot create {part}, because it is there already. An export that stopped before its end can \
+             leave it. Make sure that no export writes there now, delete it, and export again."
+        );
+    }
+    format!("Cannot create {part}: {error}")
+}
+
 /// Writes a new file next to the target and then gives it the name. After an error, the earlier
 /// file is as before.
 pub fn save_as<T>(
@@ -342,7 +354,7 @@ pub fn save_as<T>(
     content: impl FnOnce(File) -> Result<T, String>,
 ) -> Result<T, String> {
     let part = part_of(path);
-    let file = create(&part).map_err(|e| format!("Cannot create {}: {e}", part.display()))?;
+    let file = create(&part).map_err(|e| not_made(&part, &e))?;
     let result = content(file).and_then(|done| {
         fs::rename(&part, path).map_err(|e| e.to_string())?;
         Ok(done)
@@ -382,7 +394,15 @@ mod tests {
         assert!(!path.exists());
 
         fs::write(&path, "of another program").unwrap();
-        assert!(PrivateFolder::new(path.clone()).is_err());
+        for error in [
+            PrivateFolder::new(path.clone()).err().unwrap(),
+            save_as(&dir.join("a.csv"), |_| Ok(())).unwrap_err(),
+        ] {
+            assert!(error.contains("a.csv.part, because it is there already"), "{error}");
+            assert!(error.contains("delete it, and export again"), "{error}");
+        }
+        let missing = PrivateFolder::new(dir.join("none/a.part")).err().unwrap();
+        assert!(!missing.contains("delete"), "{missing}");
         assert_eq!(fs::read_to_string(&path).unwrap(), "of another program");
         fs::remove_dir_all(dir).unwrap();
     }

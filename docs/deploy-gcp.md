@@ -1,8 +1,12 @@
 # Google Cloud: the machine, the disk and the backups
 
 This guide makes one Compute Engine machine with a Persistent Disk, and a Cloud Storage bucket for
-backups. Then [deploy.md](deploy.md) installs the server on it. These commands cost money from the first
-hour, see [Cost](#cost). They were compared with the official documents on 2026-12-23, but did not run.
+backups. Then [deploy.md](deploy.md) installs the server directly on it, as a service. These commands cost money from the first
+hour, see [Cost](#cost). They were compared with the official documents on 2026-12-23.
+
+On 26 December 2026 we ran LobsterDB on Google Cloud, on a machine with the image and the size of step 4: the package, the backup to a bucket and
+the connection from a Mac all worked. That trial had no separate data disk, so step 5 did not run there. Nor did the commands of this page
+run word for word, one after the other.
 
 Why not Cloud Run: its files are in memory and go away with the instance
 ([contract](https://docs.cloud.google.com/run/docs/container-contract)). A mounted bucket has no file
@@ -86,15 +90,14 @@ decides what the machine can do
 ([scopes](https://docs.cloud.google.com/compute/docs/access/service-accounts)).
 
 ```bash
-gcloud compute instances create lobster --zone=$ZONE --machine-type=e2-small --network=lobster --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud --service-account=lobster@$PROJECT.iam.gserviceaccount.com --scopes=cloud-platform --shielded-secure-boot --shielded-vtpm --shielded-integrity-monitoring --create-disk=name=lobster-data,device-name=lobster-data,size=20GB,type=pd-balanced,auto-delete=no
+gcloud compute instances create lobster --zone=$ZONE --machine-type=e2-small --network=lobster --image-family=debian-12 --image-project=debian-cloud --service-account=lobster@$PROJECT.iam.gserviceaccount.com --scopes=cloud-platform --shielded-secure-boot --shielded-vtpm --shielded-integrity-monitoring --create-disk=name=lobster-data,device-name=lobster-data,size=20GB,type=pd-balanced,auto-delete=no
 ```
 
 ([instances create](https://docs.cloud.google.com/sdk/gcloud/reference/compute/instances/create))
 
-**A limit of this guide:** each program on the machine can use the service account of the machine, also a program in a
-container. So someone who takes over a container can do what the account can: add backups, and read the key of step 8. Google
-[says](https://docs.cloud.google.com/compute/docs/metadata/overview) that you must isolate such programs from the metadata
-server, but this guide has no way that was tested. Run no other containers on this machine.
+**A limit of this guide:** each program on the machine can use the service account of the machine. So someone who takes over such a program can do
+what the account can: add backups, and read the key of step 8. The package closes the address of the
+[metadata server](https://docs.cloud.google.com/compute/docs/metadata/overview) for the server of LobsterDB. Run no other programs on this machine.
 
 ```bash
 gcloud compute ssh lobster --zone=$ZONE --tunnel-through-iap
@@ -117,22 +120,16 @@ sudo mkfs.ext4 -m 0 -E lazy_itable_init=0,lazy_journal_init=0,discard /dev/disk/
 ```
 
 ```bash
-echo "UUID=$(sudo blkid -s UUID -o value /dev/disk/by-id/google-lobster-data) /srv/lobster ext4 discard,defaults,nofail 0 2" | sudo tee -a /etc/fstab && sudo mount -a
+echo "UUID=$(sudo blkid -s UUID -o value /dev/disk/by-id/google-lobster-data) /srv/lobster ext4 discard,defaults,nofail 0 2" | sudo tee -a /etc/fstab && sudo systemctl daemon-reload && sudo mount -a
 ```
 
-## 6. Copy the image and connect
+## 6. Copy the package and connect
 
-Do steps 1 to 3 of [deploy.md](deploy.md), with two changes. Build with `--platform linux/amd64`, and copy
-the image as a file:
-
-```bash
-docker save lobsterdb | gzip > lobsterdb.tar.gz && gcloud compute scp lobsterdb.tar.gz lobster:~ --zone=$ZONE --tunnel-through-iap
-```
-
-On the machine:
+Do steps 1 to 3 of [deploy.md](deploy.md), with two changes. Build with `ONLY="linux-amd64"`, and copy the package with this
+command:
 
 ```bash
-gunzip -c lobsterdb.tar.gz | sudo docker load
+gcloud compute scp target/release-*/lobsterdb_*_amd64.deb lobster:~ --zone=$ZONE --tunnel-through-iap
 ```
 
 The tunnel for step 3 is ([ssh](https://docs.cloud.google.com/sdk/gcloud/reference/compute/ssh)):
@@ -169,32 +166,22 @@ Host lobster
 We tested this entry on 26 December 2026 from a Mac with OpenSSH 10.6, with `query`, `describe`, `shell` and `panel`. Each command
 took 3 to 4 seconds. `gcloud` prints a hint about NumPy at each connection, and you can ignore it.
 
-Copy the backup files with `gcloud compute scp --recurse deploy lobster:~ --zone=$ZONE --tunnel-through-iap`.
-
 Where [deploy.md](deploy.md) has `ssh HOST '...'`, use
 `gcloud compute ssh lobster --zone=$ZONE --tunnel-through-iap --command='...'` with the same text between the quotes.
 
 ## 7. The upload
 
-The images of Ubuntu have the gcloud CLI
-([images](https://docs.cloud.google.com/compute/docs/images/os-details)). If `gcloud --version` shows
-nothing, install it with `sudo snap install google-cloud-cli --classic`.
+The images of Debian have the gcloud CLI
+([images](https://docs.cloud.google.com/compute/docs/images/os-details)), and it is not from a snap. The images of Ubuntu can have it from a snap, and
+that does not start with the limits of the backup.
 
 From 150 MiB, gcloud can upload a file in parts and then delete them, which this role does not allow
 ([source](https://docs.cloud.google.com/storage/docs/parallel-composite-uploads)). So switch that off with the
 [variable of this property](https://docs.cloud.google.com/sdk/docs/properties).
 
-Make the folder for the settings, which only root can open:
-
-```bash
-sudo install -d -o root -g root -m 700 /etc/lobster
-```
-
-Write `/etc/lobster/backup.conf` as root, for example with `sudo nano`, and with the name of your bucket:
+Write `/etc/lobsterdb/backup.conf` as root, for example with `sudo nano`, and with the name of your bucket:
 
 ```sh
-BACKUP_DIR=/srv/lobster/backups
-PATH=$PATH:/snap/bin
 export CLOUDSDK_STORAGE_PARALLEL_COMPOSITE_UPLOAD_ENABLED=False
 upload() { gcloud storage cp --quiet "$1" gs://my-lobster-backups-4711; }
 ```
@@ -252,11 +239,10 @@ The machine can read only this secret
 gcloud secrets add-iam-policy-binding lobster-key --member=serviceAccount:lobster@$PROJECT.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor
 ```
 
-On the machine, write `/etc/lobster/key.conf` as root
+On the machine, write `/etc/lobsterdb/key.conf` as root
 ([read a version](https://docs.cloud.google.com/secret-manager/docs/access-secret-version)):
 
 ```sh
-PATH=$PATH:/snap/bin
 load() { gcloud secrets versions access latest --secret=lobster-key --quiet; }
 ```
 

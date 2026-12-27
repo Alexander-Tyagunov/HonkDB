@@ -280,9 +280,9 @@ test("WEB-07: a covered page drops the file after 5 minutes, also with a yes eac
   for (let minute = 1; minute <= 6; minute++) {
     const before = asked();
     await move(page, { day: minute * 61_000, steady: minute * 61_000 });
-    // A busy computer can be slow with a timer of a page that nobody sees.
+    // After 5 minutes, Chrome runs the timers of a page that nobody sees only once a minute.
     const from = Date.now();
-    while (asked() === before && Date.now() - from < 30_000) await sleep(25);
+    while (asked() === before && Date.now() - from < 90_000) await sleep(25);
     if (asked() === before) assert.fail(`no question in minute ${minute}: ${await state(page)}`);
     await sleep(200);
     if (minute === 4) assert.equal(await filesIn(page), 1, "the file still waits");
