@@ -237,6 +237,9 @@ The desktop app uses the same connection. It has no code for a network, and star
   it, and the check stops before a change goes to the server.
 - **An export asks first, and needs a password from the last 15 minutes.** The file is always a download, and never a page. A
   text that starts like a formula gets a quote before it in a CSV file, and is always a text in Excel.
+- **A live view needs a password from the last 15 minutes** before it is published or changed. A stop does not, so that nothing delays it. The
+  web server passes the names and the numbers on, and the database server checks the right of the person again. The code for a website has
+  the link and the title as text, and the page of the web app never loads a live view.
 - **A file goes to the browser only after one more confirmation of the session.** The page asks after the file arrived,
   also before it shows a preview. Behind a cover, the file of an export waits for at most 5 minutes, and it goes away earlier with
   the data of the page. A cover stops a preview and the download of a file in a record, and the person starts it again.

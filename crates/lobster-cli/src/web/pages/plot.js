@@ -44,7 +44,7 @@ export class PlotScreen {
       this.#draw();
     });
     this.save = button({ name: "export", title: "Export this chart" }, () => (
-      askChart(this.#shown.title, { act: "files", of: this.of, plot: this.settings }, this.#requests.signal)));
+      askChart(this.#shown.title, { act: "files", of: this.of, plot: this.settings }, this.#requests.signal, { views: this.go.views })));
     this.title = make("h2", {});
     this.error = makeProblem();
     this.stage = make("div", { className: "plot-stage" });

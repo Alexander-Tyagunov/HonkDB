@@ -10,6 +10,7 @@ import { onCanvas, paint } from "./paint.js";
 import { Requests } from "./session.js";
 import { cut } from "./stage.js";
 import { button, make, makeProblem, showError } from "./ui.js";
+import { canBeView, newView } from "./view.js";
 
 const KINDS = {
   png: ["Picture", "A PNG file with the colors of this window."],
@@ -17,6 +18,7 @@ const KINDS = {
   html: ["Web page", "A web page with the chart, its rounded numbers at the pointer and a table of them. It has no script, "
     + "and it loads nothing from the internet."],
   csv: ["Numbers", "A CSV file with one row for each number of the chart."],
+  view: ["Live view", "A web page for other people that updates itself. They need its link, and no account."],
   frame: ["Live frame", ""],
 };
 const TYPES = { svg: "image/svg+xml", html: "text/html", csv: "text/csv" };
@@ -88,19 +90,22 @@ function choices(label, list, select) {
 /**
  * Exports a chart. `job` is the request for its files, and each file is a request of its own. A view in 3D gives `view()`, which returns a
  * canvas with the picture of this moment. `life` is the signal of the screen: the dialog, its numbers
- * and its pictures end with it. `note` says what a person cannot do with this chart.
+ * and its pictures end with it. `note` says what a person cannot do with this chart. `views()` opens the live views.
  */
-export async function askChart(title, job, life, view, note = "") {
+export async function askChart(title, job, life, { view, note = "", views } = {}) {
   hideTip();
   const requests = new Requests();
   // The picture is the one that the person saw when the window opened.
   const seen = view?.();
   // Only a plot has settings with which another program can read its numbers again.
-  const frame = job.plot && !seen ? frameForm(title, job, requests.signal, life) : null;
+  const hasView = Boolean(views && job.plot && !seen && canBeView(job.of, job.plot));
+  // A table of colors can be blocks in 3D, which only a frame shows.
+  const hasFrame = job.plot && !seen && (!hasView || job.plot.kind === "heatmap");
+  const frame = hasFrame ? frameForm(title, job, requests.signal, life) : null;
   if (seen) job = { ...job, is_solid: true };
   /** The same with the title of the other files, which the server made short. */
   let titled = null;
-  const kinds = Object.keys(seen ? SOLID : KINDS).filter((name) => name !== "frame" || frame);
+  const kinds = Object.keys(seen ? SOLID : KINDS).filter((name) => ({ frame: Boolean(frame), view: hasView })[name] ?? true);
   let files = null;
   /** A file that came with its picture, and its kind. */
   let ready = null;
@@ -153,15 +158,36 @@ export async function askChart(title, job, life, view, note = "") {
     return list;
   };
 
+  /** The form for a live view, after the first click on its name. */
+  let live = null;
+  const openLive = () => {
+    if (live) return live;
+    live = make("div", {}, make("p", { className: "note", textContent: "Reading the live views" }));
+    const published = () => (cancel.firstChild.textContent = "Close");
+    const open = () => {
+      close();
+      views();
+    };
+    newView({ title, of: job.of, plot: job.plot, signal: requests.signal, open, published }).then((form) => live.replaceChildren(form), (error) => {
+      if (requests.signal.aborted) return;
+      const place = makeProblem();
+      showError(place, error);
+      live.replaceChildren(place);
+      live = null;
+    });
+    return live;
+  };
+
   const draw = () => {
+    /** These make no file here. */
+    const isLive = kind === "view" || kind === "frame";
     tabs.press(kind);
     about.textContent = seen ? SOLID[kind] : KINDS[kind][1];
-    preview.hidden = kind === "csv" || kind === "frame";
-    // A frame has a file without numbers, so the text about the fields is not for it.
-    leaving.hidden = kind === "frame";
-    save.hidden = kind === "frame";
+    preview.hidden = kind === "csv" || isLive;
+    // A frame has a file without numbers, and a view shows what goes out, so the text about the fields is not for them.
+    leaving.hidden = save.hidden = isLive;
     if (!files) return;
-    extra.replaceChildren(...({ html: embedding, csv: precision, frame: () => [frame] }[kind]?.() ?? []));
+    extra.replaceChildren(...({ html: embedding, csv: precision, frame: () => [frame], view: () => [openLive()] }[kind]?.() ?? []));
   };
 
   /** The kind of file that the server makes for this choice. The page makes a picture and a frame itself. */
@@ -252,11 +278,12 @@ export async function askChart(title, job, life, view, note = "") {
     }
   };
 
+  const cancel = button({ text: "Cancel", look: "quiet" }, close);
   const dialog = make("dialog", { className: "ask form share" },
     make("h2", { id: "share-title", textContent: "Export a chart" }),
     make("p", { className: "note", textContent: shortName(title) }), tabs.element, about, preview, extra,
     make("p", { className: "note", textContent: note, hidden: !note }), leaving, problem,
-    make("footer", {}, button({ text: "Cancel", look: "quiet" }, close), save));
+    make("footer", {}, cancel, save));
   dialog.setAttribute("aria-labelledby", "share-title");
   const end = () => {
     // The browser can hold a closed window until the next frame, and with it all that this function knows.

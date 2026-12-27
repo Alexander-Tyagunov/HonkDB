@@ -22,6 +22,9 @@ use crate::log;
 use crate::mcp::Client;
 use crate::token::{Role, Tokens};
 
+/// The usual address of `lobster views serve`.
+const LOCAL: &str = "http://127.0.0.1:7720";
+
 /// Where the finished pages go.
 #[derive(clap::Args)]
 #[group(id = "live_views")]
@@ -44,8 +47,9 @@ fn address(text: &str) -> Result<String, String> {
 pub struct Board {
     maker: Arc<Maker>,
     address: Option<String>,
-    /// All clients are the owner at this computer, as in `lobster panel`.
-    is_of_owner: bool,
+    /// The command for the port of the owner at this computer, in `lobster panel`. All clients are this
+    /// owner.
+    command: Option<String>,
     _running: Running,
 }
 
@@ -65,11 +69,15 @@ impl Board {
 
     /// The views of `lobster panel`, with their pages in a private folder beside the database.
     pub fn of_owner(db: &Database, path: &Path, memory: usize) -> Option<Self> {
-        let shelf = Shelf::make(&lobster_views::folder(path));
+        let folder = lobster_views::folder(path);
+        let shelf = Shelf::make(&folder);
         let board = shelf.and_then(|shelf| Self::new(db, path, shelf, memory, |_| Ok(true)));
         let board =
             board.inspect_err(|error| log::error(&format!("live views are off: {error:#}")));
-        Some(Self { is_of_owner: true, ..board.ok()? })
+        // A quote ends the text for the shell, and starts it again after a quote with a sign before it.
+        let quoted = folder.display().to_string().replace('\'', r"'\''");
+        let command = Some(format!("lobster views serve --from '{quoted}'"));
+        Some(Self { address: Some(LOCAL.to_owned()), command, ..board.ok()? })
     }
 
     fn new(
@@ -88,7 +96,7 @@ impl Board {
         let options = Options { memory, can_publish: Box::new(can_publish), log: Box::new(log) };
         let maker = Arc::new(Maker::new(db.clone(), Views::of(path), shelf, options)?);
         let running = maker.start().context("cannot start the work on live views")?;
-        Ok(Self { maker, address: None, is_of_owner: false, _running: running })
+        Ok(Self { maker, address: None, command: None, _running: running })
     }
 }
 
@@ -128,7 +136,8 @@ impl App {
                 Reply::error(Code::INTERNAL, "the server cannot read its live views, see its log")
             })?;
             let address = board.address.clone();
-            let listing = Listing { is_on: true, can_publish, address, views };
+            let command = board.command.clone();
+            let listing = Listing { is_on: true, can_publish, address, command, views };
             Ok(Reply::json(json!(listing).to_string()))
         })
         .await
@@ -163,19 +172,23 @@ impl App {
     }
 
     fn can_publish(&self, client: &Client) -> bool {
-        let is_of_owner = self.views.as_ref().is_some_and(|board| board.is_of_owner);
+        let is_of_owner = self.views.as_ref().is_some_and(Board::is_of_owner);
         let is_permitted = client.token.as_ref().is_some_and(|token| token.can_publish());
         client.author.access.is_none() && (is_of_owner || is_permitted)
     }
 }
 
 impl Board {
+    fn is_of_owner(&self) -> bool {
+        self.command.is_some()
+    }
+
     fn act(&self, act: Act, token: &str) -> Result<serde_json::Value> {
         let maker = &self.maker;
         let (what, id) = match act {
             Act::Preview { draft } => return Ok(json!(maker.preview(draft)?)),
             Act::Publish(publish) => {
-                let by = (!self.is_of_owner).then(|| token.to_owned());
+                let by = (!self.is_of_owner()).then(|| token.to_owned());
                 ("published", maker.publish(publish, by)?)
             }
             Act::Stop { id } => {

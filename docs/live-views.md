@@ -38,6 +38,12 @@ lobster views serve --from pages
 **Without systemd, nothing keeps the second program apart from the database.** It then accepts only an address of this computer.
 Use the package for a port that other people reach.
 
+## Publish a chart
+
+In the [web app](web.md#live-views) of the database, make a chart under **Plot**, and select **Export this chart** and then **Live view**. You see
+all names and numbers that go out before you publish. **Live views** on the left side has the list of all of them, with their links and
+their state.
+
 ## Who can publish
 
 An `admin` token can always publish. For each other token, and for each person of the web app, the owner decides on the machine of the database:

@@ -45,10 +45,13 @@ pub enum Route {
     FileChange,
     /// The most bytes of a new file.
     Limits,
+    /// The live views, and what a person does with them.
+    Views,
+    ChangeViews,
 }
 
 /// All of them need the method `POST`, so no value is in an address and no link can start one.
-pub const API: [(&str, Route); 20] = [
+pub const API: [(&str, Route); 22] = [
     ("/api/sign-in", Route::SignIn),
     ("/api/challenge", Route::Challenge),
     ("/api/resume", Route::Resume),
@@ -69,6 +72,8 @@ pub const API: [(&str, Route); 20] = [
     ("/api/file", Route::File),
     ("/api/file-change", Route::FileChange),
     ("/api/limits", Route::Limits),
+    ("/api/views", Route::Views),
+    ("/api/views-change", Route::ChangeViews),
 ];
 
 impl Route {
@@ -104,6 +109,8 @@ impl Route {
             Self::File => "file",
             Self::FileChange => "file_change",
             Self::Limits => "limits",
+            Self::Views => "views",
+            Self::ChangeViews => "change_views",
         }
     }
 
@@ -116,6 +123,7 @@ impl Route {
     pub fn most(self) -> usize {
         match self {
             Self::Write => 4 << 20,
+            Self::ChangeViews => 128 << 10,
             Self::Query | Self::Pattern | Self::History | Self::Export | Self::Plot => 64 << 10,
             _ => 4 << 10,
         }

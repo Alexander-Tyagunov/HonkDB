@@ -4,16 +4,11 @@
 
 import { giveFile } from "./export.js";
 import { button, make, makeProblem, showError } from "./ui.js";
+import { EVERY } from "./view.js";
 
 const FORMAT = 1;
 const MOST_TITLE = 120;
-const REFRESH = [
-  [15, "Every 15 minutes"],
-  [60, "Every hour"],
-  [360, "Every 6 hours"],
-  [1440, "Every day"],
-  [10080, "Every week"],
-];
+const REFRESH = EVERY.filter(([minutes]) => minutes >= 15);
 
 const OF_POINTS = "Each point is one record, so readers see single records.";
 const OF_VALUES = "Each lowest or highest value is from one record, so readers see values of single records.";

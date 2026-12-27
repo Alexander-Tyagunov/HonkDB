@@ -6,7 +6,7 @@ import { after, afterEach, before, test } from "node:test";
 
 import { chrome, end, shop, sleep, web } from "./chrome.mjs";
 import {
-  catchFiles, expect, in3d, isOpen, nothing, remains, saved, showCharts, showPlot, watchAddresses,
+  asTable, catchFiles, expect, in3d, isOpen, nothing, remains, saved, showCharts, showPlot, watchAddresses,
 } from "./parts/charts.mjs";
 import { answer, CLOCKS, covered, isEmpty, move, shown, until } from "./parts/covers.mjs";
 
@@ -220,6 +220,7 @@ test("the file for a live frame waits behind the cover, and its command comes wi
   for (const isBack of [true, false]) {
     const page = await signIn();
     const [button] = await screens.plot(page);
+    await asTable(page);
     await page.click(button);
     await page.wait(READY);
     await page.click('.share [data-name="frame"]');

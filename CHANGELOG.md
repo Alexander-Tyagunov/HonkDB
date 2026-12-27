@@ -27,6 +27,7 @@ New in the command and the server:
 - **Live views**: charts as web pages that update themselves, for people without an account, see [live views](docs/live-views.md). `lobster serve --views` makes
   the pages, and `lobster views serve` shows them at a port of its own, so the port of the database stays closed. An `admin` token can publish, and
   others after `lobster token publish`. With the Debian package, the port is closed until you switch it on.
+  In the web app, **Live view** in the export of a plot publishes it, and **Live views** has the list of all of them.
 - `packaging/cloud/create-gcp.sh` makes a machine for LobsterDB in Google Cloud with one command: the Debian package, a separate disk, a private
   network and a backup each hour. It shows what it makes and asks first, and it never deletes anything.
 - `packaging/cloud/create-aws.sh` does the same in AWS. It has not run on AWS yet, only in tests without an account.

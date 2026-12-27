@@ -216,6 +216,8 @@ pub struct Listing {
     pub can_publish: bool,
     /// The address where readers find them, when the server knows it.
     pub address: Option<String>,
+    /// The command that shows them at this address, when nothing else on this computer does.
+    pub command: Option<String>,
     /// All views.
     pub views: Vec<Listed>,
 }

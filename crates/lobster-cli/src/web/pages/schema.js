@@ -36,6 +36,11 @@ class Schema {
     return role !== "read" && (!limits || this.collections.some(({ access }) => access === "write"));
   }
 
+  /** A live view has numbers of all records, so a person with a role of the database does not see the list. */
+  get canSeeViews() {
+    return !this.caller.database_role;
+  }
+
   /** Says if the page shows buttons to edit. The server checks each write again. */
   canWrite(collection) {
     const access = this.collections.find(({ name }) => name === collection)?.access;

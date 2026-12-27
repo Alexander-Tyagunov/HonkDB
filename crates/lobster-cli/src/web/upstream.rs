@@ -74,6 +74,12 @@ pub enum Call {
     },
     /// All rows of a query. Only [`Upstream::open`] can read its answer.
     Export,
+    /// The live views.
+    Views,
+    /// With `is_dry`, the server only shows the numbers of a new view.
+    ChangeViews {
+        is_dry: bool,
+    },
     /// The two calls of [`Upstream::file`] and [`Upstream::save_file`].
     GetFile,
     PutFile,
@@ -125,6 +131,8 @@ impl Call {
             Self::Rules => ("GET", "/v1/rules"),
             Self::Load { .. } => ("POST", "/v1/load"),
             Self::Export => ("POST", "/v1/export"),
+            Self::Views => ("GET", "/v1/views"),
+            Self::ChangeViews { .. } => ("POST", "/v1/views"),
             // The place comes after these.
             Self::GetFile => ("GET", "/v1/file"),
             Self::PutFile => ("PUT", "/v1/file"),
@@ -133,7 +141,13 @@ impl Call {
 
     /// Nobody may send it two times on its own.
     pub fn is_write(self) -> bool {
-        matches!(self, Self::Write { .. } | Self::Load { .. } | Self::PutFile)
+        matches!(
+            self,
+            Self::Write { .. }
+                | Self::Load { .. }
+                | Self::PutFile
+                | Self::ChangeViews { is_dry: false }
+        )
     }
 
     /// The server can have saved something when its answer does not arrive.

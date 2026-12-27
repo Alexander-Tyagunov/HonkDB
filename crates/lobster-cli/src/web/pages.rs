@@ -27,7 +27,7 @@ macro_rules! page {
     };
 }
 
-pub static PAGES: [Page; 52] = [
+pub static PAGES: [Page; 54] = [
     page!("/", "text/html; charset=utf-8", "index.html"),
     page!("/app.css", "text/css; charset=utf-8", "app.css"),
     page!("/app.js", "text/javascript; charset=utf-8", "app.js"),
@@ -67,6 +67,8 @@ pub static PAGES: [Page; 52] = [
     page!("/paint.js", "text/javascript; charset=utf-8", "paint.js"),
     page!("/share.js", "text/javascript; charset=utf-8", "share.js"),
     page!("/frame.js", "text/javascript; charset=utf-8", "frame.js"),
+    page!("/view.js", "text/javascript; charset=utf-8", "view.js"),
+    page!("/views.js", "text/javascript; charset=utf-8", "views.js"),
     page!("/analysis.js", "text/javascript; charset=utf-8", "analysis.js"),
     page!("/table.js", "text/javascript; charset=utf-8", "table.js"),
     page!("/numbers.js", "text/javascript; charset=utf-8", "numbers.js"),

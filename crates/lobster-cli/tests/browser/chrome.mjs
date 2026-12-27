@@ -61,8 +61,9 @@ async function start(command, args, find, options = {}) {
 }
 
 /** Makes a database with example data and three people, one of them with a role of the database, and starts `lobster serve`.
- * `more` has more people: a name, a role, and the rule of a role that is not there yet. */
-export async function shop(more = []) {
+ * `more` has more people: a name, a role, and the rule of a role that is not there yet. With `views`, the server puts the
+ * pages of live views into a folder with this name. */
+export async function shop(more = [], views = null) {
   const dir = newDir();
   const run = (args, input = "", more = {}) => execFileSync(LOBSTER, args, { cwd: dir, env: { ...env, ...more }, input, stdio: "pipe" });
   run(["demo", "shop.lobster"]);
@@ -79,6 +80,10 @@ export async function shop(more = []) {
   const tls = ["--tls-cert", "server-cert", "--tls-key", "server-private"];
   const address = (program) => program.log.match(/https:\/\/([\d.]+:\d+)/)?.[1];
   const args = ["serve", "shop.lobster", "--listen", "127.0.0.1:0", ...tls];
+  if (views) {
+    fs.mkdirSync(path.join(dir, views), { mode: 0o700 });
+    args.push("--views", views, "--views-address", "https://views.example.com");
+  }
   const server = await start(LOBSTER, args, address, { cwd: dir });
   return { dir, address: server.found, server, run };
 }
@@ -88,6 +93,13 @@ export function web(shop, port = 0) {
   const to = ["--server", shop.address, "--server-cert", "server-cert"];
   const args = ["web", "shop.lobster", "--listen", `127.0.0.1:${port}`, ...to];
   return start(LOBSTER, args, ({ out }) => out.match(/http:\S+/)?.[0], { cwd: shop.dir });
+}
+
+/** Starts the port for the readers of live views. `found` has its `address`. */
+export function port(dir, views) {
+  const find = ({ out }) => out.endsWith("\n") && JSON.parse(out);
+  const args = ["views", "serve", "--from", views, "--listen", "127.0.0.1:0", "--app"];
+  return start(LOBSTER, args, find, { cwd: dir, stdio: ["pipe", "pipe", "pipe"] });
 }
 
 /** Starts `lobster panel` as the desktop app does. `found` is what it tells about itself. */
