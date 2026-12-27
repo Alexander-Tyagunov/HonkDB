@@ -304,7 +304,8 @@ For a large database, these copies are the main cost: 1 GB of data is about $22 
 
 **This deletes the machine, the database and all backups, and nobody can undo it**
 ([source](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/delete-resource-group)). Keep a
-copy first. All parts of this guide are in one resource group:
+copy first. **A copy of an encrypted database opens only with its key.** The key vault goes away too, so look for the key in your password manager
+before you delete anything. All parts of this guide are in one resource group:
 
 ```bash
 az group delete --name $RG

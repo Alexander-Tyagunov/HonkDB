@@ -1,23 +1,133 @@
 # AWS: the machine, the disk and the backups
 
-This guide makes one EC2 machine with an EBS disk, and an S3 bucket for backups. Then
-[deploy.md](deploy.md) installs the server directly on it, as a service. These commands cost money from the first hour, see
-[Cost](#cost).
+One command makes a machine for LobsterDB with its disk, network and backups: [One command](#one-command). You can also do
+[the same steps by hand](#the-same-steps-by-hand). In both cases, the server runs directly on the machine, as a service. All of this costs money from
+the first hour, see [Cost](#cost).
 
-**Nobody has tried this guide on AWS yet.** The commands were compared with the official documents on 2026-12-23, and those for the AWS CLI on the
-machine on 2026-12-27. The steps of [deploy.md](deploy.md) ran on Ubuntu 24.04, but not on AWS and not on an ARM machine. For step 6, we installed
-the AWS CLI on Ubuntu 24.04 for Intel, and copied a file to a program that takes the place of S3. The check of the signature ran there too.
+**Nobody has tried this guide on AWS yet: not the one command, and not the steps by hand.** Take example data for a first try.
 
 Why not ECS or Fargate: a task cannot attach an existing EBS disk, and the disk of a service goes away
 with its task ([ECS](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ebs-volumes.html)). EFS
 is a network disk, which the server refuses.
 
-You need the [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html),
-signed in, and an SSH key. Do all steps in one terminal, because they use these names. Bucket names are
-unique in all of AWS, so choose your own:
+You need the [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) 2.12 or later, signed in, and an SSH key of the
+kind ed25519 or RSA. **Use an account only for LobsterDB, if you can.** Whoever can read all buckets of the account can read the backups. Without
+[a key](#encrypt-the-database), the backups are not encrypted by LobsterDB.
+
+## One command
+
+First [build the package](deploy.md#1-build-the-package-and-copy-it) with `ONLY="linux-arm64"`, but do not copy it: the script does that. Then look at
+what it would make. With more than one build in `target`, write the full path of the package. This makes nothing:
 
 ```bash
-export AWS_REGION=us-east-1 BUCKET=my-lobster-backups-4711
+packaging/cloud/create-aws.sh shop target/release-*/lobsterdb_*_arm64.deb --region us-east-1 --size medium --plan
+```
+
+`shop` is the name of the database. Run the command again without `--plan`. It shows the same and the number of your account, and starts only after
+you write the name of the database:
+
+```bash
+packaging/cloud/create-aws.sh shop target/release-*/lobsterdb_*_arm64.deb --region us-east-1 --size medium
+```
+
+| Option | Without it | Values |
+| --- | --- | --- |
+| `--size` | `small` | `small`: `t4g.medium`, 2 processors, 4 GB. `medium`: `m7g.large`, 2 processors, 8 GB. `large`: `m7g.xlarge`, 4 processors, 16 GB |
+| `--disk` | 20 | GB for the data, from 10 to 16384. Take at least five times the size of the database, because the machine keeps three backups |
+| `--zone` | the first zone with this machine | a zone of the region, for example `us-east-1b` |
+| `--key` | `~/.ssh/id_ed25519` | your SSH key, with its public part beside it in a file with `.pub` |
+
+AWS makes all parts together, as one [stack](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/stacks.html) with the name `shop`. At the
+end, the server should run, with the first checked backup in the bucket and the next ones each hour. The script looks for this backup, and prints the
+command to log in. It is good to know:
+
+- Nobody can connect to the machine from the internet. SSH goes only through an
+  [endpoint of AWS](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/connect-using-eice.html), which checks your AWS account first.
+- **Did it stop in the middle?** Correct the cause, and run the same command with `--continue`. When AWS cannot make a part, it removes the others
+  again, and you start without `--continue`. The script itself never deletes anything.
+- The server gets half of the memory of the machine. It can connect only to programs on the same machine, so somebody who takes it over cannot send data
+  out directly.
+- Somebody who takes over the complete machine can write over old backups, and S3 keeps what was there before for only 7 more days. So look at your
+  backups at least each week.
+
+### Connect to it
+
+The command to log in has the id of the machine. Put this id into `~/.ssh/config` on your computer, with your region and your key. `%h` stands for the id:
+
+```text
+Host shop
+    HostName i-0123456789abcdef0
+    User admin
+    IdentityFile ~/.ssh/id_ed25519
+    IdentitiesOnly yes
+    ProxyCommand aws ec2-instance-connect open-tunnel --region us-east-1 --instance-id %h
+```
+
+Now `shop` is the `HOST` in [deploy.md](deploy.md). Make a token and connect, with [step 3](deploy.md#3-make-a-token-and-connect) there. Steps 1, 2
+and 4 are done, and the other steps there are for you too. AWS closes each connection through the endpoint
+[after one hour](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/permissions-for-ec2-instance-connect-endpoint.html), so start the tunnel again then.
+
+The later parts of this page use the names of the steps by hand. For [Open it to other computers](#open-it-to-other-computers) and
+[Encrypt the database](#encrypt-the-database), first set your region and get the names of your firewall and role:
+
+```bash
+export AWS_REGION=us-east-1
+SG=$(aws cloudformation describe-stack-resource --stack-name shop --logical-resource-id MachineRules --query StackResourceDetail.PhysicalResourceId --output text) && echo "$SG"
+ROLE=$(aws cloudformation describe-stack-resource --stack-name shop --logical-resource-id Role --query StackResourceDetail.PhysicalResourceId --output text) && echo "$ROLE"
+```
+
+### Remove it
+
+**These steps delete the machine, the database and all backups for good.** Keep a copy first.
+
+**A copy of an encrypted database opens only with its key.** So before you delete the secret, look for the key in your password manager.
+
+If you gave the machine an Elastic IP, release it first. If you encrypted the database, first delete the policy and the secret, with the names from
+[above](#connect-to-it). AWS keeps the secret for 30 more days. The stack does not know these parts, and can fail to remove its own because of them:
+
+```bash
+aws iam delete-role-policy --role-name $ROLE --policy-name key && aws secretsmanager delete-secret --secret-id lobster-key
+```
+
+Write down the ids of the machine and of its data disk, and the name of the bucket. When the stack is gone, it does not show them any more:
+
+```bash
+aws cloudformation describe-stacks --region us-east-1 --stack-name shop --query 'Stacks[0].Outputs[].[OutputKey,OutputValue]' --output table
+```
+
+Stop the machine first. AWS can damage a disk that is still in use when it takes it away:
+
+```bash
+aws ec2 stop-instances --region us-east-1 --instance-ids i-... && aws ec2 wait instance-stopped --region us-east-1 --instance-ids i-...
+```
+
+```bash
+aws cloudformation update-termination-protection --region us-east-1 --no-enable-termination-protection --stack-name shop
+```
+
+```bash
+aws cloudformation delete-stack --region us-east-1 --stack-name shop && aws cloudformation wait stack-delete-complete --region us-east-1 --stack-name shop
+```
+
+**The data disk and the bucket are still there, and cost money.** This deletes the disk with the database:
+
+```bash
+aws ec2 delete-volume --region us-east-1 --volume-id vol-...
+```
+
+For the bucket, use "Empty" and then "Delete" in the S3 console.
+
+## The same steps by hand
+
+These steps use a smaller machine, `t4g.small`, with Ubuntu 24.04. SSH is open for the address of your internet connection. The commands were compared with
+the official documents on 2026-12-23, and those for the AWS CLI on the machine on 2026-12-27. The steps of [deploy.md](deploy.md) ran on Ubuntu 24.04, but
+not on AWS and not on an ARM machine. For step 6, we installed the AWS CLI on Ubuntu 24.04 for Intel, and copied a file to a program that takes the place
+of S3. The check of the signature ran there too.
+
+Do all steps in one terminal, because they use these names. Bucket names are unique in all of AWS, so choose your own:
+
+```bash
+export AWS_REGION=us-east-1 BUCKET=my-lobster-backups-4711 ROLE=lobster
 ```
 
 The firewall needs the IPv4 address of your internet connection. This asks for it, and accepts only one IPv4 address:
@@ -46,7 +156,8 @@ all new objects, and a new bucket is closed to the public. This makes it explici
 aws s3api put-public-access-block --bucket $BUCKET --public-access-block-configuration "BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true"
 ```
 
-With versions, someone who takes over the machine cannot destroy an old backup by writing over it
+Someone who takes over the machine can write over old backups. With versions, S3 keeps what was there before for 7 more days, with the rule below, and
+then deletes it. So look at your backups at least each week
 ([put-bucket-versioning](https://docs.aws.amazon.com/cli/latest/reference/s3api/put-bucket-versioning.html)):
 
 ```bash
@@ -256,7 +367,8 @@ the machine: `aws s3 cp s3://$BUCKET/backups/NAME .`
 
 ## Open it to other computers
 
-Only for step 6 of [deploy.md](deploy.md). An
+Only for step 6 of [deploy.md](deploy.md#6-open-it-to-other-computers). For a machine from [one command](#one-command), first get
+[its names](#connect-to-it). An
 [Elastic IP](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/elastic-ip-addresses-eip.html) is a fixed
 address. Port 80 is open to all addresses, but only for the certificate. Port 7600 is open only for your own address. For
 each other computer that needs the server, run the second command with its address. Do not open port 7600 with `0.0.0.0/0`:
@@ -274,7 +386,8 @@ aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 76
 
 ## Encrypt the database
 
-Only for step 8 of [deploy.md](deploy.md#8-encrypt-the-database). On your computer, put the key in
+Only for step 8 of [deploy.md](deploy.md#8-encrypt-the-database). For a machine from [one command](#one-command), first get
+[its names](#connect-to-it). On your computer, put the key in
 [Secrets Manager](https://docs.aws.amazon.com/secretsmanager/latest/userguide/create_secret.html). Look at its
 [price](https://aws.amazon.com/secrets-manager/pricing/):
 
@@ -286,12 +399,12 @@ The role of the machine can read only this secret
 ([policies](https://docs.aws.amazon.com/secretsmanager/latest/userguide/auth-and-access_iam-policies.html)):
 
 ```bash
-aws iam put-role-policy --role-name lobster --policy-name key --policy-document "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"secretsmanager:GetSecretValue\",\"Resource\":\"$KEY\"}]}"
+aws iam put-role-policy --role-name $ROLE --policy-name key --policy-document "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"secretsmanager:GetSecretValue\",\"Resource\":\"$KEY\"}]}"
 ```
 
 On the machine, write `/etc/lobsterdb/key.conf` as root, with your region
 ([get the value](https://docs.aws.amazon.com/secretsmanager/latest/userguide/retrieving-secrets_cli.html)). The
-AWS CLI is from step 6:
+AWS CLI is from step 6, or the one command installed it:
 
 ```sh
 load() { aws secretsmanager get-secret-value --region us-east-1 --secret-id lobster-key --query SecretString --output text; }
@@ -319,6 +432,7 @@ Prices for US East (N. Virginia), read on 2026-12-23. Look at the pages before y
 | Part | Price |
 | --- | --- |
 | `t4g.small` | [EC2 prices](https://aws.amazon.com/ec2/pricing/on-demand/). AWS has a [free trial](https://aws.amazon.com/ec2/instance-types/t4/) of 750 hours each month until 2027-12-31 |
+| One command: `t4g.medium`, `m7g.large`, `m7g.xlarge` | [EC2 prices](https://aws.amazon.com/ec2/pricing/on-demand/). The free trial is only for `t4g.small` |
 | Public IPv4 address | $0.005 each hour, about $3.65 each month ([AWS](https://aws.amazon.com/vpc/pricing/)) |
 | gp3 disk of 20 GiB | $0.08 for each GiB and month, thus $1.60 ([EBS](https://aws.amazon.com/ebs/pricing/)), and the system disk |
 | Backups | from $0.023 for each GB and month ([S3](https://aws.amazon.com/s3/pricing/)). With one copy each hour for 30 days, and 7 more days as an [old version](https://docs.aws.amazon.com/AmazonS3/latest/userguide/intro-lifecycle-rules.html), S3 holds about 890 copies |
@@ -328,7 +442,7 @@ For a large database, these copies are the main cost: 1 GB of data is about $20 
 
 ## Delete everything
 
-**This deletes the database and all backups.** Keep a copy first.
+For a machine from [one command](#one-command), use [its own commands](#remove-it). **This deletes the database and all backups.** Keep a copy first.
 
 ```bash
 aws ec2 terminate-instances --instance-ids $VM && aws ec2 wait instance-terminated --instance-ids $VM
@@ -348,8 +462,8 @@ aws ec2 delete-volume --volume-id vol-...
 aws ec2 delete-security-group --group-id $SG && aws ec2 delete-key-pair --key-name lobster
 ```
 
-If you encrypted the database, first delete the policy and the secret. AWS keeps the secret for 30 more
-days:
+**A copy of an encrypted database opens only with its key.** So before you delete the secret, look for the key in your password manager.
+If you encrypted the database, first delete the policy and the secret. AWS keeps the secret for 30 more days:
 
 ```bash
 aws iam delete-role-policy --role-name lobster --policy-name key && aws secretsmanager delete-secret --secret-id lobster-key
