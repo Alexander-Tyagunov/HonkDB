@@ -1,8 +1,12 @@
 # AWS: the machine, the disk and the backups
 
 This guide makes one EC2 machine with an EBS disk, and an S3 bucket for backups. Then
-[deploy.md](deploy.md) installs the server on it. These commands cost money from the first hour, see
-[Cost](#cost). They were compared with the official documents on 2026-12-23, but did not run.
+[deploy.md](deploy.md) installs the server directly on it, as a service. These commands cost money from the first hour, see
+[Cost](#cost).
+
+**Nobody has tried this guide on AWS yet.** The commands were compared with the official documents on 2026-12-23, and those for the AWS CLI on the
+machine on 2026-12-27. The steps of [deploy.md](deploy.md) ran on Ubuntu 24.04, but not on AWS and not on an ARM machine. For step 6, we installed
+the AWS CLI on Ubuntu 24.04 for Intel, and copied a file to a program that takes the place of S3. The check of the signature ran there too.
 
 Why not ECS or Fargate: a task cannot attach an existing EBS disk, and the disk of a service goes away
 with its task ([ECS](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ebs-volumes.html)). EFS
@@ -137,7 +141,7 @@ It must show a name such as `/dev/sda1`. If it shows nothing or `None`, stop her
 ([encryption](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/AMIEncryption.html)). The data disk stays when the
 machine goes away: without `DeleteOnTermination=false`, a disk from this command is deleted too
 ([volumes](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/preserving-volumes-on-termination.html)).
-`HttpTokens=required` and a limit of 1 keep the role away from programs in containers
+`HttpTokens=required` refuses the older kind of request for the role, which is easier to misuse
 ([metadata](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-IMDS-new-instances.html)).
 
 ```bash
@@ -201,31 +205,49 @@ sudo mkfs.ext4 /dev/nvme1n1 && sudo mkdir -p /srv/lobster
 ```
 
 ```bash
-echo "UUID=$(sudo blkid -s UUID -o value /dev/nvme1n1) /srv/lobster ext4 defaults,nofail 0 2" | sudo tee -a /etc/fstab && sudo mount -a
+echo "UUID=$(sudo blkid -s UUID -o value /dev/nvme1n1) /srv/lobster ext4 defaults,nofail 0 2" | sudo tee -a /etc/fstab && sudo systemctl daemon-reload && sudo mount -a
 ```
 
 Now do steps 1 to 3 of [deploy.md](deploy.md).
 
+**A limit of this guide:** each program on the machine can use the role of the machine. So someone who takes over such a program can add backups, and
+read the key of step 8. The package closes the address of the role for the server of LobsterDB.
+Run no other programs on this machine.
+
 ## 6. The upload
 
-Install the AWS CLI on the machine from the snap of AWS, which updates itself
-([source](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)):
+Install the AWS CLI on the machine with the script of AWS. Do not use the snap: it does not start
+with the limits of the backup.
+
+AWS signs the script. Its [install guide](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) shows the public key under "Verify the
+install script". Copy this text into the file `aws-cli-key.asc` on the machine, and look at it:
 
 ```bash
-sudo snap install aws-cli --classic
+sudo apt-get install -y gnupg unzip && gpg --show-keys --with-fingerprint aws-cli-key.asc
 ```
 
-Make the folder for the settings, which only root can open:
+It must show exactly one key, with the fingerprint `FB5D B77F D5C1 18B8 0511 ADA8 A631 0ACC 4672 475C`. Then get the script and its signature:
 
 ```bash
-sudo install -d -o root -g root -m 700 /etc/lobster
+curl -fsSL https://awscli.amazonaws.com/v2/install.sh -o install.sh && curl -fsSL https://awscli.amazonaws.com/v2/install.sh.sig -o install.sh.sig
 ```
 
-Write `/etc/lobster/backup.conf` as root, for example with `sudo nano`, and with the name of your bucket:
+```bash
+gpg --import aws-cli-key.asc && gpg --verify install.sh.sig install.sh
+```
+
+Go on only when it says `Good signature from "AWS CLI Team <aws-cli@amazon.com>"`. The warning that nobody certified the key is normal:
+
+```bash
+sudo bash install.sh --system
+```
+
+It does not update itself. To update it, get the script again, check it in the same way and run it.
+
+Write `/etc/lobsterdb/backup.conf` as root, for example with `sudo nano`, and with the name of your bucket and your region:
 
 ```sh
-BACKUP_DIR=/srv/lobster/backups
-PATH=$PATH:/snap/bin
+export AWS_DEFAULT_REGION=us-east-1
 upload() { aws s3 cp --only-show-errors "$1" s3://my-lobster-backups-4711/backups/; }
 ```
 
@@ -267,12 +289,11 @@ The role of the machine can read only this secret
 aws iam put-role-policy --role-name lobster --policy-name key --policy-document "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"secretsmanager:GetSecretValue\",\"Resource\":\"$KEY\"}]}"
 ```
 
-On the machine, write `/etc/lobster/key.conf` as root, with your region
+On the machine, write `/etc/lobsterdb/key.conf` as root, with your region
 ([get the value](https://docs.aws.amazon.com/secretsmanager/latest/userguide/retrieving-secrets_cli.html)). The
 AWS CLI is from step 6:
 
 ```sh
-PATH=$PATH:/snap/bin
 load() { aws secretsmanager get-secret-value --region us-east-1 --secret-id lobster-key --query SecretString --output text; }
 ```
 
@@ -303,7 +324,7 @@ Prices for US East (N. Virginia), read on 2026-12-23. Look at the pages before y
 | Backups | from $0.023 for each GB and month ([S3](https://aws.amazon.com/s3/pricing/)). With one copy each hour for 30 days, and 7 more days as an [old version](https://docs.aws.amazon.com/AmazonS3/latest/userguide/intro-lifecycle-rules.html), S3 holds about 890 copies |
 
 For a large database, these copies are the main cost: 1 GB of data is about $20 each month. Set
-`OnCalendar=daily` in the timer, or fewer days in `lifecycle.json`.
+[another time](install.md#back-up-each-hour) in the timer, or fewer days in `lifecycle.json`.
 
 ## Delete everything
 

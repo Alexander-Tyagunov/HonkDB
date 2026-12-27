@@ -191,29 +191,33 @@ impl Database {
     /// The copy has the name `path` with `.partial` until the check is complete. Thus a file with
     /// the name `path` is always a good backup.
     pub fn backup(&self, path: impl AsRef<Path>) -> Result<CheckReport> {
-        self.backup_within(path, None)
+        self.backup_within(path, None, |_| Ok(()))
     }
 
     /// The same, but fails when the rules need more than this time to check the copy. The time to
     /// copy and to read the records does not count. A server needs such a limit for slow patterns.
+    ///
+    /// `finish` gets the complete copy before it has its name, for example to change who can read it.
     pub fn backup_within(
         &self,
         path: impl AsRef<Path>,
         rules: Option<Duration>,
+        finish: impl FnOnce(&Path) -> io::Result<()>,
     ) -> Result<CheckReport> {
-        self.copy_to(path.as_ref(), rules, |to| self.store.backup(to))
+        self.copy_to(path.as_ref(), rules, |to| self.store.backup(to), finish)
     }
 
     /// Writes the last commit to a new file as [`Self::backup`] does, but in the newest format and
     /// without free pages.
     pub(crate) fn rebuild(&self, path: &Path, protect: Protect<'_>) -> Result<CheckReport> {
         let has_ids = |tree: &str| COMPACT_INDEXES && tree.starts_with(INDEX_PREFIX);
-        self.copy_to(path, None, |to| match protect {
+        let copy = |to: &Path| match protect {
             Protect::Same => self.store.rebuild(to, has_ids),
             Protect::New(secret) => {
                 self.store.rebuild_with(to, has_ids, |file| crypt::create(file, secret))
             }
-        })
+        };
+        self.copy_to(path, None, copy, |_| Ok(()))
     }
 
     fn copy_to(
@@ -221,6 +225,7 @@ impl Database {
         path: &Path,
         rules: Option<Duration>,
         copy: impl FnOnce(&Path) -> lobster_store::Result<Store>,
+        finish: impl FnOnce(&Path) -> io::Result<()>,
     ) -> Result<CheckReport> {
         if path.try_exists().map_err(StoreError::from)? {
             return Err(StoreError::from(io::Error::from(io::ErrorKind::AlreadyExists)).into());
@@ -235,7 +240,8 @@ impl Database {
             .and_then(|pages| check::run(&pages, &copy.read()?, &RuleTime::new(rules)));
         drop(copy);
         let report = report.and_then(|report| {
-            fs::rename(&partial, path)
+            finish(partial.as_ref())
+                .and_then(|()| fs::rename(&partial, path))
                 .and_then(|()| sync_parent(path))
                 .map_err(StoreError::from)?;
             Ok(report)

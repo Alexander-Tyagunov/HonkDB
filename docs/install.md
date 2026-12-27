@@ -6,8 +6,8 @@ computer, see [Releases](releases.md#make-a-release).
 | You want | Use |
 | --- | --- |
 | The app and the command on a Mac | the disk image |
-| A server on a Linux machine, also in a cloud | the Debian package |
-| A server in a container | the [Docker image](deploy.md) |
+| A server for production, on a Linux machine | the Debian package. [Install in a cloud](deploy.md) has all steps for AWS, Google Cloud and Azure |
+| A server to try or to develop with, in Docker | [an image that you build](server.md#docker-for-local-development) |
 
 ## Mac with an Apple processor
 
@@ -89,11 +89,13 @@ machine:
 | --- | --- |
 | Command | `/usr/bin/lobster` |
 | Service | `lobsterdb`, as the user `lobsterdb`, which has no login |
+| [Backup](#back-up-each-hour) and [key](deploy.md#8-encrypt-the-database) | `lobsterdb-backup` and `lobsterdb-key`, each with a user of its own. Both are off until you write their settings |
 | Database | `/var/lib/lobsterdb/main.lobster`. Only the user `lobsterdb` can open the folder |
+| Settings | `/etc/lobsterdb`, which is empty. Only root can open it |
 | Address | `127.0.0.1:7600`, so no other computer can connect |
 
-If `/var/lib/lobsterdb` exists already and belongs to another user, the installation stops and says so. It also
-stops when a normal account with the name `lobsterdb` exists.
+The installation stops and says why when `/var/lib/lobsterdb` belongs to another user, when `/etc/fstab` has a disk for it that is not mounted, or when a
+normal account has the name of one of the three users.
 
 A new installation has no token, so nobody can read or change data over the port yet. This makes one and shows it one
 time. [Tokens](server.md#tokens) shows how to write it to a file and not to the screen:
@@ -109,8 +111,16 @@ queries, see [Use it from your computer over SSH](server.md#use-it-from-your-com
 ssh -N -L 7600:127.0.0.1:7600 HOST
 ```
 
-For another address, first read [Open it to other computers](server.md#open-it-to-other-computers). Then change the
-options with `sudo systemctl edit lobsterdb`.
+For another address, first read [Open it to other computers](server.md#open-it-to-other-computers). Then write the
+[options](configuration.md) as root into `/etc/lobsterdb/server.conf`, and start the server again with `sudo systemctl restart lobsterdb`:
+
+```sh
+LOBSTERDB_OPTIONS=--memory 1024 --rate 500
+```
+
+The server cannot connect to the addresses where a machine in a cloud gets its login. One of them, `168.63.129.16`, also sends the health checks of a
+load balancer in Azure, so these do not reach the server. If you need them, add `IPAddressAllow=168.63.129.16` under `[Service]` with
+`sudo systemctl edit lobsterdb`.
 
 | Task | Command |
 | --- | --- |
@@ -128,7 +138,8 @@ server, and an update leaves the old version running. Both say so. Start the ser
 The package does not start [the web app](web.md).
 
 A newer package starts the service again and keeps the data. `sudo apt remove lobsterdb` and `sudo apt purge lobsterdb`
-keep `/var/lib/lobsterdb` too. Delete this folder yourself when you do not need the data.
+keep `/var/lib/lobsterdb`, `/var/lib/lobsterdb-backup` and `/etc/lobsterdb` too. Delete these folders yourself when you do not need them. Keep the users:
+a new user could get the number of an old one, and with it the files.
 
 ### Commands on the database of the service
 
@@ -168,97 +179,55 @@ because the next restore stops when the first one is still there. See [Restore](
 
 ### Back up each hour
 
-The package has no backup of its own. The files in `deploy/` of the source make one each hour and copy it to the storage of a cloud. They are
-written for [the server in a container](deploy.md#4-back-up-each-hour), so the package needs other settings. We tested these on Debian 12 on
-Google Cloud, on 26 December 2026: one backup by hand, one from the timer and a restore.
-
-**The server and the backup are the same user here, `lobsterdb`.** So somebody who takes over the server can perhaps also use the
-backup and its login for the cloud. The guide with the container separates them better. For real data on a server that
-other computers can reach, use that guide. In both, this login must only be able
-to add files to the storage, and not to read or delete them: see [Google Cloud](deploy-gcp.md#2-the-identity-of-the-machine).
-
-The disk needs five times the size of the database. Make the folders first, because the server does not start without them. Both must be on one disk:
-
-```bash
-sudo install -d -o root -g root -m 755 /srv/lobster && sudo install -d -o lobsterdb -g lobsterdb -m 700 /srv/lobster/backups /srv/lobster/upload
-```
-
-Open the settings of the server with `sudo systemctl edit lobsterdb`, and add these lines. If you changed `ExecStart` before, keep your line and
-add only `--backup-dir /srv/lobster/backups` to it:
-
-```text
-[Service]
-ExecStart=
-ExecStart=/usr/bin/lobster serve /var/lib/lobsterdb/main.lobster --backup-dir /srv/lobster/backups
-ReadWritePaths=/srv/lobster/backups
-InaccessiblePaths=/srv/lobster/upload
-IPAddressDeny=169.254.169.254
-```
-
-Without `ReadWritePaths`, the server cannot write there. The last line keeps the server away from the address where a machine in a cloud
-gets its login. If the machine has IPv6, also add `IPAddressDeny=fd00:ec2::254` on AWS, or `IPAddressDeny=fd20:ce::254` on Google Cloud. Start the server again and look at it:
-
-```bash
-sudo systemctl restart lobsterdb; systemctl status lobsterdb --no-pager
-```
-
-Copy `deploy/` to the machine, for example with `scp -r deploy HOST:`, and install the script, its service and its timer:
-
-```bash
-sudo install -m 755 deploy/lobster-backup.sh /usr/local/bin/lobster-backup && sudo install -m 644 deploy/lobster-backup.service deploy/lobster-backup.timer /etc/systemd/system/ && sudo systemctl daemon-reload
-```
-
-Then `sudo systemctl edit lobster-backup.service`, with these lines. The last two are not for a command line tool from a snap:
-
-```text
-[Service]
-User=lobsterdb
-Group=lobsterdb
-InaccessiblePaths=/var/lib/lobsterdb
-NoNewPrivileges=yes
-CapabilityBoundingSet=
-```
+The package has a service for this, `lobsterdb-backup`, with a timer. Both are off until you give them two settings. Each hour, the service asks the
+server for a checked backup, copies it to the storage of your cloud and keeps the three newest copies in `/var/lib/lobsterdb-backup/copies`. The disk
+needs five times the size of the database.
 
 Make the token in a file that only root can read. `--no-end` is for this one token, because a backup that stops after 90 days without
 a word is the larger danger. Only the role `admin` can make a backup, and it can also remove the history. So this file must stay with root:
 
 ```bash
-sudo install -d -o root -g root -m 700 /etc/lobster && sudo install -m 600 /dev/null /etc/lobster/backup.header
+(cd / && token="$(sudo -u lobsterdb lobster token add /var/lib/lobsterdb/main.lobster backup --role admin --no-end)" && printf 'Authorization: Bearer %s\n' "$token" | sudo sh -c 'umask 077 && cat >/etc/lobsterdb/backup.header')
 ```
 
-```bash
-(cd / && token="$(sudo -u lobsterdb lobster token add /var/lib/lobsterdb/main.lobster backup --role admin --no-end)" && printf 'Authorization: Bearer %s\n' "$token" | sudo tee /etc/lobster/backup.header >/dev/null)
-```
-
-Write `/etc/lobster/backup.conf` as root. This is the one for Google Cloud, with the name of your bucket:
+Write `/etc/lobsterdb/backup.conf` as root, for example with `sudo nano`. It has a shell function that copies the file `$1` to the storage. This is
+the one for Google Cloud, with the name of your bucket:
 
 ```sh
-BACKUP_DIR=/srv/lobster/backups
-export CLOUDSDK_CONFIG=/tmp/gcloud
 export CLOUDSDK_STORAGE_PARALLEL_COMPOSITE_UPLOAD_ENABLED=False
 upload() { gcloud storage cp --quiet "$1" gs://my-lobster-backups-4711; }
 ```
 
-`gcloud` writes its settings into the home folder, which the backup cannot open here. `CLOUDSDK_CONFIG` gives it another folder, and `/tmp`
-belongs to this service alone. The tools of AWS and Azure can need the same. We did not test them with the package.
+The guides for [AWS](deploy-aws.md#6-the-upload) and [Azure](deploy-azure.md#5-the-upload) have the file for their tools. The home folder of the
+service is `/tmp`, which belongs to this service alone and is empty at each start. Do not use a tool from a snap: it does not start with the limits of
+the service.
 
 Try it. It must say `uploaded main-….lobster`. Look for the file in the storage, and then start the timer:
 
 ```bash
-sudo systemctl start lobster-backup; sudo journalctl -u lobster-backup -n 5 --no-pager
+sudo systemctl start lobsterdb-backup; sudo journalctl -u lobsterdb-backup -n 5 --no-pager
 ```
 
 ```bash
-sudo systemctl enable --now lobster-backup.timer
+sudo systemctl enable --now lobsterdb-backup.timer
 ```
 
-If the server uses TLS, the backup needs its name and its certificate, see
-[Charts on Google Cloud](charts-gcp.md#3-tls-on-the-machine-of-the-database).
+For another time than each hour, use `sudo systemctl edit lobsterdb-backup.timer`. If the server uses TLS, the backup needs its name, and its
+certificate when it is your own: see [Charts on Google Cloud](charts-gcp.md#3-tls-on-the-machine-of-the-database).
 [Commands on the database of the service](#commands-on-the-database-of-the-service) shows how to restore.
+
+**The backup runs as a user of its own, `lobsterdb-backup`.** So somebody who takes over the server cannot read its token, its login for the cloud or
+the finished copies, and the backup cannot open the database. These limits stay:
+
+- **The copies on this machine do not protect you from a server that somebody took over.** The server made these files and can still change them,
+  for example through a file that it keeps open. Only the storage of the cloud protects you, when it keeps older versions and the machine can only add files:
+  see [Google Cloud](deploy-gcp.md#2-the-identity-of-the-machine). Azure has no such role, see [its limit](deploy-azure.md#2-the-machine).
+- **All programs on the machine share its identity in the cloud.** The server cannot reach the address that gives the login. But the backup can, so it
+  can also get the key of an encrypted database from the secret store.
 
 ### Before you install it again
 
-A removal and a purge keep the database, the tokens and your changes from `systemctl edit`. **So a new installation can
+A removal and a purge keep the database, the tokens, the settings and your changes from `systemctl edit`. **So a new installation can
 start the old server again, with the old tokens and at the old address. If other computers could connect to it before,
 they can connect again.**
 
@@ -268,6 +237,9 @@ they can connect again.**
 | You disabled the service, then `apt remove` | The server stays off |
 | You disabled the service, then `apt purge` | **The server runs**, because a purge forgets your choice |
 | You masked the service | The server stays off, also after a purge |
+
+The timer of the backup and the service for the key come back in the same way after `apt remove`. After `apt purge`, both stay off. **So after a
+purge, switch the timer on again.** A removal also deletes the key from the memory.
 
 Did you switch the server off because somebody else got a token? Then remove that token before anything else. These
 commands show the names of the tokens, and stop the one with the name `laptop`:

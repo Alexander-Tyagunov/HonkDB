@@ -67,25 +67,30 @@ gcloud compute firewall-rules create lobster-charts --network=lobster --directio
 
 ## 3. TLS on the machine of the database
 
+Read [what the separate user of the backup does not protect](install.md#back-up-each-hour) before you open the port.
+
 If the server already has a certificate from step 6 of [deploy.md](deploy.md), you can use it, but `lobster charts` accepts
 only exactly one certificate. After each renewal, you must copy the new one, or the pages become empty. For a private
 database, a certificate of your own is simpler. On the machine of the database:
 
 ```bash
-sudo install -d -o 65532 -g 65532 -m 700 /srv/lobster/tls
+sudo install -d -o lobsterdb -g lobsterdb -m 700 /srv/lobster/tls
 ```
 
 ```bash
-sudo openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 -subj /CN=lobster.internal -addext subjectAltName=DNS:lobster.internal -keyout /srv/lobster/tls/privkey.pem -out /srv/lobster/tls/fullchain.pem && sudo chown 65532:65532 /srv/lobster/tls/*.pem && sudo chmod 400 /srv/lobster/tls/*.pem
+sudo openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 -subj /CN=lobster.internal -addext subjectAltName=DNS:lobster.internal -keyout /srv/lobster/tls/privkey.pem -out /srv/lobster/tls/fullchain.pem && sudo sh -c 'chown lobsterdb:lobsterdb /srv/lobster/tls/*.pem && chmod 400 /srv/lobster/tls/*.pem'
 ```
 
-Then remove the container with `sudo docker rm -f lobster`, and start it again with these changes to the command in step 2 of
-[deploy.md](deploy.md):
+Write this line as root into `/etc/lobsterdb/server.conf`. If the file has a line `LOBSTERDB_OPTIONS=` already, replace it. The firewall lets in only the
+second machine:
 
-- `-p 7600:7600` and not `-p 127.0.0.1:7600:7600`. The firewall lets in only the second machine
-- also `-v /srv/lobster/tls:/tls:ro`
-- also `--host lobster.internal`
-- `--tls-cert /tls/fullchain.pem --tls-key /tls/privkey.pem` and not `--without-tls`
+```sh
+LOBSTERDB_OPTIONS=--listen 0.0.0.0:7600 --host lobster.internal --tls-cert /srv/lobster/tls/fullchain.pem --tls-key /srv/lobster/tls/privkey.pem
+```
+
+```bash
+sudo systemctl restart lobsterdb; systemctl status lobsterdb --no-pager
+```
 
 The backup must use TLS too. Give the name to the machine itself:
 
@@ -103,7 +108,7 @@ sudo install -o root -g root -m 644 /srv/lobster/tls/fullchain.pem /etc/lobsterd
 **Never put this certificate in `/etc/ssl/certs`.** It can sign other certificates. After the next update of that folder, programs
 on the machine would trust it for every website, and the server has its private key.
 
-In `/etc/lobster/backup.conf`, add the first two lines, and replace the line `upload` with the third one, with the name of your bucket:
+In `/etc/lobsterdb/backup.conf`, add the first two lines, and replace the line `upload` with the third one, with the name of your bucket:
 
 ```sh
 LOBSTER_URL=https://lobster.internal:7600
@@ -115,7 +120,7 @@ upload() { env -u CURL_CA_BUNDLE gcloud storage cp --quiet "$1" gs://my-lobster-
 uploads nothing. Try the backup, which must say `uploaded main-….lobster`, and look for the file in the bucket:
 
 ```bash
-sudo systemctl start lobster-backup; sudo journalctl -u lobster-backup -n 5 --no-pager
+sudo systemctl start lobsterdb-backup; sudo journalctl -u lobsterdb-backup -n 5 --no-pager
 ```
 
 Show the certificate with `cat /etc/lobsterdb-server.pem`. It is not secret. The file `privkey.pem` is, so it stays in its folder.

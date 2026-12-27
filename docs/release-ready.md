@@ -148,7 +148,7 @@ P5 needs S9.
 |---|---|---|---|---|
 | I1 | T | Container: no root user, small base, read-only root, for x86-64 and ARM | `check-all.sh image` builds and starts it on ARM. Ran in emulation for x86-64 | done |
 | I2 | T | Guide for AWS, each step with a link to the official page | [guide](deploy-aws.md), and [the common part](deploy.md) | part: no cloud account was used |
-| I3 | T | Guide for Google Cloud, same rules | [guide](deploy-gcp.md), and [the common part](deploy.md) | part: no cloud account was used |
+| I3 | T | Guide for Google Cloud, same rules | [guide](deploy-gcp.md), and [the common part](deploy.md) | part: a trial with the package on 2026-12-26, without a separate data disk |
 | I4 | T | Guide for Azure, same rules | [guide](deploy-azure.md), and [the common part](deploy.md) | part: no cloud account was used |
 | I5 | T | Each guide has: disk and file system, growth of the disk, firewall, TLS, token, backup to object storage, a restore with its time, upgrade, removal, cost | two checks against the official pages | part: a person must follow each guide |
 | I6 | T | Each guide says which steps ran and which were only compared with the documents | tables in the guides | done |

@@ -13,7 +13,14 @@ trap 'rm -rf "$root"' EXIT
 chmod 755 "$root"
 
 install -D -m 755 "$program" "$root/usr/bin/lobster"
-install -D -m 644 "$from/lobsterdb.service" "$root/usr/lib/systemd/system/lobsterdb.service"
+for unit in lobsterdb.service lobsterdb-backup.service lobsterdb-backup.timer lobsterdb-key.service; do
+    install -D -m 644 "$from/$unit" "$root/usr/lib/systemd/system/$unit"
+done
+install -D -m 755 "$from/lobsterdb-backup.sh" "$root/usr/lib/lobsterdb/backup"
+install -m 755 "$from/lobsterdb-key.sh" "$root/usr/lib/lobsterdb/key"
+# The settings have a token, so only root can open the folder. The package has no file for it.
+install -d -m 755 "$root/etc"
+install -d -m 700 "$root/etc/lobsterdb"
 install -D -m 644 LICENSE "$root/usr/share/doc/lobsterdb/copyright"
 install -m 644 "$licenses" "$root/usr/share/doc/lobsterdb/THIRD-PARTY.txt"
 mkdir "$root/DEBIAN"

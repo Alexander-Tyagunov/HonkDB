@@ -21,6 +21,7 @@ use tokio::time::{sleep, timeout};
 use tokio_rustls::client::TlsStream;
 
 use super::api::App;
+use super::backups::Backups;
 use super::clock::Clock;
 use super::limits::Limits;
 use super::listen::Listeners;
@@ -109,7 +110,7 @@ impl Server {
         clock: Clock,
     ) -> Self {
         let path = dir.join("shop.lobster");
-        let backups = Some(dir.to_path_buf());
+        let backups = Some(Backups::new(dir.to_path_buf(), false).unwrap());
         let mut app = App::new(db.clone(), path.clone(), Tokens::of(&path), limits, backups, None);
         app.clock = clock.clone();
         let address = listeners.addresses().unwrap().first().map(ToString::to_string);

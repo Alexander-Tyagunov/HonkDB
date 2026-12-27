@@ -4,9 +4,13 @@ Architecture: @ARCH@
 Maintainer: Alexander Tyagunov <47075797+Alexander-Tyagunov@users.noreply.github.com>
 Section: database
 Priority: optional
-Depends: libc6 (>= 2.34), libgcc-s1, passwd
+Depends: libc6 (>= 2.34), libgcc-s1, passwd, util-linux
+Recommends: ca-certificates, curl
 Homepage: https://github.com/Alexander-Tyagunov/LobsterDB
 Description: small database in one file, with a server for programs and agents
  The command lobster, and a service that gives one database to other programs
  over HTTP and MCP. The service listens only on this computer, and each request
  for data needs a token.
+ .
+ A backup each hour and a service for the key of an encrypted database are
+ there too. Both are off until you write their settings.

@@ -1,14 +1,21 @@
 #!/bin/sh
 set -e
-if test "$1" = remove && test -d /run/systemd/system; then
-    state=$(systemctl is-enabled lobsterdb.service 2>/dev/null || true)
-    case $state in
+# off UNIT MARK stops a unit. The mark says that it was enabled: only then a new installation switches it on again.
+off() {
+    case $(systemctl is-enabled "$1" 2>/dev/null || true) in
     enabled*)
-        # A new installation starts the service again only when it was enabled.
-        touch /var/lib/lobsterdb.enabled
-        systemctl disable --now lobsterdb.service
+        touch "$2"
+        systemctl disable --now "$1"
         ;;
-    masked*) systemctl stop lobsterdb.service || true ;;
-    *) systemctl stop lobsterdb.service ;;
+    masked*) systemctl stop "$1" || true ;;
+    *) systemctl stop "$1" ;;
     esac
+}
+if test "$1" = remove && test -d /run/systemd/system; then
+    off lobsterdb-backup.timer /var/lib/lobsterdb-backup.enabled
+    # A backup that runs now ends here too.
+    systemctl stop lobsterdb-backup.service || true
+    off lobsterdb.service /var/lib/lobsterdb.enabled
+    # With this service, the key goes out of the memory.
+    off lobsterdb-key.service /var/lib/lobsterdb-key.enabled
 fi
