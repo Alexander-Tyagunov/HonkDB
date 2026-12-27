@@ -82,6 +82,10 @@ fn a_person_joins_one_time_and_one_password_does_the_rest() {
         assert!(said.contains(reason), "{said}");
         assert!(!shop.dir.join("words").exists(), "ssh did not start");
     }
+    // The process of each of several databases gets the name of the user too.
+    shop.finish(&["new", "file"]);
+    let output = shop.command(&["web-view", "file", HOST, "--login", "bo"]).output().unwrap();
+    assert!(bad(&output).contains("no user with this name for"), "{output:?}");
     // The token of an app still works, and cannot give rights.
     let app = home
         .types(&[&NEW_ROLE[..], &["--token-file", "admin", "--server-cert", "cert"]].concat(), &[]);

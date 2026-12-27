@@ -115,6 +115,9 @@ impl RemoteArgs {
                 args.extend([name.into(), file.clone().into_os_string()]);
             }
         }
+        if let Some(login) = &self.login {
+            args.push(format!("--login={login}").into());
+        }
         if let Some(port) = self.server_port {
             args.extend(["--server-port".into(), port.to_string().into()]);
         }

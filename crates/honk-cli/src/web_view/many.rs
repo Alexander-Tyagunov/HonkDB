@@ -67,9 +67,11 @@ pub fn run(args: &Args, key: &KeyArgs, is_told: &mut bool) -> Result<()> {
     let names = names(&args.dbs)?;
     let remotes = args.dbs.iter().filter(|db| is_remote(db)).count();
     let (key, remote) = (key.again()?, args.remote.again());
-    // A token is for one server, and its certificate too.
+    // A token is for one server, and its user and certificate too.
     if !remote.is_empty() && remotes != 1 {
-        bail!("--token-file, --server-cert and --server-port need exactly one ssh://HOST here");
+        bail!(
+            "--token-file, --login, --server-cert and --server-port need exactly one ssh://HOST here"
+        );
     }
     if args.app && remotes > 0 && !args.remote.has_token() {
         bail!("--app with ssh:// needs --token-file, because it asks nothing");
