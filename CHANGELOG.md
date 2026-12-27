@@ -172,8 +172,8 @@ New in the commands:
   Only a client that can read the record gets the note. A purge of the record removes them too, also when the record itself is already gone.
 - A recall with a `record` starts there: it finds the notes about the record, about the records that it links to, about its collection and about the database. `ids` reads single
   notes, and `steps` shows how the recall found each note.
-- **Search by meaning, without any setup.** HonkDB has a small English model, and gives each note and each question its meaning on your computer: "can this person get a reimbursement?" finds
-  "We promised to give Ada her money back". The program is 23 MB larger, see [The meaning of a text](docs/memory.md#the-meaning-of-a-text).
+- **Search by meaning, without any setup.** HonkDB has a small English model, and gives each note and each question its meaning on your computer: "when do shipments arrive in Paris?" finds
+  "Parcels to France need five days." The program is 23 MB larger, see [The meaning of a text](docs/memory.md#the-meaning-of-a-text).
 - The memory can have 100,000 notes, and a question over 99,000 took 7 ms in our test, and 26 ms with the meaning. [The mathematics of a recall](docs/memory-search.md) says what is proven about the answer.
 - A program can send a `vector` with a note and with a question, from its own model. A recall then compares meanings too.
 - A server keeps a copy of the notes in memory, so a recall in 10,000 notes takes about 1 ms and not 18 ms.

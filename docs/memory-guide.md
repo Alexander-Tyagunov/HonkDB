@@ -30,8 +30,8 @@ honk memory create shop.honk
 honk memory remember shop.honk 'refund rule' 'We refund an order for 14 days after the delivery.' --about orders --also 'money back, return' --pinned
 ```
 
-`--pinned` puts the note into the schema that each agent reads first, so pin only what every agent needs. `--also` has words that somebody could ask with. The search compares words,
-and "money back" finds this note only because of them.
+`--pinned` puts the note into the schema that each agent reads first, so pin only what every agent needs. `--also` has words that somebody could ask with. The search compares words
+and the meaning, and with these words, "money back" is sure to find this note.
 
 Ask as an agent would:
 
@@ -142,7 +142,8 @@ A fact with an end gets `until`, for example `"until": "2027-12-31"`. After this
 Two parts of a note help when the words of the question are not in it:
 
 - `links` has the ids of other notes that belong to this one. Then a question that finds the refund rule can also bring the note about the exceptions, without a common word.
-- The meaning needs nothing from you. A small model in HonkDB compares it, so "can this person get a reimbursement?" finds "We promised to give Ada her money back". [It knows English](memory.md#the-meaning-of-a-text).
+- The meaning needs nothing from you. A small model in HonkDB compares it, so "when do shipments arrive in Paris?" finds "Parcels to France need five days."
+  It misses some: in a small memory, "can this person get a reimbursement?" does not find "We promised to give Ada her money back". There, a word in `also` helps, or a recall about the record. [It knows English](memory.md#the-meaning-of-a-text).
 
 Only for another language, or with a better model of your own, send a `vector` with each note and with each question. Use the same model for both, and send new
 vectors for all notes when you change it. [How a recall chooses](memory.md#how-a-recall-chooses) has the rules, and [the API](api/README.md#memory) the form of a request.
