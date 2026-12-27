@@ -306,7 +306,7 @@ button.grid-title:hover { background: none; color: var(--ink); }
 .cited { margin-top: 12px; padding: 8px 12px; border-radius: 8px; background: var(--quiet); }
 .cited.is-changed { color: var(--cooked); }
 .panel dt.is-cited { color: var(--live); }
-#hidden-signs, #cited-params { overflow-wrap: anywhere; white-space: pre-wrap; }
+#hidden-signs { overflow-wrap: anywhere; white-space: pre-wrap; }
 .stale { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 8px; background: var(--quiet); }
 button.danger { justify-self: start; color: var(--cooked); }
 
@@ -546,6 +546,12 @@ dialog.wide > .ready { display: flex; flex-wrap: wrap; gap: 8px; }
 #pattern-window .pattern mark { background: var(--live); }
 dialog.wide dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; max-height: 44vh; overflow: auto; }
 .editor { position: relative; }
+#query-more { color: var(--muted); }
+#query-more[open] { display: grid; gap: 6px; }
+#query-more summary { cursor: pointer; }
+#query-more label { display: block; margin: 8px 0 4px; font-size: 12px; }
+#query-more :is(textarea, input) { width: 100%; }
+#query-more textarea { field-sizing: content; max-height: 240px; }
 .suggestions {
   position: absolute;
   z-index: 1;

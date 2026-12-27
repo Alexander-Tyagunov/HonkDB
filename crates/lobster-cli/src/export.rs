@@ -5,6 +5,7 @@ use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use lobster_core::Params;
 use lobster_import::{Export, FileKind, Step};
 
 use crate::remote::{self, RemoteArgs, Task};
@@ -47,7 +48,8 @@ pub fn run(args: &Args) -> Result<()> {
         return remote::run(place, Task::Export(export)).map(drop);
     }
     let db = crate::open(&args.db)?;
-    let export = Export { query: args.query.clone(), steps, kind };
+    let export =
+        Export { query: args.query.clone(), params: Params::default(), zone: None, steps, kind };
     let snapshot = db.read()?;
     let Some(path) = &args.output else {
         export.run(&snapshot, BufWriter::new(term::data()), |_| true)?;

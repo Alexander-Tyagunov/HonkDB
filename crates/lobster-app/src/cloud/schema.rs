@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use lobster_core::{
     Catalog, ChangeInfo, Choices, Collection, Column, Computed, Error, ErrorCode, Field, File,
-    FullRecord, ID, InputError, QueryResult, RecordChange, State, Stats, Type, Value, Zone,
-    ZoneSetting,
+    FullRecord, ID, InputError, MAX_FIELDS, QueryResult, RecordChange, State, Stats, Type, Value,
+    Zone, ZoneSetting,
 };
 use serde_json::{Value as Json, json};
 
@@ -18,7 +18,7 @@ use super::link::shown;
 type Read<T> = Result<T, Error>;
 
 /// What the token may see.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Schema {
     pub catalog: Catalog,
     /// The collections in which the token can change records.
@@ -27,7 +27,12 @@ pub struct Schema {
     pub counts: HashMap<String, u64>,
     /// Without this right, the server does not show the history.
     pub can_read_history: bool,
+    /// The collections with a field of a type that this version does not know. It is not in the catalog.
+    pub with_unknown: HashSet<String>,
 }
+
+/// The most columns of an answer, which is more than a collection can have. The window makes each one wide.
+const MOST_COLUMNS: usize = 2 * MAX_FIELDS;
 
 fn wrong(what: &str) -> Error {
     InputError::new(format!("The database server sent {what} that this app does not know.")).into()
@@ -38,12 +43,18 @@ pub fn schema(json: &Json) -> Read<Schema> {
     let mut schema = Schema::default();
     let role = json["caller"]["role"].as_str().unwrap_or_default();
     let is_owner = json["caller"]["database_role"].is_null();
+    let mut known = HashSet::new();
     for (number, part) in list(&json["collections"])?.iter().enumerate() {
         let name = name(&part["name"])?;
-        let fields: Vec<Field> = list(&part["fields"])?
-            .iter()
-            .filter_map(|json| field(json).transpose())
-            .collect::<Read<_>>()?;
+        let all = list(&part["fields"])?;
+        if all.len() + list(&part["computed"])?.len() >= MOST_COLUMNS {
+            return Err(wrong("a collection with too many fields"));
+        }
+        let fields: Vec<Field> =
+            all.iter().filter_map(|json| field(json).transpose()).collect::<Read<_>>()?;
+        if fields.len() < all.len() {
+            schema.with_unknown.insert(name.clone());
+        }
         // The number is only for this one schema.
         let collection = json!({ "number": number, "name": name, "fields": fields });
         let mut collection: Collection =
@@ -56,9 +67,7 @@ pub fn schema(json: &Json) -> Read<Schema> {
         let mut names = HashSet::from([ID]);
         let fields = collection.fields.iter().map(|field| field.name.as_str());
         let computed = collection.computed.iter().map(|one| one.name.as_str());
-        if !fields.chain(computed).all(|name| names.insert(name))
-            || schema.catalog.collections.iter().any(|other| other.name == name)
-        {
+        if !fields.chain(computed).all(|name| names.insert(name)) || !known.insert(name.clone()) {
             return Err(wrong("a name two times"));
         }
         collection.memory = part["memory"] == true;
@@ -120,6 +129,10 @@ pub fn rows(json: &Json, known: &HashMap<&str, &Type>, catalog: &Catalog) -> Rea
     let names = json["columns"].as_array().ok_or_else(unknown)?;
     if names.is_empty() {
         return Err(unknown());
+    }
+    if names.len() > MOST_COLUMNS {
+        let error = format!("The app shows at most {MOST_COLUMNS} columns.");
+        return Err(InputError::new(error).hint("select fewer fields").into());
     }
     let types = json["types"].as_array().filter(|types| types.len() == names.len());
     let rows = json["rows"].as_array().ok_or_else(unknown)?;
@@ -352,6 +365,16 @@ mod tests {
     }
 
     #[test]
+    fn a_schema_says_where_a_field_is_missing() {
+        let mut new = collection("new", &["x"], &[]);
+        let field = json!({ "name": "y", "type": "of a later version" });
+        new["fields"].as_array_mut().unwrap().push(field);
+        let schema = read(&[collection("old", &["x"], &[]), new]).unwrap();
+        assert_eq!(schema.with_unknown, HashSet::from(["new".to_owned()]));
+        assert_eq!(schema.catalog.collections[1].fields.len(), 1);
+    }
+
+    #[test]
     fn a_schema_has_each_name_one_time() {
         assert!(
             read(&[collection("a", &["x", "y"], &["z"]), collection("b", &["x"], &[])]).is_ok()
@@ -364,6 +387,18 @@ mod tests {
             vec![collection("a", &["x"], &[]), collection("a", &["y"], &[])],
         ] {
             assert!(read(&bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn an_answer_has_a_limit_for_its_columns() {
+        let many = |count: usize| (0..count).map(|i| format!("f{i}")).collect::<Vec<_>>();
+        for (count, is_good) in [(MOST_COLUMNS - 1, true), (MOST_COLUMNS + 1, false)] {
+            let names = many(count);
+            let answer = json!({ "columns": names, "types": vec!["int"; count], "rows": [] });
+            assert_eq!(rows(&answer, &HashMap::new(), &Catalog::default()).is_ok(), is_good);
+            let fields: Vec<&str> = names.iter().map(String::as_str).collect();
+            assert_eq!(read(&[collection("a", &fields, &[])]).is_ok(), is_good);
         }
     }
 

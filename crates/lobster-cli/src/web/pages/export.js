@@ -3,6 +3,7 @@
 import { call, whenConfirmed } from "./session.js";
 import { button, make, makeProblem, openExports, showError } from "./ui.js";
 import { STEPS } from "./steps.js";
+import { withValues } from "./values.js";
 
 const KINDS = [["xlsx", "Excel"], ["csv", "CSV"], ["json", "JSON"], ["jsonl", "JSON, one record in each line"]];
 
@@ -52,8 +53,8 @@ export async function giveFile(name, { make, done, signal, life }) {
   }
 }
 
-/** Exports all rows of a query. `name` is a start for the name of the file. */
-export function askExport(query, name) {
+/** Exports all rows of a query. `name` is a start for the name of the file, and `values` come from `Values.read()`. */
+export function askExport(query, name, values = { params: "", zone: "" }) {
   const request = new AbortController();
   const kind = make("select", { id: "export-kind" },
     ...KINDS.map(([value, text]) => make("option", { value, textContent: text })));
@@ -79,7 +80,9 @@ export function askExport(query, name) {
     make("h2", { id: "export-title", textContent: "Export to a file?" }),
     make("p", { className: "note", textContent: "The file has all records of this list that you can see, and it has no password. "
       + "Everybody who gets the file can read it." }),
-    make("pre", { className: "code", textContent: query }), form);
+    make("pre", { className: "code", textContent: query }),
+    ...(values.params ? [make("pre", { className: "code", textContent: values.params })] : []),
+    ...(values.zone ? [make("p", { className: "note", textContent: `Time zone: ${values.zone}` })] : []), form);
   dialog.setAttribute("aria-labelledby", "export-title");
   const forget = () => openExports.delete(request.signal);
   dialog.addEventListener("close", () => {
@@ -105,7 +108,7 @@ export function askExport(query, name) {
       }
       status.textContent = "Writing the file";
       const lines = steps.value.split("\n").map((line) => line.trim()).filter(Boolean);
-      const job = { query, kind: kind.value, name: file.value, steps: lines };
+      const job = withValues({ query, kind: kind.value, name: file.value, steps: lines }, values);
       openExports.set(request.signal, "records");
       const content = await call("/api/export", job, request.signal, "blob");
       status.textContent = "The file is ready. The page asks if your session is still good";

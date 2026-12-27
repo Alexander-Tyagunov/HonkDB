@@ -1,5 +1,7 @@
 //! The left side of the window: the database, the views and the collections.
 
+use std::ops::Range;
+
 use eframe::egui::{
     Align, Align2, FontId, Frame, Layout, Margin, Panel, Popup, Role, ScrollArea, Sense, Ui,
     UiBuilder, WidgetInfo, pos2, vec2,
@@ -14,9 +16,12 @@ use crate::grid::with_separators;
 use crate::help;
 use crate::mascot;
 use crate::theme::{icons, palette, strong};
-use crate::ui::{HOVER, Look, button, caption, icon_button, nav};
+use crate::ui::{CONTROL, HOVER, Look, button, caption, icon_button, nav};
 
 const ICON: f32 = 22.0;
+/// With more collections, the window builds only the ones on the screen. With fewer, a person can go through
+/// all of them with the Tab key.
+const MANY: usize = 500;
 
 impl Workspace {
     pub(super) fn show_sidebar(
@@ -69,9 +74,15 @@ impl Workspace {
             });
             let is_old = self.db.file().is_some_and(lobster_core::Database::is_old_format);
             let height = (ui.available_height() - if is_old { 108.0 } else { 70.0 }).max(60.0);
-            ScrollArea::vertical().max_height(height).auto_shrink([false, false]).show(ui, |ui| {
-                self.show_collections(ui, snapshot);
-            });
+            let area = ScrollArea::vertical().max_height(height).auto_shrink([false, false]);
+            let count = snapshot.catalog().collections.len();
+            if count > MANY {
+                area.show_rows(ui, CONTROL, count, |ui, rows| {
+                    self.show_collections(ui, snapshot, rows);
+                });
+            } else {
+                area.show(ui, |ui| self.show_collections(ui, snapshot, 0..count));
+            }
             ui.add_space(10.0);
             let hint = "Writes the file again, so that it can have choices, rules and a history. \
                         The earlier file stays next to it, with the ending .before-upgrade.";
@@ -161,8 +172,8 @@ impl Workspace {
         shown?.inner
     }
 
-    fn show_collections(&mut self, ui: &mut Ui, snapshot: &Snapshot) {
-        for collection in &snapshot.catalog().collections {
+    fn show_collections(&mut self, ui: &mut Ui, snapshot: &Snapshot, rows: Range<usize>) {
+        for collection in &snapshot.catalog().collections[rows] {
             let count = snapshot.count(collection).ok();
             let shown = self.records.as_ref().map(|r| r.collection.as_str());
             let selected = shown == Some(collection.name.as_str()) && self.view.is_collection();

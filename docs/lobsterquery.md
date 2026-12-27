@@ -253,7 +253,8 @@ A test runs the same queries on each of these paths. They give the same rows, an
 
 - Only the message of an error can be different. The server does not repeat a value of the query, because programs write errors to a log. With
   a file and for an agent, the message names the value: `'2026-02-30' is not a valid date`.
-- The web app and the desktop app have no field for [parameters](#parameters) and use the time zone of the database.
+- The web app and the desktop app have a field for [parameters](#parameters) and one for the time zone, under **Values and time zone**. An
+  export uses both. A plot uses neither.
 
 ## Computed fields
 

@@ -9,6 +9,7 @@ import { columnsOf, isNumber, show } from "./schema.js";
 import { Suggestions } from "./suggest.js";
 import { askPattern } from "./pattern.js";
 import { helpLink } from "./help.js";
+import { Values, withValues } from "./values.js";
 
 /** A person cannot read more, and each row needs memory in the tab. */
 const MAX_ROWS = 10_000;
@@ -44,6 +45,8 @@ function replaced(text, start, end, word) {
   return read(0, start) + word + read(end);
 }
 
+const NO_PLOT = "A plot uses no values and no other time zone. Write the values in the query, and remove the time zone.";
+
 const visible = (text) => text.replace(HIDDEN, (sign) => `\\u{${sign.codePointAt(0).toString(16)}}`);
 
 export class Query {
@@ -67,10 +70,14 @@ export class Query {
       event.preventDefault();
       this.#paste(cited);
     });
-    this.input.addEventListener("input", () => this.#showHidden());
+    this.input.addEventListener("input", () => {
+      this.#showHidden();
+      this.values.look(this.input.value);
+    });
     this.hidden = make("p", { className: "stale", id: "hidden-signs", hidden: true });
     this.hidden.setAttribute("role", "status");
-    this.values = make("p", { className: "stale", id: "cited-params", hidden: true });
+    this.values = new Values(schema.zone);
+    this.values.input.addEventListener("input", () => this.#showHidden());
     this.suggestions = new Suggestions(this.input, schema.collections);
     this.status = make("span", { id: "query-status", className: "note" });
     this.status.setAttribute("role", "status");
@@ -83,17 +90,21 @@ export class Query {
       () => this.run());
     const save = button({ name: "export", text: "Export", title: "Writes all rows of this query to a file." }, () => {
       const query = this.input.value.trim();
-      if (query) askExport(query, query.match(/^[\p{L}\p{N}_]+/u)?.[0] ?? "result");
+      const values = this.#readValues();
+      if (query && values) askExport(query, query.match(/^[\p{L}\p{N}_]+/u)?.[0] ?? "result", values);
     });
     const plot = button({ name: "pie", text: "Plot", title: "Makes a plot from the result of this query." }, () => {
       const query = this.input.value.trim();
-      if (query) go.plot({ query });
+      const values = this.#readValues();
+      if (!query || !values) return;
+      if (values.params || values.zone) showError(this.error, new Error(NO_PLOT));
+      else go.plot({ query });
     });
     const pattern = button({ name: "braces", text: "Test a pattern", id: "test-pattern", title: "Explains a pattern for texts and tries it on your records." },
       () => askPattern(this.schema, { done: () => go.changed() }));
     this.element = make("section", { className: "records" },
       make("p", { className: "note", textContent: "Reads your data and never changes it." }),
-      make("div", { className: "editor" }, this.input, this.suggestions.element), this.hidden, this.values,
+      make("div", { className: "editor" }, this.input, this.suggestions.element), this.values.element, this.hidden,
       make("div", { className: "filter" }, run, plot, save, pattern, this.status), this.error, this.examples,
       this.grid.element);
   }
@@ -115,43 +126,58 @@ export class Query {
   set(text) {
     // The examples can come after the end of the screen, and a query for this screen comes after them.
     if (this.#isStopped) return;
+    this.values.set("");
+    return this.#replace(text);
+  }
+
+  #replace(text) {
     this.input.value = text;
     this.#showHidden();
     return this.run();
   }
 
+  /** The values and the zone, or null after a message about them. */
+  #readValues() {
+    showError(this.error, null);
+    try {
+      return this.values.read();
+    } catch (error) {
+      showError(this.error, error);
+      return null;
+    }
+  }
+
   /** Puts the query of a citation in the editor. Only the person runs it. */
   #paste({ query, params }) {
     this.input.value = query;
-    this.values.hidden = !params;
-    this.values.textContent = params ? `Write these values in place of the names with a $: ${visible(params)}` : "";
+    this.values.set(params ?? "");
     this.#showHidden();
   }
 
-  /** Shows the text with the signs that nobody can see, when there are some. */
+  /** Shows the texts with the signs that nobody can see, when there are some. */
   #showHidden() {
-    const text = this.input.value;
-    const shown = visible(text);
-    this.hidden.hidden = shown === text;
-    this.hidden.textContent = shown === text ? "" : `This text has signs that nobody can see. With their codes, it is: ${shown}`;
+    const texts = [this.input.value, this.values.input.value].filter((text) => visible(text) !== text);
+    this.hidden.hidden = !texts.length;
+    this.hidden.textContent = texts.map((text) => `This text has signs that nobody can see. With their codes, it is: ${visible(text)}`).join("\n");
   }
 
   async run() {
     const query = this.input.value;
     if (!query.trim()) return;
+    const values = this.#readValues();
+    if (!values) return;
     this.suggestions.close();
     this.#request?.abort();
     const request = (this.#request = new AbortController());
     this.status.textContent = "Running";
-    showError(this.error, null);
     const start = performance.now();
     try {
-      const answer = await call("/api/query", { query, max_rows: MAX_ROWS }, request.signal);
+      const answer = await call("/api/query", withValues({ query, max_rows: MAX_ROWS }, values), request.signal);
       const time = Math.max(1, Math.round(performance.now() - start));
       const { rows, stats } = answer;
       this.status.textContent = this.#summary(rows.length, time, stats);
       const columns = columnsOf(answer).map(({ name, type }, i) => (
-        { name, type, text: (row) => show(row[i], type, this.schema.zone) }));
+        { name, type, text: (row) => show(row[i], type, values.zone || this.schema.zone) }));
       this.examples.hidden = true;
       this.grid.element.hidden = false;
       this.grid.show(columns, new FixedRows(rows));
@@ -181,7 +207,7 @@ export class Query {
     const word = error.hint?.match(/^did you mean '(.+)'\?$/)?.[1];
     if (!word || error.start === undefined || error.end === undefined) return;
     const text = replaced(query, error.start, error.end, word);
-    this.error.append(button({ text: `Use ${shortened(word)}`, look: "quiet" }, () => this.set(text)));
+    this.error.append(button({ text: `Use ${shortened(word)}`, look: "quiet" }, () => this.#replace(text)));
   }
 
   stop() {
@@ -190,6 +216,7 @@ export class Query {
     this.grid.stop();
     this.suggestions.stop();
     // A query can contain a value of a record.
-    this.input.value = this.hidden.textContent = this.values.textContent = "";
+    this.input.value = this.hidden.textContent = "";
+    this.values.set("");
   }
 }

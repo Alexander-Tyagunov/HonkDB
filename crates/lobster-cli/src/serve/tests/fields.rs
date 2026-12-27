@@ -104,6 +104,9 @@ async fn an_undo_says_that_the_new_field_stays() {
     for dry_run in [true, false] {
         let (status, answer) = write(&server, Role::Write, undo(&mixed), dry_run).await;
         assert_eq!((status, &answer["schema_kept"]), (200, &json!(true)), "{answer}");
+        // A dry run shows the records themselves.
+        let count = (!dry_run).then(|| json!(1));
+        assert_eq!(answer.get("undone_records"), count.as_ref(), "{answer}");
         let (status, answer) = write(&server, Role::Write, undo(&only_records), dry_run).await;
         assert_eq!((status, answer.get("schema_kept")), (200, None), "{answer}");
     }

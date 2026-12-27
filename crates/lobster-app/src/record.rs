@@ -1,5 +1,6 @@
 //! One record in the side panel: read, follow links, change, add and delete.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use eframe::egui::{
@@ -64,6 +65,8 @@ pub struct RecordPanel {
     is_unknown: bool,
     /// The values that the user saw at the click on "Delete", until the answer.
     asks_delete: Option<Vec<Value<'static>>>,
+    /// Shows very long texts complete.
+    has_long_texts: bool,
     error: Option<String>,
     /// The change that could not be taken back, and why.
     undo_error: Option<(u64, String)>,
@@ -93,6 +96,7 @@ impl RecordPanel {
             sending: None,
             is_unknown: false,
             asks_delete: None,
+            has_long_texts: false,
             error: None,
             undo_error: None,
         }
@@ -409,6 +413,16 @@ impl RecordPanel {
             }
             (Type::Money(currency), _) => {
                 ui.label(format!("{} {currency}", with_separators(&value.show(ty))));
+            }
+            (_, Value::Str(text) | Value::Json(text)) if !self.has_long_texts => {
+                let start = grid::start_of(text, grid::LONG);
+                // Before the text, because its end is far away. The form for an edit has all of it too.
+                if matches!(start, Cow::Owned(_))
+                    && button(ui, "", "Show the complete text", Look::Quiet).clicked()
+                {
+                    self.has_long_texts = true;
+                }
+                ui.label(start.into_owned());
             }
             _ => {
                 ui.label(grid::text(value, grid::zone(snapshot)));

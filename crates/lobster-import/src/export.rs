@@ -5,7 +5,10 @@ use std::io::Write;
 use std::path::Path;
 use std::str::FromStr;
 
-use lobster_core::{Column, InputError, QueryResult, Snapshot, Type, Value, Zone, write_json_text};
+use lobster_core::{
+    Column, InputError, Params, QueryOptions, QueryResult, Snapshot, Type, Value, Zone,
+    write_json_text,
+};
 use rust_xlsxwriter::{ExcelDateTime, Format as CellFormat, Workbook, Worksheet, XlsxError};
 use serde_json::Value as Json;
 
@@ -338,6 +341,10 @@ fn quoted(text: String) -> String {
 pub struct Export {
     /// The name of a collection, or a query.
     pub query: String,
+    /// The values for the names with a `$` in the query.
+    pub params: Params,
+    /// The time zone of the query and of the steps. Without it, they use the one of the database.
+    pub zone: Option<Zone>,
     /// The steps, as in an import.
     pub steps: Vec<Step>,
     /// The kind of the file.
@@ -355,10 +362,10 @@ impl Export {
         mut progress: impl FnMut(usize) -> bool,
     ) -> Result<usize> {
         let name = self.query.split('|').next().unwrap_or_default().trim();
-        let mut batches = Batches::new(snapshot, &self.query);
+        let mut batches = Batches::new(snapshot, self);
         let first = batches.next()?;
         if !self.steps.is_empty() {
-            let zone = snapshot.catalog().zone()?;
+            let zone = self.zone_in(snapshot)?;
             let mut table = Source::from_result(&first)?;
             while let Some(batch) = batches.more()? {
                 table.add_rows(&batch)?;
@@ -393,8 +400,16 @@ impl Export {
 
     /// The first rows with the steps, for a preview.
     pub fn preview(&self, snapshot: &Snapshot, rows: usize) -> Result<Source> {
-        let options = lobster_core::QueryOptions { max_rows: rows, ..Default::default() };
-        self.preview_of(&snapshot.query(&self.query, &options)?, snapshot.catalog().zone()?)
+        let options = QueryOptions { max_rows: rows, ..self.options() };
+        self.preview_of(&snapshot.query(&self.query, &options)?, self.zone_in(snapshot)?)
+    }
+
+    fn options(&self) -> QueryOptions {
+        QueryOptions { params: self.params.clone(), zone: self.zone, ..QueryOptions::default() }
+    }
+
+    fn zone_in(&self, snapshot: &Snapshot) -> Result<Zone> {
+        Ok(self.zone.map_or_else(|| snapshot.catalog().zone(), Ok)?)
     }
 
     /// The same for the first rows of the query, when the database is on another computer.
@@ -476,16 +491,17 @@ fn write_table(
 struct Batches<'s> {
     snapshot: &'s Snapshot,
     query: &'s str,
+    options: QueryOptions,
     is_collection: bool,
     last: i64,
     is_done: bool,
 }
 
 impl<'s> Batches<'s> {
-    fn new(snapshot: &'s Snapshot, query: &'s str) -> Self {
-        let query = query.trim();
+    fn new(snapshot: &'s Snapshot, export: &'s Export) -> Self {
+        let (query, options) = (export.query.trim(), export.options());
         let is_collection = snapshot.catalog().collection(query).is_ok();
-        Self { snapshot, query, is_collection, last: 0, is_done: false }
+        Self { snapshot, query, options, is_collection, last: 0, is_done: false }
     }
 
     fn next(&mut self) -> Result<QueryResult> {
@@ -495,7 +511,7 @@ impl<'s> Batches<'s> {
         } else {
             (*query).to_owned()
         };
-        let result = self.snapshot.query(&text, &Default::default())?;
+        let result = self.snapshot.query(&text, &self.options)?;
         match result.rows.last().map(|row| &row[0]) {
             Some(Value::Int(id)) if self.is_collection && result.rows.len() == BATCH => {
                 self.last = *id;

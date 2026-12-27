@@ -332,6 +332,8 @@ pub struct Saved {
     is_for_owner: bool,
     /// An undo took back only the records of a change that also changed the schema.
     keeps_schema: bool,
+    /// The number of records that the undos took back, when there was one.
+    undone_records: Option<usize>,
     /// What each change with a note did.
     notes: Vec<SavedNote>,
 }
@@ -473,6 +475,9 @@ impl Saved {
         if self.keeps_schema {
             json.push(',');
             json.push_str(SCHEMA_KEPT);
+        }
+        if let Some(count) = self.undone_records {
+            json.push_str(&format!(r#","undone_records":{count}"#));
         }
         json.push_str(&notes::member(&self.notes, form, false));
         json.push('}');
@@ -666,31 +671,40 @@ impl Changes {
     /// does nothing.
     #[allow(dead_code, reason = "the fuzz target does not use it")]
     pub fn losses(&self) -> Vec<String> {
+        let for_all = |name: &str, rule: &str| {
+            is_for_all(rule)
+                .unwrap_or(false)
+                .then(|| format!("- lets '{name}' change all records of a collection: {rule}"))
+        };
         let loss = |change: &Change| match change {
             Change::Purge { collection, id } => {
-                Some(format!("- removes {collection} {id} for ever"))
+                vec![format!("- removes {collection} {id} for ever")]
             }
             Change::KeepHistory { days: Some(days) } => {
-                Some(format!("- removes the history that is older than {days} days"))
+                vec![format!("- removes the history that is older than {days} days")]
             }
-            Change::RemoveHistory => Some("- removes the complete history".into()),
+            Change::RemoveHistory => vec!["- removes the complete history".into()],
             Change::Run { action } if is_for_all(action).unwrap_or(false) => {
-                Some(format!("- changes all records of a collection: {action}"))
+                vec![format!("- changes all records of a collection: {action}")]
             }
             Change::SetTrigger { name, rule: Some(rule), .. }
-            | Change::SetSchedule { name, rule: Some(rule) }
-                if is_for_all(rule).unwrap_or(false) =>
-            {
-                Some(format!("- lets '{name}' change all records of a collection: {rule}"))
+            | Change::SetSchedule { name, rule: Some(rule) } => {
+                for_all(name, rule).into_iter().collect()
+            }
+            Change::SetTriggers { triggers, .. } => {
+                triggers.iter().filter_map(|one| for_all(&one.name, &one.rule)).collect()
+            }
+            Change::SetSchedules { schedules } => {
+                schedules.iter().filter_map(|one| for_all(&one.name, &one.rule)).collect()
             }
             Change::SetRole { name, .. } => {
-                Some(format!("- changes what the role '{name}' permits"))
+                vec![format!("- changes what the role '{name}' permits")]
             }
-            Change::SetRoles { .. } => Some("- replaces all roles, and what they permit".into()),
-            _ => None,
+            Change::SetRoles { .. } => vec!["- replaces all roles, and what they permit".into()],
+            _ => Vec::new(),
         };
         let is_saved = |_: &&Change| !self.dry_run;
-        self.changes.iter().filter(is_saved).filter_map(loss).collect()
+        self.changes.iter().filter(is_saved).flat_map(loss).collect()
     }
 
     /// Returns `true` when one of the changes runs an action, which can change very many records.
@@ -1106,6 +1120,7 @@ impl<'a> Run<'a> {
             }
             Change::Run { action } => writer.run_action(action).map(|run| saved.ran.push(run)),
             Change::Undo { change } => writer.undo(*change).map(|undone| {
+                *saved.undone_records.get_or_insert_default() += undone.records.len();
                 saved.records.extend(undone.records);
                 saved.keeps_schema |= undone.keeps_schema;
             }),

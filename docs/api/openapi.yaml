@@ -1042,6 +1042,10 @@ components:
             values, and the schema stays, for example a new field.
           x-state: draft
           const: true
+        undone_records:
+          description: Only for an undo, and never in a repeated answer. The number of records that it took back.
+          x-state: draft
+          allOf: [{ $ref: "#/components/schemas/Count" }]
         note:
           description: >-
             Only after purge or remove_history, also in a repeated answer. A text for a person with the next steps: run

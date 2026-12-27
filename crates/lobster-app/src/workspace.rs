@@ -31,6 +31,7 @@ use crate::schema::{Answer, NewCollection};
 use crate::share::{self, ShareView};
 use crate::theme::{note, palette, shadow};
 use crate::ui::{Look, button, heading, icon_button, is_narrow, menu, nav, problem, tabs};
+use crate::values::Values;
 use crate::zones::Zones;
 
 mod sidebar;
@@ -134,6 +135,11 @@ impl Workspace {
 
     /// Writes the open export to this file, without the question for its place.
     #[cfg(test)]
+    pub fn db(&self) -> &Database {
+        &self.db
+    }
+
+    #[cfg(test)]
     pub fn export_to(&mut self, ctx: &Context, path: PathBuf) {
         self.export.as_mut().expect("an export is open").start(ctx, &self.db, path);
     }
@@ -188,7 +194,10 @@ impl Workspace {
                 self.plot = Some(PlotView::with(*plot));
                 self.view = View::Plot;
             }
-            Action::Export(query) => self.export = Some(ExportView::new(query)),
+            Action::Export(query) => self.go(ctx, Action::ExportWith(query, Values::default())),
+            Action::ExportWith(query, values) => {
+                self.export = Some(ExportView::new(query, values));
+            }
             Action::Share(picture) => self.share = Some(ShareView::new(*picture)),
             Action::Renamed { collection, now } => {
                 if let Some(panel) = &mut self.record {

@@ -24,6 +24,8 @@ use crate::ui::{Look, button};
 const FILES: &str = "The app cannot change a file on another computer yet. The web app can.";
 const NOT_COMPARED: &str = "This collection has no field that the server can compare, so the app does not change its records. The \
      web app can.";
+const UNKNOWN_FIELD: &str = "This record has a field that this version of the app does not know. The app cannot show or compare it. \
+     A newer version can.";
 const OTHER_FIELDS: &str = "The fields of this collection changed while you edited. Copy what you need, and discard these changes.";
 
 /// A request that has no answer yet.
@@ -230,6 +232,9 @@ impl RecordPanel {
             let text =
                 "The server does not compare the fields with JSON. Somebody can have changed them.";
             ui.label(RichText::new(text).color(palette(ui).muted));
+        }
+        if cloud.read().schema().with_unknown.contains(&self.collection) {
+            ui.label(RichText::new(UNKNOWN_FIELD).color(palette(ui).muted));
         }
         ui.horizontal_wrapped(|ui| {
             if button(ui, "", "Delete record", Look::Danger).clicked() {

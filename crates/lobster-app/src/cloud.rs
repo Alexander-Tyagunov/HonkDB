@@ -21,6 +21,9 @@ use lobster_core::{
 };
 use serde_json::{Value as Json, json};
 
+use crate::data::Snapshot;
+use crate::values::Values;
+
 mod link;
 mod schema;
 
@@ -216,6 +219,13 @@ impl Cloud {
         self.0.link.ended()
     }
 
+    /// As if this collection has a field with a type of a later version.
+    #[cfg(all(test, unix))]
+    pub fn add_unknown_field(&self, collection: &str) {
+        let mut state = self.state();
+        Arc::make_mut(&mut state.schema).with_unknown.insert(collection.to_owned());
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -364,6 +374,7 @@ impl Cloud {
     pub fn export(
         &self,
         export: &lobster_import::Export,
+        values: &Values,
         path: &Path,
         mut progress: impl FnMut(usize) -> bool,
     ) -> Read<usize> {
@@ -372,9 +383,11 @@ impl Cloud {
             "kind": export.kind.extension(),
             "name": export.query.split('|').next().unwrap_or_default().trim(),
             "steps": export.steps.iter().map(ToString::to_string).collect::<Vec<_>>(),
-            "zone": self.read().schema.catalog.zone()?.name(),
+            "zone": values.zone_in(&Snapshot::Cloud(self.read())).name(),
         } });
-        let body = json!({ "query": export.query }).to_string();
+        let mut body = json!({ "query": export.query });
+        values.add_to(&mut body);
+        let body = body.to_string();
         let mut rows = 0;
         let answer = self.0.link.ask(&call, body.as_bytes(), |done| {
             rows = done.unwrap_or(rows);
@@ -461,9 +474,19 @@ impl View {
     /// The server uses its own limits for the memory and the time.
     pub fn query(&self, query: &str, options: &QueryOptions) -> Read<QueryResult> {
         let body = json!({ "query": query, "max_rows": options.max_rows.min(MOST_ROWS) });
+        self.ask_query(&body, options.cancel.as_deref())
+    }
+
+    /// The same with the values for the names in the query.
+    pub fn query_with(&self, query: &str, max_rows: usize, values: &Values) -> Read<QueryResult> {
+        let mut body = json!({ "query": query, "max_rows": max_rows.min(MOST_ROWS) });
+        values.add_to(&mut body);
+        self.ask_query(&body, None)
+    }
+
+    fn ask_query(&self, body: &Json, stop: Option<&AtomicBool>) -> Read<QueryResult> {
         let (known, catalog) = (HashMap::new(), &self.schema.catalog);
         if self.waits {
-            let stop = options.cancel.as_deref();
             let answer = self.cloud.ask(&json!("query"), body.to_string().as_bytes(), stop)?;
             let json = serde_json::from_slice(&answer).unwrap_or_default();
             return schema::rows(&json, &known, catalog);

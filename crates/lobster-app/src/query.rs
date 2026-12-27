@@ -8,7 +8,7 @@ use eframe::egui::{
     TextBuffer, TextEdit, Ui, accesskit::Live,
 };
 use egui_phosphor::regular as icon;
-use lobster_core::{Collection, Error, Field, InputError, QueryOptions, QueryResult, Type, stages};
+use lobster_core::{Collection, Error, Field, InputError, QueryResult, Type, stages};
 
 use crate::app::Action;
 use crate::cited::{CitedQuery, with_codes};
@@ -20,6 +20,7 @@ use crate::suggest::{suggest, word_start};
 use crate::task::{Task, finished};
 use crate::theme::{Palette, note, palette};
 use crate::ui::{Look, button, card, heading};
+use crate::values::{Values, ValuesInput};
 
 /// More rows than this do not help a person, and they use much memory.
 const MAX_ROWS: usize = 100_000;
@@ -46,8 +47,9 @@ pub struct QueryView {
     keys: SuggestionKeys,
     /// The last frame had the focus in the editor, so a pasted text goes there.
     has_focus: bool,
-    /// The values for the names with a `$` in the query of a citation.
-    params: Option<String>,
+    values: ValuesInput,
+    /// The values of the query that ran last.
+    ran_with: Values,
     /// The text for which the user closed the suggestions.
     closed: Option<String>,
 }
@@ -84,13 +86,20 @@ impl From<Error> for Problem {
 impl QueryView {
     /// Puts the query of a citation in the editor, and does not run it.
     pub fn cited(CitedQuery { text, params }: CitedQuery) -> Self {
-        Self { text, params, ..Self::default() }
+        Self { text, values: ValuesInput::cited(params), ..Self::default() }
+    }
+
+    /// As a person who writes the values and the zone too.
+    #[cfg(test)]
+    pub fn run_with(&mut self, ctx: &Context, db: &Database, text: &str, values: ValuesInput) {
+        (self.text, self.values, self.plot) = (text.into(), values, None);
+        self.start(ctx, db);
     }
 
     /// Puts `text` in the editor and runs it.
     pub fn run(&mut self, ctx: &Context, db: &Database, text: String) {
         self.text = text;
-        self.params = None;
+        self.values = ValuesInput::cited(None);
         self.plot = None;
         self.start(ctx, db);
     }
@@ -141,21 +150,31 @@ impl QueryView {
         self.ran = self.text.clone();
         self.stages = stages(&self.ran).unwrap_or_default();
         self.shown = self.stages.len().saturating_sub(1);
+        self.counts = Vec::new();
+        match self.values.read() {
+            Ok(values) => self.ran_with = values,
+            Err(error) => {
+                (self.running, self.counting) = (None, None);
+                self.answer = Some(Err(error.into()));
+                return;
+            }
+        }
         self.read_rows(ctx, db, self.ran.clone());
         let prefixes: Vec<String> =
             self.stages.iter().map(|stage| self.ran[..stage.end].to_owned()).collect();
-        let db = db.clone();
-        self.counts = Vec::new();
+        let (db, values) = (db.clone(), self.ran_with.clone());
         self.counting = Some(Task::start(ctx, move || {
-            prefixes.iter().map(|query| count_rows(&db, query)).collect()
+            prefixes.iter().map(|query| count_rows(&db, query, &values)).collect()
         }));
     }
 
     fn read_rows(&mut self, ctx: &Context, db: &Database, query: String) {
         let db = db.clone();
+        // In the whole query, a value without its name is a mistake of the person.
+        let is_whole = query == self.ran;
+        let values = if is_whole { self.ran_with.clone() } else { self.ran_with.only_for(&query) };
         self.running = Some(Task::start(ctx, move || {
-            let options = QueryOptions { max_rows: MAX_ROWS, ..QueryOptions::default() };
-            db.query(&query, &options).map_err(Problem::from)
+            values.query(&db.read()?, &query, MAX_ROWS).map_err(Problem::from)
         }));
     }
 
@@ -179,7 +198,9 @@ impl QueryView {
         {
             *self = Self { has_focus: true, ..Self::cited(query) };
         }
+        let earlier = self.text.clone();
         card(ui, |ui| self.show_editor(ui, snapshot));
+        self.values.show(ui, &self.text, self.text != earlier, snapshot);
         self.show_hidden(ui);
         let mut action = None;
         ui.horizontal(|ui| {
@@ -195,14 +216,16 @@ impl QueryView {
             self.show_status(ui, p);
             let is_done = matches!(self.answer, Some(Ok(_)));
             if is_done && button(ui, icon::EXPORT, "Export", Look::Ghost).clicked() {
-                action = Some(Action::Export(self.ran.clone()));
+                action = Some(Action::ExportWith(self.ran.clone(), self.ran_with.clone()));
             }
             let (sign, name) = if self.plot.is_some() {
                 (icon::TABLE, "Rows")
             } else {
                 (icon::CHART_PIE_SLICE, "Plot")
             };
-            if is_done && button(ui, sign, name, Look::Ghost).clicked() {
+            if is_done && !self.ran_with.is_empty() {
+                ui.label(note("A plot uses no values and no other time zone.", p));
+            } else if is_done && button(ui, sign, name, Look::Ghost).clicked() {
                 self.plot = if self.plot.is_some() { None } else { self.new_plot() };
             }
         });
@@ -221,12 +244,15 @@ impl QueryView {
             return action.or(plot.show(ui, db, snapshot));
         }
         let Some(Ok(result)) = &self.answer else { return None };
-        action.or(grid::result(ui, snapshot, result))
+        action.or(grid::result(ui, snapshot, self.ran_with.zone_in(snapshot), result))
     }
 
     /// A plot of the rows on the screen: the query up to the selected stage.
     fn new_plot(&self) -> Option<PlotView> {
         let Some(Ok(result)) = &self.answer else { return None };
+        if !self.ran_with.is_empty() {
+            return None;
+        }
         let end = self.stages.get(self.shown).map_or(self.ran.len(), |stage| stage.end);
         Some(PlotView::of_query(self.ran[..end].to_owned(), result.columns.clone()))
     }
@@ -352,13 +378,9 @@ impl QueryView {
         }
     }
 
-    /// Shows what the query needs and what nobody can see in it.
+    /// Shows the signs that nobody can see in the query and in its values.
     fn show_hidden(&self, ui: &mut Ui) {
-        if let Some(params) = self.params.as_ref().filter(|_| self.text.contains('$')) {
-            let params = with_codes(params).unwrap_or_else(|| params.clone());
-            ui.label(format!("Write these values in place of the names with a $: {params}"));
-        }
-        if let Some(text) = with_codes(&self.text) {
+        for text in [with_codes(&self.text), self.values.hidden()].into_iter().flatten() {
             let text =
                 format!("This text has signs that nobody can see. With their codes, it is: {text}");
             crate::ui::problem(ui, &text);
@@ -443,9 +465,9 @@ fn examples(collection: &Collection) -> Vec<String> {
     queries
 }
 
-fn count_rows(db: &Database, query: &str) -> Option<u64> {
+fn count_rows(db: &Database, query: &str, values: &Values) -> Option<u64> {
     let query = format!("{query} | agg n = count()");
-    let result = db.query(&query, &QueryOptions::default()).ok()?;
+    let result = values.only_for(&query).query(&db.read().ok()?, &query, 1).ok()?;
     match result.rows.first()?.first()? {
         lobster_core::Value::Int(count) => u64::try_from(*count).ok(),
         _ => None,

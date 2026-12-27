@@ -5,7 +5,7 @@
 use std::ops::Range;
 use std::path::Path;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, ensure};
 use lobster_core::{Database, Error, Zone};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
@@ -108,11 +108,17 @@ impl Target {
     }
 
     pub fn roles(&mut self) -> Result<Vec<Named>> {
-        named(match self {
+        let list = match self {
             Self::File(db) => rules::roles(db.read()?.catalog()),
             #[cfg(unix)]
             Self::Remote(client) => client.rules("roles")?,
-        })
+        };
+        // Only an admin gets the list.
+        ensure!(
+            !list.is_null(),
+            "this token cannot see the roles. Use a token with the role admin"
+        );
+        named(list)
     }
 
     /// Makes one change, and returns the answer. A server gives it in its own form.
@@ -123,8 +129,7 @@ impl Target {
 }
 
 fn named(list: Json) -> Result<Vec<Named>> {
-    serde_json::from_value(list)
-        .context("this token cannot see the roles. Use a token with the role admin")
+    serde_json::from_value(list).context("the server gave a wrong list")
 }
 
 /// Saves changes in a file. It is open only here, so no other writer waits and there are no limits.

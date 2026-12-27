@@ -403,7 +403,13 @@ pub fn undo(target: &mut Target, change: u64) -> Result<()> {
         Target::Remote(_) => {
             let undo = json!({ "op": "undo", "change": change });
             let answer = target.send(&undo, false, Form::EXACT)?;
-            term::line(format_args!("took back change {change}"))?;
+            // An older server does not say how many records it changed.
+            match answer["undone_records"].as_u64() {
+                Some(count) => {
+                    term::line(format_args!("took back change {change}: {count} records"))?;
+                }
+                None => term::line(format_args!("took back change {change}"))?,
+            }
             answer["schema_kept"] == true
         }
     };

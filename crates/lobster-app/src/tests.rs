@@ -40,11 +40,13 @@ mod edits;
 mod faults;
 mod help;
 mod language;
+mod large;
 #[cfg(unix)]
 mod panel;
 #[cfg(unix)]
 mod remote;
 mod rename;
+mod values;
 
 /// An app with the demo shop in a private directory. Drop removes the directory.
 struct Shop {

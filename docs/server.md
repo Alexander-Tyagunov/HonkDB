@@ -456,7 +456,7 @@ Some things to know:
   if the change is saved. Look with `lobster history ssh://HOST` before you try again.
 - For daily work, use a token with the role `write`. Make an `admin` token only when you need it, for a short time: `--days 1`.
 - `purge`, `history --keep` and an action with `where true` ask first and name the computer. `schema apply` asks when its file has one of
-  them. A script needs `--yes`.
+  them, also in a trigger or a scheduled action. A script needs `--yes`.
 - An import that is too large for one request sends new collections, fields and indexes first. It says so. The records are always one
   transaction. It cannot replace files in old records.
 - `field add` and `import` ask when a role can use the new fields. Only an `admin` token shows the names of the roles.
@@ -490,7 +490,8 @@ can also add, change and delete records. For all other changes, such as an impor
 - The app does not see when another program changes the data. **Refresh** reads it again.
 - A list shows at most 100,000 records. Use a filter to see others.
 - A save and a delete compare the values that you saw with the ones on the server. When somebody changed them, nothing is saved, and the form
-  marks the new values. The server cannot compare fields with JSON.
+  marks the new values. The server cannot compare fields with JSON, and the app does not
+  know a field with a type of a later version. The question before a delete says so.
 - When no answer comes to a change, the app says that nobody knows if it was saved. It never sends the change again. Load the
   record again before you try once more.
 - When the connection ends, the data that you see stays. **Connect again** asks for the token again, because the app keeps no token.

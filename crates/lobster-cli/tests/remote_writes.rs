@@ -87,9 +87,13 @@ fn a_write_needs_its_right_and_a_yes_for_all_records() {
     assert_eq!(rows(&shop, "orders | where name = \"paid\" | agg count()"), json!([["0"]]));
 
     assert!(bad(&shop, "read", &["write", HOST, PAY]).contains("forbidden"));
-    let wrong =
-        bad(&shop, "write", &["write", HOST, "update orders where nam = 1 set name = \"\""]);
-    assert_eq!(serde_json::from_str::<Json>(&wrong).unwrap()["error"]["start"], json!(20));
+    fs::copy(shop.dir.join("db"), shop.dir.join("copy")).unwrap();
+    let wrong = "update orders where nam = 1 set name = \"\"";
+    let there: Json = serde_json::from_str(&bad(&shop, "write", &["write", HOST, wrong])).unwrap();
+    assert_eq!(there["error"]["start"], json!(20));
+    assert_eq!(there["error"]["position"], json!(1));
+    let here = shop.command(&["write", "copy", wrong]).output().unwrap();
+    assert_eq!(serde_json::from_slice::<Json>(&here.stdout).unwrap(), there);
     for token in ["write", "admin"] {
         let all = format!("update orders where true set name = \"{token}\"");
         let all = ["write", HOST, &all];
@@ -107,7 +111,7 @@ fn the_other_commands_change_the_server() {
     let shop = Shop::new("others", &[]);
     let done: Json = serde_json::from_str(&good(&shop, "write", &["write", HOST, PAY])).unwrap();
     let change = done["change"].to_string();
-    assert!(good(&shop, "write", &["undo", HOST, &change]).contains("took back change"));
+    assert!(good(&shop, "write", &["undo", HOST, &change]).contains(": 1 records"));
     assert_eq!(rows(&shop, "orders | where id = 1 | select name"), json!([["Bo"]]));
 
     assert_eq!(good(&shop, "write", &["zone", HOST, "Europe/Berlin"]), "Europe/Berlin\n");
@@ -130,12 +134,21 @@ fn the_other_commands_change_the_server() {
     assert!(applied.contains(r#""committed":true"#), "{applied}");
 
     // A file can come from another person, so the command shows what is lost.
+    let set_triggers = json!({ "op": "set_triggers", "collection": "bills", "triggers": [
+        { "name": "a", "rule": "on insert do delete bills where id = 1" },
+        { "name": "b", "rule": "on insert do delete bills where true" },
+    ] });
+    let set_schedules = json!({ "op": "set_schedules", "schedules": [
+        { "name": "late", "rule": "every day at 09:00 do delete bills where true" },
+    ] });
     for (change, loss) in [
         (json!({ "op": "purge", "collection": "bills", "id": "3" }), "removes bills 3 for ever"),
         (json!({ "op": "keep_history", "days": 1 }), "older than 1 days"),
         (json!({ "op": "remove_history" }), "removes the complete history"),
         (json!({ "op": "run", "action": "delete bills where true" }), "all records"),
         (json!({ "op": "set_roles", "roles": [] }), "replaces all roles"),
+        (set_triggers, "lets 'b' change all records"),
+        (set_schedules, "lets 'late' change all records"),
         (json!({ "op": "set_role", "name": "a", "rule": null, "expected": "b" }), "the role 'a'"),
     ] {
         fs::write(shop.dir.join("loss.json"), json!({ "changes": [change] }).to_string()).unwrap();
@@ -330,7 +343,8 @@ fn an_admin_sets_triggers_schedules_and_roles_as_in_a_file() {
     let read = good(&shop, "read", &["trigger", HOST]);
     assert_eq!(read, format!("orders pay: {pay}\n"));
     assert!(good(&shop, "write", &["schedule", HOST]).contains("late: "));
-    assert!(bad(&shop, "write", &["role", HOST]).contains("cannot see the roles"));
+    let said = bad(&shop, "write", &["role", HOST]);
+    assert!(said.ends_with("cannot see the roles. Use a token with the role admin\n"), "{said}");
     for args in [
         &["trigger", HOST, "orders", "pay", "--remove"][..],
         &["schedule", HOST, "late", "--remove"],

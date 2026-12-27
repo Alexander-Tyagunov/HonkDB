@@ -359,6 +359,8 @@ impl App {
             query: String,
             #[serde(default)]
             params: Json,
+            /// Without it, the query and the file use the zone of the database.
+            zone: Option<String>,
             /// The extension of the file.
             kind: String,
             /// The name of the sheet in Excel.
@@ -367,7 +369,7 @@ impl App {
             steps: Vec<String>,
         }
         let args: Args = serde_json::from_value(object(body)?).map_err(|_| not_valid())?;
-        let Args { query, params, kind, name, steps } = args;
+        let Args { query, params, zone, kind, name, steps } = args;
         kind.parse::<FileKind>().map_err(|_| not_valid())?;
         if from.signed.needs_password {
             let message = "Type your password again to export data.";
@@ -381,6 +383,9 @@ impl App {
         if !params.is_null() {
             request["params"] = params;
         }
+        if let Some(zone) = &zone {
+            request["zone"] = zone.as_str().into();
+        }
         let lines = self.open(from, &request).await?;
         let (file, output) = blocking(|| {
             let file = unnamed_file()?;
@@ -388,7 +393,7 @@ impl App {
             Ok((file, output))
         })
         .await?;
-        let job = WriteJob { kind, name, steps, zone: schema.zone };
+        let job = WriteJob { kind, name, steps, zone: zone.unwrap_or(schema.zone) };
         let job = serde_json::to_string(&job).map_err(|error| defect(&error.into()))?;
         let mut running = self.files.start(Work::Write, Stdio::piped(), output.into()).await?;
         let input = running.input.take();

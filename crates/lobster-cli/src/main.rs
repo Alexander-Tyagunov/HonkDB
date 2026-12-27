@@ -522,7 +522,8 @@ fn print_answer(answer: lobster_core::Result<QueryResult>) -> Result<ExitCode> {
     }
 }
 
-/// Writes an input error as JSON, with the position in the query when it is known.
+/// Writes an input error as JSON in the form of the server. It has the place in the query and the
+/// position of the change when they are known.
 fn error_json(error: &InputError) -> String {
     let mut out = format!("{{\"error\":{{\"code\":\"{}\",\"message\":", error.code_name());
     write_json_text(&error.message, &mut out);
@@ -532,6 +533,9 @@ fn error_json(error: &InputError) -> String {
     }
     if let Some(span) = &error.span {
         out.push_str(&format!(",\"start\":{},\"end\":{}", span.start, span.end));
+    }
+    if let Some(position) = error.position {
+        out.push_str(&format!(",\"position\":{position}"));
     }
     out.push_str("}}");
     out

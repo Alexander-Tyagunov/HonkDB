@@ -263,9 +263,13 @@ test("a person pastes what the tool of an agent gave", async () => {
   }, text);
   await paste(cite(3));
   assert.equal(await page.run(() => document.querySelector("#query").value), total);
-  assert.match(await page.text("#cited-params"), /Write these values.*a```\\u\{200b\}|Write these values.*a```\\u200b/);
-  await paste(cite(3).replace(total, "orders | where note = \"\u202eab\" | take 1"));
+  const values = () => page.run(() => JSON.parse(document.querySelector("#query-values").value || null));
+  assert.deepEqual(await values(), { s: "a```\u200b\nb" });
+  assert.ok(await page.run(() => document.querySelector("#query-more").open), "the person sees the values");
+  assert.match(await page.text("#hidden-signs"), /signs that nobody can see.*a```\\u\{200b\}/);
+  await paste(cite(3).replace(total, "orders | where note = \"\u202eab\" | take 1").replace(/\nwith the params[^]*$/, ""));
   assert.match(await page.text("#hidden-signs"), /signs that nobody can see.*\\u\{202e\}ab/);
+  assert.equal(await values(), null, "the values of the earlier citation are gone");
   await sleep(300);
   assert.deepEqual((await asked(page)).filter(([path]) => path === "/api/query" ), []);
   // A long text that looks like a citation does not stop the tab.

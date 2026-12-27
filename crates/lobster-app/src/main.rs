@@ -59,6 +59,7 @@ mod tests;
 mod theme;
 mod ui;
 mod unlock;
+mod values;
 mod workspace;
 mod zones;
 

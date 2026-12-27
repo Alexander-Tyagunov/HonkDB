@@ -95,6 +95,57 @@ test("WEB-15: values of the database are only text", async () => {
   assert.equal(await page.run(places), `${app.found} 0 0`);
 });
 
+test("a query has its values and its time zone apart from its text", async () => {
+  const page = await open("orders");
+  await page.run(() => document.querySelectorAll(".side button")[1].click());
+  await page.wait("#query");
+  const isOpen = () => page.run(() => document.querySelector("#query-more").open);
+  assert.equal(await isOpen(), false);
+  const query = "orders | take 1 | select n = $n, at = $at, on = date($at)";
+  await page.type("#query", query);
+  assert.equal(await isOpen(), true, "a name with a $ opens the inputs");
+
+  const problem = () => page.run(() => document.querySelector(".records .problem:not([hidden])")?.textContent ?? "");
+  for (const [text, message] of [["", /\$n|no value/], ["{", /not a JSON object/], ["[1]", /not a JSON object/]]) {
+    await page.type("#query-values", text);
+    await page.click(".records .main");
+    await page.wait(".records .problem:not([hidden])");
+    assert.match(await problem(), message);
+  }
+  // Both numbers have more digits than a number of the page.
+  const cells = async (values, zone, first) => {
+    await page.type("#query-values", values);
+    await page.type("#query-zone", zone);
+    await page.click(".records .main");
+    await expect(page, () => document.querySelector(".grid-row:not(.waiting) > div")?.textContent, first);
+    return page.run(() => [...document.querySelectorAll(".grid-row:not(.waiting) > div")].map((cell) => cell.textContent));
+  };
+  const at = '"at": {"type": "timestamp", "value": "2025-12-31T20:00:00Z"}';
+  assert.deepEqual(await cells(`{"n": 9007199254740993, ${at}}`, "Asia/Tokyo", "9007199254740993"),
+    ["9007199254740993", "2026-01-01 05:00:00+09:00", "2026-01-01"]);
+  assert.equal(await problem(), "");
+  assert.deepEqual(await cells(`{"n": 9007199254740995, ${at}}`, "America/New_York", "9007199254740995"),
+    ["9007199254740995", "2025-12-31 15:00:00-05:00", "2025-12-31"]);
+
+  // A plot would have no values, and an export has them.
+  await page.run(() => [...document.querySelectorAll(".records .filter button")].find((one) => one.textContent === "Plot").click());
+  assert.match(await problem(), /A plot uses no values/);
+  await page.run(() => [...document.querySelectorAll(".records .filter button")].find((one) => one.textContent === "Export").click());
+  await page.wait("dialog #export-kind");
+  const shown = await page.text("dialog.ask");
+  assert.ok(shown.includes(query) && shown.includes("9007199254740995") && shown.includes("America/New_York"), shown);
+  assert.equal(await problem(), "");
+  await page.run(() => {
+    window.files = [];
+    const make = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = (file) => (window.files.push(file.text()), make(file));
+    document.querySelector("#export-kind").value = "csv";
+    document.querySelector("dialog.ask .main").click();
+  });
+  await expect(page, () => window.files.length, 1);
+  assert.match(await page.run(() => window.files[0]), /^n,at,on\n9007199254740995,.*,2025-12-31\n$/);
+});
+
 test("a query in a low window shows its rows", async () => {
   const page = await open("customers");
   await page.send("Emulation.setDeviceMetricsOverride", { width: 780, height: 430, deviceScaleFactor: 1, mobile: false });

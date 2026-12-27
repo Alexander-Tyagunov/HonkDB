@@ -177,6 +177,24 @@ fn a_cloud_database_is_open_like_a_file() {
     let rows = lobster_import::read_tabs(&path).unwrap()[0].source(1).unwrap().rows.len();
     let count = remote.far_value("orders | where status = \"paid\" | agg count()");
     assert_eq!(rows.to_string(), count);
+    // The values and the zone go to the server apart from the query.
+    remote.shop.start_query(values::DAYS, values::PARAMS, "Asia/Tokyo");
+    remote.wait("2026-01-01 05:00");
+    remote.shop.click("Export");
+    let days = remote.shop.dir.join("days.xlsx");
+    remote.shop.ui.state_mut().workspace().export_to(&ctx, days.clone());
+    remote.wait("to days.xlsx");
+    let file = values::cells(&days);
+    assert!(file.contains("2026-01-01") && file.contains("| drop"), "{file}");
+    // The file of another program stays, and a good export leaves only its own file.
+    let part = remote.shop.dir.join("paid.xlsx.part");
+    assert!(!part.exists());
+    fs::write(&part, "of another program").unwrap();
+    remote.shop.go(Action::Export("orders | where status = \"paid\"".into()));
+    remote.shop.ui.state_mut().workspace().export_to(&ctx, path.clone());
+    remote.wait("Cannot create");
+    assert_eq!(fs::read_to_string(&part).unwrap(), "of another program");
+    remote.shop.ui.state_mut().workspace().export = None;
 
     remote.shop.ui.state_mut().workspace().view = View::History;
     remote.wait("This token cannot read the history");
@@ -283,6 +301,11 @@ fn a_change_reaches_the_other_computer_and_never_replaces_another_one() {
     remote.click("More for this record");
     remote.click("Delete");
     remote.wait("Delete this record from the database on anna@db.example.com?");
+    let unknown = "This record has a field that this version of the app does not know";
+    assert!(!remote.shop.has(unknown));
+    let db = remote.shop.ui.state_mut().workspace().db().clone();
+    db.cloud().unwrap().add_unknown_field("customers");
+    remote.wait(unknown);
     assert!(!remote.shop.has("Delete for ever"));
     remote.elsewhere(
         "/v1/write",

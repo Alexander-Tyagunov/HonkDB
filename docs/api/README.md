@@ -545,6 +545,7 @@ query with `has(orders)` must now name the link, as in `use`.
 
 **Undo.** An undo gives records their earlier values, and it never removes a field. When the change also did something to the schema, the dry run and the
 answer have `"schema_kept": true`. When a state of a record is from before the new field, the undo is an error that says that the schema changed.
+The answer to an undo has the number of the records that it took back in `undone_records`. A dry run does not, because it shows the records.
 An undo can need more memory than the write did. Then it is `422 write_too_large`, and nothing is saved: see [Limits](../limits.md#a-large-undo).
 
 **Purge.** The answer to a request with `purge` or `remove_history` has `note`, a text for the person who erases data. It names the next steps in
@@ -552,7 +553,7 @@ their order: run `lobster upgrade`, make a new backup and check it with `lobster
 keep a damaged file, also one that is now `.before-restore`, while newer data can be only in it. A repeated answer has `note` too, and a dry run does not. An
 SDK MUST give it to the program, and MUST NOT compare its text.
 
-A repeated answer to the same `Idempotency-Key` has none of `added_fields`, `second_links`, `schema_kept` and `renamed`.
+A repeated answer to the same `Idempotency-Key` has none of `added_fields`, `second_links`, `schema_kept`, `undone_records` and `renamed`.
 
 ### Rename a field or a collection
 

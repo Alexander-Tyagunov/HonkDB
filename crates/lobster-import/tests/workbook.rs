@@ -8,7 +8,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::Path;
 
-use lobster_core::{Database, QueryOptions, Value};
+use lobster_core::{Database, Params, QueryOptions, Value, Zone};
 use lobster_import::{Export, FileKind, Recipe, Step, Tab, read_tabs, suggest};
 use rust_xlsxwriter::{ExcelDateTime, Format, Workbook};
 use test_dir::TestDir;
@@ -290,7 +290,13 @@ fn exports_can_be_imported_again() {
     let snapshot = db.read().unwrap();
     for kind in FileKind::ALL {
         let path = dir.0.join(format!("out.{kind}"));
-        let export = Export { query: "things".into(), steps: Vec::new(), kind };
+        let export = Export {
+            query: "things".into(),
+            params: Params::default(),
+            zone: None,
+            steps: Vec::new(),
+            kind,
+        };
         let file = File::create(&path).unwrap();
         assert_eq!(export.run(&snapshot, file, |_| true).unwrap(), 3);
 
@@ -314,7 +320,13 @@ fn a_text_with_another_separator_comes_back_and_is_never_a_formula_in_excel() {
     let all = "notes | select note, city | sort note";
     for kind in [FileKind::Csv, FileKind::Excel] {
         let path = dir.0.join(format!("out.{kind}"));
-        let export = Export { query: "notes | select note, city".into(), steps: Vec::new(), kind };
+        let export = Export {
+            query: "notes | select note, city".into(),
+            params: Params::default(),
+            zone: None,
+            steps: Vec::new(),
+            kind,
+        };
         export.run(&db.read().unwrap(), File::create(&path).unwrap(), |_| true).unwrap();
         let copy = Database::create(dir.0.join(format!("{kind}.lobster"))).unwrap();
         import(&copy, &read_tabs(&path).unwrap(), "into notes").unwrap();
@@ -326,7 +338,13 @@ fn a_text_with_another_separator_comes_back_and_is_never_a_formula_in_excel() {
     let formulas = r#"[{"note":"=1+1"},{"note":"=HYPERLINK(\"x\")"},{"note":"@SUM(1)"}]"#;
     import(&db, &dir.file("more.json", formulas), "into notes").unwrap();
     let path = dir.0.join("formulas.xlsx");
-    let export = Export { query: "notes".into(), steps: Vec::new(), kind: FileKind::Excel };
+    let export = Export {
+        query: "notes".into(),
+        params: Params::default(),
+        zone: None,
+        steps: Vec::new(),
+        kind: FileKind::Excel,
+    };
     export.run(&db.read().unwrap(), File::create(&path).unwrap(), |_| true).unwrap();
     let mut book = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
     let mut sheet = String::new();
@@ -343,15 +361,21 @@ fn a_query_with_steps_can_be_exported() {
     let db = dir.database();
     let csv = "name,city,total\nAnn,Oslo,5.50\nBo,Oslo,2.25\nCy,Rome,=9\n@SUM(A1),Rome,1\n";
     import(&db, &dir.file("a.csv", csv), "cast total to decimal or empty\ninto sales").unwrap();
+    let mut params = Params::default();
+    params.set("city", Value::Str("Rome".into()));
+    params.set("at", Value::Timestamp("2025-12-31T20:00:00Z".parse().unwrap()));
     let steps = ["drop id", "set twice = total * 2", "rename name to customer"];
     let export = Export {
-        query: "sales | where city = \"Rome\"".into(),
+        query: "sales | where city = $city | select id, name, city, total, day = date($at)".into(),
+        params,
+        zone: Some(Zone::find("Asia/Tokyo").unwrap()),
         steps: steps.map(|step| Step::read(step).unwrap()).into(),
         kind: FileKind::Csv,
     };
     let path = dir.0.join("out.csv");
     export.run(&db.read().unwrap(), File::create(&path).unwrap(), |_| true).unwrap();
-    let expected = "customer,city,total,twice\nCy,Rome,,\n'@SUM(A1),Rome,1,2\n";
+    let expected =
+        "customer,city,total,day,twice\nCy,Rome,,2026-01-01,\n'@SUM(A1),Rome,1,2026-01-01,2\n";
     assert_eq!(fs::read_to_string(&path).unwrap(), expected);
 }
 
