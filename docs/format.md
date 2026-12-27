@@ -55,6 +55,7 @@ would lose the last commit.
 | `roles` | which records a client can read and write |
 | `query_exponents` | saved rules and expressions with a number such as `1.5e-7` |
 | `memory` | one collection has the notes of people and agents, see [the memory](#the-memory) |
+| `content` | the content of a website, see [website content](#website-content) |
 | `saved_answers` | short answers to writes that a client can send again, see [saved answers](#saved-answers) |
 | `patterns` | `matches` in a rule: a check, a default, a computed field, a trigger, a scheduled action or a role |
 | `changed_schema` | the old names of fields and collections, see [old names](#old-names) |
@@ -319,6 +320,32 @@ program would let each client write who wrote a note. Its fields are always thes
 
 `about` is the number of a collection, as in the names of the trees, and not its name. A note with a number that no collection has is not in
 an answer. `links` has the ids of other notes, with one space between two of them. An id without a note does not count. `vector` has one character for each number: the numbers are divided by the largest one, multiplied by 16 and rounded. The 33 characters of ASCII from the blank to `~` that are no letter and no digit stand for -16 to 16, in their order. So nobody can write a readable text there. `model` is the name of its model. `role` is `admin`, `write` or the name of a role. `topic` has small letters and one space between two words, and an index.
+
+### Website content
+
+A collection of the schema can have the member `content`, see [Website content](website.md). With `"records"`, only the operations for content write it, and with `"schema"`, its
+records are usual ones and only its fields are fixed. The feature `content` is a required one, because an older program would let each client change a block without
+the rules of the tree.
+
+| Collection | `content` | Fields |
+|---|---|---|
+| `content_types` | `records` | `name`, `sha256` and `definition` as JSON |
+| `content_documents` | `records` | `path`, or null for a deleted one, and `revision` |
+| `content_blocks` | `records` | `document`, `parent`, `slot`, `rank`, `type`, `revision`, `settings` as JSON, and `text` with the words of the settings |
+| `content_media` | `schema` | `name`, `file`, `alt` |
+| `content_published` | `records` | `sha256` and `body`: a definition, or a document with its blocks and the SHA-256 of each type that it uses |
+| `content_facts` | `records` | `sha256` of a document and `facts`: the counts, links and pictures that a publish checks |
+| `content_public_media` | `records` | `sha256` and `source`, `file`, `ending`, `width`, `height` |
+| `content_versions` | `records` | `label`, `created`, `by`, `sha256`, and `documents`: the id, path and SHA-256 of each document |
+| `content_site` | `records` | one record with the version that visitors see |
+
+These rules hold for each document, and `honk check` looks at all of them: the first block has no parent, and each other block has a parent in the same document. There is no circle, and there are at
+most 64 levels and 10,000 blocks. The parent's type has the slot, and the slot accepts the type of the child. Two blocks of one slot have different ranks. The values fit the type.
+A rank is a signed integer. A new one is in the middle of its neighbors, and 2^32 after the last one at the end of a slot. When there is no free number between two neighbors, all blocks of the slot get
+new ranks.
+
+The SHA-256 of a version is the one of its list of documents, which has the SHA-256 of each document. The body of a document has the ones of its types and pictures. So two versions with the same SHA-256 have the same content,
+as long as nobody finds two texts with the same SHA-256.
 
 ### Saved answers
 

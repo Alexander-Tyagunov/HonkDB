@@ -104,7 +104,8 @@ fn site(dir: &Path) -> (u64, u64, u64) {
             "type": "page", "settings": { "title": path }, "slots": { "main": [
                 { "type": "text", "settings": { "text": text, "picture": 1 } }] } } })
     };
-    let done = write(dir, &json!([page("index", "Hello"), page("blog/first", "News")]), false);
+    let done =
+        write(dir, &json!([page("index", "Hello"), page("blog/first", "</script>&")]), false);
     let id = |i: usize| done["content"][i]["document"].as_u64().unwrap();
     (id(0), id(1), done["content"][0]["blocks"][1].as_u64().unwrap_or(id(0)))
 }
@@ -136,6 +137,11 @@ fn the_folder_is_the_published_site_and_a_second_run_writes_only_changes() {
     );
     let html = String::from_utf8(all["index.html"].clone()).unwrap();
     assert!(html.contains("<p>Hello</p>") && html.contains(&format!("/{media}")), "{html}");
+    // A website can put the JSON into a script of its page.
+    let data = String::from_utf8(all["blog/first.json"].clone()).unwrap();
+    assert!(!data.contains(['<', '&']) && data.contains("\\u003c/script"), "{data}");
+    let html = String::from_utf8(all["blog/first.html"].clone()).unwrap();
+    assert!(html.contains("<p>&lt;/script&gt;&amp;"), "{html}");
     let list: Json = serde_json::from_slice(&all["content.list.json"]).unwrap();
     assert_eq!((&list["version"], &list["pages"][1]["path"]), (&json!(version), &json!("index")));
 
@@ -257,4 +263,64 @@ fn a_run_after_a_power_cut_goes_on() {
     .unwrap();
     run(&dir, &to_folder);
     assert!(!out.join("blog").exists() && out.join("index.html").exists());
+}
+
+/// The JSON examples and commands of the guide work, one after the other.
+#[test]
+fn the_guide_shows_what_the_command_does() {
+    let guide = include_str!("../../../docs/website.md");
+    let dir = directory("content-guide");
+    run(&dir, &["new", "a.honk"]);
+    run(&dir, &["content", "create", "a.honk"]);
+    let examples: Vec<Json> = guide
+        .split("\n```json\n")
+        .skip(1)
+        .map(|rest| serde_json::from_str(rest.split("\n```").next().unwrap()).unwrap())
+        .collect();
+    let [types, page, change] = &examples[..] else { panic!("{}", examples.len()) };
+    write(&dir, types, false);
+    write(&dir, page, false);
+    let outline = || {
+        let ask = r#"{"ask": "outline", "path": "index"}"#;
+        let answer: Json =
+            serde_json::from_str(&run(&dir, &["content", "read", "a.honk", ask])).unwrap();
+        answer["outline"].as_str().unwrap().trim_end().to_owned()
+    };
+    let (_, shown) = guide.split_once("```text\n").unwrap();
+    assert_eq!(outline(), shown.split("\n```").next().unwrap());
+    write(&dir, change, false);
+    assert!(outline().ends_with("3 main: hero \"Open from 7\""), "{}", outline());
+    publish(&dir, &[1], None);
+    run(
+        &dir,
+        &["content", "publish", "a.honk", "--to", "public", "--origin", "https://example.com"],
+    );
+    let html = fs::read_to_string(dir.join("public/index.html")).unwrap();
+    assert!(
+        html.contains("<h1>Fresh bread every day</h1>") && !html.contains("Read more"),
+        "{html}"
+    );
+
+    // The rich text and each question of the guide.
+    let (_, rich) = guide.split_once("as data: `").unwrap();
+    let rich: Json = serde_json::from_str(rich.split('`').next().unwrap()).unwrap();
+    let story = json!({ "op": "set_type", "name": "story", "definition": {
+        "settings": [{ "name": "body", "type": "rich" }], "template": [{ "value": "body" }] } });
+    let block = json!({ "type": "story", "settings": { "body": rich } });
+    let add = json!({ "op": "add_blocks", "at": { "into": 1, "slot": "main" }, "blocks": [block] });
+    write(&dir, &json!([story, add]), false);
+    for more in [
+        json!({ "ask": "documents", "prefix": "in" }),
+        json!({ "ask": "block", "block": 2 }),
+        json!({ "ask": "draft", "document": 1 }),
+        json!({ "ask": "preview", "document": 1 }),
+        json!({ "ask": "find", "words": "bread", "type": "hero", "document": 1 }),
+        json!({ "ask": "changes", "document": 1 }),
+        json!({ "ask": "types", "names": ["hero"], "schema": true }),
+        json!({ "ask": "versions" }),
+        json!({ "ask": "version" }),
+        json!({ "ask": "pages", "path": "index" }),
+    ] {
+        run(&dir, &["content", "read", "a.honk", &more.to_string()]);
+    }
 }

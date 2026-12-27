@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 use aws_lc_rs::digest;
-use honk_content::{MEDIA, check_path};
+use honk_content::{MEDIA, check_path, json_for_page};
 use rustix::fs::{AtFlags, Dir, FlockOperation, Mode, OFlags, flock, mkdirat, openat, renameat};
 use rustix::fs::{CWD, unlinkat};
 use rustix::io::Errno;
@@ -239,7 +239,7 @@ impl Site {
     fn replace_list(&self, folder: &OwnedFd, list: &Json) -> Result<()> {
         // It has a number, so that the next run removes it when this one stops here.
         let name = self.staged.len().to_string();
-        write(&self.new, &name, list.to_string().as_bytes())?;
+        write(&self.new, &name, json_for_page(&list.to_string()).as_bytes())?;
         Ok(renameat(&self.new, &name, folder, LIST)?)
     }
 

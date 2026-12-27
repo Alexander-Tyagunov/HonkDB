@@ -57,6 +57,7 @@ pub enum Command {
 }
 
 #[derive(clap::Args)]
+#[cfg_attr(not(unix), allow(dead_code, reason = "the command works only on Unix"))]
 pub struct Publish {
     pub db: PathBuf,
     /// A new folder, or one from an earlier run. Files that this command did not write stay there
@@ -146,6 +147,7 @@ mod publish {
     use std::path::Path;
 
     use anyhow::{Context, Result, ensure};
+    use honk_content::json_for_page;
     use honk_core::Database;
     use serde_json::{Value as Json, json};
 
@@ -192,7 +194,8 @@ mod publish {
                         }
                     }
                     let name = format!("{path}.json");
-                    site.add(&name, page.to_string().as_bytes())?;
+                    // A website puts this file into a script of its page.
+                    site.add(&name, json_for_page(&page.to_string()).as_bytes())?;
                     names.push(name);
                     pages.push(json!({
                         "document": page["document"], "path": path, "address": page["address"],
