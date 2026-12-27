@@ -1,6 +1,6 @@
 # HonkDB
 
-<img src="assets/mascot/night-rider.svg" width="180" alt="The HonkDB mascot, with a hat and a scarf">
+<img src="assets/mascot/goose-1024.png" width="180" alt="The HonkDB goose, angry and with a blue scarf">
 
 A small, fast database for people, small businesses and agents. One file holds your data. You need
 no server and no configuration.

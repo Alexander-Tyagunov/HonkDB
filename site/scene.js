@@ -1,7 +1,7 @@
-// Draws the demo shop: one dot for each order. The same dots are the mascot and the mountains, leave when a filter
+// Draws the demo shop: one dot for each order. The same dots are the goose and the mountains, leave when a filter
 // drops them, and stand as columns for the revenue of each country. WebGL 2, without a library.
 
-import { JOINT, PART, SHAPE, mascot } from "./mascot.js";
+import { partMatrices, readGoose } from "./goose.js";
 
 const COLUMNS = 210, ROWS = 150; // 31,500 places on the floor
 const HEIGHT = 0.045; // the height of a dot for each unit of money
@@ -10,8 +10,8 @@ const WIDE = 3.7; // the radius of a column
 const GAP = 11; // from column to column
 const PAID = 1;
 const COUNTRIES = ["BR", "DE", "ES", "FR", "JP", "SE", "UK", "US"];
-const SIZE = 0.082; // the mascot, from units of its drawing
-const APART = 4.2; // from dot to dot in the mascot, in the same units
+const SIZE = 8.6; // the goose, from units of its model
+const DEPTH = 1024; // the sides of the picture that knows how far away the goose is
 
 // One view for each step: the place of the camera, and what it looks at.
 const VIEWS = [
@@ -31,13 +31,21 @@ layout(location=0) in vec4 aFloor;
 layout(location=1) in vec4 aColumn;
 layout(location=2) in vec4 aHero;
 layout(location=3) in vec4 aTint;
-uniform mat4 uView, uModel, uParts[4];
+uniform mat4 uView, uModel, uParts[6];
+uniform vec3 uColors[20];
 uniform vec4 uColumns[8];
 uniform vec3 uDark, uLit, uHot, uTouch;
 uniform float uStep, uRise, uWave, uTime, uDots, uNight;
 uniform vec3 uEye;
-uniform sampler2D uShape;
+uniform sampler2D uDepth;
 out vec4 vColor;
+// 1 when the goose is between the eye and this place. The place may be a little inside the goose.
+float behind(vec3 place, float inside) {
+  vec4 at = uView * vec4(place + normalize(uEye - place) * inside, 1.);
+  vec3 p = at.xyz / at.w * .5 + .5;
+  if (p != clamp(p, 0., 1.)) return 0.;
+  return step(textureLod(uDepth, p.xy, 0.).r, p.z);
+}
 float ease(float t) { t = clamp(t, 0., 1.); return t * t * (3. - 2. * t); }
 void main() {
   float chance = fract(sin(dot(aFloor.xz, vec2(12.9898, 78.233))) * 43758.5453);
@@ -50,23 +58,24 @@ void main() {
   vec3 color = mix(uDark, uLit, clamp(shade + near * .5, 0., 1.));
   float seen = up;
 
-  // The mascot falls apart into the orders that it is made of.
-  if (aTint.w >= 0.) {
-    vec3 at = (uParts[int(aTint.w) % 4] * vec4(aHero.xyz, 1.)).xyz;
-    if (aTint.w == 3.) at.z += sin(uTime * 4. + at.x * .035) * (-84. - at.x) * .22 * uWave;
-    vec3 body = (uModel * vec4(at, 1.)).xyz;
+  // The goose falls apart into the orders that it is made of.
+  float hidden = (1. - ease(uStep * 1.9 - .3)) * ease(uRise * 2. - .6);
+  if (aHero.w >= 0.) {
+    mat4 turn = uModel * uParts[int(aHero.w)];
+    vec3 body = (turn * vec4(aHero.xyz, 1.)).xyz, normal = normalize(mat3(turn) * aTint.xyz);
     float fall = ease(uStep * 1.9 - .15 - chance * .5);
+    // Light colors keep more of the light on the light page, or they look grey there.
+    vec3 paint = uColors[int(aTint.w)];
+    float pale = (1. - uNight) * smoothstep(.45, .8, dot(paint, vec3(.3, .6, .1)));
+    float light = max(dot(normal, normalize(vec3(-.45, .75, .5))), 0.) * mix(.6, .95, uNight) + mix(.32, .5, uNight) + .1 * normal.y;
+    float faces = smoothstep(-.02, .12, dot(normal, normalize(uEye - body)));
+    float shown = faces * (1. - behind(body, .45));
     place = mix(body, place, fall);
     place += vec3(chance - .5, .6 - chance, chance * .6) * 16. * sin(3.14159 * fall);
-    color = mix(aTint.rgb * mix(.62, 1., uNight), color, fall);
-    seen = mix(ease(uRise * 2.4 - chance * .7), up, fall);
-  }
-
-  // Nothing shines through the mascot: a dot behind it goes away until the mascot has fallen apart.
-  if (aTint.w < 0. && place.z < 26. && uStep < 1.) {
-    vec3 through = mix(uEye, place, (26. - uEye.z) / (place.z - uEye.z));
-    vec2 at = (inverse(uModel) * vec4(through, 1.)).xy / ${SHAPE.toFixed(1)} + .5;
-    if (at == clamp(at, 0., 1.)) seen *= 1. - texture(uShape, at).r * ease(uRise * 2. - .6) * (1. - ease(uStep * 1.9 - .3));
+    color = mix(paint * mix(light, .62 + .38 * light, pale), color, fall);
+    seen = mix(ease(uRise * 2.4 - chance * .7), up, fall) * mix(1., shown, 1. - fall);
+  } else if (hidden > 0.) {
+    seen *= 1. - hidden * behind(place, 0.);
   }
 
   bool paid = aColumn.w >= 0.;
@@ -93,6 +102,13 @@ void main() {
   vColor = vec4(color, seen * (1. - haze) * mix(.85, 1., uNight));
 }`;
 
+// The goose without colors, only for its distance.
+const MESH = `
+layout(location=0) in vec4 aCorner;
+uniform mat4 uView, uModel, uParts[6];
+void main() { gl_Position = uView * uModel * uParts[int(aCorner.w)] * vec4(aCorner.xyz, 1.); }`;
+const NOTHING = `void main() {}`;
+
 const FRAGMENT = `
 in vec4 vColor;
 out vec4 color;
@@ -106,7 +122,7 @@ void main() {
 }`;
 
 /** Makes the scene, or gives null when this computer cannot draw it well. */
-export async function makeScene(canvas, bytes) {
+export async function makeScene(canvas, bytes, model, facts) {
   const gl = canvas.getContext("webgl2", {
     alpha: false,
     antialias: false,
@@ -115,14 +131,21 @@ export async function makeScene(canvas, bytes) {
   });
   if (!gl) return null;
 
-  const { dots: body, shape } = mascot(APART);
-  const shop = await readShop(bytes, body);
-  const dots = program(gl, VERTEX, FRAGMENT);
-  const orders = vertices(gl, shop.dots, [4, 4, 4, 4]);
-  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, SHAPE, SHAPE, 0, gl.RED, gl.UNSIGNED_BYTE, shape);
-  for (const name of ["MIN", "MAG"]) gl.texParameteri(gl.TEXTURE_2D, gl[`TEXTURE_${name}_FILTER`], gl.LINEAR);
+  const goose = readGoose(model, facts);
+  const shop = await readShop(bytes, goose.dots);
+  const dots = program(gl, VERTEX, FRAGMENT), solid = program(gl, MESH, NOTHING);
+  const orders = vertices(gl, shop.dots, [4, 4, 4, 4]), mesh = vertices(gl, goose.mesh, [4]);
+  gl.bindVertexArray(mesh.id);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, goose.faces, gl.STATIC_DRAW);
+  gl.bindVertexArray(null);
+  const depth = gl.createTexture(), far = gl.createFramebuffer();
+  gl.bindTexture(gl.TEXTURE_2D, depth);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, DEPTH, DEPTH);
+  for (const name of ["MIN", "MAG"]) gl.texParameteri(gl.TEXTURE_2D, gl[`TEXTURE_${name}_FILTER`], gl.NEAREST);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, far);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depth, 0);
+  gl.drawBuffers([gl.NONE]);
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
@@ -130,16 +153,32 @@ export async function makeScene(canvas, bytes) {
     const { step, theme, width, height } = state;
     const { matrix, away, eye } = camera(between(step), state);
     const set = (name, kind, ...value) => gl[kind](dots[name], ...value);
+    const model = mascotMatrix(state), parts = partMatrices(goose.parts, pose(state));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, far);
+    gl.viewport(0, 0, DEPTH, DEPTH);
+    gl.enable(gl.DEPTH_TEST);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    if (step < 1 && state.rise > 0) {
+      gl.useProgram(solid.id);
+      gl.uniformMatrix4fv(solid.uView, false, matrix);
+      gl.uniformMatrix4fv(solid.uModel, false, model);
+      gl.uniformMatrix4fv(solid.uParts, false, parts);
+      gl.bindVertexArray(mesh.id);
+      gl.drawElements(gl.TRIANGLES, goose.faces.length, gl.UNSIGNED_SHORT, 0);
+    }
+    gl.disable(gl.DEPTH_TEST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, width, height);
     gl.clearColor(...theme.base.map(toScreen), 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(dots.id);
     set("uView", "uniformMatrix4fv", false, matrix);
-    set("uModel", "uniformMatrix4fv", false, mascotMatrix(state));
-    set("uParts", "uniformMatrix4fv", false, partMatrices(state));
+    set("uModel", "uniformMatrix4fv", false, model);
+    set("uParts", "uniformMatrix4fv", false, parts);
+    set("uColors", "uniform3fv", goose.colors[theme.night ? 1 : 0]);
     set("uColumns", "uniform4fv", shop.columns);
     set("uEye", "uniform3fv", eye);
-    set("uShape", "uniform1i", 0);
+    set("uDepth", "uniform1i", 0);
     set("uDark", "uniform3fv", theme.low);
     set("uLit", "uniform3fv", theme.high);
     set("uHot", "uniform3fv", theme.hot);
@@ -182,7 +221,7 @@ export async function makeScene(canvas, bytes) {
 function land(x, z) {
   const peak = (px, pz, wide, high) => high * Math.exp(-Math.sqrt((x - px) ** 2 + ((z - pz) * 1.25) ** 2) / wide);
   const rough = Math.abs(noise(x / 19 + 40, z / 19)) * 0.34 + Math.abs(noise(x / 8, z / 8 + 9)) * 0.13;
-  const near = Math.min(Math.max((z - 4) / 40, 0), 1); // low ground in front, so the mascot stands free
+  const near = Math.min(Math.max((z - 4) / 40, 0), 1); // low ground in front, so the goose stands free
   return (
     peak(47, -34, 25, 1.55) + peak(-58, -38, 21, 1.3) + peak(4, -74, 24, 1) + peak(88, -8, 15, 0.75) +
     peak(-94, 4, 15, 0.8) - rough - near * 0.35
@@ -209,8 +248,8 @@ function noise(x, y) {
 /** Lets the browser answer a click or a scroll between two parts of the work. */
 const pause = () => new Promise((go) => setTimeout(go));
 
-/** Gives each order its place in the mountains, in the mascot and, when it is paid, in the column of its country. */
-async function readShop(bytes, body) {
+/** Gives each order its place in the mountains, in the goose and, when it is paid, in the column of its country. */
+async function readShop(bytes, goose) {
   const count = bytes.length / 3, dots = new Float32Array(count * 16);
   const orders = Array.from({ length: count }, (_, i) => ({
     total: (bytes[i * 3] | (bytes[i * 3 + 1] << 8)) / 10, status: bytes[i * 3 + 2] >> 4, country: bytes[i * 3 + 2] & 15,
@@ -233,15 +272,15 @@ async function readShop(bytes, body) {
     // The light comes from the left, low over the land.
     const slope = (height(x + 1.6, z) - height(x - 1.6, z)) / 3.2, rise = (height(x, z + 1.6) - height(x, z - 1.6)) / 3.2;
     const light = (0.95 * slope - 0.3 * rise + 0.2) / Math.hypot(slope, rise, 1);
-    dots.set([x, y, z, Math.min(Math.max(light, 0.03) + y * 0.008, 1), 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, -1], i * 16);
+    dots.set([x, y, z, Math.min(Math.max(light, 0.03) + y * 0.008, 1), 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, 0], i * 16);
   }
 
-  // The mascot takes orders from everywhere, so the mountains only get a little thinner.
-  const used = body.length / 7;
+  // The goose takes orders from everywhere, so the mountains only get a little thinner.
+  const used = goose.length / 8;
   for (let i = 0; i < used; i++) {
     const at = ((i * 7919) % count) * 16;
-    dots.set(body.subarray(i * 7, i * 7 + 3), at + 8);
-    dots.set(body.subarray(i * 7 + 3, i * 7 + 7), at + 12);
+    dots.set(goose.subarray(i * 8, i * 8 + 4), at + 8);
+    dots.set(goose.subarray(i * 8 + 4, i * 8 + 8), at + 12);
   }
 
   const groups = COUNTRIES.map(() => []);
@@ -276,9 +315,9 @@ function rank(sorted, value) {
   return low;
 }
 
-function mascotMatrix({ surface, turn }) {
-  const s = SIZE, y = 17.5 - (1 - surface) * 6;
-  const [a, b] = [turn[0] - 0.12, turn[1]];
+function mascotMatrix({ surface, turn, wave, time }) {
+  const s = SIZE, y = 17.5 - (1 - surface) * 6 - Math.sin(time * 5 + 1) * 0.35 * wave;
+  const [a, b] = turn;
   const [ca, sa, cb, sb] = [Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b)];
   return new Float32Array([
     ca * s, 0, -sa * s, 0,
@@ -288,18 +327,15 @@ function mascotMatrix({ surface, turn }) {
   ]);
 }
 
-/** Turns the antennas and the claw around the place where they are attached. */
-function partMatrices({ wave, claw, time }) {
-  const out = new Float32Array(64);
-  const turn = (part, [x, y], angle) => {
-    const c = Math.cos(angle), s = Math.sin(angle), px = x - 256, py = 256 - y;
-    out.set([c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, px - c * px + s * py, py - s * px - c * py, 0, 1], part * 16);
+/** How the goose holds itself, in degrees for each part. */
+function pose({ wave, honk, time }) {
+  const flap = Math.sin(time * 5) * 10 * wave;
+  return {
+    head: Math.sin(time * 5 - 1) * 2 * wave - honk * 4,
+    jaw: -6 * honk + 3 * wave * (1 - honk),
+    wing_left: flap, wing_right: -flap,
+    tails: Math.sin(time * 7) * 8 * wave,
   };
-  turn(PART.body, [0, 0], 0);
-  turn(PART.scarf, JOINT.scarf, 0);
-  turn(PART.antennas, JOINT.antennas, Math.sin(time * 2.6) * 0.07 * wave);
-  turn(PART.claw, JOINT.claw, claw);
-  return out;
 }
 
 const smooth = (t) => ((t = Math.min(Math.max(t, 0), 1)), t * t * (3 - 2 * t));

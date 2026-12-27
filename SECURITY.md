@@ -6,8 +6,9 @@ we do not claim that this one is.
 
 ## Report a problem
 
-Open a private report with **Security > Report a vulnerability** on the GitHub page of this
-repository. Please do not open a public issue. Add the file or the query that causes the problem.
+Write to security@honkdb.com, or open a private report with **Security > Report a vulnerability** on
+the GitHub page of this repository. Please do not open a public issue. Say what happens and how to
+repeat it. If a file or a query causes the problem, add it, but remove private data first.
 
 ## What an attacker can control
 

@@ -1,8 +1,10 @@
 # HonkDB mascot
 
-- `night-rider.svg`, `night-rider-1024.png`: the start screen, empty pages and the README. It works on dark and light.
-- `mark.svg`: the mark in one color. Use `mark-tiny.svg` at 32 px and below. `mark-black.svg` and `mark-white.svg` are the other colors.
-- `app-icon.svg`: the source of the icons of 64 px and more. `app-icon-tiny.svg`: the source of 16 and 32 px, where the normal drawing loses its eyes.
-- `icon-*.png` and `HonkDB.icns`: made from the two sources with `rsvg-convert` and `iconutil`.
+- `goose-1024.png`: the goose, on the start screen, on empty pages and in the README. It works on dark and light.
+- `app-icon-*.png`: the icon. From 128 px on it shows the face of the 3D model. Do not make the large picture smaller than 128 px,
+  because the face gets lost: the 64 px icon comes from `app-icon-small.svg`, and 16 and 32 px from `app-icon-tiny.svg`.
+- `HonkDB.icns`: the icon of the app for macOS, with the same drawings.
+- `goose/`: the model and the scripts that make the pictures.
 
-Colors: mascot `#ff4b2e` and `#c42a22`, hat `#f3dfb8` and `#cfa76a`, bandana `#4c7bf3` and `#2f55c4`, mask `#33264d`.
+Colors: head `#262b42`, beak and feet `#59628a`, cheek `#fff4e0`, body `#9c6b43`, chest `#e3c29a`, bandana `#3f70f2` with `#ffe9bd`,
+mouth `#e8392b`, background of the icon `#ffcd78` to `#ff963c`.

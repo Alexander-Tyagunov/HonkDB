@@ -81,8 +81,8 @@ pub static PAGES: [Page; 54] = [
     page!("/workspace.js", "text/javascript; charset=utf-8", "workspace.js"),
     page!("/inter.ttf", "font/ttf", in "../../../honk-app/assets/", "InterVariable.ttf"),
     page!("/mono.ttf", "font/ttf", in "../../../honk-app/assets/", "JetBrainsMonoVariable.ttf"),
-    page!("/mark.svg", "image/svg+xml", in "../../../../assets/mascot/", "mark-tiny.svg"),
-    page!("/mascot.svg", "image/svg+xml", in "../../../../assets/mascot/", "night-rider.svg"),
+    page!("/mark.svg", "image/svg+xml", in "../../../../assets/mascot/", "app-icon-tiny.svg"),
+    page!("/mascot.png", "image/png", in "../../../../assets/mascot/", "goose-1024.png"),
 ];
 
 impl Page {

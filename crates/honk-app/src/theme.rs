@@ -1,6 +1,6 @@
 //! Colors, fonts and motion. `docs/design.md` has the rules.
 //!
-//! The window is a quiet warm gray, so that the data is what a person sees. The red of the mascot is only
+//! The window is a quiet warm gray, so that the data is what a person sees. The red of HonkDB is only
 //! on the main action and on the answer of a chart.
 
 use std::sync::Arc;
@@ -37,7 +37,7 @@ pub struct Palette {
     pub press: Color32,
     /// Text on `press`.
     pub on_color: Color32,
-    /// A change that is not saved, and errors. It is not the red of the mascot, and a sign or a text
+    /// A change that is not saved, and errors. It is not the red of HonkDB, and a sign or a text
     /// is always with it.
     pub cooked: Color32,
     /// The groups of a chart, in a fixed order.
