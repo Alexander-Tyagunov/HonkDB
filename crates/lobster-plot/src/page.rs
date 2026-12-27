@@ -116,20 +116,10 @@ fn head(out: &mut Text, title: &str, minutes: Option<u32>) {
 
 /// The code that shows the page of a plot in another page. The frame has no rights at all.
 pub fn embed_code(shape: &Shape) -> String {
-    embed("ADDRESS-OF-THE-FILE", &shape.title, "")
-}
-
-/// The same for a [`live_page`]. A page can load itself again only with the right to run scripts, and
-/// its policy still forbids all of them.
-pub fn live_embed_code(file: &str, title: &str) -> String {
-    embed(&format!("https://YOUR-ADDRESS/{file}"), title, "allow-scripts")
-}
-
-fn embed(address: &str, title: &str, rights: &str) -> String {
     format!(
-        "<iframe src=\"{address}\" title=\"{}\" sandbox=\"{rights}\" width=\"100%\" \
+        "<iframe src=\"ADDRESS-OF-THE-FILE\" title=\"{}\" sandbox=\"\" width=\"100%\" \
          height=\"680\"></iframe>",
-        escaped(title)
+        escaped(&shape.title)
     )
 }
 

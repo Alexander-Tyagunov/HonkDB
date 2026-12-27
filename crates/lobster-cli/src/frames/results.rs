@@ -36,7 +36,6 @@ use crate::log;
 use crate::web::builds::{Builds, Reading};
 use crate::web::identity::Server;
 use crate::web::memory::Memory;
-use crate::web::plot_data::Viewer;
 
 /// The time between two checks of a token.
 const CHECK: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 30_000 });
@@ -292,8 +291,7 @@ impl Results {
         let reader = self.reader(id, definition)?;
         let told = check(&reader, definition).await?;
         let Definition { title, shows, kept, is_rounded, .. } = definition;
-        let (is_rounded, viewer) = (*is_rounded, Viewer::Others);
-        let wanted = Wanted { title, shows, kept: Some(kept), is_rounded, viewer };
+        let wanted = Wanted { title, shows, kept: Some(kept), is_rounded: *is_rounded };
         let (finished, _, checked) = Finished::read(&reader, &told, &wanted).await?;
         // The memory for the work stays taken until it ends.
         let work = move |_held| finished.store();

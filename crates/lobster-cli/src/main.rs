@@ -2,8 +2,6 @@
 
 mod backup;
 mod changes;
-#[cfg(unix)]
-mod charts;
 mod describe;
 #[cfg(test)]
 mod documents;
@@ -264,16 +262,6 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
         words: Vec<String>,
     },
-    /// Keep charts up to date as finished web pages in a folder, for another computer or a cloud
-    #[cfg(unix)]
-    #[command(subcommand)]
-    Charts(charts::Command),
-    /// Works only on macOS and Linux
-    #[cfg(not(unix))]
-    Charts {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
-        words: Vec<String>,
-    },
     /// Encrypt a database, and make or change its password or key file
     #[command(subcommand)]
     Key(key::Command),
@@ -326,7 +314,6 @@ fn main() -> ExitCode {
                 | Command::WebAccount(_)
                 | Command::WebFile { .. }
                 | Command::Frames { .. }
-                | Command::Charts { .. }
                 | Command::Views { .. }
         );
     #[cfg(unix)]
@@ -441,10 +428,6 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Views(command) => views::run(&command)?,
         #[cfg(not(unix))]
         Command::Views { .. } => bail!("lobster views works only on macOS and Linux"),
-        #[cfg(unix)]
-        Command::Charts(command) => charts::run(command)?,
-        #[cfg(not(unix))]
-        Command::Charts { .. } => bail!("lobster charts works only on macOS and Linux"),
         Command::WebFile { work } => return Ok(web::files::run(work)),
     }
     Ok(ExitCode::SUCCESS)

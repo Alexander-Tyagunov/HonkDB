@@ -63,9 +63,7 @@ pub use fields::Fields;
 pub use grid::{Group, GroupKind, Series};
 pub use linked::{LinkNames, link_names, name_field};
 pub use name::{MAX_NAME, file_name, short_name};
-pub use page::{
-    MAX_LIVE_PAGE, embed_code, empty_live_page, live_embed_code, live_page, page, page_policy,
-};
+pub use page::{MAX_LIVE_PAGE, embed_code, empty_live_page, live_page, page, page_policy};
 pub use picture::{Align, Area, Mark, Paint, Picture, Place, Point, Slice, Spot, picture};
 pub use plot::{Bars, Kind, Measure, Order, Plot, Source};
 pub use prepared::{Framed, PREPARED_FORMAT, Prepared, REFRESH, prepared_name, publish_command};

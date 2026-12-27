@@ -21,9 +21,6 @@ New in the command and the server:
 
 - `lobster pattern` and `POST /v1/pattern` explain a pattern in words, and try it on texts and on all values of a field. They change nothing.
   The address of the server is a draft.
-- `lobster charts` keeps charts up to date as finished web pages in a folder, see [charts](docs/charts.md). You copy the pages to a website or a
-  cloud and decide there who can open them, and the database can stay in a private network. A page shows only groups of at least 5 records, and a
-  new name of a group only after you confirmed it.
 - **Live views**: charts as web pages that update themselves, for people without an account, see [live views](docs/live-views.md). `lobster serve --views` makes
   the pages, and `lobster views serve` shows them at a port of its own, so the port of the database stays closed. An `admin` token can publish, and
   others after `lobster token publish`. With the Debian package, the port is closed until you switch it on.
@@ -42,7 +39,7 @@ New in the command and the server:
 - The desktop app opens a database on another computer over SSH, on macOS and Linux: **Connect to a cloud database**. It reads
   records, charts, plots, queries and the history, and exports them. It adds, changes and deletes records, see
   [In the desktop app](docs/server.md#in-the-desktop-app).
-- A web page of a chart, a live frame and a page of `lobster charts` say when their numbers are rounded, and how. Before, 18,646 was shown as 18,600
+- A web page of a chart, a live frame and a live view say when their numbers are rounded, and how. Before, 18,646 was shown as 18,600
   without a word. The commands say it before you confirm. The numbers are the same as before.
 - `lobster docs` prints the documents of this version, or one section of them, and searches in them.
 - The tool `docs` of `lobster mcp` and of the server gives `cite`, the text with which an agent names the section of a statement, and `more`

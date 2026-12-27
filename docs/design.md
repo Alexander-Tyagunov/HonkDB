@@ -189,7 +189,5 @@ A window does not need the copy, so these times are an upper limit. 60 frames fo
 - The server has no mark for a token that can only read. `lobster frames` decides it from
   `/v1/info` and `/v1/schema`, and takes each answer that is not clear as a right to write.
 - `lobster frames` needs the socket of `lobster serve`, so it does not run on Windows.
-- `lobster charts` writes files and has no readers. A server for charts would need a way from the internet to
-  a program with tokens. A file has no such way, and each cloud can already show files and check who opens them.
-- A page of `lobster charts` never has a new name of a group by itself, because the program cannot know who opens
-  the page. The program knows the names only for a plot of a collection, so a query of a person cannot become such a page.
+- A live view never has a new name of a group by itself, because the program cannot know who opens the page. The program
+  knows the names only for a plot of a collection, so a query of a person cannot become such a page.

@@ -264,8 +264,6 @@ you can read the section and compare. `--json` prints what the agent gets.
 | `lobster views list DB` | shows the [live views](live-views.md) of a database |
 | `lobster views stop DB ID` | stops one. Its page is gone within some seconds, also while a server runs |
 | `lobster views remove DB ID` | stops one and forgets it |
-| `lobster charts add NAME` | checks a prepared plot, shows what goes out, asks, and adds it. [Charts](charts.md) has the other commands |
-| `lobster charts write --to DIR` | keeps the pages of all charts up to date in this folder, and opens no port |
 
 With `--allow-writes`, the agent of `lobster mcp` can also add, change and delete records. `--role` and `--user` work as
 in `query`.

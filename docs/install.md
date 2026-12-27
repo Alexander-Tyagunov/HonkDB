@@ -212,8 +212,8 @@ sudo systemctl start lobsterdb-backup; sudo journalctl -u lobsterdb-backup -n 5 
 sudo systemctl enable --now lobsterdb-backup.timer
 ```
 
-For another time than each hour, use `sudo systemctl edit lobsterdb-backup.timer`. If the server uses TLS, the backup needs its name, and its
-certificate when it is your own: see [Charts on Google Cloud](charts-gcp.md#3-tls-on-the-machine-of-the-database).
+For another time than each hour, use `sudo systemctl edit lobsterdb-backup.timer`. If the server uses TLS, the backup
+needs [its name, and its certificate when it is your own](#a-backup-from-a-server-with-tls).
 [Commands on the database of the service](#commands-on-the-database-of-the-service) shows how to restore.
 
 **The backup runs as a user of its own, `lobsterdb-backup`.** So somebody who takes over the server cannot read its token, its login for the cloud or
@@ -224,6 +224,41 @@ the finished copies, and the backup cannot open the database. These limits stay:
   see [Google Cloud](deploy-gcp.md#2-the-identity-of-the-machine). Azure has no such role, see [its limit](deploy-azure.md#2-the-machine).
 - **All programs on the machine share its identity in the cloud.** The server cannot reach the address that gives the login. But the backup can, so it
   can also get the key of an encrypted database from the secret store.
+
+### A backup from a server with TLS
+
+The backup must reach the server by the name in its certificate. For a certificate of your own with the name `lobster.internal`, give this name to
+the machine itself:
+
+```bash
+echo "127.0.0.1 lobster.internal" | sudo tee -a /etc/hosts
+```
+
+The service of the backup cannot open the folder of the certificate, because the private key is there. So give it a copy of the certificate, and
+make this copy again when you change the certificate:
+
+```bash
+sudo install -o root -g root -m 644 /srv/lobster/tls/fullchain.pem /etc/lobsterdb-server.pem
+```
+
+**Never put this certificate in `/etc/ssl/certs`.** It can sign other certificates. After the next update of that folder, programs
+on the machine would trust it for every website, and the server has its private key.
+
+In `/etc/lobsterdb/backup.conf`, add these two lines:
+
+```sh
+LOBSTER_URL=https://lobster.internal:7600
+export CURL_CA_BUNDLE=/etc/lobsterdb-server.pem
+```
+
+`gcloud` uses the variable `CURL_CA_BUNDLE` too, trusts only your certificate then, and uploads nothing. So for Google Cloud, replace the line
+`upload` with this one, with the name of your bucket:
+
+```sh
+upload() { env -u CURL_CA_BUNDLE gcloud storage cp --quiet "$1" gs://my-lobster-backups-4711; }
+```
+
+Then start the backup one time as above. It must say `uploaded main-….lobster`.
 
 ### Before you install it again
 
