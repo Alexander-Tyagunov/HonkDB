@@ -89,6 +89,10 @@ Only `lobster serve`, `lobster web`, `lobster frames` and `lobster charts` use t
   name. Without the right, or without its role, the client learns only that the write is saved. A client with a role gets no id of a record that it cannot read now. The file has only hashes of the token and the key, no value of a record in the answer, and an
   HMAC-SHA256 of the request with the key as its secret. This holds only for a random key: somebody with the file can test guesses of a key such as a number.
 - After a failed sync, the server stops, because nobody knows what is on the disk.
+- The Debian package runs the server, the backup and the service for the key as three users of the system. Somebody who takes over the server
+  can still change the database and the copies on the same machine, but the service closes the addresses where a machine in a cloud gets its login, and it cannot open the token of
+  the backup. `--backup-group-read` works only with a folder that others cannot open. The backup moves each copy to a folder of its own, checks there that it is a normal file, and gives it a name. All
+  programs on the machine share its identity in the cloud, see [the limits](docs/install.md#back-up-each-hour).
 
 ### The web app
 

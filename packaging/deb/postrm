@@ -4,9 +4,16 @@ if test -d /run/systemd/system; then
     systemctl daemon-reload
 fi
 if test "$1" = purge; then
-    rm -f /var/lib/lobsterdb.enabled
-fi
-# The data is worth more than a clean disk, so also a purge keeps it.
-if test "$1" = purge && test -d /var/lib/lobsterdb; then
-    echo "The databases and tokens are still in /var/lib/lobsterdb. Delete them yourself." >&2
+    rm -f /var/lib/lobsterdb.enabled /var/lib/lobsterdb-backup.enabled /var/lib/lobsterdb-key.enabled
+    # The data is worth more than a clean disk, so also a purge keeps it. The users stay too, or a new user could get
+    # the number of one, and with it the files.
+    if test -d /var/lib/lobsterdb; then
+        echo "The databases and tokens are still in /var/lib/lobsterdb. Delete them yourself." >&2
+    fi
+    if test -d /var/lib/lobsterdb-backup; then
+        echo "The backups are still in /var/lib/lobsterdb-backup. Delete them yourself." >&2
+    fi
+    if test -d /etc/lobsterdb; then
+        echo "The settings are still in /etc/lobsterdb, and can have a token. Delete them yourself." >&2
+    fi
 fi

@@ -532,7 +532,9 @@ server refuses a backup when the disk does not have 1.25 times the size of the d
 does not delete old copies.
 
 Copy them to another place: a backup on the same disk does not help when the disk is lost.
-[`deploy/lobster-backup.sh`](../deploy/lobster-backup.sh) does this each hour, and keeps three copies here.
+The Debian package has a service that does [this each hour](install.md#back-up-each-hour), and keeps three copies here. It runs as another user than the
+server. So the server has the option `--backup-group-read`, which lets the group of the folder read each finished copy. Without it, only the user of
+the server can read them.
 
 To restore, stop the server:
 
@@ -637,7 +639,7 @@ These metrics need an alarm:
   space, give the server a larger disk. You can also purge records, or keep the history for fewer days. For space
   alone, keep your older backups. Then stop the server and follow [After a purge or a deleted history](after-purge.md).
   For its step `lobster upgrade`, the disk needs space for both files, until you delete the earlier one, `.before-upgrade`.
-- `lobster_last_backup_timestamp_seconds`: the time of the newest checked backup.
+- `lobster_last_backup_timestamp_seconds`: the time of the newest checked backup. It is missing until the first one, so set an alarm for that too.
 - `lobster_requests_total` with a status of 500 or more.
 - `lobster_oldest_snapshot_commits`: when it only grows, a long query keeps old pages in the file.
 

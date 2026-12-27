@@ -2,6 +2,7 @@
 Description=LobsterDB server
 Documentation=https://github.com/Alexander-Tyagunov/LobsterDB
 After=network.target
+RequiresMountsFor=/var/lib/lobsterdb-backup
 
 [Service]
 Type=exec
@@ -11,12 +12,24 @@ UMask=0077
 StateDirectory=lobsterdb
 StateDirectoryMode=0700
 WorkingDirectory=/var/lib/lobsterdb
-# It listens on 127.0.0.1:7600. For another address or TLS, use "systemctl edit lobsterdb".
-ExecStart=/usr/bin/lobster serve /var/lib/lobsterdb/main.lobster
+# It listens on 127.0.0.1:7600. For another address or TLS, root writes /etc/lobsterdb/server.conf:
+#   LOBSTERDB_OPTIONS=   more options of "lobster serve"
+#   LOBSTER_KEY_FILE=    the key of an encrypted database, from lobsterdb-key.service: /run/lobsterdb-key/key
+Environment=LOBSTERDB_OPTIONS=
+EnvironmentFile=-/etc/lobsterdb/server.conf
+ExecStart=/usr/bin/lobster serve /var/lib/lobsterdb/main.lobster --backup-dir /var/lib/lobsterdb-backup/new --backup-group-read $LOBSTERDB_OPTIONS
+# The server puts a copy into "new" only when an admin token asks for it. lobsterdb-backup.service takes it from there.
+ReadWritePaths=/var/lib/lobsterdb-backup/new
+InaccessiblePaths=/var/lib/lobsterdb-backup/copies -/etc/lobsterdb
+# A machine in a cloud gets its login at these addresses, and the server needs none. The last one also sends the health
+# checks of a load balancer of Azure. For those, add IPAddressAllow=168.63.129.16 with "systemctl edit lobsterdb".
+IPAddressDeny=169.254.0.0/16 fd00:ec2::254 fd20:ce::254 168.63.129.16
 # The reason is in the Dockerfile.
 Environment=MALLOC_ARENA_MAX=8
 Restart=on-failure
 RestartSec=2
+# When the memory of the machine is full, the system first ends other programs.
+OOMScoreAdjust=-500
 # The server finishes the running requests first.
 TimeoutStopSec=40
 
@@ -32,6 +45,7 @@ ProtectHostname=yes
 ProtectKernelLogs=yes
 ProtectKernelModules=yes
 ProtectKernelTunables=yes
+ProtectProc=invisible
 ProtectSystem=strict
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 RestrictNamespaces=yes

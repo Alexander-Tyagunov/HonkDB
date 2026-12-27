@@ -146,6 +146,11 @@ for set in CapInh CapPrm CapEff CapBnd CapAmb; do
     t "no right in $set" is "$(awk "/^$set/{print \$2}" "$status")" 0000000000000000
 done
 t "no new rights" is "$(awk '/^NoNewPrivs/{print $2}' "$status")" 1
+if sh -c 'echo -500 >/proc/self/oom_score_adj' 2>/dev/null; then
+    t "other programs end before it when the memory is full" is "$(cat "/proc/$(pid)/oom_score_adj")" -500
+else
+    echo "SKIP   this container cannot change which program ends first when the memory is full"
+fi
 t "a filter for system calls" is "$(awk '/^Seccomp:/{print $2}' "$status")" 2
 systemctl show $unit -p User -p ProtectSystem -p ProtectHome -p PrivateTmp -p PrivateDevices -p RestrictAddressFamilies -p MemoryDenyWriteExecute
 
@@ -336,6 +341,240 @@ systemctl restart $unit
 t "when the port is free, the server runs" runs
 t "the old token opens the old data" data_is_there
 rm -rf /usr/local/bin/other-lobster /tmp/other
+
+echo "== the backup and the key are off"
+backups=/var/lib/lobsterdb-backup
+conf=/etc/lobsterdb
+cloud=/opt/cloud
+other_state() { echo "$(systemctl is-active "$1") $(systemctl is-enabled "$1" 2>/dev/null)"; }
+rights() { stat -c '%U:%G %a' "$1"; }
+both_off() {
+    is "$(other_state lobsterdb-backup.timer)" "inactive disabled" &&
+        is "$(other_state lobsterdb-key.service)" "inactive disabled" &&
+        is "$(systemctl is-active lobsterdb-backup.service)" inactive
+}
+backup() { systemctl start lobsterdb-backup.service; }
+# in_log UNIT TEXT looks at the last lines of a service.
+in_log() {
+    journalctl --sync
+    journalctl --no-pager -o cat -n 14 -u "$1" >/tmp/log
+    grep -q -F -- "$2" /tmp/log
+}
+t "after the installation, both are off" both_off
+t "the package made no settings" is "$(ls -A $conf)" ""
+t "only root opens the settings" is "$(rights $conf)" "root:root 700"
+t "the folder of the backups" is "$(rights $backups)" "root:root 755"
+t "the server gives its copies to the group of the backup" is "$(rights $backups/new)" "lobsterdb:lobsterdb-backup 2770"
+t "only the backup opens the finished copies" is "$(rights $backups/copies)" "lobsterdb-backup:lobsterdb-backup 700"
+t "without its settings, the backup is an error" no backup
+t "without its settings, the key is an error" no systemctl start lobsterdb-key.service
+t "and the server still runs" runs
+
+echo "== a backup"
+install -d -o lobsterdb-backup -m 700 $cloud
+mkdir -p /etc/systemd/system/lobsterdb-backup.service.d
+printf '[Service]\nReadWritePaths=%s\n' $cloud >/etc/systemd/system/lobsterdb-backup.service.d/test.conf
+systemctl daemon-reload
+(umask 077 && printf 'Authorization: Bearer %s\n' "$(as lobsterdb lobster token add "$db" backup --role admin --no-end)" >$conf/backup.header)
+# These run as the backup, within the limits of its service.
+cat >$conf/backup.conf <<'E'
+yes_no() { if "$@" >/dev/null 2>&1; then echo yes; else echo no; fi; }
+upload() {
+    server=$(pgrep -o -x -u lobsterdb lobster || true)
+    echo "sees the server: ${server:-no}"
+    echo "home: $HOME $(yes_no touch "$HOME/file")"
+    echo "database: $(yes_no cat /var/lib/lobsterdb/main.lobster)"
+    echo "key: $(yes_no ls /run/lobsterdb-key)"
+    echo "settings: $(yes_no ls /etc/lobsterdb)"
+    while test -e /opt/cloud/wait; do sleep 0.2; done
+    cp "$1" /opt/cloud/
+}
+E
+t "a backup" backup
+copy=$(ls $cloud)
+t "it is in the cloud" test -s "$cloud/$copy"
+t "and on the machine" is "$(ls $backups/copies)" "$copy"
+t "the group can read it, and nobody else" is "$(rights "$backups/copies/$copy")" "lobsterdb:lobsterdb-backup 640"
+t "the server keeps only the time" is "$(ls $backups/new)" main.last-backup
+t "it has the data" sh -c "lobster check '$cloud/$copy' | grep -q 'no damage'"
+for line in "uploaded $copy" "sees the server: no" "home: /tmp yes" "database: no" "key: no" "settings: no"; do
+    t "the backup says: $line" in_log lobsterdb-backup.service "$line"
+done
+systemctl restart $unit
+t "the server runs" runs
+(umask 077 && as lobsterdb lobster token add "$db" watch --role admin | sed 's/^/Authorization: Bearer /' >/root/watch)
+t "after a new start, it still knows the time of the backup" sh -c \
+    "curl -q -s --noproxy '*' -H @/root/watch $at/metrics | grep -q '^lobster_last_backup_timestamp_seconds [1-9]'"
+
+echo "== a server that somebody took over"
+login=169.254.169.254
+ip address add $login/32 dev lo
+dpkg-deb --fsys-tarfile "$deb" | tar -x -O ./usr/bin/lobster >/usr/local/bin/other-lobster
+chmod 755 /usr/local/bin/other-lobster
+install -d -o nobody -m 700 /tmp/other
+as nobody /usr/local/bin/other-lobster new /tmp/other/a.lobster >/dev/null
+as nobody /usr/local/bin/other-lobster serve /tmp/other/a.lobster --listen $login:7700 --without-tls >/dev/null 2>&1 &
+sleep 1
+touch $cloud/wait
+systemctl start --no-block lobsterdb-backup.service
+sleep 3
+at_work=$(systemctl show -p MainPID --value lobsterdb-backup.service)
+t "a backup is at work" test "$at_work" -gt 1
+cat >/usr/local/bin/lobster-probe <<E
+#!/bin/sh
+yes_no() { if "\$@" >/dev/null 2>&1; then echo yes; else echo no; fi; }
+echo "environ: \$(yes_no cat /proc/$at_work/environ)"
+echo "root: \$(yes_no ls /proc/$at_work/root/)"
+echo "mem: \$(yes_no dd if=/proc/$at_work/mem bs=1 count=0)"
+echo "status: \$(yes_no cat /proc/$at_work/status)"
+echo "signal: \$(yes_no kill -0 $at_work)"
+echo "copies: \$(yes_no ls $backups/copies)"
+echo "settings: \$(yes_no ls $conf)"
+echo "credentials: \$(yes_no ls /run/credentials/lobsterdb-backup.service)"
+echo "login: \$(yes_no curl -q -s -f --noproxy '*' --max-time 3 http://$login:7700/readyz)"
+echo "itself: \$(yes_no curl -q -s -f --noproxy '*' --max-time 3 $at/readyz)"
+E
+chmod 755 /usr/local/bin/lobster-probe
+/usr/local/bin/lobster-probe >/tmp/without
+t "root can do all of this" is "$(grep -c yes /tmp/without)" 10
+sed -e 's|^ExecStart=.*|ExecStart=/usr/local/bin/lobster-probe|' -e 's/^Type=.*/Type=oneshot/' -e '/^Restart/d' \
+    -e '/^\[Install\]/,$d' /usr/lib/systemd/system/$unit >/run/systemd/system/lobster-probe.service
+systemctl daemon-reload
+systemctl start lobster-probe.service
+for line in environ root mem status signal copies settings credentials login; do
+    t "within the limits of the server, no $line" in_log lobster-probe.service "$line: no"
+done
+t "but it reaches this computer" in_log lobster-probe.service "itself: yes"
+rm -f $cloud/wait
+sleep 2
+t "the backup ends well" is "$(systemctl show -p Result --value lobsterdb-backup.service) $(ls $backups/copies | wc -l)" "success 2"
+pkill -x other-lobster
+rm -rf /run/systemd/system/lobster-probe.service /usr/local/bin/lobster-probe /usr/local/bin/other-lobster /tmp/other
+ip address del $login/32 dev lo
+systemctl daemon-reload
+
+# The script as its user, with an answer that somebody else chose.
+mkdir -m 755 /tmp/bin /tmp/conf
+fake=main-99990101T000000Z.lobster
+printf '#!/bin/sh\necho '"'"'{"file":"%s"}'"'\n" $fake >/tmp/bin/curl
+chmod 755 /tmp/bin/curl
+echo 'upload() { cp "$1" /opt/cloud/; }' >/tmp/conf/backup.conf
+as_backup() { as lobsterdb-backup env CREDENTIALS_DIRECTORY=/tmp/conf "PATH=/tmp/bin:$PATH" /usr/lib/lobsterdb/backup; }
+before=$(ls $cloud $backups/copies)
+file=$backups/new/$fake
+as lobsterdb ln -s /etc/passwd $file
+t "a link is refused" no as_backup
+as lobsterdb mkfifo $file
+t "a pipe is refused" no as_backup
+as lobsterdb ln "$db" $file
+t "the database itself is refused" no as_backup
+as lobsterdb rm -f $file
+as lobsterdb mkdir -m 700 $file
+t "a folder is refused" no as_backup
+as lobsterdb rmdir $file
+as lobsterdb sh -c "umask 0 && mkdir $file $file/a && touch $file/a/b && chmod 700 $file/a"
+t "a folder that is open to all is refused" no as_backup
+t "nothing of this is a copy, here or in the cloud" is "$(ls $cloud $backups/copies | grep -v '^run\.')" "$before"
+t "the next backup works" backup
+t "and it does not have the name of the server" no test -e "$backups/copies/$fake"
+as lobsterdb rm -rf $file
+find $backups/copies -name 'run.*' -prune -exec rm -rf {} +
+rm -r /tmp/bin /tmp/conf
+
+echo "== a backup without the server"
+systemctl stop $unit
+t "it is an error" no backup
+t "and it does not start the server" off enabled
+systemctl start $unit
+t "the server runs" runs
+
+echo "== the timer, removal and purge"
+# Units that somebody installed by hand before the package had them.
+printf '[Service]\nExecStart=/bin/true\n' >/etc/systemd/system/lobster-backup.service
+systemctl enable --now lobsterdb-backup.timer >/dev/null 2>&1
+timer() { is "$(other_state lobsterdb-backup.timer)" "$1"; }
+t "an update" dpkg -i /root/newer.deb
+t "the timer is on" timer "active enabled"
+t "a removal" dpkg -r lobsterdb
+t "no timer" no systemctl is-active --quiet lobsterdb-backup.timer
+t "the settings are there" test -s $conf/backup.header
+t "a new installation" dpkg -i "$deb"
+t "the timer is on again" timer "active enabled"
+t "the settings are still for root" is "$(rights $conf) $(rights $conf/backup.header)" "root:root 700 root:root 600"
+t "a backup" backup
+systemctl disable --now lobsterdb-backup.timer >/dev/null 2>&1
+dpkg -r lobsterdb >/dev/null 2>&1
+t "switched off and removed: a new installation" dpkg -i "$deb"
+t "the timer stays off" timer "inactive disabled"
+systemctl enable --now lobsterdb-backup.timer >/dev/null 2>&1
+t "a purge" dpkg --purge lobsterdb
+t "no marks" is "$(ls /var/lib | grep -c enabled)" 0
+t "it keeps the copies and the settings" test -s $conf/backup.header -a -n "$(ls $backups/copies)"
+t "a new installation" dpkg -i "$deb"
+t "after a purge, the timer is off" timer "inactive disabled"
+systemctl mask lobsterdb-backup.timer >/dev/null 2>&1
+t "with a masked timer, a removal" dpkg -r lobsterdb
+t "and a new installation" dpkg -i "$deb"
+t "it stays masked" timer "inactive masked"
+systemctl unmask lobsterdb-backup.timer >/dev/null 2>&1
+systemctl enable --now lobsterdb-backup.timer >/dev/null 2>&1
+dpkg -r lobsterdb >/dev/null 2>&1
+answers 101
+install_with 'The backup each hour starts with the machine' "a new installation where policy-rc.d forbids a start" "$deb"
+t "the timer starts with the machine" timer "inactive enabled"
+rm $policy
+systemctl disable lobsterdb-backup.timer >/dev/null 2>&1
+systemctl start $unit
+t "the unit made by hand is unchanged" grep -q /bin/true /etc/systemd/system/lobster-backup.service
+rm /etc/systemd/system/lobster-backup.service
+
+echo "== a disk that is not mounted"
+for path in $data $backups; do
+    cp -a /etc/fstab /root/fstab 2>/dev/null || : >/root/fstab
+    echo "/opt/disk $path none bind,nofail 0 0" >>/etc/fstab
+    t "$path: the installation refuses" no sh -c "dpkg -i '$deb' >/tmp/message 2>&1"
+    t "it says why" grep -q 'but it is not mounted' /tmp/message
+    cat /root/fstab >/etc/fstab
+    t "without this line it goes on" dpkg --configure lobsterdb
+done
+t "the server runs" runs
+
+echo "== the key"
+key=/run/lobsterdb-key/key
+systemctl stop $unit
+as lobsterdb cp "$db" "$data/open.lobster"
+(umask 077 && echo "load() { echo $(openssl rand -hex 32); }" >$conf/key.conf)
+t "the key loads" systemctl enable --now lobsterdb-key.service
+t "only the server can read it" is "$(rights /run/lobsterdb-key) $(rights $key)" "lobsterdb-key:lobsterdb 750 lobsterdb-key:lobsterdb 440"
+t "the server cannot change it" no as lobsterdb sh -c "echo a >$key"
+t "the backup cannot read it" no as lobsterdb-backup cat $key
+t "the database gets the key" as lobsterdb lobster key set "$db" --new-key-file $key
+printf 'LOBSTER_KEY_FILE=%s\nLOBSTERDB_OPTIONS=--listen 127.0.0.1:7600 --host db.example.com\n' $key >$conf/server.conf
+systemctl start $unit
+t "the server runs with the key" runs
+t "the old token opens the old data" data_is_there
+t "the server has the options" sh -c "tr '\\0' ' ' </proc/$(pid)/cmdline | grep -q -- '--host db.example.com'"
+t "no warning about the rights of the key" no in_log $unit "other users can read"
+t "a backup" backup
+t "the backup needs the key too" no lobster check "$cloud/$(ls $cloud | tail -1)"
+t "a removal" dpkg -r lobsterdb
+t "it deletes the key from the memory" test ! -e /run/lobsterdb-key
+t "a new installation" dpkg -i "$deb"
+t "the server runs with the key" runs
+t "the old token opens the old data" data_is_there
+mv $conf/key.conf /root/key.conf
+systemctl stop $unit lobsterdb-key.service
+t "without the settings of the key, the server does not start" no systemctl start $unit
+mv /root/key.conf $conf/key.conf
+systemctl start $unit
+t "with them, it starts and gets the key" runs
+systemctl stop $unit
+systemctl disable --now lobsterdb-key.service >/dev/null 2>&1
+rm $conf/server.conf
+as lobsterdb mv "$data/open.lobster" "$db"
+systemctl start $unit
+t "without the encryption again, the server runs" runs
+t "the old token opens the old data" data_is_there
 
 echo "== another system language"
 if LC_ALL=de_DE.UTF-8 stat -c %F / | grep -q -x directory; then

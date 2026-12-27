@@ -1,0 +1,48 @@
+[Unit]
+Description=Back up LobsterDB to another place
+Documentation=https://github.com/Alexander-Tyagunov/LobsterDB
+# Without the server, another program can have its port, and would get the token.
+Requisite=lobsterdb.service
+After=lobsterdb.service network-online.target
+Wants=network-online.target
+RequiresMountsFor=/var/lib/lobsterdb-backup
+# An owner who switched the timer on must see that a file is missing. So this is an error, and not a condition.
+AssertPathExists=/etc/lobsterdb/backup.conf
+AssertPathExists=/etc/lobsterdb/backup.header
+
+[Service]
+Type=oneshot
+# This user is not the one of the server, so neither can look into the processes and files of the other.
+User=lobsterdb-backup
+Group=lobsterdb-backup
+UMask=0077
+# Only root can open /etc/lobsterdb. systemd gives these two files to the service.
+LoadCredential=backup.conf:/etc/lobsterdb/backup.conf
+LoadCredential=backup.header:/etc/lobsterdb/backup.header
+# The command line tools of the clouds write their settings into the home folder. systemd deletes this one after each
+# run, because /tmp belongs to this service alone.
+Environment=HOME=/tmp
+ExecStart=/usr/lib/lobsterdb/backup
+ReadWritePaths=/var/lib/lobsterdb-backup
+InaccessiblePaths=/var/lib/lobsterdb -/etc/lobsterdb -/run/lobsterdb-key
+
+# A program from a snap does not run with these limits.
+CapabilityBoundingSet=
+LockPersonality=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native

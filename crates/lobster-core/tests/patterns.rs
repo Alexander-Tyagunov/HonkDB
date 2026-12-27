@@ -340,10 +340,10 @@ fn a_backup_and_an_import_can_stop() {
     writer.commit().unwrap();
     let copy = test.path("copy");
     let _ = std::fs::remove_file(&copy);
-    let error = test.db.backup_within(&copy, Some(Duration::ZERO)).unwrap_err();
+    let error = test.db.backup_within(&copy, Some(Duration::ZERO), |_| Ok(())).unwrap_err();
     assert!(is_timeout(&error), "{error}");
     assert!(!copy.exists());
-    test.db.backup_within(&copy, Some(Duration::from_secs(100))).unwrap();
+    test.db.backup_within(&copy, Some(Duration::from_secs(100)), |_| Ok(())).unwrap();
     std::fs::remove_file(&copy).unwrap();
 
     let columns = [Column { name: "text".into(), ty: Type::String }];

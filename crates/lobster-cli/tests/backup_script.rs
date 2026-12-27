@@ -1,6 +1,7 @@
-//! Runs `deploy/lobster-backup.sh` with a real server. A directory takes the place of the cloud.
+//! Runs the scripts of the Debian package, the backup with a real server. A directory takes the place of the cloud.
+//! `packaging/deb/test/service.sh` tests their services.
 
-#![cfg(unix)]
+#![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
 mod common;
@@ -8,8 +9,9 @@ mod common;
 use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind};
 use std::net::TcpListener;
-use std::path::Path;
-use std::process::{Output, Stdio};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
 
 fn lobster(command: &[&str], db: &Path, args: &[&str]) -> String {
     let output = common::lobster().args(command).arg(db).args(args).output().unwrap();
@@ -24,170 +26,235 @@ fn files(dir: &Path) -> Vec<String> {
     names
 }
 
+const TOOLS: [&str; 13] = [
+    "cp", "curl", "false", "find", "grep", "ls", "mktemp", "mv", "rm", "sed", "sort", "stat",
+    "tail",
+];
+
+fn program(path: &Path, text: &str) {
+    fs::write(path, format!("#!/bin/sh\n{text}\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// The folders of the service, as the package makes them, and one for the cloud.
+struct Place {
+    dir: common::TestDir,
+    new: PathBuf,
+    copies: PathBuf,
+    cloud: PathBuf,
+}
+
+impl Place {
+    fn new(name: &str) -> Self {
+        let dir = common::directory(name);
+        let [new, copies, cloud] = ["new", "copies", "cloud"].map(|name| dir.join(name));
+        for folder in [&new, &copies, &cloud, &dir.join("bin"), &dir.join("conf")] {
+            fs::create_dir(folder).unwrap();
+        }
+        fs::set_permissions(&new, fs::Permissions::from_mode(0o2770)).unwrap();
+        // Each run is one second later, so the test does not wait for the clock.
+        fs::write(dir.join("clock"), "10").unwrap();
+        let clock = dir.join("clock");
+        let clock = clock.display();
+        let text =
+            format!("read -r n <'{clock}'; echo $((n + 1)) >'{clock}'; echo 20260101T0000${{n}}Z");
+        program(&dir.join("bin/date"), &text);
+        Self { dir, new, copies, cloud }
+    }
+
+    fn settings(&self, header: &str, conf: &str) {
+        fs::write(self.dir.join("conf/backup.header"), header).unwrap();
+        fs::write(self.dir.join("conf/backup.conf"), conf).unwrap();
+    }
+
+    /// `upload` copies to the cloud.
+    fn copies_to_cloud(&self, header: &str, url: &str) {
+        let cloud = self.cloud.display();
+        self.settings(header, &format!("LOBSTER_URL={url}\nupload() {{ cp \"$1\" '{cloud}'; }}\n"));
+    }
+
+    /// This stands in for curl and a server that somebody else controls.
+    fn answer(&self, name: &str) {
+        program(&self.dir.join("bin/curl"), &format!("echo '{{\"file\":\"{name}\"}}'"));
+    }
+
+    fn command(&self) -> Command {
+        let script =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/deb/lobsterdb-backup.sh");
+        let mut command = common::script(&script, &TOOLS, &self.dir.join("bin"));
+        command.env("CREDENTIALS_DIRECTORY", self.dir.join("conf"));
+        command.env("LOBSTER_BACKUPS", &*self.dir);
+        command
+    }
+
+    fn run(&self) -> Output {
+        self.command().output().unwrap()
+    }
+
+    fn works(&self) {
+        let output = self.run();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    }
+
+    fn fails(&self, reason: &str) {
+        let output = self.run();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success() && error.contains(reason), "{error}");
+    }
+}
+
 #[test]
 fn the_backup_script_uploads_and_keeps_three_copies() {
-    let dir = common::directory("backup-script");
-    let [conf, local, upload, cloud] =
-        ["conf", "local", "upload", "cloud"].map(|name| dir.join(name));
-    for dir in [&conf, &local, &upload, &cloud] {
-        fs::create_dir_all(dir).unwrap();
-    }
-    let db = dir.join("main.lobster");
+    let place = Place::new("backup-script");
+    let db = place.dir.join("main.lobster");
     lobster(&["new"], &db, &[]);
     let token = lobster(&["token", "add"], &db, &["backup", "--role", "admin"]);
 
     let child = common::lobster()
         .arg("serve")
         .arg(&db)
-        .args(["--listen", "127.0.0.1:0", "--backup-dir"])
-        .arg(&local)
+        .args(["--listen", "127.0.0.1:0", "--backup-group-read", "--backup-dir"])
+        .arg(&place.new)
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     let mut server = common::Server(child);
     let mut log = BufReader::new(server.stderr.take().unwrap());
     let mut line = String::new();
-    log.read_line(&mut line).unwrap();
-    let port = line.split("127.0.0.1:").nth(1).unwrap().split('"').next().unwrap();
-
-    let settings = |upload: &str| {
-        let local = local.display();
-        let text = format!(
-            "BACKUP_DIR='{local}'\nLOBSTER_URL=http://127.0.0.1:{port}\nupload() {{ {upload}; }}\n"
-        );
-        fs::write(conf.join("backup.conf"), text).unwrap();
-    };
-    fs::write(conf.join("backup.header"), format!("Authorization: Bearer {token}")).unwrap();
-    let run_with = |variables: &[(&str, &str)]| -> Output {
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/lobster-backup.sh");
-        let tools = ["curl", "sed", "cp", "ln", "ls", "grep", "sort", "tail", "rm", "false"];
-        let mut command = common::script(&script, &tools, &dir.join("bin"));
-        command.env("LOBSTER_CONF", &conf).envs(variables.iter().copied()).output().unwrap()
-    };
-    let run = || run_with(&[]);
-
-    fs::write(local.join("notes.txt"), "not a backup").unwrap();
-    // A run that stopped in the middle left this.
-    fs::write(upload.join("main-20260101T000000Z.lobster"), "old").unwrap();
-    settings(&format!("cp \"$1\" '{}'", cloud.display()));
-    for _ in 0..5 {
-        let output = run();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    // For root, a warning comes first.
+    while !line.contains("127.0.0.1:") {
+        line.clear();
+        assert!(log.read_line(&mut line).unwrap() > 0);
     }
-    let uploaded = files(&cloud);
+    let port = line.split("127.0.0.1:").nth(1).unwrap().split('"').next().unwrap();
+    let url = format!("http://127.0.0.1:{port}");
+    let header = format!("Authorization: Bearer {token}");
+    place.copies_to_cloud(&header, &url);
+
+    // What a run left that stopped in the middle, and a file of a person.
+    fs::create_dir(place.copies.join("run.old")).unwrap();
+    fs::write(place.copies.join("run.old/copy"), "old").unwrap();
+    fs::write(place.copies.join("notes.txt"), "not a backup").unwrap();
+    for _ in 0..5 {
+        place.works();
+    }
+    let uploaded = files(&place.cloud);
     assert_eq!(uploaded.len(), 5);
-    assert_eq!(files(&local), [&uploaded[2..], &["notes.txt".to_owned()]].concat());
-    lobster(&["check"], &cloud.join(&uploaded[4]), &[]);
+    assert_eq!(files(&place.copies), [&uploaded[2..], &["notes.txt".to_owned()]].concat());
+    // The server keeps only the time of the last one.
+    assert_eq!(files(&place.new), ["main.last-backup"]);
+    let copy = place.copies.join(&uploaded[4]);
+    assert_eq!(fs::metadata(&copy).unwrap().mode() & 0o777, 0o640);
+    lobster(&["check"], &place.cloud.join(&uploaded[4]), &[]);
 
     // Settings of a person do not change where the script connects.
     let other = TcpListener::bind("127.0.0.1:0").unwrap();
     other.set_nonblocking(true).unwrap();
     let proxy = format!("http://{}", other.local_addr().unwrap());
-    let output = run_with(&[("http_proxy", &proxy), ("all_proxy", &proxy), ("ALL_PROXY", &proxy)]);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let home = dir.join("home");
-    fs::create_dir_all(&home).unwrap();
+    let home = place.dir.join("home");
+    fs::create_dir(&home).unwrap();
     fs::write(home.join(".curlrc"), format!("proxy = \"{proxy}\"\n")).unwrap();
-    let output = run_with(&[("HOME", home.to_str().unwrap())]);
+    let mut command = place.command();
+    command.env("HOME", &home);
+    for name in ["http_proxy", "all_proxy", "ALL_PROXY"] {
+        command.env(name, &proxy);
+    }
+    let output = command.output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(other.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
 
     // An upload that fails is an error, and it removes nothing.
-    settings("false");
-    assert!(!run().status.success());
-    assert_eq!(files(&local).len(), 5);
-    assert!(files(&upload).is_empty());
+    place.settings(&header, &format!("LOBSTER_URL={url}\nupload() {{ false; }}\n"));
+    place.fails("");
+    assert_eq!(files(&place.copies).len(), 5);
     // So is a token that is not valid.
-    fs::write(conf.join("backup.header"), "Authorization: Bearer lob_0\n").unwrap();
-    let output = run();
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("valid token"));
+    place.copies_to_cloud("Authorization: Bearer lob_0\n", &url);
+    place.fails("valid token");
 
     server.kill().unwrap();
     server.wait().unwrap();
 }
 
 #[test]
-fn the_backup_script_uploads_no_link() {
-    let dir = common::directory("backup-link");
-    let [local, upload, cloud] = ["local", "upload", "cloud"].map(|name| dir.join(name));
-    for dir in [&local, &upload, &cloud, &dir.join("bin")] {
-        fs::create_dir_all(dir).unwrap();
-    }
-    // This stands in for curl and a server whose container somebody else controls.
-    let name = "main-20260101T000000Z.lobster";
-    let curl = dir.join("bin/curl");
-    fs::write(&curl, format!("#!/bin/sh\necho '{{\"file\":\"{name}\"}}'\n")).unwrap();
-    fs::set_permissions(&curl, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    fs::write(dir.join("backup.header"), "Authorization: Bearer lob_0\n").unwrap();
-    let run_with = |from: &str| {
-        let to = cloud.display();
-        let text = format!("BACKUP_DIR='{from}'\nupload() {{ cp \"$1\" '{to}'; }}\n");
-        fs::write(dir.join("backup.conf"), text).unwrap();
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/lobster-backup.sh");
-        let tools = ["sed", "cp", "ln", "ls", "grep", "sort", "tail", "rm"];
-        let mut command = common::script(&script, &tools, &dir.join("bin"));
-        command.env("LOBSTER_CONF", &dir).output().unwrap()
-    };
-    let run = || run_with(local.to_str().unwrap());
+fn a_server_that_somebody_took_over_cannot_choose_what_the_backup_uploads() {
+    let place = Place::new("backup-link");
+    place.copies_to_cloud("Authorization: Bearer lob_0\n", "http://127.0.0.1:7600");
+    let name = "main-99990101T000000Z.lobster";
+    let file = place.new.join(name);
+    let secret = place.dir.join("conf/backup.header");
 
-    std::os::unix::fs::symlink(dir.join("backup.header"), local.join(name)).unwrap();
-    let output = run();
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("is not a normal file"));
-    assert!(files(&cloud).is_empty() && files(&upload).is_empty());
+    place.answer(name);
+    symlink(&secret, &file).unwrap();
+    place.fails("is not a normal file");
+    fs::create_dir(&file).unwrap();
+    fs::write(file.join("a"), "").unwrap();
+    place.fails("is not a normal file");
+    assert!(Command::new(common::find("mkfifo")).arg(&file).status().unwrap().success());
+    place.fails("is not a normal file");
+    assert!(files(&place.cloud).is_empty() && files(&place.copies).is_empty());
+    assert!(secret.exists());
 
-    fs::remove_file(local.join(name)).unwrap();
-    fs::write(local.join(name), "a backup").unwrap();
-    let output = run();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(files(&cloud), [name]);
-    assert!(files(&upload).is_empty());
-
-    // The container can make a folder in the backups, and a slash at the end must not lead there.
-    let inside = local.join("upload");
-    fs::create_dir(&inside).unwrap();
-    fs::write(inside.join("other.lobster"), "of the container").unwrap();
-    for end in ["/", "//", "/."] {
-        let output = run_with(&format!("{}{end}", local.display()));
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        assert_eq!(files(&inside), ["other.lobster"]);
+    // Names that are not the ones of a backup, also of a file that exists.
+    fs::write(place.dir.join("main-20260101T000000Z.lobster"), "outside").unwrap();
+    for wrong in [
+        "",
+        "../main-20260101T000000Z.lobster",
+        "main.lobster",
+        "-f",
+        "main-20260101T000000Z.lobster/",
+        "main-20260101T000000Z.lobster\"}\n{\"file\":\"a",
+        "shop-20260101T000000Z.lobster",
+    ] {
+        place.answer(wrong);
+        place.fails("a wrong name");
     }
 
-    // The script deletes what is in "upload", so that must not be the folder of the backups.
-    let refused = |from: &Path, kept: &Path| {
-        let output = run_with(from.to_str().unwrap());
-        assert!(!output.status.success());
-        let error = String::from_utf8_lossy(&output.stderr).into_owned();
-        assert!(error.contains("must be a directory of its own"), "{error}");
-        assert!(kept.exists());
+    // The clock of the backup gives the name, so no copy stays the newest for ever.
+    place.answer(name);
+    for _ in 0..4 {
+        fs::write(&file, "a backup").unwrap();
+        place.works();
+    }
+    let copies = files(&place.copies);
+    assert_eq!(copies.len(), 3);
+    assert!(copies.iter().all(|copy| copy.starts_with("main-20260101T0000")), "{copies:?}");
+
+    // It never replaces a copy, also when the clock goes back.
+    fs::write(place.dir.join("clock"), &copies[2][18..20]).unwrap();
+    fs::write(&file, "another one").unwrap();
+    place.fails("exists already");
+    assert_eq!(fs::read(place.copies.join(&copies[2])).unwrap(), b"a backup");
+    assert_eq!(files(&place.copies), copies);
+
+    // What stays in the folder of the server for more than a day goes away, and a link leads nowhere.
+    let old =
+        ["main-1.lobster", "main-2.lobster.partial", "notes.txt"].map(|name| place.new.join(name));
+    for file in &old {
+        fs::write(file, "").unwrap();
+    }
+    symlink(&secret, place.new.join("main-3.lobster")).unwrap();
+    let touch = |date: &str, file: &Path| {
+        let touch = Command::new(common::find("touch")).args(["-h", "-d", date]).arg(file).status();
+        assert!(touch.unwrap().success());
     };
-    let backup = upload.join(name);
-    fs::write(&backup, "a backup").unwrap();
-    refused(&upload, &backup);
-    fs::remove_dir_all(&upload).unwrap();
-    refused(&local, &local.join(name));
-    std::os::unix::fs::symlink(&local, &upload).unwrap();
-    refused(&local, &local.join(name));
+    for name in files(&place.new) {
+        touch("2 days ago", &place.new.join(name));
+    }
+    fs::write(&file, "a backup").unwrap();
+    fs::write(place.new.join("main-4.lobster"), "of today").unwrap();
+    place.works();
+    assert_eq!(files(&place.new), ["main-4.lobster", "notes.txt"]);
+    assert!(secret.exists());
 }
 
 #[test]
 fn the_backup_script_uses_http_only_on_this_computer() {
-    let dir = common::directory("backup-address");
-    let local = dir.join("local");
-    for dir in [&local, &dir.join("upload"), &dir.join("bin")] {
-        fs::create_dir_all(dir).unwrap();
-    }
-    fs::write(dir.join("backup.header"), "Authorization: Bearer lob_0\n").unwrap();
+    let place = Place::new("backup-address");
     // `false` stands in for curl, so no address gets a connection.
-    std::os::unix::fs::symlink(common::find("false"), dir.join("bin/curl")).unwrap();
+    symlink(common::find("false"), place.dir.join("bin/curl")).unwrap();
     let run = |url: &str| {
-        let from = local.display();
-        let text = format!("BACKUP_DIR='{from}'\nLOBSTER_URL='{url}'\nupload() {{ false; }}\n");
-        fs::write(dir.join("backup.conf"), text).unwrap();
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/lobster-backup.sh");
-        let mut command = common::script(&script, &[], &dir.join("bin"));
-        let output = command.env("LOBSTER_CONF", &dir).output().unwrap();
+        place.settings("", &format!("LOBSTER_URL='{url}'\nupload() {{ false; }}\n"));
+        let output = place.run();
         assert!(!output.status.success());
         String::from_utf8(output.stderr).unwrap()
     };
@@ -222,12 +289,14 @@ fn the_backup_script_uses_http_only_on_this_computer() {
 #[test]
 fn the_key_script_keeps_only_a_complete_key() {
     let dir = common::directory("key-script");
+    fs::create_dir(dir.join("run")).unwrap();
     let run = |load: &str| {
         fs::write(dir.join("key.conf"), format!("load() {{ {load}; }}\n")).unwrap();
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/lobster-key.sh");
-        let tools = ["cat", "chmod", "id", "mkdir", "mv", "seq", "tr"];
+        let script =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/deb/lobsterdb-key.sh");
+        let tools = ["cat", "chmod", "mv", "seq", "tr"];
         let mut command = common::script(&script, &tools, &dir.join("bin"));
-        command.env("LOBSTER_CONF", &dir).env("LOBSTER_RUN", dir.join("run"));
+        command.env("CREDENTIALS_DIRECTORY", &dir).env("RUNTIME_DIRECTORY", dir.join("run"));
         let output = command.env("LOBSTER_TRIES", "1").output().unwrap();
         (output.status.success(), String::from_utf8(output.stderr).unwrap())
     };
@@ -253,6 +322,5 @@ fn the_key_script_keeps_only_a_complete_key() {
     assert!(run(&format!("cat '{}'; echo", new.display())).0);
     assert_eq!(fs::read(&key).unwrap().len(), 65);
     assert!(run(&format!("cat '{}'", new.display())).0);
-    let mode = std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&key).unwrap().permissions());
-    assert_eq!(mode & 0o777, 0o400);
+    assert_eq!(fs::metadata(&key).unwrap().mode() & 0o777, 0o440);
 }

@@ -31,10 +31,10 @@ ONLY="linux-arm64" scripts/release.sh build
 
 It prints the checksum of each file in `target/release-VERSION`. We ran this script only on a Mac.
 
-Copy the package, and the folder `deploy` for the backup:
+Copy the package:
 
 ```bash
-scp -r target/release-*/lobsterdb_*_arm64.deb deploy HOST:
+scp target/release-*/lobsterdb_*_arm64.deb HOST:
 ```
 
 On the machine, this must show the same checksum as the script:
@@ -52,21 +52,21 @@ show it, or the data goes to the wrong disk:
 findmnt /srv/lobster
 ```
 
-The package keeps the database in `/var/lib/lobsterdb`, and the service runs as the user `lobsterdb`. Make this user and the folders **before** you
-install the package. Nobody can log in as this user:
+The package keeps the database in `/var/lib/lobsterdb` and the backups in `/var/lib/lobsterdb-backup`. The service runs as the user `lobsterdb`. Make this
+user and the folders **before** you install the package. Nobody can log in as this user:
 
 ```bash
 sudo useradd --system --user-group --home-dir /var/lib/lobsterdb --no-create-home --shell /usr/sbin/nologin lobsterdb
 ```
 
 ```bash
-sudo install -d -o root -g root -m 755 /var/lib/lobsterdb && sudo install -d -o lobsterdb -g lobsterdb -m 700 /srv/lobster/data /srv/lobster/backups /srv/lobster/upload
+sudo install -d -o root -g root -m 755 /var/lib/lobsterdb /var/lib/lobsterdb-backup /srv/lobster/backup && sudo install -d -o lobsterdb -g lobsterdb -m 700 /srv/lobster/data
 ```
 
-This shows the folder `data` of the data disk as `/var/lib/lobsterdb`, now and after each start:
+This shows the folders `data` and `backup` of the data disk at these two places, now and after each start:
 
 ```bash
-echo "/srv/lobster/data /var/lib/lobsterdb none bind,nofail,x-systemd.requires-mounts-for=/srv/lobster 0 0" | sudo tee -a /etc/fstab && sudo systemctl daemon-reload && sudo mount /var/lib/lobsterdb
+printf '%s none bind,nofail,x-systemd.requires-mounts-for=/srv/lobster 0 0\n' '/srv/lobster/data /var/lib/lobsterdb' '/srv/lobster/backup /var/lib/lobsterdb-backup' | sudo tee -a /etc/fstab && sudo systemctl daemon-reload && sudo mount /var/lib/lobsterdb && sudo mount /var/lib/lobsterdb-backup
 ```
 
 `nofail` lets the machine start without the data disk, so that you can still log in with SSH. The server does not start then, and the package
@@ -154,15 +154,14 @@ and `lobster shell ssh://HOST` [make their own](server.md#use-it-from-your-compu
 
 The disk must have five times the size of the database: the database, three copies, and the next one.
 
-Do the steps of [Back up each hour](install.md#back-up-each-hour). The folders of its first command and the folder `deploy` are on the machine
-already. The guide of your cloud has the file `/etc/lobster/backup.conf`. When the backup says `uploaded main-….lobster`, look for the
+Do the steps of [Back up each hour](install.md#back-up-each-hour). The guide of your cloud has the file `/etc/lobsterdb/backup.conf`. When the backup says `uploaded main-….lobster`, look for the
 file in the storage of the cloud, and then start the timer.
 
-`journalctl -u lobster-backup` shows the last runs. The metric
+`journalctl -u lobsterdb-backup` shows the last runs. The metric
 `lobster_last_backup_timestamp_seconds` is the time of the last checked copy on the machine, not of
 the last upload.
 
-To change the token of the backup, remove it, and make a new one with the same command as before. This replaces the text of the file:
+To change the token of the backup, remove it, and make a new one with the same command as before:
 
 ```bash
 (cd / && sudo -u lobsterdb lobster token remove /var/lib/lobsterdb/main.lobster backup)
@@ -178,8 +177,8 @@ Delete that file when all is well. On a new machine, make new tokens: a backup h
 
 ## 6. Open it to other computers
 
-**The server and the backup are the same user.** Somebody who takes over the server can also use the backup and its login for the cloud. So for real
-data, keep the port closed and connect [over SSH](server.md#use-it-from-your-computer-over-ssh).
+Do you need this? SSH is enough for your own computer: [Use it from your computer over SSH](server.md#use-it-from-your-computer-over-ssh). With an open
+port, each fault in the server is a larger danger. Read [what the separate user of the backup does not protect](install.md#back-up-each-hour) first.
 
 You need a name in DNS that points to the machine. Give the machine a fixed address first, or the name
 is wrong after a stop. The guide of your cloud has the commands for the firewall. Port 80 must be open to
@@ -207,11 +206,10 @@ install -d -o lobsterdb -g lobsterdb -m 700 /srv/lobster/tls
 install -o lobsterdb -g lobsterdb -m 400 "$live/fullchain.pem" "$live/privkey.pem" /srv/lobster/tls/
 ```
 
-Open the settings of the server with `sudo systemctl edit lobsterdb`. Replace the line `ExecStart=/usr/bin/lobster ...` of step 4 with this one,
-with your name after `--host`. The empty line `ExecStart=` before it must stay:
+Write this line as root into `/etc/lobsterdb/server.conf`, with your name after `--host`:
 
-```text
-ExecStart=/usr/bin/lobster serve /var/lib/lobsterdb/main.lobster --backup-dir /srv/lobster/backups --listen 0.0.0.0:7600 --host db.example.com --tls-cert /srv/lobster/tls/fullchain.pem --tls-key /srv/lobster/tls/privkey.pem
+```sh
+LOBSTERDB_OPTIONS=--listen 0.0.0.0:7600 --host db.example.com --tls-cert /srv/lobster/tls/fullchain.pem --tls-key /srv/lobster/tls/privkey.pem
 ```
 
 ```bash
@@ -225,7 +223,7 @@ in the certificate, also when the firewall is closed:
 echo "127.0.0.1 db.example.com" | sudo tee -a /etc/hosts
 ```
 
-In `/etc/lobster/backup.conf`, add `LOBSTER_URL=https://db.example.com:7600`, and try the backup of
+In `/etc/lobsterdb/backup.conf`, add `LOBSTER_URL=https://db.example.com:7600`, and try the backup of
 step 4 again.
 
 Last, look from another computer whose address the firewall permits. This sends no token:
@@ -239,7 +237,7 @@ certificate. Look at the name and at the files in `/srv/lobster/tls` first.
 
 ## 7. Upgrade
 
-Make a backup with `sudo systemctl start lobster-backup`, and look for it in the storage of the cloud. Keep the package that runs now, for the way back:
+Make a backup with `sudo systemctl start lobsterdb-backup`, and look for it in the storage of the cloud. Keep the package that runs now, for the way back:
 
 ```bash
 mkdir -p before && mv lobsterdb_*.deb before/
@@ -282,7 +280,8 @@ upload: one hour with the timer as it is.
 | Part | Where it ran |
 | --- | --- |
 | The package, its service, the backup by hand and from the timer with `gcloud`, a restore, a restart and a hard reset of the machine | on Google Cloud on 26 December 2026: Debian 12, `e2-small`, 31,500 orders of the sample shop. The database was on the disk of the system |
-| Steps 2, 4, 5 and 8, the settings of step 6, and `dpkg -i` with the same package | on Ubuntu 24.04 with systemd in a container, with a second disk at `/srv/lobster` and a folder in place of the cloud. Without this disk, the server did not start and the package was refused |
+| Steps 2, 4, 5 and 8, the settings of step 6, `dpkg -i` with the same package, and a restart of the machine | on Ubuntu 24.04 with systemd in a container on 27 December 2026, with a second disk at `/srv/lobster` and a folder in place of the cloud. Without this disk, the server did not start and the package was refused |
+| The services for the backup and the key, each with its own user | in containers with Ubuntu 22.04 and 24.04. `gcloud` started within the limits of the backup, and copied nothing. **They did not run on a machine in a cloud:** the trial above had the backup of before, with the user of the server |
 | A token over SSH in step 3, and an update to a newer build | **Did not run** in this form |
 | TLS and a new certificate | Tests with a certificate made for the test. **Certbot did not run** |
 | Step 8 | The two last parts, which delete the old copies and the key, **did not run**, and no secret store of a cloud was used |
@@ -304,57 +303,38 @@ backups again.**
 The key has 64 digits. Save a copy in your password manager. Keep the file `lobster.key` until the
 [last step](#delete-the-key-from-your-computer).
 
-Put the key in the secret store of your cloud and write `/etc/lobster/key.conf`, as the guide of your cloud shows:
+Put the key in the secret store of your cloud and write `/etc/lobsterdb/key.conf`, as the guide of your cloud shows:
 [AWS](deploy-aws.md#encrypt-the-database), [Google Cloud](deploy-gcp.md#encrypt-the-database) or
 [Azure](deploy-azure.md#encrypt-the-database). Then the machine
 gets the key at each start, before the server, and keeps it only in memory:
 
 ```bash
-sudo install -m 755 deploy/lobster-key.sh /usr/local/bin/lobster-key && sudo install -m 644 deploy/lobster-key.service /etc/systemd/system/ && sudo systemctl daemon-reload
-```
-
-The service of the key must run as the user of the server, and before it. Use `sudo systemctl edit lobster-key` with these lines:
-
-```text
-[Unit]
-Before=lobsterdb.service
-
-[Service]
-User=lobsterdb
-Group=lobsterdb
-InaccessiblePaths=/var/lib/lobsterdb /srv/lobster
-```
-
-```bash
-sudo systemctl enable --now lobster-key; systemctl is-active lobster-key
+sudo systemctl enable --now lobsterdb-key; systemctl is-active lobsterdb-key
 ```
 
 When it says `active`, make a backup, stop the server and encrypt the database:
 
 ```bash
-sudo systemctl start lobster-backup && sudo systemctl stop lobsterdb
+sudo systemctl start lobsterdb-backup && sudo systemctl stop lobsterdb
 ```
 
 ```bash
-(cd / && sudo -u lobsterdb lobster key set /var/lib/lobsterdb/main.lobster --new-key-file /run/lobster/key)
+(cd / && sudo -u lobsterdb lobster key set /var/lib/lobsterdb/main.lobster --new-key-file /run/lobsterdb-key/key)
 ```
 
-Add these lines at the end of the settings, with `sudo systemctl edit lobsterdb`. The server then waits for the key:
+Add this line to `/etc/lobsterdb/server.conf`:
 
-```text
-[Unit]
-Requires=lobster-key.service
-After=lobster-key.service
-
-[Service]
-Environment=LOBSTER_KEY_FILE=/run/lobster/key
+```bash
+echo LOBSTER_KEY_FILE=/run/lobsterdb-key/key | sudo tee -a /etc/lobsterdb/server.conf
 ```
+
+The server now starts only when the service of the key has the key:
 
 ```bash
 sudo systemctl start lobsterdb; systemctl is-active lobsterdb
 ```
 
-For a backup from now on, the command `restore` also needs the key: write `sudo -u lobsterdb env LOBSTER_KEY_FILE=/run/lobster/key lobster restore` with the
+For a backup from now on, the command `restore` also needs the key: write `sudo -u lobsterdb env LOBSTER_KEY_FILE=/run/lobsterdb-key/key lobster restore` with the
 same files. A backup from before is not encrypted: restore it **without** the key, and then run the command `key set` again.
 
 ### Delete the copies without encryption
@@ -365,25 +345,25 @@ these steps in this order, so that you always have a copy that opens.
 1. Make a new backup, which is encrypted. The last line shows its name:
 
 ```bash
-sudo systemctl start lobster-backup; sudo journalctl -u lobster-backup -n 5 --no-pager
+sudo systemctl start lobsterdb-backup; sudo journalctl -u lobsterdb-backup -n 5 --no-pager
 ```
 
-2. Check that this backup opens with the key. Write its name for `NEW`:
+2. Check that this backup opens with the key. Write its name for `NEW`. Only root can read both the copy and the key:
 
 ```bash
-(cd / && sudo -u lobsterdb env LOBSTER_KEY_FILE=/run/lobster/key lobster check /srv/lobster/backups/NEW.lobster)
+sudo env LOBSTER_KEY_FILE=/run/lobsterdb-key/key lobster check /var/lib/lobsterdb-backup/copies/NEW.lobster
 ```
 
 3. Go on only when it says `no damage`. Then show all copies on the machine. The names of the backups have their time:
 
 ```bash
-sudo ls -l /srv/lobster/backups /srv/lobster/data
+sudo ls -l /var/lib/lobsterdb-backup/copies /srv/lobster/data
 ```
 
 4. Delete each backup that is older than `NEW`, one by one, and the database from before. Nobody can undo this:
 
 ```bash
-sudo rm -i /srv/lobster/backups/OLD.lobster
+sudo rm -i /var/lib/lobsterdb-backup/copies/OLD.lobster
 ```
 
 ```bash
@@ -406,7 +386,7 @@ The key is now in two places: the secret store and your password manager. Check 
    compares it with the key on the machine, and shows neither of them:
 
 ```bash
-IFS= read -rs COPY && printf '%s' "$COPY" | ssh HOST 'k=$(sudo cat /run/lobster/key) && test -n "$k" && test "$(cat)" = "$k" && echo "the same key" || echo "NOT the same key"'; unset COPY
+IFS= read -rs COPY && printf '%s' "$COPY" | ssh HOST 'k=$(sudo cat /run/lobsterdb-key/key) && test -n "$k" && test "$(cat)" = "$k" && echo "the same key" || echo "NOT the same key"'; unset COPY
 ```
 
 3. Only when it says `the same key`, delete the file:

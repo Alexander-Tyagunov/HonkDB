@@ -1,14 +1,13 @@
 #!/bin/sh
 # Loads the key of an encrypted database from the secret store of the cloud into memory, before the
-# server starts. The file /etc/lobster/key.conf has load(), a function that prints the key.
+# server starts. Root writes the file /etc/lobsterdb/key.conf with load(), a function that prints the key.
 # /run is not on a disk, so a copy of the disks does not have the key.
 set -eu
 umask 077
 
-run=${LOBSTER_RUN:-/run/lobster}
-. "${LOBSTER_CONF:-/etc/lobster}/key.conf"
+run=${RUNTIME_DIRECTORY:?systemd starts this script: systemctl start lobsterdb-key}
+. "${CREDENTIALS_DIRECTORY:?}/key.conf"
 
-mkdir -p "$run"
 # The network or the identity of the machine can need some time after a start.
 tries=0
 is_key() {
@@ -25,9 +24,6 @@ until key=$(load) && is_key "$key"; do
 done
 printf '%s\n' "$key" >"$run/key.new"
 unset key
-# The server in the container is user 65532.
-if test "$(id -u)" -eq 0; then
-    chown 65532:65532 "$run" "$run/key.new"
-fi
-chmod 400 "$run/key.new"
+# The server reads it through its group. Nobody else can open the folder.
+chmod 440 "$run/key.new"
 mv -f "$run/key.new" "$run/key"

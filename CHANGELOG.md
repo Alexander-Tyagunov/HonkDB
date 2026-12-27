@@ -51,6 +51,10 @@ New installers, see [Install](docs/install.md):
 
 - A disk image for a Mac with an Apple processor has the app and the command. A Debian package installs the server as a service on Ubuntu and
   Debian. There is no public download yet: `scripts/release.sh build` makes both files.
+- The Debian package has a [backup each hour](docs/install.md#back-up-each-hour) and a service that gets the key of an encrypted database at the start. Each has
+  a user of its own, and both are off until you write their settings in `/etc/lobsterdb`. The scripts `deploy/lobster-backup.sh` and
+  `deploy/lobster-key.sh` for a container are gone.
+- `lobster serve --backup-group-read` lets the group of the folder read each finished backup.
 - The [guides for a cloud](docs/deploy.md) install this package directly on the machine, as a service. Docker is only for local development.
 
 New in the web app:

@@ -211,13 +211,13 @@ echo "UUID=$(sudo blkid -s UUID -o value /dev/nvme1n1) /srv/lobster ext4 default
 Now do steps 1 to 3 of [deploy.md](deploy.md).
 
 **A limit of this guide:** each program on the machine can use the role of the machine. So someone who takes over such a program can add backups, and
-read the key of step 8. The settings of the server in [Back up each hour](install.md#back-up-each-hour) close the address of the role for LobsterDB.
+read the key of step 8. The package closes the address of the role for the server of LobsterDB.
 Run no other programs on this machine.
 
 ## 6. The upload
 
-Install the AWS CLI on the machine with the script of AWS. Do not use the snap: the backup runs as `lobsterdb`, whose home folder is not in `/home`, and
-snaps [do not start for such a user](https://snapcraft.io/docs/home-outside-home) without a change of the system.
+Install the AWS CLI on the machine with the script of AWS. Do not use the snap: it does not start
+with the limits of the backup.
 
 AWS signs the script. Its [install guide](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) shows the public key under "Verify the
 install script". Copy this text into the file `aws-cli-key.asc` on the machine, and look at it:
@@ -244,16 +244,9 @@ sudo bash install.sh --system
 
 It does not update itself. To update it, get the script again, check it in the same way and run it.
 
-Make the folder for the settings, which only root can open:
-
-```bash
-sudo install -d -o root -g root -m 700 /etc/lobster
-```
-
-Write `/etc/lobster/backup.conf` as root, for example with `sudo nano`, and with the name of your bucket and your region:
+Write `/etc/lobsterdb/backup.conf` as root, for example with `sudo nano`, and with the name of your bucket and your region:
 
 ```sh
-BACKUP_DIR=/srv/lobster/backups
 export AWS_DEFAULT_REGION=us-east-1
 upload() { aws s3 cp --only-show-errors "$1" s3://my-lobster-backups-4711/backups/; }
 ```
@@ -296,7 +289,7 @@ The role of the machine can read only this secret
 aws iam put-role-policy --role-name lobster --policy-name key --policy-document "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"secretsmanager:GetSecretValue\",\"Resource\":\"$KEY\"}]}"
 ```
 
-On the machine, write `/etc/lobster/key.conf` as root, with your region
+On the machine, write `/etc/lobsterdb/key.conf` as root, with your region
 ([get the value](https://docs.aws.amazon.com/secretsmanager/latest/userguide/retrieving-secrets_cli.html)). The
 AWS CLI is from step 6:
 
@@ -331,7 +324,7 @@ Prices for US East (N. Virginia), read on 2026-12-23. Look at the pages before y
 | Backups | from $0.023 for each GB and month ([S3](https://aws.amazon.com/s3/pricing/)). With one copy each hour for 30 days, and 7 more days as an [old version](https://docs.aws.amazon.com/AmazonS3/latest/userguide/intro-lifecycle-rules.html), S3 holds about 890 copies |
 
 For a large database, these copies are the main cost: 1 GB of data is about $20 each month. Set
-`OnCalendar=daily` in the timer, or fewer days in `lifecycle.json`.
+[another time](install.md#back-up-each-hour) in the timer, or fewer days in `lifecycle.json`.
 
 ## Delete everything
 

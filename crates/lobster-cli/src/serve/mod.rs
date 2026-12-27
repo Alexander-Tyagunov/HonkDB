@@ -3,6 +3,7 @@
 //! The server uses HTTP/1.1 only. It is simple, and attacks on the streams of HTTP/2 cannot occur.
 
 mod api;
+mod backups;
 mod clock;
 mod errors;
 mod export;
@@ -47,6 +48,7 @@ use crate::log;
 use crate::mcp::docs::WebAddress;
 use crate::token::Tokens;
 use api::App;
+use backups::Backups;
 use guard::Hosts;
 use limits::Limits;
 use listen::{Incoming, Listeners};
@@ -92,6 +94,11 @@ pub struct Args {
     /// Let an admin token write backups to this directory
     #[arg(long)]
     backup_dir: Option<PathBuf>,
+    /// Let the group of the directory of --backup-dir read the backups, for a service that runs as
+    /// another user and takes them away
+    #[cfg(unix)]
+    #[arg(long, requires = "backup_dir")]
+    backup_group_read: bool,
     /// The memory for the server in MiB. The default is the limit of the container or service, or
     /// 1024. It is at most 70% of the computer
     #[arg(long, value_parser = clap::value_parser!(u32).range(256..))]
@@ -181,11 +188,11 @@ pub fn run(args: Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> R
             args.db.display()
         );
     }
-    if let Some(dir) = &args.backup_dir
-        && !dir.is_dir()
-    {
-        bail!("{} is not a directory", dir.display());
-    }
+    #[cfg(unix)]
+    let for_group = args.backup_group_read;
+    #[cfg(not(unix))]
+    let for_group = false;
+    let backups = args.backup_dir.map(|dir| Backups::new(dir, for_group)).transpose()?;
     let tokens = Tokens::of(&args.db);
     if tokens.is_empty() {
         eprintln!("there are no tokens yet: lobster token add {} NAME", args.db.display());
@@ -194,7 +201,7 @@ pub fn run(args: Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> R
     if public.is_some() && args.hosts.is_empty() {
         eprintln!("clients can use this server only under its address: add --host NAME for a name");
     }
-    let mut app = App::new(db, args.db, tokens, limits, args.backup_dir, args.web_address);
+    let mut app = App::new(db, args.db, tokens, limits, backups, args.web_address);
     app.hosts = Hosts::new(args.hosts);
     let state = runtime.block_on(async {
         let listeners = Listeners::open(listen, args.socket.as_deref()).await?;

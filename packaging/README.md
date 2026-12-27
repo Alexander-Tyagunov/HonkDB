@@ -6,7 +6,7 @@ How LobsterDB gets to a computer, and why. [docs/install.md](../docs/install.md)
 | Package | State |
 | --- | --- |
 | `macos/`: a disk image with the app and the command | built, and tested on one Mac |
-| `deb/`: a Debian package with the server as a service | built for arm64 and amd64, tested in containers, and for amd64 on one machine with Debian 12 |
+| `deb/`: a Debian package with the server, the backup and the key as services | built for arm64 and amd64, tested in containers, and for amd64 on one machine with Debian 12 |
 | `Dockerfile`: an image with the server | exists |
 | An image with the web app, for the administration | waits, see below |
 | A package for Amazon Linux and Fedora (`.rpm`) | later, with the same service |
@@ -16,13 +16,18 @@ How LobsterDB gets to a computer, and why. [docs/install.md](../docs/install.md)
 
 - The server listens only on this computer. A package never opens it to others, and makes no token.
 - The server does not run as root. Only its user can open the folder with the data.
+- The backup and the key have a user of their own, and are off until their owner writes the settings and switches them on.
+- A package has no file for the settings, so an update never asks about them or replaces them.
 - An update or a removal never deletes a database.
 - A package has the programs that `scripts/release.sh` made, and builds nothing itself.
 
 ## Tests of the Debian package
 
 Tests 1 to 17 passed at commit `1bdbf914`, in containers: those with systemd on Ubuntu 24.04 for ARM, and those without it
-on Ubuntu 22.04 for ARM and on Debian 12 for both platforms. **The package changed after that, and tests 18 to 21 are new.**
+on Ubuntu 22.04 for ARM and on Debian 12 for both platforms. Tests 18 to 21 came after that. **On 2026-12-27, the
+package got the services for the backup and the key.** With a build for tests, [deb/test/service.sh](deb/test/service.sh) passed after that in containers
+with Ubuntu 22.04 and 24.04 on Intel, and so did tests 7, 11, 14 and 15 by hand on Ubuntu 24.04. **Not repeated since then:** Debian 12, ARM, another
+system language, and the image with the final build.
 Each test needs a new container or machine, with systemd if the test does not say otherwise, and example data only:
 
 1. A new installation on Ubuntu 22.04, Ubuntu 24.04 and Debian 12. The program starts, and the package has the licenses.
@@ -56,6 +61,17 @@ Each test needs a new container or machine, with systemd if the test does not sa
 20. `/usr/sbin/policy-rc.d` answers 101: an installation starts nothing, and an update leaves the old server running. Both
     say why. With the answers 0 and 104, the server starts.
 21. An update directly after five starts in ten seconds: the server runs, although systemd refuses a sixth start.
+22. After an installation, the timer of the backup and the service for the key are off, and there are no settings. Without the settings, both are
+    an error, and the server still runs.
+23. A backup within its limits: it cannot open the database, the key or the settings. The copy has the mode `640`.
+24. Within the limits of the server, while a backup runs: no look into its process, no copies, no token, and no address of the login of a cloud.
+25. A link, a pipe, a folder and the database itself in place of a copy: no upload, and the next backup works.
+26. A backup without the server is an error, and does not start it.
+27. The timer and the key after an update, a removal, a purge, when masked, and when `/usr/sbin/policy-rc.d` answers 101. A removal deletes the key from
+    the memory.
+28. `/etc/fstab` has a disk for one of the two folders that is not mounted: the installation stops and says why.
+29. An encrypted database: the server gets the key before it starts, and does not start without it.
+30. An update of a machine whose owner installed an earlier backup by hand: both go on, and the new timer is off.
 
 [deb/test/service.sh](deb/test/service.sh) has the tests that need systemd, for a new container. It removes
 `/usr/sbin/policy-rc.d` there first, because the image of Ubuntu forbids that packages start services.
