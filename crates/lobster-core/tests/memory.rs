@@ -223,11 +223,11 @@ fn an_old_note_is_gone_and_its_topic_is_free() {
     let test = shop("memory-until");
     let db = &test.db;
     let now = Timestamp::now().micros();
-    let soon = Timestamp::from_micros(now + 300_000);
+    let soon = Timestamp::from_micros(now + 2_000_000);
     AGENT.remember(db, NewNote { until: soon, ..note("sale", "20% off") }).unwrap();
     OWNER.remember(db, NewNote { until: soon, ..note("hours", "10 to 4") }).unwrap();
     assert_eq!(AGENT.recall(db, ask("sale")).notes.len(), 1);
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    std::thread::sleep(std::time::Duration::from_millis(2_100));
     assert!(AGENT.recall(db, ask("sale")).notes.is_empty());
     assert!(AGENT.recall(db, everything()).notes.is_empty());
     assert_eq!(AGENT.remember(db, note("sale", "over")).unwrap().version, 2);
@@ -490,11 +490,11 @@ fn a_recall_follows_the_links_of_a_note() {
     assert_eq!((left.notes.len(), left.notes[0].id, left.notes[0].links.len()), (1, rule, 0));
     let missing = OWNER.remember(db, linked("a", "b", &[price]));
     assert_eq!(code(missing), ErrorCode::RecordNotFound);
-    let soon = Timestamp::from_micros(Timestamp::now().micros() + 50_000);
+    let soon = Timestamp::from_micros(Timestamp::now().micros() + 2_000_000);
     let short = NewNote { until: soon, ..note("sale", "20% off") };
     let old = OWNER.remember(db, short).unwrap().id;
     OWNER.remember(db, linked("prices", "See the sale.", &[old])).unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(80));
+    std::thread::sleep(std::time::Duration::from_millis(2_100));
     let over = OWNER.remember(db, linked("a", "b", &[old]));
     assert_eq!(code(over), ErrorCode::RecordNotFound);
     let many = OWNER.remember(db, linked("a", "b", &[1, 2, 3, 4, 5, 6, 7, 8, 9]));
