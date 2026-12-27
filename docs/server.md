@@ -148,6 +148,7 @@ the server are encrypted with the same key. The token file is not encrypted.
 | `POST /v1/query` | read | `{"query": "...", "max_rows": 100, "zone": "Europe/Berlin"}`; only `query` is necessary. `params` has [values](#values-in-a-query) | columns, rows and statistics |
 | `POST /v1/pattern` | read | `{"pattern": "...", "values": ["..."]}`, see [patterns](#try-a-pattern) | what the pattern means, and what fits |
 | `POST /v1/recall` | read | `{"text": "refund"}`, see [the contract](api/README.md#memory) | notes of the [memory](memory.md) |
+| `POST /v1/content` | read | `{"ask": "outline", "path": "index"}`, see [Read the content](website.md#read-the-content) | the types, drafts, versions and pages of a [website](website.md) |
 | `POST /v1/write` | write | `{"changes": [...]}` | the new ids, after the data is on the disk |
 | `GET /v1/file?collection=bills&id=7&field=scan` | read | | the file, as a download |
 | `PUT /v1/file?collection=bills&id=7&field=scan` | write | the bytes of the file, at most 25 MiB, and the header `Honk-File-Name` | the number of the change |
@@ -204,7 +205,8 @@ numbers can be different later if another client writes first. Other writes wait
 schema change is checked, but its effect on existing records is not in the list.
 
 The same request changes the schema: `create_collection`, `add_fields`, `create_index`, and operations for rules, choices, automatic
-numbers, checks and computed fields. [Fields and rules](fields.md) shows each of them.
+numbers, checks and computed fields. [Fields and rules](fields.md) shows each of them. The operations for the content of a website are in
+[Website content](website.md#change-a-draft), and the answer has one member of `content` for each of them.
 
 An error has a code for programs, a message, and often a hint:
 `{"error": {"code": "not_unique", "message": "...", "hint": "..."}}`. [The contract](api/README.md#errors) lists all

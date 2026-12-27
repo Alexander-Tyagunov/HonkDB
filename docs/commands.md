@@ -148,6 +148,17 @@ Without a name, each command shows what exists. With a name and a rule, it sets 
 [HonkQuery](honkquery.md) describes the rules of triggers and scheduled actions, and
 [the server](server.md#tokens) those of roles.
 
+## Website content
+
+[Website content](website.md) describes the types, drafts and versions. `read` and `write` print JSON.
+
+| Command | Effect |
+| --- | --- |
+| `honk content create DB` | makes the collections |
+| `honk content read DB ASK` | reads types, drafts, versions or pages, for example `'{"ask": "documents"}'` |
+| `honk content write DB FILE` | saves a JSON list of changes. `-` is the standard input. `--dry-run` saves nothing, and `--reason TEXT` is for the history |
+| `honk content publish DB --to FOLDER` | writes the published site to a folder. `--origin ADDRESS`, `--site-version ID` and `--max-size MB` change what it writes |
+
 ## Memory
 
 [Memory](memory.md) describes the notes. `recall` and `remember` print JSON.

@@ -99,6 +99,11 @@ impl Limits {
         self.grants.get(&of.number).is_some_and(|granted| granted.read.is_none())
     }
 
+    /// Returns `true` when the client can write all records of a collection.
+    pub(crate) fn writes_all(&self, of: &Collection) -> bool {
+        self.grants.get(&of.number).is_some_and(|granted| matches!(granted.write, Some(None)))
+    }
+
     /// Returns `true` when the client can read this record of a collection.
     pub(crate) fn shows(
         &self,

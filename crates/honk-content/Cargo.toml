@@ -1,0 +1,17 @@
+[package]
+name = "honk-content"
+description = "Website content for HonkDB: types of blocks, trees of blocks, versions and pages"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+repository.workspace = true
+
+[dependencies]
+honk-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

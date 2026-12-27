@@ -5,7 +5,7 @@ use std::io;
 use std::sync::{Arc, Mutex};
 
 use honk_core::Database;
-use honk_store::Storage;
+use honk_core::Storage;
 
 use super::common::TestDb;
 

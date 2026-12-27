@@ -373,6 +373,31 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Recalled" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/content:
+    parameters: [{ $ref: "#/components/parameters/RequestCheck" }]
+    post:
+      operationId: content
+      x-read: true
+      tags: [data]
+      summary: Read the content of a website - types, drafts, versions and published pages
+      x-role: read
+      x-state: draft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ContentRequest" }
+      responses:
+        "200":
+          description: The members depend on ask
+          headers:
+            Honk-Request-Id: { $ref: "#/components/headers/RequestId" }
+            Honk-Api-Version: { $ref: "#/components/headers/ApiVersion" }
+            Honk-Request-Check: { $ref: "#/components/headers/RequestCheck" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContentAnswer" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/file:
     parameters:
       - { $ref: "#/components/parameters/RequestCheck" }
@@ -779,6 +804,7 @@ components:
               - $ref: "#/components/schemas/RenameField"
               - $ref: "#/components/schemas/RenameCollection"
               - $ref: "#/components/schemas/NoteChange"
+              - $ref: "#/components/schemas/ContentChange"
               - $ref: "#/components/schemas/OtherChange"
         dry_run: { type: boolean, default: false }
         reason: { type: string }
@@ -942,6 +968,161 @@ components:
           properties:
             op: { const: create_memory }
             collection: { type: [string, "null"], description: "The name, or memories without one" }
+    ContentChange:
+      description: >-
+        An operation for the content of a website. docs/website.md explains them. The ids are JSON numbers. The answer
+        has one member of content for each of them. A token with a role of the database needs the rights for the collections. Another
+        token needs the role admin for set_type, delete_type, publish, go_back and erase_version, or can try them with dry_run.
+      x-state: draft
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [op]
+          properties:
+            op: { const: create_content }
+        - type: object
+          additionalProperties: false
+          required: [op, name, definition]
+          properties:
+            op: { const: set_type }
+            name: { type: string }
+            definition: { type: object }
+            expected: { type: [string, "null"], description: The SHA-256 of the definition that the client read. A type that exists needs it }
+        - type: object
+          additionalProperties: false
+          required: [op, name, expected]
+          properties:
+            op: { const: delete_type }
+            name: { type: string }
+            expected: { type: string, description: The SHA-256 of the definition that the client read }
+        - type: object
+          additionalProperties: false
+          required: [op, path, block]
+          properties:
+            op: { const: add_document }
+            path: { type: string, description: "Such as blog/first, or index for the first page" }
+            block: { $ref: "#/components/schemas/NewBlock" }
+        - type: object
+          additionalProperties: false
+          required: [op, document, path, seen]
+          properties:
+            op: { const: move_document }
+            document: { type: integer, description: The id of a document }
+            path: { type: string }
+            seen: { $ref: "#/components/schemas/Revision" }
+        - type: object
+          additionalProperties: false
+          required: [op, document, seen]
+          properties:
+            op: { const: delete_document }
+            document: { type: integer, description: The id of a document }
+            seen: { $ref: "#/components/schemas/Revision" }
+        - type: object
+          additionalProperties: false
+          required: [op, at, blocks]
+          properties:
+            op: { const: add_blocks }
+            at: { $ref: "#/components/schemas/BlockPlace" }
+            blocks: { type: array, items: { $ref: "#/components/schemas/NewBlock" } }
+        - type: object
+          additionalProperties: false
+          required: [op, block, settings]
+          properties:
+            op: { const: set_block }
+            block: { $ref: "#/components/schemas/BlockId" }
+            seen: { $ref: "#/components/schemas/Revision", description: Not needed for a block that the same request added or changed }
+            settings: { type: object, description: Only the values that change. A null removes one }
+        - type: object
+          additionalProperties: false
+          required: [op, block, at]
+          properties:
+            op: { const: move_block }
+            block: { $ref: "#/components/schemas/BlockId" }
+            seen: { $ref: "#/components/schemas/Revision", description: Not needed for a block that the same request added or changed }
+            at: { $ref: "#/components/schemas/BlockPlace" }
+        - type: object
+          additionalProperties: false
+          required: [op, block]
+          properties:
+            op: { const: delete_block }
+            block: { $ref: "#/components/schemas/BlockId" }
+            seen: { $ref: "#/components/schemas/Revision", description: Not needed for a block that the same request added or changed }
+        - type: object
+          additionalProperties: false
+          required: [op, document, version]
+          properties:
+            op: { const: restore_document }
+            document: { type: integer, description: The id of a document }
+            version: { type: integer }
+            seen: { type: [integer, "null"], description: The revision that the client read. A deleted document does not need it }
+        - type: object
+          additionalProperties: false
+          required: [op, documents, expected]
+          properties:
+            op: { const: publish }
+            documents: { type: array, items: { type: integer } }
+            expected: { type: [integer, "null"], description: "The version that visitors see now, or null for none" }
+            sha256: { type: [string, "null"], description: From the answer of a dry run. Only a dry run can be without it }
+            label: { type: [string, "null"] }
+        - type: object
+          additionalProperties: false
+          required: [op, version, expected]
+          properties:
+            op: { const: go_back }
+            version: { type: integer }
+            expected: { type: integer, description: The version that visitors see now }
+        - type: object
+          additionalProperties: false
+          required: [op, version]
+          properties:
+            op: { const: erase_version }
+            version: { type: integer }
+    Revision:
+      description: >-
+        The revision of the document that the client read. If the same block changed after it, nothing is saved, and the error
+        is record_changed.
+      x-state: draft
+      type: integer
+    BlockId:
+      description: The id of a block, or the name that a new block got in the same request with as
+      x-state: draft
+      type: [integer, string]
+    NewBlock:
+      x-state: draft
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type: { type: string, description: The name of its type }
+        as: { type: [string, "null"], description: A name for the later operations of the same request. The answer has the ids in names }
+        settings: { type: object }
+        slots:
+          description: For the name of a slot, the blocks in it
+          type: object
+          additionalProperties: { type: array, items: { $ref: "#/components/schemas/NewBlock" } }
+    BlockPlace:
+      description: Exactly one of into, before and after. With into, the place is the end of the slot.
+      x-state: draft
+      type: object
+      additionalProperties: false
+      properties:
+        into: { oneOf: [{ $ref: "#/components/schemas/BlockId" }, { type: "null" }] }
+        slot: { type: [string, "null"] }
+        before: { oneOf: [{ $ref: "#/components/schemas/BlockId" }, { type: "null" }] }
+        after: { oneOf: [{ $ref: "#/components/schemas/BlockId" }, { type: "null" }] }
+    ContentRequest:
+      description: docs/website.md has the members for each ask. The server refuses unknown ones.
+      x-state: draft
+      type: object
+      required: [ask]
+      properties:
+        ask: { enum: [documents, outline, block, draft, drafts, preview, find, changes, types, versions, version, pages] }
+    ContentAnswer:
+      description: >-
+        docs/website.md has the members for each ask. An answer about a draft has its revision. With next, there is more, and its
+        member goes into the next request.
+      x-state: draft
+      type: object
     Vector:
       description: The meaning of a text, from a model of the client. Without it, the small model of HonkDB makes one. Only vectors with the same model and as many numbers are compared.
       x-state: draft
@@ -1122,6 +1303,7 @@ components:
         triggers: { type: array, items: { type: object } }
         ran: { type: array, x-state: draft, items: { $ref: "#/components/schemas/Ran" }, description: "Only with run, and never in a repeated answer" }
         notes: { type: array, x-state: draft, items: { $ref: "#/components/schemas/SavedNote" }, description: "One for each remember, and never in a repeated answer" }
+        content: { type: array, x-state: draft, items: { type: object }, description: "One for each change of the website content, in their order, and never in a repeated answer" }
     DryRun:
       type: object
       required: [committed, dry_run, types, records, more]
@@ -1160,6 +1342,7 @@ components:
         triggers: { type: array, items: { type: object } }
         ran: { type: array, x-state: draft, items: { $ref: "#/components/schemas/Ran" } }
         notes: { type: array, x-state: draft, items: { $ref: "#/components/schemas/SavedNote" } }
+        content: { type: array, x-state: draft, items: { type: object }, description: "One for each change of the website content, in their order" }
     Difference:
       type: object
       required: [collection, before, after]

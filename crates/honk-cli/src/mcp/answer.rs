@@ -203,9 +203,18 @@ pub fn saved(text: String) -> String {
             return short;
         }
     }
-    let keep = |name: &String, _: &mut Json| ["committed", "dry_run", "change"].contains(&&**name);
+    let kept = ["committed", "dry_run", "change", "content"];
     let mut answer = answer;
-    answer.retain(keep);
+    answer.retain(|name, _| kept.contains(&&**name));
+    // A publish needs the sha256 of its dry run, however many pages it has.
+    for done in answer.get_mut("content").and_then(Json::as_array_mut).into_iter().flatten() {
+        if let Some(members) = done.as_object_mut() {
+            members.retain(|_, value| !value.is_array() && !value.is_object());
+        }
+    }
+    if answer.get("content").is_some_and(|done| done.to_string().len() > MAX_ANSWER / 2) {
+        answer.remove("content");
+    }
     answer.insert("cut_help".into(), "the rest was too long for one answer".into());
     Json::Object(answer).to_string()
 }

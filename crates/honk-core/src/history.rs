@@ -139,6 +139,8 @@ pub(crate) struct OpenChange {
     pub(crate) gives_back: bool,
     /// An operation of the memory writes now, so a note is not a normal record.
     pub(crate) writes_note: bool,
+    /// The position of the collection that an operation of the website content writes now.
+    pub(crate) content: Option<usize>,
     pub(crate) triggers: Triggers,
     pub(crate) rule_time: RuleTime,
     pub(crate) work: ChangeWork,

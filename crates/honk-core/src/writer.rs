@@ -204,6 +204,7 @@ impl<'s> Writer<'s> {
         let c = self.writable(collection)?;
         self.note_touched(c);
         self.check_note(c, None, Some(values))?;
+        self.check_content(c)?;
         if id.is_some() {
             self.refuse_id()?;
         }
@@ -292,6 +293,7 @@ impl<'s> Writer<'s> {
             new[*f] = value.clone().into_owned();
         }
         self.check_note(c, Some(&old), Some(&new))?;
+        self.check_content(c)?;
         let target = &self.catalog.collections[c];
         numbers::check_update(&target.fields, &old, &new)?;
         check_values(target, &new)?;
@@ -329,6 +331,7 @@ impl<'s> Writer<'s> {
         let old = self.load(c, id)?;
         self.check_old(c, id, &old)?;
         self.check_note(c, Some(&old), None)?;
+        self.check_content(c)?;
         numbers::check_delete(&self.catalog.collections[c], id, &old)?;
         self.keep(c, id, Some(&old), false)?;
         self.txn.delete(&self.catalog.collections[c].records_tree(), &keys::record(id))?;

@@ -3,7 +3,7 @@
 use super::*;
 
 /// Calls a tool. Returns the text of the answer, and `true` for an error.
-async fn call(server: &Server, token: &str, tool: &str, args: &Json) -> (Json, bool) {
+pub async fn call(server: &Server, token: &str, tool: &str, args: &Json) -> (Json, bool) {
     let call = rpc("tools/call", &json!({ "name": tool, "arguments": args }));
     let head = format!("Authorization: Bearer {token}\r\n");
     let (status, body) =
@@ -16,7 +16,7 @@ async fn call(server: &Server, token: &str, tool: &str, args: &Json) -> (Json, b
     (answer, body["result"]["isError"] == true)
 }
 
-async fn write(server: &Server, role: Role, changes: Json) -> (u16, Json) {
+pub async fn write(server: &Server, role: Role, changes: Json) -> (u16, Json) {
     let body = json!({ "changes": changes }).to_string();
     let (status, body) = server.send(role, "POST", "/v1/write", &body).await;
     (status, serde_json::from_str(&body).unwrap())
