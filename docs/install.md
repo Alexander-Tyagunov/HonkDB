@@ -258,6 +258,8 @@ export CURL_CA_BUNDLE=/etc/lobsterdb-server.pem
 upload() { env -u CURL_CA_BUNDLE gcloud storage cp --quiet "$1" gs://my-lobster-backups-4711; }
 ```
 
+The command `az` for Azure can use this variable too, which we did not test. If its upload fails, write `env -u CURL_CA_BUNDLE` before each `az`.
+
 Then start the backup one time as above. It must say `uploaded main-….lobster`.
 
 ### Before you install it again
