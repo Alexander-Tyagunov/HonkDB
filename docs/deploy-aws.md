@@ -80,6 +80,8 @@ ROLE=$(aws cloudformation describe-stack-resource --stack-name shop --logical-re
 
 **These steps delete the machine, the database and all backups for good.** Keep a copy first.
 
+**A copy of an encrypted database opens only with its key.** So before you delete the secret, look for the key in your password manager.
+
 If you gave the machine an Elastic IP, release it first. If you encrypted the database, first delete the policy and the secret, with the names from
 [above](#connect-to-it). AWS keeps the secret for 30 more days. The stack does not know these parts, and can fail to remove its own because of them:
 
@@ -460,8 +462,8 @@ aws ec2 delete-volume --volume-id vol-...
 aws ec2 delete-security-group --group-id $SG && aws ec2 delete-key-pair --key-name lobster
 ```
 
-If you encrypted the database, first delete the policy and the secret. AWS keeps the secret for 30 more
-days:
+**A copy of an encrypted database opens only with its key.** So before you delete the secret, look for the key in your password manager.
+If you encrypted the database, first delete the policy and the secret. AWS keeps the secret for 30 more days:
 
 ```bash
 aws iam delete-role-policy --role-name lobster --policy-name key && aws secretsmanager delete-secret --secret-id lobster-key

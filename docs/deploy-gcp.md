@@ -381,7 +381,12 @@ gcloud compute firewall-rules delete lobster-ssh && gcloud compute networks dele
 gcloud iam service-accounts delete lobster@$PROJECT.iam.gserviceaccount.com
 ```
 
-If you encrypted the database, also `gcloud secrets delete lobster-key`.
+**A copy of an encrypted database opens only with its key.** So before you delete the secret, look for the key in your password manager. If you encrypted
+the database, also delete the secret. Nobody can undo this ([delete](https://docs.cloud.google.com/secret-manager/docs/delete-secrets)):
+
+```bash
+gcloud secrets delete lobster-key
+```
 
 This deletes all objects and the bucket ([rm](https://docs.cloud.google.com/sdk/gcloud/reference/storage/rm)):
 
