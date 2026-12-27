@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use anyhow::ensure;
 use lobster_core::{Computed, Database, Field, Type, Value, Writer};
 use lobster_plot::settings::KINDS;
 use lobster_plot::{Bars, Kind, Measure, Order, Plot, Source};
@@ -22,6 +23,8 @@ struct Shop {
     db: Database,
     maker: Arc<Maker>,
     has_token: Arc<AtomicBool>,
+    /// Nobody can read the tokens.
+    is_broken: Arc<AtomicBool>,
     dir: TestDir,
     _running: Running,
 }
@@ -57,16 +60,20 @@ impl Shop {
             add(&db, city, count);
         }
         let has_token = Arc::new(AtomicBool::new(true));
-        let can = Arc::clone(&has_token);
+        let is_broken = Arc::new(AtomicBool::new(false));
+        let (can, broken) = (Arc::clone(&has_token), Arc::clone(&is_broken));
         let options = Options {
             memory: 64 << 20,
-            can_publish: Box::new(move |name| Ok(name == "site" && can.load(Ordering::Relaxed))),
+            can_publish: Box::new(move |name| {
+                ensure!(!broken.load(Ordering::Relaxed), "the file of the tokens is damaged");
+                Ok(name == "site" && can.load(Ordering::Relaxed))
+            }),
             log: Box::new(|_| {}),
         };
         let shelf = Shelf::make(&dir.join("pages")).unwrap();
         let maker = Arc::new(Maker::new(db.clone(), Views::of(&path), shelf, options).unwrap());
         let running = maker.start().unwrap();
-        Self { db, maker, has_token, dir, _running: running }
+        Self { db, maker, has_token, is_broken, dir, _running: running }
     }
 
     fn publish(&self, draft: &Draft) -> Id {
@@ -227,6 +234,22 @@ fn a_view_ends_with_its_token() {
     shop.has_token.store(true, Ordering::Relaxed);
     sleep(Duration::from_millis(100));
     assert!(shop.page(&id).is_none(), "another token with this name does not bring it back");
+}
+
+#[test]
+fn no_page_is_there_while_nobody_can_read_the_tokens() {
+    let shop = Shop::new("views-broken");
+    let id = shop.publish(&draft(Measure::Count));
+    shop.is_broken.store(true, Ordering::Relaxed);
+    shop.wait(|own| own.state == State::Waiting && shop.page(&own.id).is_none());
+    let end = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < end {
+        assert!(shop.page(&id).is_none(), "a reading put the page back");
+        sleep(Duration::from_millis(1));
+    }
+    shop.is_broken.store(false, Ordering::Relaxed);
+    shop.wait(|own| own.state == State::Shown);
+    assert!(shop.page(&id).is_some());
 }
 
 #[test]

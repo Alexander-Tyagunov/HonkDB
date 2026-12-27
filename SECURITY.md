@@ -457,7 +457,8 @@ A live view is one chart that people without an account can read, see [the guide
 - **Only a permitted token publishes, changes or stops a view:** an `admin` token, or one that the owner permitted with `lobster token publish` on the
   computer of the database. A `write` token alone cannot do it, and an agent has no tool for it. A token with a role of the database cannot even see the list.
 - **A view ends with the right of its token.** The server looks each 5 seconds. A removed token, an old one and one without the right stop their views, and
-  the page is gone. When the server cannot read the list of views or the tokens, it takes all pages away.
+  the page is gone. When the server cannot read the list of views or the tokens, it takes all
+  pages away, and makes no page until it can read both again.
 - **No page has single records**, and groups with fewer than 5 records are not shown, as in a [live frame](#the-numbers-of-a-live-frame).
 - **Nothing new goes out by itself.** The definition has the names of the groups and the formulas that the publisher saw. Another name goes into "Other", also
   when its group is large. Another formula, or another field for the name of a linked record, takes the page away. All queries of a page read one state of the database.

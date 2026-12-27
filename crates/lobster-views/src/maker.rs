@@ -97,7 +97,9 @@ pub struct Maker {
     views: Views,
     shelf: Shelf,
     options: Options,
-    known: Mutex<HashMap<Id, Known>>,
+    /// It is `None` while nobody knows which views may be there: before the first good look, and after
+    /// a look that failed. No page can come on the shelf then.
+    known: Mutex<Option<HashMap<Id, Known>>>,
     /// Only one of the keeper and a change of a person takes pages away at one time.
     keeping: Mutex<()>,
     is_ended: Arc<AtomicBool>,
@@ -187,20 +189,28 @@ impl Maker {
     fn keep(&self) {
         let result = self.look();
         let was_told = self.is_told.swap(result.is_err(), Ordering::Relaxed);
-        if let Err(error) = result {
-            // Nobody knows now which views may be there.
-            locked(&self.known).clear();
-            let _ = self.shelf.sweep(|_| false);
-            if !was_told {
-                let text = format!("cannot look at live views: {error:#}");
-                (self.options.log)(Event::Problem(&text));
-            }
+        if let Err(error) = result
+            && !was_told
+        {
+            let text = format!("cannot look at live views: {error:#}");
+            (self.options.log)(Event::Problem(&text));
         }
     }
 
-    /// Takes away each page that may not be there. It runs also directly after a change of a person.
+    /// Takes away each page that may not be there, and all pages after an error. It runs also directly
+    /// after a change of a person.
     fn look(&self) -> Result<()> {
         let _turn = locked(&self.keeping);
+        let result = self.take_away();
+        if result.is_err() {
+            // First this, so that no reading on its way puts a page back.
+            *locked(&self.known) = None;
+            let _ = self.shelf.sweep(|_| false);
+        }
+        result
+    }
+
+    fn take_away(&self) -> Result<()> {
         let snapshot = self.db.read()?;
         let mut views = self.views.all()?;
         views.retain(|view| view.stopped.is_none() && !view.is_over());
@@ -216,7 +226,10 @@ impl Maker {
             }
             may.insert(view.id.clone(), view);
         }
-        let mut known = locked(&self.known);
+        let mut place = locked(&self.known);
+        let is_first = place.is_none();
+        // An error below leaves the place empty.
+        let mut known = place.take().unwrap_or_default();
         known.retain(|id, known| may.get(id).is_some_and(|view| *view == known.view));
         for (id, known) in known.iter_mut().filter(|(_, known)| known.made.is_some()) {
             if *known.catalog == *snapshot.catalog() {
@@ -230,7 +243,13 @@ impl Maker {
             }
         }
         self.shelf.sweep(|id| known.get(id).is_some_and(|known| known.made.is_some()))?;
-        self.shelf.say_alive()
+        self.shelf.say_alive()?;
+        *place = Some(known);
+        if is_first {
+            // The readings waited for this.
+            self.wake_all();
+        }
+        Ok(())
     }
 
     /// Makes all pages that are due, the oldest first.
@@ -240,6 +259,7 @@ impl Maker {
         let mut due = Vec::new();
         for view in views.into_iter().filter(|view| view.stopped.is_none() && !view.is_over()) {
             let known = locked(&self.known);
+            let Some(known) = known.as_ref() else { return };
             let own = known.get(&view.id);
             if own.is_none_or(|own| own.is_due(&view, snapshot.catalog())) {
                 due.push((own.map(|own| own.tried), view));
@@ -272,6 +292,7 @@ impl Maker {
         // It holds the lock of the views, which the keeper also needs before it stops one.
         let work = || {
             let mut known = locked(&self.known);
+            let Some(known) = known.as_mut() else { return Ok(()) };
             let own = known.entry(view.id.clone()).or_insert_with(|| Known {
                 view: view.clone(),
                 catalog: Arc::default(),
@@ -349,7 +370,7 @@ impl Maker {
         let views = self.views.all()?;
         let all = locked(&self.known);
         let listed = |view: View| {
-            let own = all.get(&view.id).filter(|own| own.view == view);
+            let own = all.as_ref().and_then(|all| all.get(&view.id)).filter(|own| own.view == view);
             let is_over = view.is_over();
             let state = match own {
                 _ if view.stopped.is_some() => State::Stopped,
