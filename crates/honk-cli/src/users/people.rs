@@ -246,6 +246,10 @@ impl UserFile {
                 return refused(format!("{error:#}"));
             }
         }
+        // This person can have records with the old name, from before a new `honk user setup`.
+        if name.is_some_and(|name| !name.eq_ignore_ascii_case(&old)) {
+            self.removed.push(old);
+        }
         let user = &mut self.users[place];
         if let Some(name) = name {
             user.name.clone_from(name);

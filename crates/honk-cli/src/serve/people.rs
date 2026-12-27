@@ -33,9 +33,6 @@ impl App {
         peer: Peer,
         slot: &mut Option<Incoming>,
     ) -> Step<(Reply, String)> {
-        let Ok(_place) = Arc::clone(&self.joins).try_acquire_owned() else {
-            return Err(Reply::busy());
-        };
         let body = slot.take().ok_or_else(Reply::crashed)?;
         let body = tokio::time::timeout(JOIN_TIME, Limited::new(body, MAX_JOIN).collect()).await;
         let late = |_| Reply::error(Code::REQUEST_TIMEOUT, "the request did not arrive in time");
@@ -47,8 +44,16 @@ impl App {
         errors::check(&body)?;
         // The error of the parser could repeat the one-time password.
         let joining = parse::<Joining>(&body).map_err(Reply::without_values)?;
+        // After the body, so that slow bodies of strangers do not keep the places.
+        let Ok(place) = Arc::clone(&self.joins).try_acquire_owned() else {
+            return Err(Reply::busy());
+        };
         let app = Arc::clone(self);
-        let work = tokio::task::spawn_blocking(move || people::join(app.users.db(), &joining));
+        let work = tokio::task::spawn_blocking(move || {
+            // The work goes on when the client is gone, and it keeps its place until its end.
+            let _place = place;
+            people::join(app.users.db(), &joining)
+        });
         let joined = work.await.map_err(|_| Reply::crashed())?.map_err(|error| {
             log::error(&format!("{error:#}"));
             Reply::error(Code::INTERNAL, "the server cannot use the file of its users, see its log")

@@ -32,6 +32,9 @@ fn the_first_admin_selects_a_name_and_has_no_end() {
     assert_eq!(name(&joined), "anna");
     let user = Users::of(&db).find(&keys.token).unwrap().unwrap();
     assert_eq!((user.name.as_str(), user.role, user.last_day), ("anna", Role::Admin, None));
+    // Records can have the old name, so nobody gets it without a question.
+    let error = add_app(&db, "Honk", Role::Read, None, None).unwrap_err().to_string();
+    assert!(error.contains("there was a user 'Honk'"), "{error}");
     let error = setup(&db, "bo").unwrap_err().to_string();
     assert!(error.contains("'anna' is an admin already"), "{error}");
     // Only the first one can select a name.

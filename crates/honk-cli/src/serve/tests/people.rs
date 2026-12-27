@@ -295,3 +295,47 @@ async fn a_computer_changes_its_keys_with_a_signature_of_the_old_one() {
     assert_eq!(list["users"][3]["computers"].as_array().unwrap().len(), 1);
     server.stop().await;
 }
+
+/// Strangers can keep connections open, but not the places for the people that join.
+#[tokio::test(flavor = "multi_thread")]
+async fn slow_bodies_do_not_stop_others_from_joining() {
+    let server = Server::start().await;
+    let mut slow = Vec::new();
+    for _ in 0..20 {
+        let mut one = server.connect().await;
+        let head = "POST /v1/join HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 200\r\n\r\n{";
+        one.write_all(head.as_bytes()).await.unwrap();
+        slow.push(one);
+    }
+    sleep(Duration::from_millis(200)).await;
+    let password = invite(&path(&server), "Admin", false).unwrap();
+    assert_eq!(join(&server, &Keys::new().unwrap(), &password, "phone").await.0, 200);
+    drop(slow);
+    server.stop().await;
+}
+
+/// Another program holds the file of the users at the first moment of a day.
+#[tokio::test(flavor = "multi_thread")]
+async fn many_requests_at_a_locked_file_leave_the_others_alone() {
+    let server = Server::start().await;
+    let users = path(&server).with_file_name("shop.honk.users");
+    let text = fs::read_to_string(&users).unwrap();
+    let mut json: Json = serde_json::from_str(&text).unwrap();
+    for user in json["users"].as_array_mut().unwrap() {
+        for key in user["keys"].as_array_mut().unwrap() {
+            key["used"] = (key["used"].as_i64().unwrap() - 1).into();
+        }
+    }
+    fs::write(&users, json.to_string()).unwrap();
+    let lock = honk_views::files::lock(&users).unwrap();
+    // More than the threads of the runtime for such work, which are 512.
+    for _ in 0..600 {
+        assert_eq!(server.send(Role::Read, "GET", "/v1/info", "").await.0, 200);
+    }
+    let body = insert("a").to_string();
+    let write = server.send(Role::Admin, "POST", "/v1/write", &body);
+    let (status, _) = timeout(Duration::from_secs(5), write).await.unwrap();
+    assert_eq!(status, 200);
+    drop(lock);
+    server.stop().await;
+}

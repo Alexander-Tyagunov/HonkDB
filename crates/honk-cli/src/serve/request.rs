@@ -400,15 +400,16 @@ fn login(app: &Arc<App>, from: IpAddr, parts: &Parts, seen: &mut Seen) -> Step<S
     Err(Reply::error(Code::UNAUTHORIZED, message))
 }
 
-/// Writes the day of the first request of a day into the file of the users. The request does not wait.
+/// Writes the day of the first request of a day into the file of the users. The request does not wait,
+/// and all requests together use one thread for it.
 fn keep_day(app: &Arc<App>, token: &Signed) {
-    if !app.users.is_first_today(token) {
+    if !app.users.note_day(token, Instant::now()) {
         return;
     }
-    let (app, token) = (Arc::clone(app), token.clone());
+    let app = Arc::clone(app);
     tokio::task::spawn_blocking(move || {
-        if let Err(error) = app.users.keep_day(&token) {
-            log::error(&format!("cannot save the day of a token: {error:#}"));
+        if let Err(error) = app.users.save_days() {
+            log::error(&format!("cannot save the day of a user, next try in a minute: {error:#}"));
         }
     });
 }

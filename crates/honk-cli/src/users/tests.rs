@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
 use std::fs;
+use std::time::{Duration, Instant};
 
 use honk_core::Database;
 use honk_views::files::read;
@@ -262,15 +263,26 @@ fn the_file_gets_the_day_of_the_last_use() {
     let secret = add_app(&db, "a", Role::Read, None, None).unwrap();
     let users = Users::of(&db);
     let user = users.find(&secret).unwrap().unwrap();
-    assert!(!users.is_first_today(&user));
+    assert!(!users.note_day(&user, Instant::now()));
     change(&db, |file| {
         file.users[0].keys[0].used -= 3;
         Ok(())
     })
     .unwrap();
-    assert!(users.is_first_today(&user));
-    users.keep_day(&user).unwrap();
-    assert!(!users.is_first_today(&user));
+    let now = Instant::now();
+    assert!(users.note_day(&user, now));
+    assert!(!users.note_day(&user, now), "one thread is enough");
+    // A file that nobody can write stops only this work, and the next try comes a minute later.
+    let new = with_suffix(&path(&db), ".new");
+    fs::create_dir(&new).unwrap();
+    assert!(users.save_days().is_err());
+    assert!(!users.note_day(&user, now));
+    let later = Instant::now() + Duration::from_secs(61);
+    assert!(users.note_day(&user, later));
+    fs::remove_dir(&new).unwrap();
+    users.save_days().unwrap();
+    assert!(!users.note_day(&user, later));
+    assert_eq!(load(&path(&db)).unwrap().users[0].keys[0].used, today());
     assert!(users.has(&user).unwrap(), "the day changes no right");
 }
 
