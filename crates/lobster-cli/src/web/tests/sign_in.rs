@@ -93,14 +93,14 @@ async fn a_session_ends_on_the_server() {
     assert!(web.is_signed_in(&bo).await);
 
     // The owner removes only the token at the server. The next request with data ends the session.
-    token::remove(&web.db, "bo").unwrap();
+    users::remove(&web.db, "bo").unwrap();
     assert_eq!(web.call(&bo, "/api/query", &json!({ "query": "items" })).await.status, 401);
     assert!(!web.is_signed_in(&bo).await);
     accounts::add(&web.db, "cleo", "read", 1, PASSWORD).unwrap();
     let cleo = web.sign_in("cleo").await;
     accounts::run(Command::Remove { db: web.db.clone(), name: "cleo".into() }).unwrap();
     assert!(!web.is_signed_in(&cleo).await);
-    assert!(token::remove(&web.db, "cleo").is_err(), "the token is gone too");
+    assert!(users::remove(&web.db, "cleo").is_err(), "the token is gone too");
 }
 
 /// WEB-09, WEB-18: a new password also gives a new token.
@@ -108,17 +108,22 @@ async fn a_session_ends_on_the_server() {
 async fn an_old_copy_of_the_accounts_is_useless_after_a_new_password() {
     let web = Web::start().await;
     let [tokens, all] =
-        ["tokens", "web-accounts"].map(|end| web.dir.join(format!("shop.lobster.{end}")));
+        ["users", "web-accounts"].map(|end| web.dir.join(format!("shop.lobster.{end}")));
     let is_valid =
-        |token: &ServerToken| token::Tokens::of(&web.db).find(token.expose()).unwrap().is_some();
-    let count = || fs::read_to_string(&tokens).unwrap().matches("\"anna\"").count();
+        |token: &ServerToken| users::Users::of(&web.db).find(token.expose()).unwrap().is_some();
+    let count = || {
+        let file: Json = serde_json::from_slice(&fs::read(&tokens).unwrap()).unwrap();
+        let users = file["users"].as_array().unwrap();
+        let anna = users.iter().find(|user| user["name"] == "anna").unwrap();
+        anna["keys"].as_array().unwrap().len()
+    };
     let open = |password: &str| Accounts::of(&web.db).open("anna", password).unwrap();
     let new = "a completely new sentence";
     let (_, old) = open(PASSWORD).unwrap();
     let old_accounts = fs::read(&all).unwrap();
 
     // The program stops after step 1: the old password works, and the sign-in removes the rest.
-    token::add_next(&web.db, "anna", old.expose(), "lob_nobody_has_this").unwrap();
+    users::add_next(&web.db, "anna", old.expose(), "lob_nobody_has_this").unwrap();
     assert_eq!(count(), 2);
     web.sign_in("anna").await;
     assert_eq!(count(), 1);
@@ -134,10 +139,11 @@ async fn an_old_copy_of_the_accounts_is_useless_after_a_new_password() {
 
     // It stops after step 2: the new password works, and its sign-in removes the old token.
     let mut file: Json = serde_json::from_slice(&fs::read(&tokens).unwrap()).unwrap();
-    let list = file["tokens"].as_array_mut().unwrap();
-    let mut entry = list.iter().find(|token| token["name"] == "anna").unwrap().clone();
-    entry["sha256"] = token::hash(old.expose()).into();
-    list.push(entry);
+    let list = file["users"].as_array_mut().unwrap();
+    let anna = list.iter_mut().find(|user| user["name"] == "anna").unwrap();
+    let mut key = anna["keys"][0].clone();
+    key["sha256"] = token::hash(old.expose()).into();
+    anna["keys"].as_array_mut().unwrap().push(key);
     fs::write(&tokens, file.to_string()).unwrap();
     assert!(is_valid(&old) && is_valid(&next));
     assert_eq!(web.try_sign_in("anna", new, "").await.0.status, 200);

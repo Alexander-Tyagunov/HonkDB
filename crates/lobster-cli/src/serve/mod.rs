@@ -49,7 +49,7 @@ use tokio::task::JoinSet;
 
 use crate::log;
 use crate::mcp::docs::WebAddress;
-use crate::token::Tokens;
+use crate::users::Users;
 use api::App;
 use backups::Backups;
 use guard::Hosts;
@@ -199,9 +199,9 @@ pub fn run(args: Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> R
     #[cfg(not(unix))]
     let for_group = false;
     let backups = args.backup_dir.map(|dir| Backups::new(dir, for_group)).transpose()?;
-    let tokens = Tokens::of(&args.db);
-    if tokens.is_empty() {
-        eprintln!("there are no tokens yet: lobster token add {} NAME", args.db.display());
+    let users = Users::of(&args.db);
+    if users.is_empty() {
+        eprintln!("there are no users yet: lobster user add {} NAME", args.db.display());
     }
     let runtime = new_runtime()?;
     if public.is_some() && args.hosts.is_empty() {
@@ -209,7 +209,7 @@ pub fn run(args: Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> R
     }
     #[cfg(unix)]
     let views = views::Board::open(args.views, &db, &args.db, limits.query_memory);
-    let mut app = App::new(db, args.db, tokens, limits, backups, args.web_address);
+    let mut app = App::new(db, args.db, users, limits, backups, args.web_address);
     #[cfg(unix)]
     {
         app.views = views;
@@ -376,17 +376,17 @@ impl Private {
         Ok(Self { db, path: path.into(), limits })
     }
 
-    /// Runs until `stop`. The socket is in the folder `dir`, and the tokens are beside the path `tokens`.
+    /// Runs until `stop`. The socket is in the folder `dir`, and the users are beside the path `users`.
     pub fn run(
         self,
         dir: &Path,
-        tokens: &Path,
+        users: &Path,
         ready: tokio::sync::oneshot::Sender<()>,
         stop: impl Future<Output = ()>,
     ) -> Result<()> {
         let runtime = new_runtime()?;
         let views = views::Board::of_owner(&self.db, &self.path, self.limits.query_memory);
-        let mut app = App::new(self.db, self.path, Tokens::of(tokens), self.limits, None, None);
+        let mut app = App::new(self.db, self.path, Users::of(users), self.limits, None, None);
         app.views = views;
         let state = runtime.block_on(async {
             let listeners = Listeners::open(None, Some(dir)).await?;
@@ -428,7 +428,7 @@ pub async fn run_for_test(
 ) {
     let listeners = Listeners::open(None, Some(&dir)).await.unwrap();
     ready.send(()).unwrap();
-    let app = App::new(db, path.clone(), Tokens::of(&path), Limits::new(256 << 20), None, None);
+    let app = App::new(db, path.clone(), Users::of(&path), Limits::new(256 << 20), None, None);
     let _ = serve(listeners, None, app, std::future::pending()).await;
 }
 

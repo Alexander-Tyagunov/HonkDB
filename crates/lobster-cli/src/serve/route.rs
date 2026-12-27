@@ -9,7 +9,7 @@ use hyper::{Method, StatusCode};
 use super::errors::{Code, Problem};
 use super::export::Lines;
 use super::limits::Place;
-use crate::token::Role;
+use crate::users::Role;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Route {
@@ -73,7 +73,7 @@ impl Route {
         match self {
             Self::Health => ("healthz", Method::GET, None),
             Self::Ready => ("readyz", Method::GET, None),
-            Self::Metrics => ("metrics", Method::GET, Some(Role::Admin)),
+            Self::Metrics => ("metrics", Method::GET, Some(Role::Backup)),
             Self::Info => ("info", Method::GET, Some(Role::Read)),
             Self::Describe => ("describe", Method::GET, Some(Role::Read)),
             Self::Schema => ("schema", Method::GET, Some(Role::Read)),
@@ -86,7 +86,7 @@ impl Route {
             Self::Load => ("load", Method::POST, Some(Role::Write)),
             // It has values that are not in the database any more, so a reader cannot see it.
             Self::History => ("history", Method::POST, Some(Role::Write)),
-            Self::Backup => ("backup", Method::POST, Some(Role::Admin)),
+            Self::Backup => ("backup", Method::POST, Some(Role::Backup)),
             Self::GetFile => ("get_file", Method::GET, Some(Role::Read)),
             Self::PutFile => ("put_file", Method::PUT, Some(Role::Write)),
             #[cfg(unix)]

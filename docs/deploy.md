@@ -119,7 +119,7 @@ This makes a token on the machine and writes it directly to a new file on your c
 screen, not in the history of the shell and not in the arguments of a program:
 
 ```bash
-(umask 077 && set -C && f=~/.lobster/cloud.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(ssh HOST 'cd / && sudo -u lobsterdb lobster token add /var/lib/lobsterdb/main.lobster laptop --role read')" && case "$token" in *[^0-9a-z_]*) false ;; lob_*) printf 'Authorization: Bearer %s\n' "$token" > "$f" ;; *) false ;; esac || { echo "No token was saved." >&2; false; })
+(umask 077 && set -C && f=~/.lobster/cloud.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(ssh HOST 'cd / && sudo -u lobsterdb lobster user add /var/lib/lobsterdb/main.lobster laptop --role read')" && case "$token" in *[^0-9a-z_]*) false ;; lob_*) printf 'Authorization: Bearer %s\n' "$token" > "$f" ;; *) false ;; esac || { echo "No token was saved." >&2; false; })
 ```
 
 The token can read the complete database, and ends after 90 days. [Tokens](server.md#tokens) shows the other roles.
@@ -133,7 +133,7 @@ If the command says `No token was saved.`, look for the reason:
 - **The connection stopped.** The token can exist on the machine. Remove it too, and run the command again.
 
 ```bash
-ssh HOST 'cd / && sudo -u lobsterdb lobster token remove /var/lib/lobsterdb/main.lobster laptop'
+ssh HOST 'cd / && sudo -u lobsterdb lobster user remove /var/lib/lobsterdb/main.lobster laptop'
 ```
 
 Open a tunnel and keep it open:
@@ -165,7 +165,7 @@ the last upload.
 To change the token of the backup, remove it, and make a new one with the same command as before:
 
 ```bash
-(cd / && sudo -u lobsterdb lobster token remove /var/lib/lobsterdb/main.lobster backup)
+(cd / && sudo -u lobsterdb lobster user remove /var/lib/lobsterdb/main.lobster backup)
 ```
 
 ## 5. Restore

@@ -39,7 +39,7 @@ export function copyLine(text, name) {
 /** What a person needs before they can publish, or `null` when all is there. */
 export function whyNot({ is_on: isOn, can_publish: canPublish }) {
   if (!isOn) return "This database server makes no live views. Its owner can switch them on with the option --views.";
-  if (!canPublish) return "This account cannot publish. The owner can permit it on the computer of the database, with lobster token publish.";
+  if (!canPublish) return "This account cannot publish. The owner can permit it on the computer of the database, with lobster user publish.";
   return null;
 }
 

@@ -484,7 +484,7 @@ fn why_not(listing: &Listing) -> Option<&'static str> {
     }
     (!listing.can_publish).then_some(
         "This token cannot publish. The owner can permit it on the computer of the database, with \
-         lobster token publish.",
+         lobster user publish.",
     )
 }
 

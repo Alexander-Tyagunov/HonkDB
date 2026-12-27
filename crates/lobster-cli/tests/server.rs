@@ -50,7 +50,7 @@ fn the_program_keeps_its_file_its_secrets_and_the_good_writes() {
     let dir = common::directory("server");
     let db = dir.join("shop.lobster");
     assert!(lobster(&["demo"], &db, &[]).status.success());
-    let output = lobster(&["token", "add"], &db, &["test", "--role", "write"]);
+    let output = lobster(&["user", "add"], &db, &["test", "--role", "write"]);
     let token = String::from_utf8(output.stdout).unwrap().trim().to_owned();
     assert!(token.starts_with("lob_"));
 

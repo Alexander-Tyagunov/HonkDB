@@ -51,8 +51,8 @@ REFUSED = [
     "lobster check a/b.lobster", "lobster check '/etc/passwd'", "lobster check '~/shop.lobster'", "lobster check ..",
     "lobster check .", "lobster check -", "lobster export shop.lobster orders --output /tmp/a.csv",
     # Commands and options that are not in the list.
-    "lobster", "lobster serve shop.lobster", "lobster mcp shop.lobster", "lobster token add shop.lobster claude",
-    "lobster token remove shop.lobster claude", "lobster purge shop.lobster users 7", "lobster upgrade shop.lobster",
+    "lobster", "lobster serve shop.lobster", "lobster mcp shop.lobster", "lobster user add shop.lobster claude",
+    "lobster user remove shop.lobster claude", "lobster purge shop.lobster users 7", "lobster upgrade shop.lobster",
     "lobster restore a.lobster b.lobster --replace", "lobster repair shop.lobster --remove",
     "lobster key new lobster.key", "lobster history shop.lobster --keep none",
     "lobster check shop.lobster --key-file lobster.key", "lobster check shop.lobster --help",

@@ -39,7 +39,7 @@ async fn start() -> (Server, [String; 2]) {
     assert_eq!(status, 200, "{body}");
     let path = server.dir.join("shop.lobster");
     let secrets = [("anna", "clerk"), ("bert", "helper")]
-        .map(|(name, role)| token::add(&path, name, Role::Write, Some(role), Some(1)).unwrap());
+        .map(|(name, role)| users::add_app(&path, name, Role::Write, Some(role), Some(1)).unwrap());
     (server, secrets)
 }
 
@@ -175,7 +175,7 @@ async fn a_missing_role_and_one_that_does_not_work_give_the_same_answer() {
     let (server, [anna, _]) = start().await;
     let server = server.restart_after(break_clerk).await;
     let path = server.dir.join("shop.lobster");
-    let carl = token::add(&path, "carl", Role::Write, Some("no_such_role"), Some(1)).unwrap();
+    let carl = users::add_app(&path, "carl", Role::Write, Some("no_such_role"), Some(1)).unwrap();
     for request in &requests() {
         let broken = compared(&server, &anna, "", request).await;
         assert!(broken.0.starts_with("http/1.1 403"), "{request:?}: {broken:?}");
@@ -190,7 +190,7 @@ async fn the_answer_about_the_role_comes_before_the_body() {
     let (server, [anna, _]) = start().await;
     let server = server.restart_after(break_clerk).await;
     let path = server.dir.join("shop.lobster");
-    let carl = token::add(&path, "carl", Role::Write, Some("no_such_role"), Some(1)).unwrap();
+    let carl = users::add_app(&path, "carl", Role::Write, Some("no_such_role"), Some(1)).unwrap();
     let good = insert("a");
     let dry = json!({ "changes": good["changes"], "dry_run": true });
     let unknown = json!({ "changes": [{ "op": "delete", "collection": "gone", "id": 1 }] });
@@ -397,10 +397,10 @@ fn a_role_that_does_not_work_gets_no_token() {
     .unwrap();
     drop(db);
     break_clerk(&path);
-    let add = |role| token::add(&path, role, Role::Write, Some(role), Some(1));
+    let add = |role| users::add_app(&path, role, Role::Write, Some(role), Some(1));
     let error = add("clerk").unwrap_err().to_string();
     assert!(error.contains("does not work"), "{error}");
-    assert!(!path.with_extension("lobster.tokens").exists());
+    assert!(!path.with_extension("lobster.users").exists());
     add("helper").unwrap();
     // While a server has the file open, the command cannot look into it. The server refuses the
     // client.

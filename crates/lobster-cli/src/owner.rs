@@ -284,7 +284,7 @@ pub struct RoleArgs {
     /// For example: read customers, products; write orders where total < 100
     #[arg(conflicts_with = "remove")]
     rule: Option<String>,
-    /// Remove this role. Its tokens can then do nothing
+    /// Remove this role. No user can have it
     #[arg(long, requires = "name")]
     remove: bool,
     /// Do not ask before a change on another computer. It is for scripts
@@ -300,6 +300,9 @@ impl RoleArgs {
         let is_change = name.is_some();
         anyhow::ensure!(!is_change || remove || rule.is_some(), "give a rule, or --remove");
         let mut target = Target::open(&db, &remote, open)?;
+        if let (Some(name), true, Target::File(_)) = (&name, remove, &target) {
+            crate::users::check_unused(&db, name)?;
+        }
         if let Some(name) = &name {
             let now = target.roles()?.into_iter().find(|role| role.name == *name);
             let now = now.map(|role| role.rule);

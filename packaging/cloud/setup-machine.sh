@@ -83,8 +83,11 @@ test "$(curl -qs --retry 5 --retry-connrefused --noproxy '*' http://127.0.0.1:76
 header=/etc/lobsterdb/backup.header
 if ! test -s "$header"; then
     db=/var/lib/lobsterdb/main.lobster
-    runuser -u lobsterdb -- lobster token remove "$db" backup >/dev/null 2>&1 || true
-    token=$(runuser -u lobsterdb -- lobster token add "$db" backup --role admin --no-end)
+    if runuser -u lobsterdb -- lobster user list "$db" | grep -q '^backup '; then
+        token=$(runuser -u lobsterdb -- lobster user token "$db" backup)
+    else
+        token=$(runuser -u lobsterdb -- lobster user add "$db" backup --role backup --no-end)
+    fi
     case $token in lob_*[!0-9a-z_]* | "") fail "lobster gave no token" ;; lob_*) ;; *) fail "lobster gave no token" ;; esac
     printf 'Authorization: Bearer %s\n' "$token" >"$header.new"
     mv "$header.new" "$header"

@@ -115,7 +115,7 @@ a database with the first file format. The answer to the repeated write then cou
 - A token with a **role of the database** sees and changes only some collections and records. It uses the
   routes of `write`, and the engine refuses what the role does not permit. It cannot read the history or
   change the schema.
-- `lobster token add DB NAME --role write --can read,insert,update` permits only these operations. The names are
+- `lobster user add DB NAME --role write --can read,insert,update` permits only these operations. The names are
   `read`, `insert`, `update`, `delete` and `schema`. Without `--can`, the role permits all of its operations.
   `PUT /v1/file` is an `update`. (Draft, and not built yet)
   - `schema` and `update` need `read`, because their answers and errors show data. The command refuses a token without it, and names what is missing.
@@ -769,7 +769,7 @@ After `409 key_reused`, an SDK MUST NOT try again: two calls have the same key, 
 - Only an `admin` gets the member `roles`. A token with a role of the database gets `403 not_allowed`.
 
 `/v1/views` is a draft for the desktop app and the web app, and no SDK has it. `GET` lists the [live views](../live-views.md). `POST` has the member `act`:
-`preview`, `publish`, `stop` or `remove`. It needs an `admin` token, or one that the owner permitted with `lobster token publish`. A token with a role of the
+`preview`, `publish`, `stop` or `remove`. It needs an `admin` token, or one that the owner permitted with `lobster user publish`. A token with a role of the
 database gets 403 for both. A server without `--views` gives an empty list, and `409 no_views` for a change.
 
 `POST /v1/load` writes many records in one transaction. The body is NDJSON (`application/x-ndjson`): one JSON value in each line. The first line

@@ -68,10 +68,10 @@ impl Shop {
 
     /// Makes a token for each role and starts the server of the database `db`.
     pub fn serve(&mut self, more: &[&str]) {
-        for role in ["read", "write", "admin"] {
+        for (role, notes) in [("read", "use"), ("write", "add"), ("admin", "none")] {
             private(
                 &self.dir.join(role),
-                &self.finish(&["token", "add", "db", role, "--role", role]),
+                &self.finish(&["user", "add", "db", role, "--role", role, "--knowledge", notes]),
             );
         }
         let mut server = super::lobster();

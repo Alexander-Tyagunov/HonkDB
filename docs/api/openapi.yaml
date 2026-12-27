@@ -165,7 +165,7 @@ paths:
                 act: { type: string, enum: [preview, publish, stop, remove] }
       responses:
         "200":
-          description: The server permits this only for an admin token, or for a token from lobster token publish
+          description: The server permits this only for an admin token, or for a token from lobster user publish
           headers:
             Lobster-Request-Id: { $ref: "#/components/headers/RequestId" }
             Lobster-Api-Version: { $ref: "#/components/headers/ApiVersion" }

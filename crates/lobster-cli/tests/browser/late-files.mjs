@@ -100,7 +100,7 @@ test("WEB-09: after a sign-out that the page does not know, no file comes out", 
 });
 
 test("WEB-09: after a change of the role, no file comes out", async () => {
-  const tokens = path.join(data.dir, "shop.lobster.tokens");
+  const tokens = path.join(data.dir, "shop.lobster.users");
   for (const [name, person] of [["Preview", "dora"], ["Download", "emil"]]) {
     const page = await signIn(person);
     const { file } = await start(page, name);

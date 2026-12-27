@@ -20,7 +20,7 @@ use super::commands::{self, Origin};
 use super::definition::{Folder, Id};
 use super::pause;
 use crate::serve::socket::Socket;
-use crate::token;
+use crate::users;
 use crate::web::identity::SOCKET;
 use crate::web::memory::Memory;
 use crate::web::ports::Ports;
@@ -179,11 +179,11 @@ impl Frames {
     fn token(
         &self,
         name: &str,
-        role: token::Role,
+        role: users::Role,
         only: Option<&str>,
         days: Option<u16>,
     ) -> PathBuf {
-        let secret = token::add(&self.path, name, role, only, days).unwrap();
+        let secret = users::add_app(&self.path, name, role, only, days).unwrap();
         let file = self.dir.join(format!("{name}.token"));
         fs::write(&file, secret).unwrap();
         fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
@@ -201,7 +201,7 @@ impl Frames {
 
     /// Publishes as an owner does, with the command. The name of the token is the one of the file.
     async fn publish(&self, name: &str, prepared: &Json) -> Published {
-        let token = self.token(name, token::Role::Write, Some("viewer"), Some(1));
+        let token = self.token(name, users::Role::Write, Some("viewer"), Some(1));
         self.try_publish(name, prepared, token, "yes").await.unwrap()
     }
 

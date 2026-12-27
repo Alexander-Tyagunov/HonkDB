@@ -243,7 +243,7 @@ A [live view](live-views.md) is a chart as a web page that updates itself. Other
 **Live views** on the left side then has the chart, with its state, its link and the code for a website. **Change** keeps the link.
 **Stop** takes the page away at once, for everybody.
 
-Your account can publish after the owner permits it with [`lobster token publish`](live-views.md#who-can-publish). Without this
+Your account can publish after the owner permits it with [`lobster user publish`](live-views.md#who-can-publish). Without this
 right, you see the list and cannot change it. With `lobster web-view` and a file on your computer, you are the owner. The links then
 work only on this computer, while the command that **Live views** shows runs in a terminal. The numbers stay new while the Web view is open.
 

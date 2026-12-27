@@ -65,7 +65,7 @@ impl Server {
         let db = path.to_str().unwrap();
         run(&["new", db]);
         let setup = read_json("setup.json");
-        let owner = run(&["token", "add", db, "owner", "--role", "admin"]);
+        let owner = run(&["user", "add", db, "owner", "--role", "admin"]);
         let options = list(&setup["options"]).iter().chain(options);
         let child = common::lobster()
             .args(["serve", db, "--listen", "127.0.0.1:0"])
@@ -89,7 +89,10 @@ impl Server {
         let answer = server.send(&json!({ "path": "/v1/write", "token": "owner", "json": body }));
         assert_eq!(answer.status, 200, "{}", answer.body);
         for (name, role) in setup["tokens"].as_object().unwrap() {
-            let token = run(&["token", "add", db, name, "--role", role.as_str().unwrap()]);
+            let notes = setup["knowledge"][name].as_str().unwrap_or("none");
+            let role = role.as_str().unwrap();
+            let args = ["user", "add", db, name, "--role", role, "--knowledge", notes];
+            let token = run(&args);
             server.tokens.insert(name.clone(), token);
         }
         server

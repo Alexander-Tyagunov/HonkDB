@@ -108,7 +108,7 @@ fn the_backup_script_uploads_and_keeps_three_copies() {
     let place = Place::new("backup-script");
     let db = place.dir.join("main.lobster");
     lobster(&["new"], &db, &[]);
-    let token = lobster(&["token", "add"], &db, &["backup", "--role", "admin"]);
+    let token = lobster(&["user", "add"], &db, &["backup", "--role", "backup"]);
 
     let child = common::lobster()
         .arg("serve")

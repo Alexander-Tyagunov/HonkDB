@@ -15,7 +15,7 @@ let readers;
 
 before(async () => {
   data = await shop([], PAGES);
-  data.run(["token", "publish", "shop.lobster", "anna"]);
+  data.run(["user", "publish", "shop.lobster", "anna"]);
   [app, browser, readers] = await Promise.all([web(data), chrome(), port(data.dir, PAGES)]);
 });
 after(end);

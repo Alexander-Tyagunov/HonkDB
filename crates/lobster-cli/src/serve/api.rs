@@ -41,7 +41,7 @@ use crate::history;
 use crate::lines::{Stop, Unread};
 use crate::mcp::Client;
 use crate::mcp::docs::WebAddress;
-use crate::token::{Role, Tokens};
+use crate::users::{Role, Users};
 use crate::values::Form;
 use crate::{describe, log, mcp, notes, owner, pattern};
 
@@ -58,7 +58,7 @@ pub struct App {
     pub(super) db: Database,
     path: PathBuf,
     pub(super) disk: Disk,
-    pub(super) tokens: Tokens,
+    pub(super) users: Users,
     pub(super) logins: Logins,
     pub hosts: Hosts,
     /// Another one after each start.
@@ -84,7 +84,7 @@ impl App {
     pub fn new(
         db: Database,
         path: PathBuf,
-        tokens: Tokens,
+        users: Users,
         limits: Limits,
         backups: Option<Backups>,
         web: Option<WebAddress>,
@@ -126,7 +126,7 @@ impl App {
             db,
             path,
             disk,
-            tokens,
+            users,
             logins: Logins::default(),
             hosts: Hosts::default(),
             instance: random_id(),
@@ -508,7 +508,7 @@ impl App {
             max_memory: self.limits.query_memory,
             timeout: Some(self.limits.query_time),
             started: Some(start),
-            can_read_history: client.role >= Role::Write,
+            can_read_history: client.role.permits(Role::Write),
         };
         Ok((view, args.query, options))
     }

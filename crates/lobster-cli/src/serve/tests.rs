@@ -28,7 +28,7 @@ use super::listen::Listeners;
 use super::tls::Tls;
 use super::{State, serve};
 use crate::test_dir::TestDir;
-use crate::token::{self, Role, Tokens};
+use crate::users::{self, Role, Users};
 
 mod contract;
 mod disk;
@@ -98,7 +98,7 @@ impl Server {
         .unwrap();
         let path = dir.join("shop.lobster");
         let tokens = [Role::Read, Role::Write, Role::Admin]
-            .map(|role| token::add(&path, &format!("{role:?}"), role, None, Some(1)).unwrap());
+            .map(|role| users::add_app(&path, &format!("{role:?}"), role, None, Some(1)).unwrap());
         Self::run(listeners, dir, db, tokens, tls, limits, Clock::default())
     }
 
@@ -113,7 +113,7 @@ impl Server {
     ) -> Self {
         let path = dir.join("shop.lobster");
         let backups = Some(Backups::new(dir.to_path_buf(), false).unwrap());
-        let mut app = App::new(db.clone(), path.clone(), Tokens::of(&path), limits, backups, None);
+        let mut app = App::new(db.clone(), path.clone(), Users::of(&path), limits, backups, None);
         app.clock = clock.clone();
         #[cfg(unix)]
         if dir.join("views").exists() {
@@ -265,7 +265,7 @@ async fn each_role_can_do_only_its_part() {
     for (method, path, body, needed) in cases {
         for role in [Role::Read, Role::Write, Role::Admin] {
             let (status, answer) = server.send(role, method, path, body).await;
-            let expected = if role >= needed { 200 } else { 403 };
+            let expected = if role.permits(needed) { 200 } else { 403 };
             assert_eq!(status, expected, "{role:?} {path}: {answer}");
         }
         for head in ["", "Authorization: Bearer lob_0\r\n", "Authorization: Basic YTpi\r\n"] {
@@ -763,7 +763,7 @@ async fn a_token_with_a_role_of_the_database_sees_only_its_records() {
     assert_eq!(server.insert(Role::Admin, "unseen").await.0, 200);
 
     let path = server.dir.join("shop.lobster");
-    let secret = token::add(&path, "anna", Role::Write, Some("sales"), Some(1)).unwrap();
+    let secret = users::add_app(&path, "anna", Role::Write, Some("sales"), Some(1)).unwrap();
     let head = format!("Authorization: Bearer {secret}\r\n");
     let send = async |method: &str, path: &str, body: &str| {
         exchange(server.connect().await, request(method, path, &head, body)).await
@@ -870,7 +870,7 @@ async fn a_removed_token_stops_at_once() {
     let server = Server::start().await;
     let db = server.dir.join("shop.lobster");
     assert_eq!(server.insert(Role::Write, "a").await.0, 200);
-    token::run(token::Command::Remove { db, name: "Write".into() }).unwrap();
+    users::run(users::Command::Remove { db, name: "Write".into() }).unwrap();
     assert_eq!(server.insert(Role::Write, "b").await.0, 401);
     assert_eq!(server.count(), "1");
     server.stop().await;

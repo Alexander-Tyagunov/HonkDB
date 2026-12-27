@@ -98,7 +98,7 @@ async fn a_role_and_an_agent_cannot_run() {
     let body = json!({ "changes": [{ "op": "set_roles", "roles": roles }] }).to_string();
     assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &body).await.0, 200);
     let path = server.dir.join("shop.lobster");
-    let token = token::add(&path, "anna", Role::Write, Some("all"), Some(1)).unwrap();
+    let token = users::add_app(&path, "anna", Role::Write, Some("all"), Some(1)).unwrap();
     let mut answers = Vec::new();
     for action in [ALL, "delete secrets where true", "?"] {
         let body = json!({ "changes": [{ "op": "run", "action": action }] }).to_string();

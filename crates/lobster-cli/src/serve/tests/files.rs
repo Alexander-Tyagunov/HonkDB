@@ -30,7 +30,7 @@ async fn papers() -> (Server, String) {
     let (status, answer) = write(&server, &server.tokens[2], &changes).await;
     assert_eq!(status, 200, "{answer}");
     let path = server.dir.join("shop.lobster");
-    let anna = token::add(&path, "anna", Role::Write, Some("own"), Some(1)).unwrap();
+    let anna = users::add_app(&path, "anna", Role::Write, Some("own"), Some(1)).unwrap();
     (server, anna)
 }
 

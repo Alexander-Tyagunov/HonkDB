@@ -4,7 +4,7 @@ use super::*;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_frame_takes_only_a_token_that_can_only_read() {
-    use crate::token::Role::{Admin, Read, Write};
+    use crate::users::Role::{Admin, Read, Write};
     let frames = Frames::start().await;
     let file = prepared("Orders", &bars());
     let refused = async |name: &str, token: PathBuf| {
@@ -40,7 +40,7 @@ async fn a_removed_token_ends_a_stored_result() {
     let session = frames.open(&frame).await;
     assert_eq!(frames.data(&frame.id, &session).await.status, 200);
     assert_eq!(frames.check(&frame.id, &session).await.status, 200);
-    token::remove(&frames.path, "removed").unwrap();
+    users::remove(&frames.path, "removed").unwrap();
     // Nobody asks for new numbers, so only the check of the token can find it.
     until("the result stays", async || frames.check(&frame.id, &session).await.status == 403).await;
     let answer = frames.data(&frame.id, &frames.open(&frame).await).await;

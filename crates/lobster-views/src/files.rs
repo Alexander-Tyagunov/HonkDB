@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 /// How long a command waits for another one that changes the same file.
 const LOCK_TIME: Duration = Duration::from_secs(10);
 
-/// The path of a file beside another one, for example `DB.tokens`.
+/// The path of a file beside another one, for example `DB.users`.
 pub fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = OsString::from(path);
     name.push(suffix);
@@ -46,8 +46,31 @@ pub fn replace_with<T: Serialize>(
     read: impl FnOnce(&Path) -> Result<T>,
     change: impl FnOnce(&mut T) -> Result<()>,
 ) -> Result<()> {
+    replace_for(None, path, read, change)
+}
+
+/// As [`replace_with`], for a file that a server needs too. When root changes it, the file belongs to
+/// the owner of the database and not to root, or the server could not read it any more.
+pub fn replace_beside<T: Serialize>(
+    db: &Path,
+    path: &Path,
+    read: impl FnOnce(&Path) -> Result<T>,
+    change: impl FnOnce(&mut T) -> Result<()>,
+) -> Result<()> {
+    replace_for(Some(db), path, read, change)
+}
+
+fn replace_for<T: Serialize>(
+    db: Option<&Path>,
+    path: &Path,
+    read: impl FnOnce(&Path) -> Result<T>,
+    change: impl FnOnce(&mut T) -> Result<()>,
+) -> Result<()> {
     // Two commands at the same time would lose one change.
-    let _lock = lock(path)?;
+    let lock = lock(path)?;
+    if let Some(db) = db {
+        give_to_owner(&lock, db)?;
+    }
     let new = with_suffix(path, ".new");
     // A program that stopped can leave this file. With the lock, nobody uses it now.
     match fs::remove_file(&new) {
@@ -59,6 +82,9 @@ pub fn replace_with<T: Serialize>(
     let mut out = private().create_new(true).open(&new);
     let out = out.as_mut().map_err(|error| anyhow!("cannot make {}: {error}", new.display()))?;
     let result = (|| {
+        if let Some(db) = db {
+            give_to_owner(out, db)?;
+        }
         let mut file = read(path)?;
         change(&mut file)?;
         out.write_all(&serde_json::to_vec_pretty(&file)?)?;
@@ -72,6 +98,20 @@ pub fn replace_with<T: Serialize>(
         let _ = fs::remove_file(&new);
     }
     result
+}
+
+/// Gives an open file of root to the owner of the database. Other people cannot give files away, and
+/// theirs has the right owner already.
+fn give_to_owner(file: &fs::File, db: &Path) -> Result<()> {
+    #[cfg(unix)]
+    if rustix::process::geteuid().is_root() {
+        use std::os::unix::fs::MetadataExt;
+        let owner = fs::metadata(db)?;
+        std::os::unix::fs::fchown(file, Some(owner.uid()), Some(owner.gid()))?;
+    }
+    #[cfg(not(unix))]
+    let _ = (file, db);
+    Ok(())
 }
 
 /// Options for a file that only the owner can use.

@@ -62,7 +62,7 @@ async fn shop(rule: &str, secret: &str) -> (Server, String) {
         .await;
     }
     let path = server.dir.join("shop.lobster");
-    let token = token::add(&path, "anna", Role::Write, Some("sales"), Some(1)).unwrap();
+    let token = users::add_app(&path, "anna", Role::Write, Some("sales"), Some(1)).unwrap();
     (server, token)
 }
 
@@ -387,15 +387,15 @@ async fn a_request_without_a_valid_token_gets_nothing() {
     assert!(raw(&server, &request("POST", "/mcp", &good, &call)).await.contains(MARK));
 
     // It ended yesterday.
-    let old = token::add(&path, "old", Role::Admin, None, Some(1)).unwrap();
-    let file = server.dir.join("shop.lobster.tokens");
+    let old = users::add_app(&path, "old", Role::Admin, None, Some(1)).unwrap();
+    let file = server.dir.join("shop.lobster.users");
     let mut tokens: Json = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    let list = tokens["tokens"].as_array_mut().unwrap();
+    let list = tokens["users"].as_array_mut().unwrap();
     let last = list.iter_mut().find(|token| token["name"] == "old").unwrap();
     last["last_day"] = (last["last_day"].as_i64().unwrap() - 2).into();
     fs::write(&file, tokens.to_string()).unwrap();
-    let gone = token::add(&path, "gone", Role::Admin, None, Some(1)).unwrap();
-    token::run(token::Command::Remove { db: path, name: "gone".into() }).unwrap();
+    let gone = users::add_app(&path, "gone", Role::Admin, None, Some(1)).unwrap();
+    users::run(users::Command::Remove { db: path, name: "gone".into() }).unwrap();
 
     let header = |value: &str| format!("Authorization: {value}\r\n");
     let mut wrong = secret.clone();
@@ -513,7 +513,7 @@ async fn both_versions_of_the_protocol_work_over_http() {
 async fn requests_with_different_tokens_never_mix() {
     let (server, anna) = shop("write orders where owner = me()", "1").await;
     let path = server.dir.join("shop.lobster");
-    let bob = token::add(&path, "bob", Role::Write, Some("sales"), Some(1)).unwrap();
+    let bob = users::add_app(&path, "bob", Role::Write, Some("sales"), Some(1)).unwrap();
     let server = Arc::new(server);
     let query = json!({ "query": "orders | select owner, note" });
     let tasks: Vec<_> = (0..40)

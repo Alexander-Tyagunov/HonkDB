@@ -194,7 +194,7 @@ async fn a_picture_needs_the_rights_when_the_server_reads_it() {
     }
     let server = Arc::new(start_within(limits).await);
     let path = server.dir.join("shop.lobster");
-    let token = token::add(&path, "anna", Role::Read, Some("own"), Some(1)).unwrap();
+    let token = users::add_app(&path, "anna", Role::Read, Some("own"), Some(1)).unwrap();
     for id in [1, 2] {
         put(&server, id, "a.png", &large(MOST));
     }
@@ -249,12 +249,12 @@ async fn a_token_that_goes_away_during_the_wait_gets_no_picture() {
     put(&server, 1, "a.png", &large(MOST));
     let mut calls = Vec::new();
     for name in ["removed", "stays"] {
-        let token = token::add(&path, name, Role::Read, None, Some(1)).unwrap();
+        let token = users::add_app(&path, name, Role::Read, None, Some(1)).unwrap();
         let server = Arc::clone(&server);
         calls.push(tokio::spawn(async move { ask(&server, &token, &call(1)).await.1 }));
     }
     sleep(Duration::from_secs(1)).await;
-    token::run(token::Command::Remove { db: path, name: "removed".into() }).unwrap();
+    users::run(users::Command::Remove { db: path, name: "removed".into() }).unwrap();
     drop(taken);
     let stays = calls.pop().unwrap().await.unwrap();
     let removed = calls.pop().unwrap().await.unwrap();
@@ -299,8 +299,8 @@ async fn a_client_that_goes_away_ends_each_wait() {
     let dir = new_dir();
     let path = dir.join("shop.lobster");
     let db = Database::create(&path).unwrap();
-    let secret = token::add(&path, "anna", Role::Read, None, Some(1)).unwrap();
-    let tokens = Tokens::of(&path);
+    let secret = users::add_app(&path, "anna", Role::Read, None, Some(1)).unwrap();
+    let tokens = Users::of(&path);
     let token = Arc::new(tokens.find(&secret).unwrap().unwrap());
     let app = Arc::new(App::new(db, path, tokens, Limits::new(256 << 20), None, None));
     let limits = &app.limits;
@@ -413,7 +413,7 @@ async fn a_slow_client_does_not_stop_the_pictures_of_others() {
     let path = server.dir.join("shop.lobster");
     let mut calls = Vec::new();
     for i in 0..8 {
-        let token = token::add(&path, &format!("t{i}"), Role::Read, None, Some(1)).unwrap();
+        let token = users::add_app(&path, &format!("t{i}"), Role::Read, None, Some(1)).unwrap();
         for _ in 0..4 {
             let (server, token) = (Arc::clone(&server), token.clone());
             calls.push(tokio::spawn(async move { ask(&server, &token, &call(1)).await }));

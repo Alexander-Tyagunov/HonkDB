@@ -234,7 +234,7 @@ test("another person who signs in at another tab finds nothing", async () => {
 });
 
 test("a removed account, a new password and another role leave only a number", async () => {
-  const tokens = path.join(data.dir, "shop.lobster.tokens");
+  const tokens = path.join(data.dir, "shop.lobster.users");
   const ways = {
     dora: () => data.run(["web-account", "remove", "shop.lobster", "dora"]),
     async emil() {

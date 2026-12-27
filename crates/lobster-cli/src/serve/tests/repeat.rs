@@ -36,7 +36,7 @@ async fn add_orders(server: &Server) -> String {
     let roles = orders("write orders where owner = me()");
     assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &roles).await.0, 200);
     let path = server.dir.join("shop.lobster");
-    token::add(&path, "anna", Role::Write, Some("own"), Some(1)).unwrap()
+    users::add_app(&path, "anna", Role::Write, Some("own"), Some(1)).unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -196,7 +196,7 @@ async fn a_client_with_fewer_rights_gets_no_old_answer() {
     assert_eq!(write(&server, &secret, KEY, "/v1/write", &body).await.body, hidden);
     // Without the token, nobody gets it.
     let path = server.dir.join("shop.lobster");
-    token::run(token::Command::Remove { db: path, name: "anna".into() }).unwrap();
+    users::run(users::Command::Remove { db: path, name: "anna".into() }).unwrap();
     assert_eq!(write(&server, &secret, KEY, "/v1/write", &body).await.status, 401);
     server.stop().await;
 }

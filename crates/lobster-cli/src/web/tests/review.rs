@@ -66,7 +66,7 @@ async fn a_slow_write_does_not_outlive_its_session() {
     accounts::add(&web.db, "cleo", "write", 1, PASSWORD).unwrap();
     let cleo = web.sign_in("cleo").await;
     let answer = web.slowly(&cleo, "/api/write", &late, async {
-        token::remove(&web.db, "cleo").unwrap();
+        users::remove(&web.db, "cleo").unwrap();
     });
     assert_eq!((answer.await.status, web.count(&bo).await), (401, 1), "removed token");
 }

@@ -339,7 +339,7 @@ fn the_owner_changes_the_schema_with_a_file() {
     fs::write(dir.join("changes.json"), format!(r#"{{"changes": [{index}]}}"#)).unwrap();
 
     // Nothing happens while a server has the file.
-    lobster(&dir, &["token", "add", "a.lobster", "test", "--role", "read"]);
+    lobster(&dir, &["user", "add", "a.lobster", "test", "--role", "read"]);
     let serve = ["serve", "a.lobster", "--listen", "127.0.0.1:0"];
     let server = common::lobster().current_dir(&dir).args(serve).stderr(Stdio::piped()).spawn();
     let mut server = common::Server(server.unwrap());
@@ -403,9 +403,9 @@ fn the_owner_sets_a_role_and_looks_at_the_data_with_it() {
     assert_eq!(answers[0]["result"]["isError"], false, "{answers:?}");
     assert_eq!(answers[1]["result"]["isError"], true, "{answers:?}");
 
-    let token = ["token", "add", "a.lobster", "anna@example.com", "--role", "own"];
+    let token = ["user", "add", "a.lobster", "anna@example.com", "--role", "own"];
     assert!(lobster(&dir, &token).contains("lob_"));
-    assert!(lobster(&dir, &["token", "list", "a.lobster"]).contains("own"));
+    assert!(lobster(&dir, &["user", "list", "a.lobster"]).contains("own"));
     assert_eq!(lobster(&dir, &["role", "a.lobster", "own", "--remove"]), "");
 }
 

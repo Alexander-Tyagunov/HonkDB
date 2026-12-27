@@ -7,7 +7,7 @@ use tokio::sync::watch;
 use super::api::App;
 use super::limits::{Kind, Picture, Place, User};
 use crate::log;
-use crate::token::Token;
+use crate::users::Signed;
 
 /// It goes with one request to the tool, which knows the size of the file. The memory comes back with
 /// the answer, because the client must have all of it before another request can use the memory.
@@ -15,7 +15,7 @@ use crate::token::Token;
 pub struct Room {
     app: Arc<App>,
     user: Arc<User>,
-    token: Arc<Token>,
+    token: Arc<Signed>,
     gone: Gone,
     /// The memory for an answer that is no picture.
     small: Arc<Mutex<Option<Place>>>,
@@ -29,7 +29,7 @@ impl Room {
     pub(super) fn new(
         app: Arc<App>,
         user: Arc<User>,
-        token: Arc<Token>,
+        token: Arc<Signed>,
         gone: Gone,
         small: Option<Place>,
     ) -> Self {
@@ -58,7 +58,7 @@ impl Room {
 
     /// Says if the token of the request is still valid. The owner can remove it while the call waits.
     pub fn has_token(&self) -> bool {
-        self.app.tokens.has(&self.token).unwrap_or_else(|error| {
+        self.app.users.has(&self.token).unwrap_or_else(|error| {
             log::error(&format!("{error:#}"));
             false
         })

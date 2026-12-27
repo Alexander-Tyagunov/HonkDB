@@ -63,7 +63,7 @@ Write the token directly to a new file there. So it is not on the screen, not in
 arguments of a program, which other users of the computer can see:
 
 ```bash
-(umask 077 && set -C && f=~/.lobster/shop.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(lobster token add shop.lobster reader --role read)" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
+(umask 077 && set -C && f=~/.lobster/shop.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(lobster user add shop.lobster reader --role read)" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
 ```
 
 The command says "This is the only time that you see this token:" and shows no token, because it is in the file. When the
@@ -116,16 +116,16 @@ Then use the name of the role when you make the token, for example `--role sales
 - A changed role is valid for the next request. The app has the roles under Rules.
 - When the rule of a role does not work with the fields of the database, its clients get an error for each request, and the others work.
   `lobster check` and the log at the start of the server name the role.
-- `lobster token add` looks for the role when it can open the file. It makes no token for a role that does not work, and it tells you when the role is not
+- `lobster user add` looks for the role when it can open the file. It makes no token for a role that does not work, and it tells you when the role is not
   there. While a server has the file open, or when the file is encrypted, it cannot look, and says so. The server refuses the token until the role exists and works.
 
 [SECURITY.md](../SECURITY.md#roles) lists what such a client can still learn.
 
-`lobster token add` shows the token one time. It stops after 90 days, or after `--days N`, or never
-with `--no-end`. `lobster token list` shows the names, and `lobster token remove` stops a token at
+`lobster user add` shows the token one time. It stops after 90 days, or after `--days N`, or never
+with `--no-end`. `lobster user list` shows the names, and `lobster user remove` stops a token at
 its next request. These commands work while the server runs, and also when all tokens are lost.
 
-The tokens are in `shop.lobster.tokens` and not in the database. That file has only the SHA-256 of
+The tokens are in `shop.lobster.users` and not in the database. That file has only the SHA-256 of
 each token. Backups do not have the tokens, so make new ones after a restore on another computer.
 
 ## An encrypted database
@@ -237,7 +237,7 @@ A record with a field of the type `file` must exist first. To send a file, a cli
 second token for it, which ends after one day:
 
 ```bash
-(umask 077 && set -C && f=~/.lobster/shop-write.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(lobster token add shop.lobster upload --role write --days 1)" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
+(umask 077 && set -C && f=~/.lobster/shop-write.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(lobster user add shop.lobster upload --role write --days 1)" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
 ```
 
 Send the bytes, and get them back with the token that only reads:
@@ -253,7 +253,7 @@ curl -q --noproxy 127.0.0.1 -o copy.pdf "http://127.0.0.1:7600/v1/file?collectio
 When you are done, stop the second token and delete its file:
 
 ```bash
-lobster token remove shop.lobster upload && rm ~/.lobster/shop-write.header
+lobster user remove shop.lobster upload && rm ~/.lobster/shop-write.header
 ```
 
 The name is in a header, because proxies write addresses into their logs. In it, a character that is not ASCII,
@@ -369,7 +369,7 @@ These steps are for Claude Code on the same computer as the server.
 **2. Write the token to a file** that only you can read, in the folder `~/.lobster` from [Tokens](#tokens):
 
 ```bash
-(umask 077 && set -C && f=~/.lobster/shop.json && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(lobster token add shop.lobster claude --role sales)" && printf '{"Authorization": "Bearer %s"}\n' "$token" > "$f")
+(umask 077 && set -C && f=~/.lobster/shop.json && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(lobster user add shop.lobster claude --role sales)" && printf '{"Authorization": "Bearer %s"}\n' "$token" > "$f")
 ```
 
 **3. Exclude the server from your proxy**, if your computer uses one. Without this step, Claude Code sends the token
@@ -398,7 +398,7 @@ claude mcp add-json shop --scope local '{"type":"http","url":"http://127.0.0.1:7
 - Read the `.mcp.json` of a project before you trust the project or approve its servers. A server there can run
   commands on your computer, and such a command can read your token.
 - An agent that can read your files can also read the token. So the role is the limit of what it can do.
-- The token stops after 90 days, or after `--days N`. To stop it at once, use `lobster token remove shop.lobster
+- The token stops after 90 days, or after `--days N`. To stop it at once, use `lobster user remove shop.lobster
   claude`, and then delete the file.
 - Use `http://` only for `127.0.0.1`. Another address needs [TLS](#open-it-to-other-computers).
 
@@ -595,7 +595,7 @@ docker run -d --name lobster --read-only --cap-drop ALL --security-opt no-new-pr
 Make a token in a file, as in [Tokens](#tokens):
 
 ```bash
-(umask 077 && set -C && f=~/.lobster/main.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(docker exec lobster lobster token add /data/main.lobster reader --role read)" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
+(umask 077 && set -C && f=~/.lobster/main.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(docker exec lobster lobster user add /data/main.lobster reader --role read)" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
 ```
 
 In a container, `127.0.0.1` is the container itself, so the server listens on all addresses there.

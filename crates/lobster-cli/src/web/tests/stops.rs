@@ -129,7 +129,7 @@ async fn stops(end: End) {
                     assert_eq!(answer.status, 200, "{step}: {}", answer.body);
                 }
                 End::Account => drop(accounts::remove(&web.db, name).unwrap()),
-                End::Token => token::remove(&web.db, name).unwrap(),
+                End::Token => users::remove(&web.db, name).unwrap(),
             }
             let mut stream = stream;
             let mut bytes = Vec::new();

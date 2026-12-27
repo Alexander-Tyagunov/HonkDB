@@ -43,7 +43,7 @@ async function follow(page, { start }) {
 }
 
 test("the start page signs the person in, and leaves no password in the address", async () => {
-  const [tokens, accounts] = [read("shop.lobster.tokens"), read("shop.lobster.web-accounts")];
+  const [tokens, accounts] = [read("shop.lobster.users"), read("shop.lobster.web-accounts")];
   const program = await open();
   const { ok, start, link, name, password } = program.found;
   assert.deepEqual([ok, name, link.includes(password)], [true, "web-view", false]);
@@ -92,7 +92,7 @@ test("the start page signs the person in, and leaves no password in the address"
   program.child.stdin.end();
   assert.equal(await gone, 0);
   assert.ok(!fs.existsSync(path.dirname(start)), "the folder with the password is gone");
-  assert.deepEqual([read("shop.lobster.tokens"), read("shop.lobster.web-accounts")], [tokens, accounts]);
+  assert.deepEqual([read("shop.lobster.users"), read("shop.lobster.web-accounts")], [tokens, accounts]);
   assert.ok(!program.log.includes(password) && !program.log.includes(new URL(link).hostname), "the log has no secret");
   assert.match(data.run(["check", "shop.lobster"]).toString(), /no damage/);
 });

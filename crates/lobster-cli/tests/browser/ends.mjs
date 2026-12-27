@@ -426,10 +426,10 @@ test("WEB-23: a file for a download leaves the page with the session", async () 
 
 test("WEB-09: a page that nobody touches finds a changed account", async () => {
   const add = (name) => data.run(["web-account", "add", "shop.lobster", name, "--role", "write", "--from", "-"], PASSWORD);
-  const tokens = path.join(data.dir, "shop.lobster.tokens");
+  const tokens = path.join(data.dir, "shop.lobster.users");
   const ways = {
     dora: () => data.run(["web-account", "remove", "shop.lobster", "dora"]),
-    emil: () => data.run(["token", "remove", "shop.lobster", "emil"]),
+    emil: () => data.run(["user", "remove", "shop.lobster", "emil"]),
     fred: () => {
       const text = fs.readFileSync(tokens, "utf8");
       const next = text.replace(/("name":\s*"fred",\s*"role":\s*)"write"/, '$1"read"');

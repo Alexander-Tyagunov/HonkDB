@@ -23,16 +23,19 @@ impl Web {
     }
 
     fn change_role(&self, name: &str, role: &str) {
-        self.change_token(name, "role", role);
+        self.change_token(name, "access", role);
     }
 
     /// Changes one member of a token in its file, as the owner could do it by hand.
     pub(super) fn change_token(&self, name: &str, member: &str, value: &str) {
-        let file = self.dir.join("shop.lobster.tokens");
+        let file = self.dir.join("shop.lobster.users");
         let mut all: Json = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-        let tokens = all["tokens"].as_array_mut().unwrap();
+        let tokens = all["users"].as_array_mut().unwrap();
         let token = tokens.iter_mut().find(|token| token["name"] == name).unwrap();
         assert_ne!(token[member], value);
+        // A user has one of the two.
+        let user = token.as_object_mut().unwrap();
+        user.retain(|name, _| !["access", "role"].contains(&name.as_str()));
         token[member] = value.into();
         // The server sees a new file by its number, also when the size and the time are the same.
         let next = self.dir.join("next");
@@ -86,7 +89,7 @@ async fn a_page_that_only_asks_sees_a_changed_account() {
 
     accounts::remove(&web.db, "anna").unwrap();
     let account = web.check(anna).await;
-    token::remove(&web.db, "bo").unwrap();
+    users::remove(&web.db, "bo").unwrap();
     let token = web.check(bo).await;
     web.change_role("cleo", "write");
     let role = web.check(cleo).await;
@@ -129,7 +132,7 @@ async fn a_new_account_with_an_old_name_is_another_one() {
     assert!((600..660).contains(&me(&anna).await["age"].as_u64().unwrap()));
 
     accounts::remove(&web.db, "anna").unwrap();
-    accounts::add(&web.db, "anna", "write", 1, PASSWORD).unwrap();
+    accounts::add_as(&web.db, "anna", "write", 1, PASSWORD, true).unwrap();
     let second = me(&web.sign_in("anna").await).await;
     assert_eq!(second["name"], first["name"]);
     assert_ne!(second["account"], first["account"]);

@@ -78,7 +78,7 @@ Only the `message` of an error can be different: the one of the server has no va
 ## Before the cases
 
 [setup.json](setup.json) is the start of each file: `options` for `lobster serve`, the `changes` that a token
-with the role `admin` writes, and `tokens` with their roles. A file can add its own `options`. A file with
+with the role `admin` writes, `tokens` with their roles, and `knowledge` with the right of a token to the notes of agents. A file can add its own `options`. A file with
 `other` needs a second server: its database gets these changes too, and **each case must give the same answer
 on both**. That shows that hidden data changes nothing. Do not compare `Date`, `Lobster-Request-Id` and the `version` of
 `/v1/schema`: for a token with a role of the database, each server has another version.

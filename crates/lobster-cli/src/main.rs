@@ -37,6 +37,7 @@ mod term;
 #[path = "../../test_dir.rs"]
 mod test_dir;
 mod token;
+mod users;
 mod values;
 #[cfg(unix)]
 mod views;
@@ -267,9 +268,9 @@ enum Command {
     /// Encrypt a database, and make or change its password or key file
     #[command(subcommand)]
     Key(key::Command),
-    /// Make, show and remove the tokens for `lobster serve`
+    /// Add, show, change and remove the users of `lobster serve`
     #[command(subcommand)]
-    Token(token::Command),
+    User(users::Command),
 }
 
 impl Command {
@@ -311,7 +312,7 @@ fn main() -> ExitCode {
         && !matches!(
             command,
             Command::Key(key::Command::New { .. })
-                | Command::Token(_)
+                | Command::User(_)
                 | Command::Web(_)
                 | Command::WebAccount(_)
                 | Command::WebFile { .. }
@@ -435,7 +436,7 @@ fn run(command: Command) -> Result<ExitCode> {
             serve::run(args, open_with_cache)?;
         }
         Command::Key(command) => key::run(command)?,
-        Command::Token(command) => token::run(command)?,
+        Command::User(command) => users::run(command)?,
         Command::Web(args) => web::run(args)?,
         Command::WebAccount(command) => web::accounts::run(command)?,
         #[cfg(unix)]

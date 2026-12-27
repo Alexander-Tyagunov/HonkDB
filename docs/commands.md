@@ -285,10 +285,10 @@ you can read the section and compare. `--json` prints what the agent gets.
 | --- | --- |
 | `lobster mcp DB` | serves the database to one agent on this computer. The agent can only read |
 | `lobster serve DB` | serves it to many clients, on `127.0.0.1:7600` |
-| `lobster token add DB NAME` | makes a token and prints it one time. It can only read, and ends after 90 days |
-| `lobster token list DB` | shows the names, roles and last days, and not the tokens |
-| `lobster token remove DB NAME` | stops a token at the next request |
-| `lobster token publish DB NAME` | permits this token to publish live views. `--off` takes the right away and stops its views |
+| `lobster user add DB NAME` | makes a token and prints it one time. It can only read, and ends after 90 days |
+| `lobster user list DB` | shows the names, roles and last days, and not the tokens |
+| `lobster user remove DB NAME` | stops a token at the next request |
+| `lobster user publish DB NAME` | permits this token to publish live views. `--off` takes the right away and stops its views |
 | `lobster web-view DB` | opens the Web view of a database, in the browser of this computer, without a server and an account. No other program can use the database until you stop it with Ctrl-C |
 | `lobster web-view ssh://HOST` | opens the database of a server on [another computer](web.md#open-a-database-on-another-computer) in the browser of this one |
 | `lobster web DB --socket DIR` | gives people a web page for a database that `lobster serve DB --socket DIR` has open. Only for browsers on this computer, on port 7700 |

@@ -6,7 +6,7 @@ use lobster_core::QueryOptions;
 use serde_json::{Value as Json, json};
 
 use super::Server;
-use crate::token::Role;
+use crate::users::Role;
 
 /// The fields, their types, and a value as it is in an answer.
 fn all_types() -> Vec<(&'static str, &'static str, Json)> {

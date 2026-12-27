@@ -61,8 +61,8 @@ fn deep_input_never_stops_the_server() {
     };
     run(&["demo"], &[]);
     assert!(run(&["repair"], &[]).contains("nothing to repair"));
-    let reader = run(&["token", "add"], &["reader"]).trim().to_owned();
-    let admin = run(&["token", "add"], &["admin", "--role", "admin"]).trim().to_owned();
+    let reader = run(&["user", "add"], &["reader"]).trim().to_owned();
+    let admin = run(&["user", "add"], &["admin", "--role", "admin"]).trim().to_owned();
     let (mut server, address) = start(&db);
 
     // The deepest computed field that is permitted, and one with a level more.
@@ -175,7 +175,7 @@ fn a_message_needs_no_more_memory_than_the_server_reserves() {
     let db = dir.join("shop.lobster");
     let made = common::lobster().arg("new").arg(&db).output().unwrap();
     assert!(made.status.success());
-    let token = common::lobster().args(["token", "add"]).arg(&db).arg("reader").output().unwrap();
+    let token = common::lobster().args(["user", "add"]).arg(&db).arg("reader").output().unwrap();
     let token = String::from_utf8(token.stdout).unwrap();
     let query = |list: String| {
         let args = format!(r#"{{"query":"notes","params":{{"a":{list}}}}}"#);

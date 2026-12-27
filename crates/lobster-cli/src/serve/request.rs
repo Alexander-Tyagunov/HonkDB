@@ -27,7 +27,7 @@ use super::route::{Memory, Reply, Route, Step};
 use crate::changes::Author;
 use crate::log;
 use crate::mcp::{self, Client, StopOnDrop};
-use crate::token::{Role, Token};
+use crate::users::{Role, Signed};
 
 /// The time for the body of a request.
 const BODY_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
@@ -239,10 +239,11 @@ async fn check_and_run(
     let mut request_place = None;
     if let Some(needed) = role {
         let token = login(app, peer.from, &parts, seen)?;
-        let user = app.limits.user(&token.sha256, token.role == Role::Admin);
+        let user = app.limits.user(&token.id, token.role == Role::Admin);
         seen.name = Some(token.name.clone());
         seen.user = Some(Arc::clone(&user));
-        if token.role < needed {
+        // Each token can ask what it is.
+        if !token.role.permits(needed) && route != Route::Info {
             let message = format!("this needs a token with the role {needed:?}").to_lowercase();
             return Err(Reply::error(Code::FORBIDDEN, &message));
         }
@@ -331,7 +332,7 @@ fn can_be_saved(reply: Reply, route: Route, has_key: bool) -> Reply {
 }
 
 /// Finds the token of a request. Many wrong ones from one network must wait.
-fn login(app: &App, from: IpAddr, parts: &Parts, seen: &mut Seen) -> Step<Token> {
+fn login(app: &Arc<App>, from: IpAddr, parts: &Parts, seen: &mut Seen) -> Step<Signed> {
     let mut values = parts.headers.get_all(header::AUTHORIZATION).iter();
     // With two of them, a proxy and this server could look at different ones.
     let value = values.next().filter(|_| values.next().is_none());
@@ -340,12 +341,13 @@ fn login(app: &App, from: IpAddr, parts: &Parts, seen: &mut Seen) -> Step<Token>
         scheme.eq_ignore_ascii_case("bearer").then_some(secret.trim())
     });
     let found = secret.and_then(|secret| {
-        app.tokens.find(secret).unwrap_or_else(|error| {
+        app.users.find(secret).unwrap_or_else(|error| {
             log::error(&format!("{error:#}"));
             None
         })
     });
     if let Some(token) = found {
+        keep_day(app, &token);
         return Ok(token);
     }
     if let Some(wait) = app.logins.failed(network(from), Instant::now()) {
@@ -354,6 +356,19 @@ fn login(app: &App, from: IpAddr, parts: &Parts, seen: &mut Seen) -> Step<Token>
     }
     let message = "send one valid token: Authorization: Bearer lob_...";
     Err(Reply::error(Code::UNAUTHORIZED, message))
+}
+
+/// Writes the day of the first request of a day into the file of the users. The request does not wait.
+fn keep_day(app: &Arc<App>, token: &Signed) {
+    if !app.users.is_first_today(token) {
+        return;
+    }
+    let (app, token) = (Arc::clone(app), token.clone());
+    tokio::task::spawn_blocking(move || {
+        if let Err(error) = app.users.keep_day(&token) {
+            log::error(&format!("cannot save the day of a token: {error:#}"));
+        }
+    });
 }
 
 /// Reads the body, and reserves its place in the memory. The body stays in `slot` when the server

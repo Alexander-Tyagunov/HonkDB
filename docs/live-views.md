@@ -57,13 +57,13 @@ The desktop app and `ssh://HOST` do not accept an `admin` token. Use a token wit
 An `admin` token can always publish. For each other token, and for each person of the web app, the owner decides on the machine of the database:
 
 ```bash
-lobster token publish shop.lobster anna
+lobster user publish shop.lobster anna
 ```
 
 With the package, the database is `/var/lib/lobsterdb/main.lobster`, and its user runs the command:
 
 ```bash
-sudo -u lobsterdb lobster token publish /var/lib/lobsterdb/main.lobster anna
+sudo -u lobsterdb lobster user publish /var/lib/lobsterdb/main.lobster anna
 ```
 
 With `--off`, the token loses this right, and its live views stop within some seconds. They also stop when you remove the token or its last day

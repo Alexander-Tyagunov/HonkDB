@@ -155,7 +155,7 @@ fn a_kill_during_a_new_password_leaves_exactly_one_password() {
         Running::start(&dir, &[&["web", db, "--listen", "127.0.0.1:0"], &to[..]].concat())
     };
     let file = |end: &str| dir.join(format!("shop.lobster.{end}"));
-    let tokens = || fs::read_to_string(file("tokens")).unwrap().matches("\"anna\"").count();
+    let tokens = || fs::read_to_string(file("users")).unwrap().matches("\"sha256\"").count();
     let mut web = start();
     // The first four stop at a step of the change, and the others after a time.
     for i in 0..10_u64 {

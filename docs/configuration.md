@@ -76,13 +76,13 @@ For a database `shop.lobster`, these files can be in the same folder:
 
 | File | What it is |
 | --- | --- |
-| `shop.lobster.tokens` | the names, roles and ends of the [tokens](server.md#tokens), with a hash and not the token. A backup does not have it |
+| `shop.lobster.users` | the names, roles and ends of the [tokens](server.md#tokens), with a hash and not the token. A backup does not have it |
 | `shop.lobster.web-accounts` | the accounts of [the web app](web.md#accounts), with the token of each person, encrypted with their password. A backup does not have it |
 | `shop.lobster.before-restore` | the database before a restore. Delete it when the new one is good. But keep a damaged file while newer data can be only in it |
 | `shop.lobster.before-upgrade` | the database before an upgrade or a change of the encryption. After you encrypt a database, this file is **not encrypted** |
 | `shop.lobster.before-repair` | the database before `lobster repair --remove` |
-| `shop.lobster.tokens.new`, `shop.lobster.web-accounts.new` | exist for a moment while a command changes the tokens or the accounts |
-| `shop.lobster.tokens.lock`, `shop.lobster.web-accounts.lock` | empty files that stop two commands from changing the same file at one time. They stay |
+| `shop.lobster.users.new`, `shop.lobster.web-accounts.new` | exist for a moment while a command changes the tokens or the accounts |
+| `shop.lobster.users.lock`, `shop.lobster.web-accounts.lock` | empty files that stop two commands from changing the same file at one time. They stay |
 
 [Saved answers](format.md#saved-answers) names more files, which a command can leave when the computer stops.
 

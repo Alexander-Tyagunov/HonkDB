@@ -541,20 +541,20 @@ lobster schedule shop.lobster
 If you change or remove one, run `lobster upgrade` and make a new backup again, as at the end of step 9.
 
 The tokens of the server are not in the database, but in a file beside it. Under another name, no old token works.
-**When the new file has the old name, the tokens in `shop.lobster.tokens` work again.** So delete that file before you
+**When the new file has the old name, the tokens in `shop.lobster.users` work again.** So delete that file before you
 start the server and make new [tokens](server.md#tokens), or look at the old ones and remove each one that nobody may
 use:
 
 ```bash
-lobster token list shop.lobster
+lobster user list shop.lobster
 ```
 
 ```bash
-lobster token remove shop.lobster website
+lobster user remove shop.lobster website
 ```
 
 **The accounts of the web app work again in the same way.** They are in the file `shop.lobster.web-accounts`, and each
-one has a token with the same name in `shop.lobster.tokens`. So `lobster token list` also shows the role and the last
+one has a token with the same name in `shop.lobster.users`. So `lobster user list` also shows the role and the last
 day of each account. Look at the accounts, and remove each one that nobody may use. This also removes its token:
 
 ```bash

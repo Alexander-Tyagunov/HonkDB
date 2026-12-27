@@ -11,7 +11,7 @@ use serde_json::{Value as Json, json};
 
 use super::{Server, rpc};
 use crate::changes::Change;
-use crate::token::Role;
+use crate::users::Role;
 
 type Names = BTreeSet<String>;
 

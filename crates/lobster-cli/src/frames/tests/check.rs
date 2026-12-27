@@ -36,7 +36,7 @@ impl Frames {
     /// Fails when a text has a secret of this frame, or its address.
     fn check_silent(&self, frame: &Published, text: &str) {
         let token = fs::read_to_string(self.file(&frame.id, "token")).unwrap_or_default();
-        let hash = token::hash(&frame.key);
+        let hash = crate::token::hash(&frame.key);
         for secret in [frame.key.as_str(), &hash, "lfk_", "lfp_", "lfs_", "/frame/", "localhost"] {
             assert!(!text.contains(secret), "{secret} is in: {text}");
         }
@@ -121,7 +121,7 @@ async fn a_test_refuses_what_the_page_refuses() {
     }
 
     fs::write(&path, &good).unwrap();
-    token::remove(&frames.path, "refuses").unwrap();
+    users::remove(&frames.path, "refuses").unwrap();
     until("the token stays", async || frames.tested(&frame.id).await.is_err()).await;
     frames.check_silent(&frame, &frames.reason(&frame.id).await);
 }

@@ -22,7 +22,7 @@ Use a normal user for all commands here. `lobster frames` refuses to run as root
    ```
 
    ```bash
-   ( umask 077; lobster token add shop.lobster order-chart --role chart --days 90 > chart.token )
+   ( umask 077; lobster user add shop.lobster order-chart --role chart --days 90 > chart.token )
    ```
 
 2. Start the database server with a socket, as the same user:
@@ -75,7 +75,7 @@ single records can be prepared only in the app.
 The frames are in `.lobster/frames` in your home folder, or in the folder of `--folder`. Only your user can open it.
 They are not in the database and not in its backups.
 
-After a stop, remove the token too, with `lobster token remove`.
+After a stop, remove the token too, with `lobster user remove`.
 
 ## What the website must do
 

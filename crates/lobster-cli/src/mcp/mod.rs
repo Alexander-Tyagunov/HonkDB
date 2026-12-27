@@ -45,7 +45,7 @@ use crate::pool::Pool;
 use crate::serve::limits::Turn;
 use crate::serve::pictures::Room;
 use crate::serve::place::{Disk, full_disk, is_unknown};
-use crate::token::{Role, Token};
+use crate::users::{Role, Signed};
 use crate::{describe, error_json, history, lines, log, values, visible};
 
 const DEFAULT_ROWS: usize = 100;
@@ -103,7 +103,7 @@ pub fn picture_memory() -> usize {
 pub struct Client {
     pub author: Author,
     pub role: Role,
-    pub token: Option<Arc<Token>>,
+    pub token: Option<Arc<Signed>>,
     /// The query of this client stops soon after this is `true`.
     pub cancel: Arc<AtomicBool>,
     /// All requests of a token share it.
@@ -245,7 +245,7 @@ impl Server {
         let has_role = client.author.sight.access.is_some();
         let view = self.db.read_for(&client.author.sight).ok();
         let view = view.as_ref();
-        let is_writer = client.role >= Role::Write;
+        let is_writer = client.role.permits(Role::Write);
         let can_remember = is_writer && view.is_some_and(Snapshot::can_remember);
         if can_remember || view.is_some_and(|view| view.memory().is_some()) {
             list.push(tools::recall());
@@ -275,7 +275,7 @@ impl Server {
         let view = || self.db.read_for(&sight);
         let turn = client.schema_turn;
         let is_owner = client.author.is_owner;
-        let author = (client.role >= Role::Write).then_some(client.author);
+        let author = (client.role.permits(Role::Write)).then_some(client.author);
         match name {
             "describe" => {
                 let args: DescribeArgs = parse(args)?;

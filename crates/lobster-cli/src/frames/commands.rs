@@ -141,7 +141,7 @@ pub fn stop(folder: &Folder, id: &str) -> Result<()> {
     folder.stop(&id)?;
     line(format_args!("stopped frame {id}. Open pages clear themselves within a minute"))?;
     line(format_args!(
-        "its token still works at the database server. Remove it: lobster token remove DB NAME"
+        "its token still works at the database server. Remove it: lobster user remove DB NAME"
     ))?;
     Ok(())
 }

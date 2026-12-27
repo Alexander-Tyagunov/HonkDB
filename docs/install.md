@@ -119,7 +119,7 @@ A new installation has no token, so nobody can read or change data over the port
 time. [Tokens](server.md#tokens) shows how to write it to a file and not to the screen:
 
 ```bash
-sudo -u lobsterdb lobster token add /var/lib/lobsterdb/main.lobster laptop --role read
+sudo -u lobsterdb lobster user add /var/lib/lobsterdb/main.lobster laptop --role read
 ```
 
 From your own computer, `lobster web-view ssh://HOST` opens the database in your browser, and `lobster shell ssh://HOST` asks
@@ -205,7 +205,7 @@ Make the token in a file that only root can read. `--no-end` is for this one tok
 a word is the larger danger. Only the role `admin` can make a backup, and it can also remove the history. So this file must stay with root:
 
 ```bash
-(cd / && token="$(sudo -u lobsterdb lobster token add /var/lib/lobsterdb/main.lobster backup --role admin --no-end)" && printf 'Authorization: Bearer %s\n' "$token" | sudo sh -c 'umask 077 && cat >/etc/lobsterdb/backup.header')
+(cd / && token="$(sudo -u lobsterdb lobster user add /var/lib/lobsterdb/main.lobster backup --role admin --no-end)" && printf 'Authorization: Bearer %s\n' "$token" | sudo sh -c 'umask 077 && cat >/etc/lobsterdb/backup.header')
 ```
 
 Write `/etc/lobsterdb/backup.conf` as root, for example with `sudo nano`. It has a shell function that copies the file `$1` to the storage. This is
@@ -300,11 +300,11 @@ Did you switch the server off because somebody else got a token? Then remove tha
 commands show the names of the tokens, and stop the one with the name `laptop`:
 
 ```bash
-sudo -u lobsterdb lobster token list /var/lib/lobsterdb/main.lobster
+sudo -u lobsterdb lobster user list /var/lib/lobsterdb/main.lobster
 ```
 
 ```bash
-sudo -u lobsterdb lobster token remove /var/lib/lobsterdb/main.lobster laptop
+sudo -u lobsterdb lobster user remove /var/lib/lobsterdb/main.lobster laptop
 ```
 
 If you removed the package already, or are not sure which token it was, mask the service before you install it again.

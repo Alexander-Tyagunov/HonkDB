@@ -476,7 +476,7 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
 A live view is one chart that people without an account can read, see [the guide](docs/live-views.md). `lobster serve` makes its page with `--views`, and
 [another program](#the-port-for-live-views) shows it.
 
-- **Only a permitted token publishes, changes or stops a view:** an `admin` token, or one that the owner permitted with `lobster token publish` on the
+- **Only a permitted token publishes, changes or stops a view:** an `admin` token, or one that the owner permitted with `lobster user publish` on the
   computer of the database. A `write` token alone cannot do it, and an agent has no tool for it. A token with a role of the database cannot even see the list.
 - **A view ends with the right of its token.** The server looks each 5 seconds. A removed token, an old one and one without the right stop their views, and
   the page is gone. When the server cannot read the list of views or the tokens, it takes all
@@ -543,7 +543,7 @@ a file, a dry run or an error text, and the client cannot read the history, the 
 the triggers. The answer to its write has no number of the change and does not name a trigger.
 
 A role whose rule does not work with the schema permits nothing. It never counts as no role, or as a role without a condition. Each request of its
-clients gets the same error before the server reads a name or a record. A role that is gone gives this error too. `lobster token add` makes no token for a
+clients gets the same error before the server reads a name or a record. A role that is gone gives this error too. `lobster user add` makes no token for a
 role that does not work when it can open the file. When it cannot, or when the role is not there, it says so. The other clients work. The owner sees the
 role and the reason in the log, in `lobster check` and in `lobster describe`, and can correct or remove it.
 

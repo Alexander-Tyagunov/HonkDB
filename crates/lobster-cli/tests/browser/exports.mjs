@@ -127,7 +127,7 @@ test("WEB-07: after a sleep of 31 minutes, the browser gets no file", async () =
 });
 
 test("WEB-09: after a change of the account, the browser gets no file", async () => {
-  const tokens = path.join(data.dir, "shop.lobster.tokens");
+  const tokens = path.join(data.dir, "shop.lobster.users");
   const ways = {
     dora: () => data.run(["web-account", "remove", "shop.lobster", "dora"]),
     async emil() {

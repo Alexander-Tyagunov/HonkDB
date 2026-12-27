@@ -19,7 +19,8 @@ use zeroize::Zeroizing;
 
 use super::password::{self, Work};
 use super::secret::ServerToken;
-use crate::token::{self, Role, Stamp, hex, random};
+use crate::token::{self, Stamp, hex, random};
+use crate::users::{self, Grant, Knowledge, New, Rights, Role};
 
 const FORMAT: u32 = 1;
 
@@ -62,6 +63,10 @@ pub enum Command {
         /// Read the password from this file, or from - for the standard input
         #[arg(long)]
         from: Option<PathBuf>,
+        /// Use the name of a removed user again. A role can give the new user the records of the
+        /// earlier one
+        #[arg(long)]
+        again: bool,
     },
     /// Show the names
     List {
@@ -80,12 +85,12 @@ pub fn run(command: Command) -> Result<()> {
     super::user::check_start()?;
     let mut out = io::stdout();
     match command {
-        Command::Add { db, name, role, days, from } => {
+        Command::Add { db, name, role, days, from, again } => {
             let password = match from {
                 Some(file) => read_password(&file)?,
                 None => super::prompt::new_password()?,
             };
-            add(&db, &name, &role, days, &password)?;
+            add_as(&db, &name, &role, days, &password, again)?;
             writeln!(out, "{name} can sign in now")?;
         }
         Command::List { db } => {
@@ -101,23 +106,35 @@ pub fn run(command: Command) -> Result<()> {
     Ok(())
 }
 
-/// Makes a token and an account. Nobody sees the token.
+/// Makes a user and an account. Nobody sees the token.
 pub fn add(db: &Path, name: &str, role: &str, days: u16, password: &str) -> Result<()> {
+    add_as(db, name, role, days, password, false)
+}
+
+/// The same. With `is_again`, the name can be the one of a removed user.
+pub fn add_as(
+    db: &Path,
+    name: &str,
+    role: &str,
+    days: u16,
+    password: &str,
+    is_again: bool,
+) -> Result<()> {
     let name = plain(name);
     password::check(&name, password)?;
-    let (role, only) = match role {
-        "read" => (Role::Read, None),
-        "write" => (Role::Write, None),
-        "admin" => {
-            bail!("an account for the web cannot be admin. Use write, and the lobster command")
-        }
-        other => (Role::Write, Some(other)),
-    };
+    let grant = Grant::parse(role);
+    if matches!(grant, Grant::All(Role::Admin | Role::Backup)) {
+        bail!("an account for the web cannot be {role}. Use write, and the lobster command");
+    }
     let path = path(db);
     if read(&path)?.accounts.iter().any(|account| account.name == name) {
         bail!("there is an account '{name}' already. Remove it first");
     }
-    let secret = Zeroizing::new(token::add(db, &name, role, only, Some(days))?);
+    let secret = {
+        let rights = Rights { grant, knowledge: Knowledge::None };
+        let new = New { name: &name, rights, days: Some(days), again: is_again };
+        Zeroizing::new(users::add(db, new)?)
+    };
     let saved = Account::seal(&name, &secret, password).and_then(|account| {
         token::replace_with(&path, read, |file| {
             if file.browser_key.is_empty() {
@@ -130,7 +147,7 @@ pub fn add(db: &Path, name: &str, role: &str, days: u16, password: &str) -> Resu
     });
     if saved.is_err() {
         // This function made the token, and nobody can use it.
-        let _ = token::remove(db, &name);
+        let _ = users::remove(db, &name);
     }
     saved
 }
@@ -147,7 +164,7 @@ pub fn remove(db: &Path, name: &str) -> Result<String> {
         if file.accounts.len() == before {
             bail!("there is no account '{name}'");
         }
-        token::remove_if_there(db, &name)?;
+        users::remove_if_there(db, &name)?;
         Ok(())
     })?;
     Ok(name)
@@ -353,11 +370,11 @@ impl Accounts {
             let place = file.accounts.iter_mut().find(|a| a.name == name && a.version == version);
             // Another command changed or removed the account in the meantime.
             let place = place.context("the account changed, try again")?;
-            token::add_next(db, name, token.expose(), &secret)?;
+            users::add_next(db, name, token.expose(), &secret)?;
             *place = account;
             Ok(())
         })?;
-        Ok(match token::keep_only(db, name, &secret) {
+        Ok(match users::keep_only(db, name, &secret) {
             Ok(()) => Change::Done,
             Err(error) => Change::OldTokenStays(error),
         })
@@ -366,7 +383,7 @@ impl Accounts {
     /// Removes tokens that a stopped change of the password left.
     pub fn tidy(&self, name: &str, version: &str, token: &ServerToken) -> Result<()> {
         let Some(Files { db, path }) = &self.files else { return Ok(()) };
-        if !token::has_others(db, name, token.expose())? {
+        if !users::has_others(db, name, token.expose())? {
             return Ok(());
         }
         token::replace_with(path, read, |file| {
@@ -374,7 +391,7 @@ impl Accounts {
             if !file.accounts.iter().any(is_current) {
                 bail!("the account changed");
             }
-            token::keep_only(db, name, token.expose())
+            users::keep_only(db, name, token.expose())
         })
     }
 }

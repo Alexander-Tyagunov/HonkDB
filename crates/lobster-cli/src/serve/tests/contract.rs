@@ -239,7 +239,7 @@ async fn slow_uploads_of_some_tokens_do_not_stop_the_others() {
     add_paper(&server.db);
     let path = server.dir.join("shop.lobster");
     let slow = ["a", "b", "c", "d"]
-        .map(|name| token::add(&path, name, Role::Write, None, Some(1)).unwrap());
+        .map(|name| users::add_app(&path, name, Role::Write, None, Some(1)).unwrap());
     let file = "/v1/file?collection=papers&id=1&field=scan";
     for (method, path, size) in
         [("POST", "/v1/query", 1 << 20), ("POST", "/mcp", 1 << 20), ("PUT", file, MAX_FILE)]
@@ -462,7 +462,7 @@ async fn a_dry_run_does_not_tell_a_role_how_many_records_there_are() {
     let (status, body) = server.send(Role::Admin, "POST", "/v1/write", &changes.to_string()).await;
     assert_eq!(status, 200, "{body}");
     let path = server.dir.join("shop.lobster");
-    let secret = token::add(&path, "anna", Role::Write, Some("own"), Some(1)).unwrap();
+    let secret = users::add_app(&path, "anna", Role::Write, Some("own"), Some(1)).unwrap();
     let head = format!("Authorization: Bearer {secret}\r\n");
     let dry_run = json!({ "dry_run": true, "changes": [
         { "op": "insert", "collection": "bills", "record": { "owner": "anna" } },
@@ -497,7 +497,7 @@ async fn a_dry_run_of_a_role_that_sees_nothing_does_not_count_the_others() {
     let changes = json!({ "changes": changes }).to_string();
     assert_eq!(server.send(Role::Admin, "POST", "/v1/write", &changes).await.0, 200);
     let path = server.dir.join("shop.lobster");
-    let secret = token::add(&path, "anna", Role::Write, Some("own"), Some(1)).unwrap();
+    let secret = users::add_app(&path, "anna", Role::Write, Some("own"), Some(1)).unwrap();
     let head = format!("Authorization: Bearer {secret}\r\n");
     let write = json!({ "dry_run": true, "changes": [of("anna")] });
     let call = rpc("tools/call", &json!({ "name": "write", "arguments": write }));
@@ -527,7 +527,7 @@ async fn the_version_of_the_schema_is_about_what_the_client_sees() {
     ]))
     .await;
     let path = server.dir.join("shop.lobster");
-    let secret = token::add(&path, "anna", Role::Write, Some("own"), Some(1)).unwrap();
+    let secret = users::add_app(&path, "anna", Role::Write, Some("own"), Some(1)).unwrap();
     let head = format!("Authorization: Bearer {secret}\r\n");
     let versions = async || {
         let limited = exchange(server.connect().await, request("GET", "/v1/schema", &head, ""));
@@ -636,7 +636,7 @@ async fn a_result_has_a_sign_that_changes_with_its_data() {
     // Earlier data has no sign, and a role would learn that somebody changed a hidden record.
     assert_eq!(state("items as of today()").await, None);
     let path = server.dir.join("shop.lobster");
-    let secret = token::add(&path, "anna", Role::Read, Some("all"), Some(1)).unwrap();
+    let secret = users::add_app(&path, "anna", Role::Read, Some("all"), Some(1)).unwrap();
     let head = format!("Authorization: Bearer {secret}\r\n");
     let query = request("POST", "/v1/query", &head, r#"{"query": "makers"}"#);
     let (status, answer) = exchange(server.connect().await, query).await;

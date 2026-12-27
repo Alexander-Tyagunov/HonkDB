@@ -282,7 +282,10 @@ impl Writer<'_> {
     fn no_memory(&self) -> crate::Error {
         InputError::new("this client has no memory here")
             .code(ErrorCode::NotAllowed)
-            .hint("the owner can make one with create_memory, and permit it in the role")
+            .hint(
+                "the owner can make one with create_memory, and permit it in the role, or with \
+                 lobster user change --knowledge",
+            )
             .into()
     }
 
