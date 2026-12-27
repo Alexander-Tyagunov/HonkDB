@@ -5,8 +5,8 @@
 #   scripts/check-all.sh all             all parts. The last four need Docker
 #   scripts/check-all.sh linux windows   only these parts
 #
-# code      documents, format, clippy, tests, the known vulnerabilities of the libraries and the names in
-#           the API contract
+# code      documents, format, clippy, tests, the known vulnerabilities of the libraries, the names in
+#           the API contract, and the setup for Google Cloud with a false gcloud
 # speed     the limits of speed in docs/release-ready.md, on a quiet computer. On a Mac also the syncs
 # fuzz      each fuzz target, for FUZZ_SECONDS (60)
 # linux     clippy and all tests on Linux, for each platform in LINUX (ARM and x86-64)
@@ -32,6 +32,8 @@ code() {
     scripts/docs.py check
     python3 scripts/test_docs.py
     python3 scripts/test_site_docs.py
+    python3 packaging/cloud/test_create_gcp.py
+    bash -n packaging/cloud/setup-machine.sh
     cargo fmt --all --check
     cargo fmt --manifest-path fuzz/Cargo.toml --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
