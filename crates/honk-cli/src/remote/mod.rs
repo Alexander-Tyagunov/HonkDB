@@ -36,7 +36,7 @@ use anyhow::Context;
 use anyhow::{Result, bail};
 use clap::builder::{PathBufValueParser, TypedValueParser};
 
-use address::{Address, is_remote};
+use address::{Address, NO_PROOF, is_remote};
 use honk_import::{FileKind, Step};
 
 use crate::history::Request;
@@ -101,7 +101,7 @@ impl Place {
 impl RemoteArgs {
     /// `None` is a file on this computer.
     pub fn place(&self, db: &Path) -> Result<Option<Place>> {
-        let Some(address) = Address::read(db)? else {
+        let Some((address, login)) = Address::read(db)? else {
             let files = [&self.token_file, &self.server_cert];
             let has_file = files.iter().any(|file| file.is_some());
             if has_file || self.server_port.is_some() || self.login.is_some() {
@@ -112,6 +112,9 @@ impl RemoteArgs {
             }
             return Ok(None);
         };
+        if login.is_some() && (self.login.is_some() || self.token_file.is_some()) {
+            bail!("the address has the user already, so leave out --login and --token-file");
+        }
         let port = match &address {
             Address::Ssh(_) => self.server_port.unwrap_or(PORT),
             _ if self.server_port.is_some() => {
@@ -124,6 +127,7 @@ impl RemoteArgs {
             Address::Here(here) if !here.has_tls && self.server_cert.is_some() => {
                 bail!("http:// has no --server-cert. Use https:// for a server with TLS");
             }
+            Address::Here(here) if !here.has_tls && self.login.is_some() => bail!(NO_PROOF),
             Address::Here(here) => here.port,
         };
         Ok(Some(Place {
@@ -131,7 +135,7 @@ impl RemoteArgs {
             port,
             token_file: self.token_file.clone(),
             server_cert: self.server_cert.clone(),
-            login: self.login.clone(),
+            login: login.or_else(|| self.login.clone()),
             signs: false,
         }))
     }

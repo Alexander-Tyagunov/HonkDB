@@ -190,7 +190,7 @@ fn an_address_finds_its_user() {
     assert_eq!(name("a", Some("ANNA")).unwrap().unwrap(), "anna");
     assert!(name("c", None).unwrap().is_none());
     let error = name("a", Some("bo")).unwrap_err().to_string();
-    assert!(error.contains("no 'bo' for a, only anna"), "{error}");
+    assert!(error.contains("no user with this name for a, only anna"), "{error}");
 
     let opener = ring.open(&path, PASSWORD, true).unwrap();
     let keys = join::prepare(&path, Some(&old), &ring, &opener, of("a", None)).unwrap();

@@ -94,6 +94,15 @@ impl Target {
         }
     }
 
+    /// The user of the key ring, for a server.
+    pub fn login(&self) -> Option<&str> {
+        match self {
+            Self::File(_) => None,
+            #[cfg(unix)]
+            Self::Remote(client) => client.login(),
+        }
+    }
+
     /// Saves the body of a `/v1/write`, or only tries it when it has `dry_run`.
     pub fn save(&mut self, body: &Json, form: Form) -> Result<Answered> {
         match self {

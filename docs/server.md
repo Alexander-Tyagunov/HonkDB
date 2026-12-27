@@ -426,11 +426,20 @@ honk shell unix:$HOME/.honk-run
 | `https://127.0.0.1:7600` | a server with TLS. `--server-cert FILE` has its certificate, and no other server gets the token |
 | `http://127.0.0.1:7600` | a server without TLS |
 
-The command asks for a [token](#tokens), or reads it from the private file of `--token-file FILE`. The token decides what you can read and change.
+A person who [joined the server](users.md#your-key-ring) types the password of the key ring, and nothing else. With two names at one server, write
+the name in the address, or use `--login NAME`:
+
+```bash
+honk shell https://anna@127.0.0.1:7600
+honk shell unix:$HOME/.honk-run --login anna
+```
+
+Without an entry in the key ring, the command asks for a [token](#tokens), or reads it from the private file of `--token-file FILE`. Your role at the
+server decides what you can read and change.
 The addresses work with the commands of the next section, but not with `honk web-view`. Without a port, it is 7600.
 
 - **At `http://`, nothing proves which program answers.** While your server is stopped, another user of the computer can take the port, and
-  then gets your token. A socket and a certificate prevent this.
+  then gets your token. A socket and a certificate prevent this. So nobody can sign in with a key ring over `http://`.
 - `http://` and `https://` work only with `127.0.0.1` or `localhost`. For another computer, use `ssh://HOST`.
 
 ## Use it from your computer over SSH

@@ -50,6 +50,8 @@ pub struct Access {
     pub address: Address,
     /// The key of a person for signatures, when the command needs it.
     pub signer: Option<ConfirmKey>,
+    /// The user of the key ring. Only for the person to see.
+    pub login: Option<String>,
 }
 
 impl Access {
@@ -75,7 +77,7 @@ impl Access {
         let opener = open_ring(&ring, place.signs, "Or use --token-file FILE")?;
         let signer = place.signs.then(|| entry.confirm_key(&opener)).transpose()?;
         let token = ServerToken::new(entry.token(&opener)?).context("a key is damaged")?;
-        Ok(Self { tunnel, server, token, address: place.address, signer })
+        Ok(Self { tunnel, server, token, address: place.address, signer, login: entry.of.name })
     }
 
     /// For the keys of a computer that joins, or that gets new ones.
@@ -83,7 +85,7 @@ impl Access {
         let (tunnel, server) = link;
         let token = ServerToken::new(keys.token.clone()).context("a key is damaged")?;
         let signer = Some(keys.confirm.clone());
-        Ok(Self { tunnel, server, token, address: place.address, signer })
+        Ok(Self { tunnel, server, token, address: place.address, signer, login: None })
     }
 
     pub fn open_with(
@@ -111,7 +113,7 @@ impl Access {
             None => ask(&place)?,
         };
         let token = ServerToken::new(text).context("this is not a token of honk serve")?;
-        Ok(Self { tunnel, server, token, address: place.address, signer: None })
+        Ok(Self { tunnel, server, token, address: place.address, signer: None, login: None })
     }
 }
 
@@ -444,6 +446,11 @@ impl Client {
         }
     }
 
+    /// The user of the key ring.
+    pub fn login(&self) -> Option<&str> {
+        self.access.login.as_deref()
+    }
+
     /// The address of the server.
     pub fn address(&self) -> &Address {
         &self.access.address
@@ -476,7 +483,10 @@ fn read(answer: &Answer) -> Result<Answered> {
         return Ok(Ok(text));
     }
     if status == StatusCode::UNAUTHORIZED {
-        bail!("the database server does not accept this token");
+        bail!(
+            "the database server does not accept this token or key. When an admin removed this \
+             computer, or nobody used it for 30 days, join again with honk login add"
+        );
     }
     let whole = serde_json::from_str::<Whole>(&text);
     let parts = whole.with_context(|| format!("the database server answered {status}"))?.error;

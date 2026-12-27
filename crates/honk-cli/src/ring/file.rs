@@ -145,10 +145,11 @@ pub fn find(path: &Path, address: &str, name: Option<&str>) -> Result<Option<Ent
     let names = names.join(", ");
     if let Some(name) = name {
         let entry = here.into_iter().find(|one| one.of.is_of(address, name));
+        // The error does not repeat the name: somebody can write a password there by mistake.
         let known = if names.is_empty() { "nobody".into() } else { names };
         return entry.map(Some).with_context(|| {
             format!(
-                "the key ring has no '{name}' for {address}, only {known}. To join: honk login add"
+                "the key ring has no user with this name for {address}, only {known}. To join: honk login add"
             )
         });
     }

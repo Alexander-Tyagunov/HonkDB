@@ -22,8 +22,9 @@ use super::shop::{HOST, Shop, private};
 pub const RING: &str = "marker of the ring 1";
 
 /// Answers each question that ends with `: ` with the next text. A question without an answer fails.
-/// The answer to `[y/N]` is no.
-pub fn typed(mut command: Command, answers: &[&str]) -> Output {
+/// The answer to `[y/N]` is no. The shell gets one of `lines` at each prompt, because it does not keep
+/// what somebody typed before.
+pub fn typed(mut command: Command, answers: &[&str], lines: &str) -> Output {
     let keyboard = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
     grantpt(&keyboard).unwrap();
     unlockpt(&keyboard).unwrap();
@@ -37,12 +38,19 @@ pub fn typed(mut command: Command, answers: &[&str]) -> Output {
     drop(command);
     let mut errors = child.stderr.take().unwrap();
     let (mut output, mut no) = (child.stdout.take().unwrap(), keyboard.try_clone().unwrap());
+    let mut lines = lines.lines().map(str::to_owned).collect::<Vec<_>>().into_iter();
     let said = thread::spawn(move || {
         let (mut said, mut byte) = (Vec::new(), [0]);
         while let Ok(1) = output.read(&mut byte) {
             said.push(byte[0]);
             if said.ends_with(b"[y/N] ") {
                 writeln!(no, "n").unwrap();
+            }
+            // The start of each prompt.
+            if said.ends_with(b"\x1b[?2004h")
+                && let Some(line) = lines.next()
+            {
+                writeln!(no, "{line}").unwrap();
             }
         }
         said
@@ -104,6 +112,11 @@ impl Secure {
 
     /// A command on the computer of a person, who types the answers.
     pub fn types(&self, args: &[&str], answers: &[&str]) -> Output {
+        self.types_lines(args, answers, "")
+    }
+
+    /// The same for the shell, which gets the lines after the answers.
+    pub fn types_lines(&self, args: &[&str], answers: &[&str], lines: &str) -> Output {
         let command = self.shop.command(args);
         let has_ended = AtomicBool::new(false);
         thread::scope(|scope| {
@@ -117,7 +130,7 @@ impl Secure {
                 }
             });
             let _end = End(&has_ended);
-            typed(command, answers)
+            typed(command, answers, lines)
         })
     }
 

@@ -203,9 +203,11 @@ A copy of `DB.users` from an earlier time brings back removed users.
 - **Limit: `http://` has no proof.** Another user of the computer can take the port while the server is stopped, and gets the token. The command says
   so each time, also with `--token-file`. Use a socket when other people have an account.
 - **A token never goes to a network without a check.** `http://` and `https://` accept only `127.0.0.1` and `localhost`, which the command does not
-  look up. Another name, a user or a password in the address is an error, and no error repeats the address.
+  look up. Another name or a password in the address is an error, and no error repeats the address.
+- **The user in `https://NAME@127.0.0.1` stays here.** It only selects the entry of the key ring, and a wrong name stops before a request. The
+  key ring is refused over `http://`.
 - **A change to another database carries nothing over.** `.open` and `.new` close the first one and start the program again, so the second one
-  asks for its own token and key.
+  asks for its own password, token or key.
 - **The shell gives no right.** `.create`, `.add` and `.rename` are operations of `/v1/write`, and the server checks the token for each.
 
 ### A database on another computer

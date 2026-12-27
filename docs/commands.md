@@ -95,10 +95,10 @@ then `indexed`, `unique` or `required`, each after a comma. `.create` and `.add`
 `.add` and `.create` ask when a role gets something new, and `.rename` always asks. No command removes a collection or a field.
 
 `.open` and `.new` take the options of the command after the name, such as `.open ssh://HOST --token-file FILE`. They work only at a
-terminal. Each server asks for its own token. When the other database does not open, the shell ends. A server has one database, so `.new` works only
+terminal. Each server asks for the password of your [key ring](users.md#your-key-ring) or for its token. When the other database does not open, the shell ends. A server has one database, so `.new` works only
 while a file is open.
 
-With a file, you can do everything. With a server, [your token](server.md#tokens) decides: `read` only shows data, and `write` can also change
+With a file, you can do everything. With a server, [your role](users.md#rights) decides: `read` only shows data, and `write` can also change
 records and collections. The role of a database cannot use the lines that change something. The server checks this, and not the shell.
 
 ## Ask

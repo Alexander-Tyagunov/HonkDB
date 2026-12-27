@@ -432,7 +432,10 @@ fn run(command: Command) -> Result<ExitCode> {
             let next = match target.address() {
                 Some(address) => {
                     let name = address.name();
-                    term::line(format_args!("Connected to {name}. A change is saved at once."))?;
+                    let user = target.login().map(|user| format!(" as {user}")).unwrap_or_default();
+                    term::line(format_args!(
+                        "Connected to {name}{user}. A change is saved at once."
+                    ))?;
                     shell::run(&mut target, &name, &format!("{name}> "))?
                 }
                 None => shell::run(&mut target, &db.display().to_string(), "honk> ")?,

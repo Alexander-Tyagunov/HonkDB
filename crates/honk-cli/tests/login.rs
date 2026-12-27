@@ -67,7 +67,7 @@ fn a_person_joins_one_time_and_one_password_does_the_rest() {
     assert!(bad(&wrong).contains("password of the key ring is wrong"), "{wrong:?}");
     let _ = fs::remove_file(shop.dir.join("words"));
     for (more, reason) in [
-        (["--login", "bo"], "no 'bo' for"),
+        (["--login", "bo"], "no user with this name for"),
         (["--server-cert", "other-cert"], "another certificate"),
         (["--server-port", "7601"], "no terminal"),
     ] {
@@ -78,7 +78,7 @@ fn a_person_joins_one_time_and_one_password_does_the_rest() {
             shop.command(&args).output().unwrap()
         };
         let said = bad(&output);
-        let reason = if reason == "no terminal" { "no 'ada' for" } else { reason };
+        let reason = if reason == "no terminal" { "no user with this name for" } else { reason };
         assert!(said.contains(reason), "{said}");
         assert!(!shop.dir.join("words").exists(), "ssh did not start");
     }
@@ -135,7 +135,7 @@ fn an_admin_manages_the_users_of_a_server_from_another_computer() {
     assert!(bad(&used).contains("another computer used this one-time password"), "{used:?}");
     let remove = ["login", "remove", HOST, "--login", "bo"];
     assert!(good(&home.types(&remove, &[])).contains("removed"));
-    assert!(bad(&as_bo(&["query", HOST, "orders"])).contains("no 'bo'"));
+    assert!(bad(&as_bo(&["query", HOST, "orders"])).contains("no user with this name"));
 }
 
 /// B6 and S3 of the review: an old copy of the ring with its old password must stop to work.
@@ -208,4 +208,59 @@ fn a_server_on_this_computer_needs_a_certificate_or_a_socket() {
     assert_eq!(renewed.matches(": new keys").count(), 2, "{renewed}");
     good(&home.types(&ask, &[RING]));
     good(&home.types(&["query", "unix:run", "orders"], &[RING]));
+}
+
+#[test]
+fn the_shell_signs_in_as_the_user_in_the_address() {
+    let home = Secure::with("login-shell", &["--socket", "run"]);
+    let shop = &home.shop;
+    let tls = format!("https://{}", shop.address);
+    let join = |name: &str, password: &str, answers: &[&str]| {
+        let add = ["login", "add", &tls, "--computer", name, "--server-cert", "cert"];
+        good(&home.types(&add, &[answers, &[password.trim()]].concat()));
+    };
+    join("a", &text(&shop.finish(&["user", "setup", "db"])), &[RING, RING]);
+    let add = ["user", "add", "db", "bo", "--person", "--role", "read"];
+    join("b", &text(&shop.finish(&add)), &[RING]);
+
+    let named = |name: &str| format!("https://{name}@{}", shop.address);
+    let shell = |args: &[&str], lines: &str| {
+        let lines = format!("{lines}.quit\n");
+        home.types_lines(&[&["shell"], args].concat(), &[RING], &lines)
+    };
+    let make = ".create tasks title: string\ninsert tasks { title: \"call\" }\ntasks\n";
+    let admin = good(&shell(&[&named("honk")], make));
+    assert!(admin.contains(&format!("Connected to {} as honk.", shop.address)), "{admin}");
+    assert!(admin.contains("made the collection tasks") && admin.contains("1 rows"), "{admin}");
+    let reader = good(&shell(&[&named("bo")], make));
+    assert!(reader.contains(" as bo.") && reader.contains("1 rows"), "{reader}");
+    assert_eq!(reader.matches("error: ").count(), 2, "{reader}");
+    let same = shell(&[&tls, "--login", "bo"], "");
+    assert!(good(&same).contains(" as bo."));
+
+    // All of these stop before a question, so before a request too.
+    let http = format!("http://{}", shop.address);
+    let secret = format!("https://honk:hidden@{}", shop.address);
+    for (args, reason) in [
+        (&[tls.as_str()][..], "Use --login: honk, bo"),
+        (&[&named("eve")], "no user with this name for"),
+        (&[&named("honk"), "--login", "bo"], "has the user already"),
+        (&[&named("honk"), "--token-file", "admin"], "has the user already"),
+        (&[&http, "--login", "honk"], "sign in over http://"),
+        (&[&http.replace("//", "//honk@")], "sign in over http://"),
+        (&[&secret], "must not have a password"),
+    ] {
+        let error = bad(&home.types(&[&["shell"][..], args].concat(), &[]));
+        assert!(
+            error.contains(reason) && !error.contains("hidden") && !error.contains("eve"),
+            "{args:?}: {error}"
+        );
+    }
+    let add = ["login", "add", &named("eve"), "--server-cert", "cert"];
+    assert!(bad(&home.types(&add, &[])).contains("without a user"));
+
+    // The server decides at each request, and not only at the sign-in.
+    shop.finish(&["user", "remove", "db", "bo"]);
+    let removed = shell(&[&named("bo")], "tasks\n");
+    assert!(bad(&removed).contains("honk login add"), "{removed:?}");
 }

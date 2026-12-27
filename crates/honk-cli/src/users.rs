@@ -315,7 +315,7 @@ fn change(db: &Path, change: impl FnOnce(&mut UserFile) -> Result<()>) -> Result
 }
 
 /// A name is in the log of the server, and in the result of `me()`.
-fn check_name(name: &str) -> Result<()> {
+pub fn check_name(name: &str) -> Result<()> {
     let is_plain = |c: char| c.is_ascii_alphanumeric() || "-_.@+".contains(c);
     if name.is_empty() || name.len() > MAX_NAME || !name.chars().all(is_plain) {
         bail!("a name has 1 to {MAX_NAME} of the characters a-z, A-Z, 0-9 and -_.@+");

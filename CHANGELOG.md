@@ -20,7 +20,8 @@ New in HonkQuery:
 New in the command and the server:
 
 - **People and apps in place of tokens:** `honk user` replaces `honk token`, and `DB.users` replaces `DB.tokens`. A person joins with a one-time password
-  and signs in with one password for all databases (`honk login`). An app has a token, as before. See [People and apps](docs/users.md).
+  and signs in with one password for all databases (`honk login`). An app has a token, as before.
+  `honk shell https://anna@127.0.0.1:7600` signs in as `anna`. See [People and apps](docs/users.md).
   There is no way to take over old tokens: make new ones with `honk user add`.
 - A token alone cannot change users, roles, triggers and scheduled actions any more. This needs a person with the role `admin`, whose computer signs the change.
 - The notes of agents are hidden until an admin gives the right with `--knowledge use` or `add`.

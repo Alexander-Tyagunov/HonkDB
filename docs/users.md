@@ -51,7 +51,8 @@ honk login password
 `honk login password` changes the password and makes new keys at each database, so an old copy of the key ring is of no use. It names the
 databases that it could not reach. Run `honk login renew` later for these.
 
-When you have two names at one server, select one with `--login NAME`. When the server gets a new certificate, use `honk login certificate`.
+When you have two names at one server, select one with `--login NAME`, or with `https://NAME@127.0.0.1:7600` on the computer of the server. In
+`ssh://NAME@HOST`, the name is the one for SSH. When the server gets a new certificate, use `honk login certificate`.
 
 ## Add a person
 

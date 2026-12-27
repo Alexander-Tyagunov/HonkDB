@@ -7,6 +7,8 @@
 //! | `http://127.0.0.1:PORT` | on this computer, without TLS |
 //! | `https://127.0.0.1:PORT` | on this computer, with TLS and one exact certificate |
 //!
+//! `https://NAME@127.0.0.1:PORT` also selects the user in the key ring. The name never goes to the server.
+//!
 //! At a socket, the system proves that the server runs as the same user. At a port without TLS, nothing
 //! proves the server. Without TLS, the token would be readable in a network. So `http://` never leaves this computer.
 
@@ -17,10 +19,14 @@ use anyhow::{Context, Result, bail};
 
 use super::PORT;
 use super::host::{self, Host, starts_with};
+use crate::users;
 
 const UNIX: &str = "unix:";
 const HTTP: &str = "http://";
 const HTTPS: &str = "https://";
+
+pub const NO_PROOF: &str = "nobody can sign in over http://, because nothing proves the server. Use \
+                            https:// or unix:DIR";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Address {
@@ -43,10 +49,11 @@ pub fn is_remote(db: &Path) -> bool {
 }
 
 impl Address {
-    /// `None` is a path. No error repeats the text, because it can have a password.
-    pub fn read(db: &Path) -> Result<Option<Self>> {
+    /// The address, and the user of the key ring in it. `None` is a path. No error repeats the text,
+    /// because it can have a password.
+    pub fn read(db: &Path) -> Result<Option<(Self, Option<String>)>> {
         if let Some(host) = Host::read(db)? {
-            return Ok(Some(Self::Ssh(host)));
+            return Ok(Some((Self::Ssh(host), None)));
         }
         if starts_with(db, UNIX) {
             let folder = db.to_str().and_then(|text| text.get(UNIX.len()..));
@@ -54,7 +61,7 @@ impl Address {
             if folder.is_empty() || folder.starts_with("//") {
                 bail!("write unix:DIR, with the folder of honk serve --socket DIR");
             }
-            return Ok(Some(Self::Socket(folder.into())));
+            return Ok(Some((Self::Socket(folder.into()), None)));
         }
         let has_tls = starts_with(db, HTTPS);
         if !has_tls && !starts_with(db, HTTP) {
@@ -64,8 +71,18 @@ impl Address {
         let text = db.to_str().and_then(|text| text.get(scheme.len()..));
         let text = text.context("the address has a character that is not possible in it")?;
         let text = text.strip_suffix('/').unwrap_or(text);
-        if text.contains('@') {
-            bail!("the address must not have a user or a password. The command asks for a token");
+        let (login, text) = match text.rsplit_once('@') {
+            Some((login, text)) => (Some(login), text),
+            None => (None, text),
+        };
+        if let Some(login) = login {
+            if login.contains(':') {
+                bail!("the address must not have a password. The command asks for it");
+            }
+            users::check_name(login).context("the user in the address is wrong")?;
+            if !has_tls {
+                bail!(NO_PROOF);
+            }
         }
         if text.contains(['/', '?', '#']) {
             bail!(
@@ -82,7 +99,7 @@ impl Address {
                  use ssh://HOST"
             );
         }
-        Ok(Some(Self::Here(Here { port, has_tls })))
+        Ok(Some((Self::Here(Here { port, has_tls }), login.map(str::to_owned))))
     }
 }
 
@@ -126,9 +143,18 @@ mod tests {
             ("unix:/run/shop", "unix:/run/shop"),
             ("Unix:run", "unix:run"),
         ] {
-            let address = Address::read(Path::new(text)).unwrap().unwrap();
-            assert_eq!(address.to_string(), same, "{text}");
+            let (address, login) = Address::read(Path::new(text)).unwrap().unwrap();
+            assert_eq!((address.to_string().as_str(), login), (same, None), "{text}");
         }
+        for (text, name) in [
+            ("https://anna@127.0.0.1", "anna"),
+            ("HTTPS://anna@shop.example@localhost:7600/", "anna@shop.example"),
+        ] {
+            let (address, login) = Address::read(Path::new(text)).unwrap().unwrap();
+            assert_eq!(address.to_string(), "https://127.0.0.1:7600", "{text}");
+            assert_eq!(login.as_deref(), Some(name), "{text}");
+        }
+        assert!(Address::read(Path::new("http://anna@127.0.0.1")).is_err());
         for wrong in ["unix:", "unix:///run/shop"] {
             assert!(Address::read(Path::new(wrong)).is_err(), "{wrong}");
         }
@@ -154,6 +180,9 @@ mod tests {
             "127.0.0.1.example.com",
             "127.0.0.1@db.example.com",
             "anna:secret@127.0.0.1",
+            "anna/secret@127.0.0.1",
+            "@127.0.0.1",
+            "anna@db.example.com",
             "127.0.0.1:7600@db",
             "127.0.0.1:",
             "127.0.0.1:0",

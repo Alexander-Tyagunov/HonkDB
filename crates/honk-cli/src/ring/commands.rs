@@ -78,7 +78,12 @@ pub struct ServerArgs {
 impl ServerArgs {
     fn place(&self) -> Result<Place> {
         let place = Place::of(&self.server, self.server_port)?;
-        place.context("give the address of a server, such as ssh://HOST")
+        let place = place.context("give the address of a server, such as ssh://HOST")?;
+        ensure!(
+            place.login.is_none(),
+            "write the address without a user. honk login --help shows the option for the name"
+        );
+        Ok(place)
     }
 }
 
