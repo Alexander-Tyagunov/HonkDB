@@ -197,7 +197,7 @@ fn join_fragment(in: Screen) -> @location(0) vec4<f32> {
         let glow = textureSampleLevel(glow_1, smooth_sampler, in.uv, 0.0).rgb * 0.30
             + textureSampleLevel(glow_2, smooth_sampler, in.uv, 0.0).rgb * 0.26
             + textureSampleLevel(glow_3, smooth_sampler, in.uv, 0.0).rgb * 0.24;
-        color += glow * 0.55;
+        color += glow * 0.12;
         // Bright places keep their color and do not become white.
         color = color / (1.0 + max(max(color.r, max(color.g, color.b)) - 0.85, 0.0));
     }

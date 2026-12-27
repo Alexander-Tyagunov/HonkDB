@@ -17,7 +17,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 - [Learn LobsterQuery](query-guide.md): from the first query to sums over linked records, with the result of each query.
 - [Mistakes in queries](query-mistakes.md): the errors with their corrections, and queries that give a wrong answer without an error.
 - [LobsterQuery](lobsterquery.md): the query language with its rules, triggers and scheduled actions.
-- [LobsterQuery reference](query-reference.md): each stage, operator, function, type, error and limit of the language.
+- [LobsterQuery reference](query-reference.md): each stage, operator, function, type, error and limit of LobsterQuery.
 - [Fields and rules](fields.md): required, unique and default values, choices, numbers, checks and computed fields.
 - [Memory](memory.md): notes that people and agents keep for the next one, who can read them, and how a recall finds them.
 - [Give an app and its agents a memory](memory-guide.md): the steps from an empty memory to an app that remembers what each user wants.

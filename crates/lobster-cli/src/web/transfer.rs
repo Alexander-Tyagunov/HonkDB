@@ -71,15 +71,15 @@ enum Act {
 
 /// The changes of an import that passed all checks here.
 #[derive(Debug, Default)]
-struct Ready {
-    schema: Vec<Json>,
+pub struct Ready {
+    pub schema: Vec<Json>,
     /// One change in each line.
-    lines: Vec<u8>,
+    pub lines: Vec<u8>,
     /// The values in the lines.
-    values: usize,
-    summary: Json,
+    pub values: usize,
+    pub summary: Json,
     /// The field of a file that the import would replace or remove.
-    file: Option<String>,
+    pub file: Option<String>,
 }
 
 /// What the file process gave.
@@ -502,7 +502,7 @@ fn half(reply: &Reply) -> Reply {
 
 impl Ready {
     /// Reads what the file process wrote, and refuses all that the recipe does not permit.
-    fn read(
+    pub fn read(
         output: Vec<u8>,
         into: &HashSet<String>,
         known: &HashSet<String>,

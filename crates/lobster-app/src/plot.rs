@@ -5,10 +5,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use eframe::egui::{Align, Layout, ScrollArea, Ui, UiBuilder};
 use egui_phosphor::regular as icon;
-use lobster_core::{Catalog, Column, Database, Error, InputError, QueryOptions, Snapshot};
+use lobster_core::{Catalog, Column, Error, InputError, QueryOptions};
 use lobster_plot::{Fields, Framed, MAX_ROWS, Numbers, Plot, Shape, Source, Table};
 
 use crate::app::Action;
+use crate::data::{Database, Snapshot};
 use crate::grid::{self, Grid};
 use crate::paint;
 use crate::plot_controls as controls;

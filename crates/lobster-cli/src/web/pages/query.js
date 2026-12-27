@@ -104,7 +104,7 @@ export class Query {
     if (!first) return;
     const list = examples(first.name, await this.schema.columns(first.name).catch(() => []));
     this.examples.replaceChildren(
-      make("p", { textContent: "Start with a collection. Each | sends the rows to the next stage. For example:" }),
+      make("p", { textContent: "A query in LobsterQuery starts with a collection. Each | sends the rows to the next stage. For example:" }),
       ...list.map((text) => button({ text, look: "quiet code" }, () => this.set(text))),
       make("p", {}, helpLink("query-guide", "Learn LobsterQuery"), " · ", helpLink("query-mistakes", "Mistakes and corrections"),
         " · ", helpLink("query-reference#functions", "All functions")),

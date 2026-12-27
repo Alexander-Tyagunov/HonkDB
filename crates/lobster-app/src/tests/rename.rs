@@ -6,7 +6,7 @@ use crate::import_fields::YES_ROLES;
 impl Shop {
     /// Opens the dialog for the customers, selects a field or the collection, and shows the summary.
     fn rename(&mut self, field: Option<&str>, to: &str) {
-        self.click("Rename");
+        self.more("Rename");
         if let Some(field) = field {
             self.ui.get_by_role_and_label(Role::ComboBox, "Rename").click();
             self.ui.run_steps(4);

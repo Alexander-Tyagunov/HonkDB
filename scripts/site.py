@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.parse
+from decimal import Decimal
 
 # A clean checkout must stay clean, see site/README.md.
 sys.dont_write_bytecode = True
@@ -93,7 +94,7 @@ HASHES = {
     "img/step-3-light.webp": "3c2181097520719dd276987186f1d62cbf35eb3a25bf5e6a906e25c7a6ad4752",
     "img/step-4-dark.webp": "6c28093274ec02e77ac2df77da53dadffba7fc56aa83805b338634a7026b78c0",
     "img/step-4-light.webp": "758e4862ec5ff06900162f203781ec573f37ab741f12fd54926c616ac4642cf0",
-    "index.html": "123f14497ad01411a3edfdc3e78dbebe10fca299be909adc08513686161a833e",
+    "index.html": "d0da63c46f38b8c3d8950c3353c89da244972c9e64adfef953003170059a53fa",
     "lobster.js": "05a64415fc29d2feb54db7361c9307c28668d05a8ce1898e5c5828d5515935a8",
     "main.js": "92f1e31f8be83e992d99dec46d448e8db415e2b7209dab1a509e50ee07eb2fcd",
     "scene.js": "1399b07f751cff9ffa60934ce18f4cc24fddaa138d777ad951055a265d614e93",
@@ -141,7 +142,7 @@ def orders(query):
     rows = query("orders | select id, status, customer.country, total | sort id")["rows"]
     data = bytearray()
     for _, status, country, total in rows:
-        data += round(total * 10).to_bytes(2, "little")
+        data += round(Decimal(total) * 10).to_bytes(2, "little")
         data.append(STATUS.index(status) << 4 | COUNTRIES.index(country))
     return bytes(data)
 
@@ -242,9 +243,11 @@ def check(query):
         "the orders of the first country": top_orders["rows"][0][0],
     }
     for name, number in story.items():
+        number = Decimal(number)
         assert f"{number:,}" in text, f"the page does not have {name}: {number:,}"
     assert answer["stats"]["plan"] == "index orders.status"
     for country, revenue in answer["rows"]:
+        revenue = Decimal(revenue)
         assert f"{country} {revenue:,.2f}" in text, f"the table does not have {country} {revenue:,.2f}"
 
     for address in page.loads:

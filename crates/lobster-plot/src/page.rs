@@ -5,6 +5,7 @@
 
 use lobster_core::{Date, Value};
 
+use crate::digits::Seen;
 use crate::svg::{add, escaped, slice_start, write_marks};
 use crate::text::Text;
 use crate::{
@@ -22,9 +23,9 @@ const STYLE: &str = "\
 :root{color-scheme:light dark;--page:#ffffff;--ink:#191919;--quiet:#666666;--grid:#e4e4e4;\
 --s0:#257de0;--s1:#f47230;--s2:#00b894;--s3:#f2a600;--s4:#ee7fac;--s5:#008a17;--s6:#6a4ce2;\
 --s7:#ec4647;--low:#cce3fd;--high:#0e3d7e;--zero:#efefef;--below:#dc3c3d}\
-@media(prefers-color-scheme:dark){:root{--page:#150f20;--ink:#f8ebd2;--quiet:#a99db8;\
---grid:#3a2e52;--s0:#4f86f7;--s1:#b9821a;--s2:#1ba37e;--s3:#e8684f;--s4:#a070f0;--s5:#d65a9a;\
---s6:#7e9f2e;--s7:#2a9dbf;--low:#1d3a66;--high:#a9cdfb;--zero:#3a2e52;--below:#f08a80}}\
+@media(prefers-color-scheme:dark){:root{--page:#1f1e1d;--ink:#eceae6;--quiet:#a5a19a;\
+--grid:#343331;--s0:#4f86f7;--s1:#b9821a;--s2:#1ba37e;--s3:#e8684f;--s4:#a070f0;--s5:#d65a9a;\
+--s6:#7e9f2e;--s7:#2a9dbf;--low:#1d3a66;--high:#a9cdfb;--zero:#343331;--below:#f08a80}}\
 body{margin:0;padding:16px;background:var(--page);color:var(--ink);font:14px/1.5 sans-serif}\
 main{max-width:960px;margin:auto}\
 h1{font-size:20px;line-height:1.3;margin:0 16px;overflow-wrap:anywhere}\
@@ -38,7 +39,7 @@ th,td{text-align:left;padding:4px 16px 4px 0;border-bottom:1px solid var(--grid)
 .n{text-align:right;font-variant-numeric:tabular-nums}";
 
 /// The SHA-256 of [`STYLE`], for the policy of the page.
-const STYLE_HASH: &str = "J4vTfQxIDZV9xqyq8bfUv2JcoapncGtL6z/hR6O3q4c=";
+const STYLE_HASH: &str = "wOESCg+B94o56eXSJ42wenoKM1bxnBEEt3eG7DUjkSM=";
 
 /// Makes a web page with the drawing, its numbers at the pointer and a table of them.
 ///
@@ -83,11 +84,19 @@ fn write(shape: &Shape, note: &str, minutes: Option<u32>, most: usize) -> Result
     let mut out = Text::new(most);
     head(&mut out, &title, minutes);
     add(&mut out, format_args!("<body>\n<main>\n<h1>{title}</h1>"));
-    add(&mut out, format_args!("<p>{}</p>", escaped(note)));
+    add(
+        &mut out,
+        format_args!("<p>{}</p>", with_rounding(&escaped(note), shape.rounding(Seen::Table))),
+    );
     drawing(&mut out, shape, &title);
     table(&mut out, shape);
     out.push_str("</main>\n</body>\n</html>\n");
     out.finish()
+}
+
+/// The line below the title. A reader cannot see that 18,600 is a rounded number.
+pub(crate) fn with_rounding(note: &str, rounding: Option<String>) -> String {
+    rounding.map_or_else(|| note.to_owned(), |rounding| format!("{note} {rounding}"))
 }
 
 fn head(out: &mut Text, title: &str, minutes: Option<u32>) {
@@ -118,7 +127,7 @@ pub fn live_embed_code(file: &str, title: &str) -> String {
 fn embed(address: &str, title: &str, rights: &str) -> String {
     format!(
         "<iframe src=\"{address}\" title=\"{}\" sandbox=\"{rights}\" width=\"100%\" \
-         height=\"640\"></iframe>",
+         height=\"680\"></iframe>",
         escaped(title)
     )
 }

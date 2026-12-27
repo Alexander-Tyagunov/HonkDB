@@ -22,6 +22,7 @@ mod repeat;
 mod request;
 mod role_check;
 mod route;
+pub mod rules;
 mod schema;
 pub mod socket;
 #[cfg(test)]
@@ -394,6 +395,7 @@ fn end(runtime: tokio::runtime::Runtime, state: Result<State>) -> Result<()> {
 
 /// A server for the tests of the web app, on a socket in the folder `dir`. It runs until its task
 /// ends.
+#[cfg(unix)]
 #[cfg(test)]
 pub async fn run_for_test(
     db: Database,

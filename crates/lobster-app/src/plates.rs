@@ -58,9 +58,9 @@ pub fn show(ui: &mut Ui, plates: &[Plate], selected: Option<usize>) -> Option<us
         }
         let is_selected = selected == Some(i);
         let quiet = if i % 2 == 0 { p.quiet } else { p.lit };
-        let hover = if response.hovered() { 0.12 } else { 0.0 };
-        let fill = if is_selected { p.press } else { quiet.lerp_to_gamma(p.live, hover) };
-        let ink = if is_selected { p.on_color } else { p.ink };
+        let hover = if response.hovered() { 0.08 } else { 0.0 };
+        let fill = if is_selected { p.ink } else { quiet.lerp_to_gamma(p.ink, hover) };
+        let ink = if is_selected { p.base } else { p.ink };
         let border = Stroke::new(1.5, p.base);
         ui.painter().add(Shape::convex_polygon(outline(rect), fill, border));
         if response.has_focus() {
@@ -74,7 +74,7 @@ pub fn show(ui: &mut Ui, plates: &[Plate], selected: Option<usize>) -> Option<us
         if let Some(rows) = plates[i].rows {
             let unit = if rows == 1 { "row" } else { "rows" };
             let text = format!("{} {unit}", with_separators(&rows.to_string()));
-            let ink = if is_selected { p.on_color } else { p.muted };
+            let ink = if is_selected { p.base } else { p.muted };
             let at = pos2(left, rect.top() + 32.0);
             ui.painter().text(at, eframe::egui::Align2::LEFT_TOP, text, small.clone(), ink);
         }

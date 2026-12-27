@@ -1,14 +1,13 @@
 //! One click shows the charts of a collection.
 
-use eframe::egui::{
-    Align, ComboBox, FontId, Layout, Margin, RichText, ScrollArea, Ui, UiBuilder, vec2,
-};
+use eframe::egui::{Align, Layout, Margin, ScrollArea, Ui, UiBuilder, vec2};
 use egui_phosphor::regular as icon;
-use lobster_core::{Collection, Database, Snapshot, Type};
+use lobster_core::{Collection, Type};
 use lobster_plot::{Plot, short_name};
 
 use crate::app::Action;
 use crate::charts::{self, Chart, Fact, Kind, Measure, Page};
+use crate::data::{Database, Snapshot};
 use crate::draw;
 use crate::files;
 use crate::grid::is_number;
@@ -19,8 +18,8 @@ use crate::share::{Data, Picture, picture_id};
 use crate::shot;
 use crate::space::Space;
 use crate::task::{Task, finished};
-use crate::theme::{display, note, palette, title};
-use crate::ui::{fade_top, icon_button, problem, tabs};
+use crate::theme::{note, palette, title};
+use crate::ui::{fade_top, icon_button, picker, problem, tabs};
 
 /// The sum of a field with such a name says nothing.
 const NOT_ADDITIVE: [&str; 9] =
@@ -29,6 +28,8 @@ const GAP: f32 = 40.0;
 /// The room for the scroll bar.
 const BAR: f32 = 16.0;
 const HEIGHT: f32 = 236.0;
+/// The line with the measure and the numbers.
+const FACTS: f32 = 48.0;
 const NO_PLOT: &str = "No kind of plot can show this chart, so you cannot open it as a plot or make a live \
     frame from it.";
 
@@ -51,16 +52,19 @@ pub struct Analysis {
     pub measure: Option<Measure>,
     page: Page,
     look: Look,
-    loading: Option<Task<Result<Page, String>>>,
+    /// The first load also makes the space.
+    loading: Option<Task<Loaded>>,
     error: Option<String>,
 }
 
+type Loaded = Result<(Page, Option<Space>), String>;
+
 impl Analysis {
-    pub fn new(snapshot: &Snapshot, schema: &Collection) -> Self {
+    pub fn new(schema: &Collection) -> Self {
         Self {
             collection: schema.name.clone(),
             mode: Mode::Flat,
-            space: Space::new(snapshot, schema),
+            space: None,
             measure: None,
             page: Page::default(),
             look: Look::default(),
@@ -82,9 +86,13 @@ impl Analysis {
         if self.measure.is_none() {
             self.load(ui, db, first_measure(schema));
         }
-        if let Some(page) = finished(&mut self.loading) {
-            self.error = page.as_ref().err().cloned();
-            self.page = page.unwrap_or_default();
+        match finished(&mut self.loading) {
+            Some(Ok((page, space))) => {
+                (self.page, self.error) = (page, None);
+                self.space = self.space.take().or(space);
+            }
+            Some(Err(error)) => (self.page, self.error) = (Page::default(), Some(error)),
+            None => {}
         }
         self.show_measures(ui, db, schema);
         ui.add_space(4.0);
@@ -97,7 +105,7 @@ impl Analysis {
                 return shot::frame(ui, picture_id(&table.title, &table.query), |ui| {
                     let data = || Data::Solid(files::of_table(table));
                     let head = Head::of_table(table);
-                    let action = show_head(ui, 22.0, head, data);
+                    let action = show_head(ui, 17.0, head, data);
                     let height = ui.available_height().max(240.0);
                     action.or(table.show_blocks(ui, &mut self.look, height))
                 });
@@ -117,12 +125,11 @@ impl Analysis {
         let ui_height = area.height();
         let shown = scroll.show(&mut page, |ui| {
             ui.add_space(2.0);
-            show_facts(ui, &self.page.facts);
             if let Some(table) = &self.page.table {
                 action = shot::frame(ui, picture_id(&table.title, &table.query), |ui| {
                     let data = || Data::Flat(files::of_table(table));
                     let head = Head::of_table(table);
-                    let action = show_head(ui, 22.0, head, data);
+                    let action = show_head(ui, 17.0, head, data);
                     ui.add_space(8.0);
                     action.or(lanes::show(ui, table))
                 });
@@ -167,42 +174,48 @@ impl Analysis {
         action
     }
 
+    /// What the charts measure, the numbers of the collection, and the forms of the first chart.
     fn show_measures(&mut self, ui: &mut Ui, db: &Database, schema: &Collection) {
         let Some(current) = self.measure.clone() else { return };
         let mut chosen = current.clone();
         ui.horizontal(|ui| {
-            let mut modes = vec![(Mode::Flat, icon::CHART_BAR, "Flat")];
-            if self.page.table.is_some() {
-                modes.push((Mode::Blocks, icon::CUBE, "3D blocks"));
-            }
-            if self.space.is_some() {
-                modes.push((Mode::Records, icon::GRAPH, "3D records"));
-            }
-            // Without a choice there is nothing to select.
-            if modes.len() > 1 {
-                tabs(ui, "modes", &modes, &mut self.mode);
-                ui.add_space(12.0);
-            }
+            ui.set_height(FACTS);
             if self.mode == Mode::Records {
-                ui.label(note(
-                    "Each point is a record. Its place comes from its fields",
-                    palette(ui),
-                ));
-                return;
+                let text = "Each point is a record. Its place comes from its fields";
+                ui.label(note(text, palette(ui)));
+            } else {
+                picker("measure").selected_text(chosen.name()).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut chosen, Measure::Count, Measure::Count.name());
+                    for field in schema.fields.iter().filter(|f| is_number(&f.ty)) {
+                        let sum = Measure::Sum(field.name.clone());
+                        let name = sum.name();
+                        ui.selectable_value(&mut chosen, sum, name);
+                    }
+                });
             }
-            ui.label(note("Measure", palette(ui)));
-            ComboBox::from_id_salt("measure").selected_text(chosen.name()).show_ui(ui, |ui| {
-                ui.selectable_value(&mut chosen, Measure::Count, Measure::Count.name());
-                for field in schema.fields.iter().filter(|f| is_number(&f.ty)) {
-                    let sum = Measure::Sum(field.name.clone());
-                    let name = sum.name();
-                    ui.selectable_value(&mut chosen, sum, name);
-                }
-            });
             if self.loading.is_some() {
                 ui.spinner();
             }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let mut modes = vec![(Mode::Flat, "", "Flat")];
+                if self.page.table.is_some() {
+                    modes.push((Mode::Blocks, "", "3D blocks"));
+                }
+                if self.space.is_some() {
+                    modes.push((Mode::Records, "", "3D records"));
+                }
+                // Without a choice there is nothing to select.
+                if modes.len() > 1 {
+                    tabs(ui, "modes", &modes, &mut self.mode);
+                }
+                if self.mode == Mode::Flat {
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        show_facts(ui, &self.page.facts);
+                    });
+                }
+            });
         });
+        ui.separator();
         if chosen != current {
             self.load(ui, db, chosen);
         }
@@ -211,38 +224,35 @@ impl Analysis {
     fn load(&mut self, ui: &Ui, db: &Database, measure: Measure) {
         let (db, collection) = (db.clone(), self.collection.clone());
         self.measure = Some(measure.clone());
+        let is_new = self.space.is_none();
         self.loading = Some(Task::start(ui.ctx(), move || {
-            let Ok(snapshot) = db.read() else { return Ok(Page::default()) };
+            let Ok(snapshot) = db.read() else { return Ok(Default::default()) };
             let Ok(schema) = snapshot.catalog().collection(&collection) else {
-                return Ok(Page::default());
+                return Ok(Default::default());
             };
-            Ok(charts::select(&snapshot, schema, &measure))
+            let space = if is_new { Space::new(&snapshot, schema) } else { None };
+            Ok((charts::select(&snapshot, schema, &measure), space))
         }));
     }
 }
 
-/// The numbers at the top, in one line without boxes, so that they read as one sentence.
+/// The numbers of the collection, as many as fit. The pointer shows what each one means.
 fn show_facts(ui: &mut Ui, facts: &[Fact]) {
-    if facts.is_empty() {
-        return;
-    }
     let p = palette(ui);
-    let width = (ui.available_width() / facts.len() as f32).min(250.0);
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        for fact in facts {
-            ui.allocate_ui(vec2(width, 0.0), |ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(width - 12.0);
-                    ui.spacing_mut().item_spacing.y = 3.0;
-                    ui.label(note(&fact.name, p));
-                    ui.label(RichText::new(&fact.value).font(FontId::new(30.0, display())));
-                    ui.label(note(&fact.note, p));
-                });
-            });
+    ui.spacing_mut().item_spacing.x = 28.0;
+    ui.add_space(8.0);
+    for fact in facts {
+        if ui.available_width() < 130.0 {
+            return;
         }
-    });
-    ui.add_space(18.0);
+        let shown = ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.add_space(4.0);
+            ui.label(note(&fact.name, p));
+            ui.label(title(&fact.value, 18.0));
+        });
+        shown.response.on_hover_text(&fact.note);
+    }
 }
 
 /// What stands over a chart.
@@ -292,6 +302,7 @@ fn show_head(
     let mut action = None;
     ui.scope_builder(UiBuilder::new().max_rect(corner), |ui| {
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
             if icon_button(ui, icon::TERMINAL_WINDOW, "Open as a query").clicked() {
                 action = Some(Action::Query(query.to_owned()));
             }
@@ -316,7 +327,7 @@ fn show_chart(ui: &mut Ui, chart: &Chart) -> Option<Action> {
     shot::frame(ui, picture_id(&chart.title, &chart.query), |ui| {
         let action =
             show_head(ui, 16.0, Head::of_chart(chart), || Data::Flat(files::of_chart(chart)));
-        ui.add_space(10.0);
+        ui.add_space(14.0);
         draw::draw(ui, chart, HEIGHT);
         action
     })

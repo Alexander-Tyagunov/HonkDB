@@ -99,6 +99,21 @@ pub(crate) fn rule(text: &str) -> Result<Rule> {
     whole(text, Parser::rule, "the end of the rule")
 }
 
+/// Reads `update orders where id = 7 set status = "paid"`, without checked types.
+pub(crate) fn actions(text: &str) -> Result<Vec<Action>> {
+    whole(text, Parser::actions, "the end of the action")
+}
+
+/// Returns `true` when an `update` or a `delete` of the text has the condition `true`, so it is for all
+/// records. The text is actions, or the rule of a trigger or a scheduled action.
+pub fn is_for_all(text: &str) -> Result<bool> {
+    let is_for_all = |action: &Action| matches!(&action.condition, Some(Ast { kind: ExprKind::Literal(value), .. }) if value.value == Value::Bool(true));
+    let actions = actions(text)
+        .or_else(|_| rule(text).map(|rule| rule.actions))
+        .or_else(|_| plan(text).map(|plan| plan.actions))?;
+    Ok(actions.iter().any(is_for_all))
+}
+
 impl Parser {
     fn rule(&mut self) -> Result<Rule> {
         const EXAMPLE: &str = "for example: on update when status = \"paid\" do insert payments \
@@ -330,7 +345,7 @@ impl Action {
     }
 
     /// Checks all names and types, and finds the collections that the action reads.
-    pub(super) fn check(
+    pub(crate) fn check(
         &mut self,
         catalog: &Catalog,
         zone: Zone,

@@ -4,35 +4,43 @@
 //! the process ends, also after a crash. The server listens only on a socket in a private folder. The
 //! account and its token are in this folder too, so the tokens and the accounts of the database do not
 //! work here, and their files stay as they are.
+//!
+//! With `ssh://HOST`, only the web app runs here, see [`serve_remote`].
 
-use std::fs::{self, DirBuilder};
 use std::io::{self, IsTerminal, Write};
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::thread;
 use std::time::Duration;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail};
 use lobster_core::Database;
 use tokio::sync::oneshot;
 use zeroize::Zeroizing;
 
+use crate::folder::Folder;
+use crate::remote::client::{Access, Client};
+use crate::remote::{Place, RemoteArgs};
 use crate::token::{hex, private, random};
-use crate::web::accounts;
+use crate::web::accounts::{self, Accounts};
+use crate::web::identity::Server;
 use crate::{log, serve, web};
 
 /// The name of the account. The history shows it.
 const NAME: &str = "panel";
 const DAYS: u16 = 365;
+pub const START_PAGE: &str = "open.html";
 
 #[derive(clap::Args)]
 pub struct Args {
-    db: PathBuf,
+    /// The file, or <ssh://HOST> for a server on another computer
+    pub db: PathBuf,
     /// For another program: open no browser, print one line of JSON, and stop when the standard input
     /// ends
     #[arg(long)]
     app: bool,
+    #[command(flatten)]
+    remote: RemoteArgs,
 }
 
 /// `open` gets the path of the database and the bytes for the page cache.
@@ -41,7 +49,12 @@ pub fn run(args: &Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> 
         bail!("--app is for another program, and its output has a password. Leave it out");
     }
     let mut is_told = false;
-    match serve_both(args, open, &mut is_told) {
+    let result = match args.remote.place(&args.db) {
+        Ok(Some(place)) => serve_remote(args, place, &mut is_told),
+        Ok(None) => serve_both(args, open, &mut is_told),
+        Err(error) => Err(error),
+    };
+    match result {
         // The program waits for one line. After it, an error is only for the log.
         Err(error) if args.app && !is_told => {
             tell(&serde_json::json!({ "ok": false, "error": format!("{error:#}") }))?;
@@ -60,7 +73,7 @@ fn serve_both(
     let server = serve::Private::open(&args.db, open)?;
     let folder = Folder::new(&std::env::temp_dir())?;
     let password = Zeroizing::new(hex(&random::<16>()?));
-    let accounts = folder.0.join(NAME);
+    let accounts = folder.join(NAME);
     // The accounts are always beside a database, so this file stands for one.
     private().create_new(true).open(&accounts)?;
     accounts::add(&accounts, NAME, "write", DAYS, &password)?;
@@ -68,7 +81,7 @@ fn serve_both(
     let (ready, is_ready) = oneshot::channel();
     let (end, is_end) = oneshot::channel::<()>();
     let (gone, is_gone) = oneshot::channel::<()>();
-    let (dir, tokens) = (folder.0.clone(), accounts.clone());
+    let (dir, tokens) = (folder.to_path_buf(), accounts.clone());
     let server = thread::spawn(move || {
         let result = server.run(&dir, &tokens, ready, async { drop(is_end.await) });
         drop(gone);
@@ -84,14 +97,8 @@ fn serve_both(
             return Ok(());
         }
         let show = |address: String| {
-            let start = folder.start_page(&address, &password)?;
-            if args.app {
-                *is_told = true;
-                return tell(&serde_json::json!({
-                    "ok": true, "start": start, "link": address, "name": NAME, "password": *password,
-                }));
-            }
-            show_browser(&start, &address, &password)
+            let start = start_page(&folder, &address, &password)?;
+            show(args, is_told, &start, &address, &password)
         };
         let stop = async {
             tokio::select! {
@@ -101,7 +108,8 @@ fn serve_both(
                 _ = is_gone => {}
             }
         };
-        web::run_on_socket(&folder.0, &accounts, show, stop).await
+        web::run_here(Accounts::of(&accounts), Server::socket(folder.to_path_buf())?, show, stop)
+            .await
     });
     runtime.shutdown_timeout(Duration::from_secs(1));
     // The web app is gone now, so nobody sends the server a new request.
@@ -112,48 +120,88 @@ fn serve_both(
     served.and(result)
 }
 
+/// The web app here, for a database server on another computer. A token of that server would work also
+/// after this program, so it is only in the memory, and no form of it is in the folder. The password on
+/// the start page opens nothing after the end of this process.
+fn serve_remote(args: &Args, place: Place, is_told: &mut bool) -> Result<()> {
+    web::refuse_root()?;
+    if args.app && place.token_file.is_none() {
+        bail!("--app with ssh:// needs --token-file, because it asks nothing");
+    }
+    let host = place.host.to_string();
+    let mut client = Client::new(Access::open(place)?)?;
+    client.check_role("A browser")?;
+    let Access { mut tunnel, server, token } = client.into_access();
+    let password = Zeroizing::new(hex(&random::<16>()?));
+    let accounts = Accounts::held(NAME, &token, &password)?;
+    drop(token);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .max_blocking_threads(web::BLOCKING_THREADS)
+        .build()?;
+    let folder = tunnel.folder.to_path_buf();
+    let mut is_lost = false;
+    let result = runtime.block_on(async {
+        let show = |address: String| {
+            let start = start_page(&folder, &address, &password)?;
+            if !args.app {
+                writeln!(io::stdout(), "Connected to {host}.")?;
+            }
+            show(args, is_told, &start, &address, &password)
+        };
+        let stop = async {
+            tokio::select! {
+                () = serve::stop_signal() => {}
+                () = hangup() => {}
+                () = input_end(), if args.app => {}
+                () = tunnel.end() => is_lost = true,
+            }
+        };
+        web::run_here(accounts, server, show, stop).await
+    });
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    log::flush();
+    // A person starts it again. Nothing connects by itself, and no change goes out a second time.
+    if is_lost { Err(tunnel.lost()) } else { result }
+}
+
+/// Tells the program or the person that a browser can open the app.
+fn show(
+    args: &Args,
+    is_told: &mut bool,
+    start: &Path,
+    address: &str,
+    password: &str,
+) -> Result<()> {
+    if args.app {
+        *is_told = true;
+        return tell(&serde_json::json!({
+            "ok": true, "start": start, "link": address, "name": NAME, "password": password,
+        }));
+    }
+    show_browser(start, address, password)
+}
+
 fn tell(line: &serde_json::Value) -> Result<()> {
     let mut out = io::stdout().lock();
     writeln!(out, "{line}")?;
     Ok(out.flush()?)
 }
 
-/// A new folder that only this user can open. It goes away with this value. After a crash it stays, and
-/// nothing accepts its password then.
-struct Folder(PathBuf);
-
-impl Folder {
-    fn new(parent: &Path) -> Result<Self> {
-        // A socket needs a short path.
-        let path = parent.join(format!("lobster-{}", hex(&random::<8>()?)));
-        DirBuilder::new()
-            .mode(0o700)
-            .create(&path)
-            .with_context(|| format!("cannot make {}", path.display()))?;
-        Ok(Self(path))
-    }
-
-    /// Writes the page that leads to the app. An address with a password must not be an argument of a
-    /// program, because each user of the computer can see these.
-    fn start_page(&self, address: &str, password: &str) -> Result<PathBuf> {
-        let path = self.0.join("open.html");
-        let link = Zeroizing::new(format!("{address}#panel={password}"));
-        let page = Zeroizing::new(format!(
-            "<!doctype html>\n<meta charset=\"utf-8\">\n<title>LobsterDB</title>\n\
-             <meta name=\"referrer\" content=\"no-referrer\">\n\
-             <script>location.replace(\"{0}\")</script>\n\
-             <p><a href=\"{0}\">Open the database</a></p>\n",
-            *link
-        ));
-        private().create_new(true).open(&path)?.write_all(page.as_bytes())?;
-        Ok(path)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+/// Writes the page that leads to the app. An address with a password must not be an argument of a
+/// program, because each user of the computer can see these.
+fn start_page(folder: &Path, address: &str, password: &str) -> Result<PathBuf> {
+    let path = folder.join(START_PAGE);
+    let link = Zeroizing::new(format!("{address}#panel={password}"));
+    let page = Zeroizing::new(format!(
+        "<!doctype html>\n<meta charset=\"utf-8\">\n<title>LobsterDB</title>\n\
+         <meta name=\"referrer\" content=\"no-referrer\">\n\
+         <script>location.replace(\"{0}\")</script>\n\
+         <p><a href=\"{0}\">Open the database</a></p>\n",
+        *link
+    ));
+    private().create_new(true).open(&path)?.write_all(page.as_bytes())?;
+    Ok(path)
 }
 
 /// Opens the start page. Google Chrome comes first, because the app is tested there.
@@ -190,7 +238,7 @@ fn show_browser(start: &Path, address: &str, password: &str) -> Result<()> {
 }
 
 /// The window of the Terminal closed.
-async fn hangup() {
+pub async fn hangup() {
     use tokio::signal::unix::{SignalKind, signal};
     match signal(SignalKind::hangup()) {
         Ok(mut hangup) => drop(hangup.recv().await),
@@ -199,7 +247,7 @@ async fn hangup() {
 }
 
 /// The other program closed its end of the pipe, or it is gone.
-async fn input_end() {
+pub async fn input_end() {
     let (ended, is_ended) = oneshot::channel::<()>();
     thread::spawn(move || {
         let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
@@ -212,6 +260,7 @@ async fn input_end() {
 mod tests {
     #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+    use std::fs;
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
@@ -219,12 +268,12 @@ mod tests {
     #[test]
     fn only_this_user_can_read_the_password() {
         let folder = Folder::new(&std::env::temp_dir()).unwrap();
-        let page = folder.start_page("http://a.localhost:1/", "secret").unwrap();
+        let page = start_page(&folder, "http://a.localhost:1/", "secret").unwrap();
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        assert_eq!((mode(&folder.0), mode(&page)), (0o700, 0o600));
+        assert_eq!((mode(&folder), mode(&page)), (0o700, 0o600));
         let text = fs::read_to_string(&page).unwrap();
         assert!(text.contains("replace(\"http://a.localhost:1/#panel=secret\")"), "{text}");
-        let path = folder.0.clone();
+        let path = folder.to_path_buf();
         drop(folder);
         assert!(!path.exists());
     }

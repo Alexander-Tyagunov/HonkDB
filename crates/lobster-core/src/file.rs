@@ -147,6 +147,11 @@ impl File {
         self.size
     }
 
+    /// The content of a new file. A file from a record has none here, see [`Snapshot::content`].
+    pub fn new_content(&self) -> Option<&[u8]> {
+        self.content.as_deref()
+    }
+
     /// The SHA-256 of the content.
     pub fn sha256(&self) -> [u8; 32] {
         self.hash
@@ -166,6 +171,18 @@ impl File {
     /// Returns `true` when the text has the form of [`File::sha256_text`]. Each hash has only one text.
     pub fn is_sha256_text(text: &str) -> bool {
         text.len() == SHA256_DIGITS && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    }
+
+    /// Makes a file without its content from the parts that a server gives, or `None` when one is wrong.
+    pub fn known(name: &str, media_type: &str, size: u64, sha256: &str) -> Option<Self> {
+        if !Self::is_sha256_text(sha256) {
+            return None;
+        }
+        let mut hash = Hash::default();
+        for (i, byte) in hash.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&sha256[2 * i..2 * i + 2], 16).ok()?;
+        }
+        Self::stored(name, media_type, size, hash)
     }
 
     /// Makes a file from the parts in a record, or gives `None` for a damaged one.
@@ -475,15 +492,19 @@ fn read_content(snapshot: &Snapshot, hash: &Hash, size: u64) -> Result<Option<By
 }
 
 /// Writes the content of a file to a new file on the disk. Only the user can read it, and nobody
-/// can run it as a program.
+/// can run it as a program. It never replaces a file, and an error leaves no part of the new one.
 pub fn write_copy(path: &Path, content: &[u8]) -> io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options.open(path)?;
-    file.write_all(content)?;
-    file.sync_all()
+    let result = file.write_all(content).and_then(|()| file.sync_all());
+    if result.is_err() {
+        drop(file);
+        let _ = fs::remove_file(path);
+    }
+    result
 }
 
 fn wrong_uses() -> crate::Error {

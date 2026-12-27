@@ -1,7 +1,7 @@
 //! Colors, fonts and motion. `docs/design.md` has the rules.
 //!
-//! The colors are those of the lobster: the night of its mask, the sand of its hat, the blue of its
-//! bandana for what you can select, and its own red for the main action and for the answer of a chart.
+//! The window is a quiet warm gray, so that the data is what a person sees. The red of the lobster is only
+//! on the main action and on the answer of a chart.
 
 use std::sync::Arc;
 
@@ -17,9 +17,11 @@ use crate::shot;
 /// The colors of one theme.
 pub struct Palette {
     pub is_dark: bool,
-    /// Behind everything.
+    /// The window and the sidebar, behind the sheet.
+    pub window: Color32,
+    /// The sheet with the content.
     pub base: Color32,
-    /// Cards and tables.
+    /// Cards on the sheet.
     pub raised: Color32,
     /// Menus and floating panels.
     pub overlay: Color32,
@@ -29,17 +31,19 @@ pub struct Palette {
     pub line: Color32,
     pub ink: Color32,
     pub muted: Color32,
-    /// Links, the focus and the selection.
+    /// Links in a text, and the focus.
     pub live: Color32,
     /// The fill of the main button.
     pub press: Color32,
-    /// Text on `press` and on `cooked`.
+    /// Text on `press`.
     pub on_color: Color32,
     /// A change that is not saved, and errors. It is not the red of the lobster, and a sign or a text
     /// is always with it.
     pub cooked: Color32,
     /// The groups of a chart, in a fixed order.
     pub series: [Color32; 8],
+    /// The dots of the choices of a field, in the order of the choices.
+    pub dots: [Color32; 4],
     /// The answer of a chart. One thing on each chart has it.
     pub hot: Color32,
     /// All other marks of a chart.
@@ -52,25 +56,23 @@ const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
-/// The sidebar on both themes: the color of the mask at night.
-pub const NIGHT: Color32 = rgb(0x1F1730);
-
 static LIGHT: Palette = Palette {
     is_dark: false,
-    base: rgb(0xFFFCF6),
+    window: rgb(0xF1F0EE),
+    base: rgb(0xFFFFFF),
     raised: rgb(0xFFFFFF),
     overlay: rgb(0xFFFFFF),
-    quiet: rgb(0xF6EFE1),
-    lit: rgb(0xEFE4CE),
-    line: rgb(0xE8DDC8),
-    ink: rgb(0x241A38),
-    muted: rgb(0x6B5F7D),
-    live: rgb(0x2F55C4),
-    press: rgb(0xC42A22),
+    quiet: rgb(0xF4F3F2),
+    lit: rgb(0xEAE9E7),
+    line: rgb(0xE9E8E6),
+    ink: rgb(0x1E1D1B),
+    muted: rgb(0x64615C),
+    live: rgb(0x2B62BC),
+    press: rgb(0xD3361E),
     on_color: rgb(0xFFFFFF),
-    cooked: rgb(0x8E1277),
-    hot: rgb(0xE63A1E),
-    mark: rgb(0x8F86A0),
+    cooked: rgb(0x8A5200),
+    hot: rgb(0xD3361E),
+    mark: rgb(0xD3D0CA),
     series: [
         rgb(0x2F6BEB),
         rgb(0xB07A10),
@@ -81,25 +83,27 @@ static LIGHT: Palette = Palette {
         rgb(0x5F7F1E),
         rgb(0x0F86A8),
     ],
-    scale: [rgb(0xF3DFB8), rgb(0xB9853F)],
+    dots: [rgb(0xD9962B), rgb(0x2E9A6B), rgb(0x3E7BD6), rgb(0xA5A19A)],
+    scale: [rgb(0xEDEAE5), rgb(0xBDB8AF)],
 };
 
 static DARK: Palette = Palette {
     is_dark: true,
-    base: rgb(0x150F20),
-    raised: rgb(0x1D162B),
-    overlay: rgb(0x281F3A),
-    quiet: rgb(0x251C36),
-    lit: rgb(0x33264D),
-    line: rgb(0x3A2E52),
-    ink: rgb(0xF8EBD2),
-    muted: rgb(0xA99DB8),
-    live: rgb(0x8FAEFF),
-    press: rgb(0xFF4B2E),
-    on_color: rgb(0x1A1028),
-    cooked: rgb(0xFF86C0),
-    hot: rgb(0xFF4B2E),
-    mark: rgb(0x756A8C),
+    window: rgb(0x161615),
+    base: rgb(0x1F1E1D),
+    raised: rgb(0x252423),
+    overlay: rgb(0x2A2928),
+    quiet: rgb(0x2B2A29),
+    lit: rgb(0x383735),
+    line: rgb(0x343331),
+    ink: rgb(0xECEAE6),
+    muted: rgb(0xA5A19A),
+    live: rgb(0x86AFF2),
+    press: rgb(0xD43E27),
+    on_color: rgb(0xFFFFFF),
+    cooked: rgb(0xE5B25C),
+    hot: rgb(0xD43E27),
+    mark: rgb(0x4A4844),
     series: [
         rgb(0x4F86F7),
         rgb(0xB9821A),
@@ -110,17 +114,13 @@ static DARK: Palette = Palette {
         rgb(0x7E9F2E),
         rgb(0x2A9DBF),
     ],
-    scale: [rgb(0x4B3A7C), rgb(0xF3DFB8)],
+    dots: [rgb(0xE0A94A), rgb(0x4DB587), rgb(0x6B9FEA), rgb(0x8B8780)],
+    scale: [rgb(0x55524D), rgb(0xB5B0A6)],
 };
 
 /// The colors for the current theme.
 pub fn palette(ui: &Ui) -> &'static Palette {
     if ui.visuals().dark_mode { &DARK } else { &LIGHT }
-}
-
-/// Gives a part of the window the dark theme. The sidebar has it on both themes.
-pub fn at_night(ui: &mut Ui) {
-    *ui.visuals_mut() = visuals(Theme::Dark, &DARK);
 }
 
 /// Text of medium weight, for controls.
@@ -161,11 +161,11 @@ pub fn install(ctx: &Context) {
             style.visuals = visuals(theme, palette);
             style.animation_time = 0.14;
             style.spacing.item_spacing = Vec2::new(8.0, 8.0);
-            style.spacing.button_padding = Vec2::new(12.0, 6.0);
-            style.spacing.interact_size.y = 32.0;
+            style.spacing.button_padding = Vec2::new(10.0, 5.0);
+            style.spacing.interact_size.y = 30.0;
             style.spacing.combo_width = 90.0;
             style.spacing.window_margin = Margin::same(24);
-            style.spacing.menu_margin = Margin::same(8);
+            style.spacing.menu_margin = Margin::same(6);
             style.spacing.scroll.bar_width = 6.0;
             // A pull past the edge must not move the page away from its toolbar.
             style.spacing.scroll.kinetic.rubber_band = false;
@@ -174,7 +174,7 @@ pub fn install(ctx: &Context) {
                 (TextStyle::Body, FontId::proportional(13.5)),
                 (TextStyle::Button, FontId::new(13.5, medium())),
                 (TextStyle::Monospace, FontId::monospace(13.5)),
-                (TextStyle::Heading, FontId::new(26.0, display())),
+                (TextStyle::Heading, FontId::new(17.0, strong())),
             ]
             .into();
         });
@@ -196,33 +196,34 @@ fn visuals(theme: Theme, p: &Palette) -> Visuals {
     v.weak_text_color = Some(p.muted);
     v.hyperlink_color = p.live;
     v.error_fg_color = p.cooked;
-    v.selection.bg_fill = p.live.gamma_multiply(0.22);
+    v.selection.bg_fill = p.ink.gamma_multiply(0.12);
     v.selection.stroke = Stroke::new(1.5, p.live);
     v.table.header_fill = Color32::TRANSPARENT;
-    v.table.header_stroke = Stroke::new(1.0, p.line);
-    v.table.hovered_row_fill = Some(p.live.gamma_multiply(0.07));
+    v.table.header_stroke = Stroke::NONE;
     v.table.cell_margin = Margin::symmetric(12, 0);
     let widgets = &mut v.widgets;
     for (widget, fill, line) in [
-        (&mut widgets.noninteractive, p.raised, p.line),
-        (&mut widgets.inactive, p.quiet, p.line),
-        (&mut widgets.hovered, p.lit, p.live.gamma_multiply(0.6)),
-        (&mut widgets.active, p.lit, p.live),
-        (&mut widgets.open, p.lit, p.live),
+        (&mut widgets.noninteractive, p.raised, Stroke::new(1.0, p.line)),
+        (&mut widgets.inactive, p.quiet, Stroke::NONE),
+        (&mut widgets.hovered, p.lit, Stroke::NONE),
+        (&mut widgets.active, p.lit, Stroke::NONE),
+        (&mut widgets.open, p.lit, Stroke::NONE),
     ] {
         widget.bg_fill = fill;
         widget.weak_bg_fill = fill;
-        widget.bg_stroke = Stroke::new(1.0, line);
+        widget.bg_stroke = line;
         widget.fg_stroke = Stroke::new(1.0, p.ink);
-        widget.corner_radius = CornerRadius::same(6);
+        widget.corner_radius = CornerRadius::same(7);
         widget.expansion = 0.0;
     }
+    // Only a check box and a slider use this fill, and they have no other edge.
+    widgets.inactive.bg_fill = p.mark;
     v
 }
 
 /// The shadow of a thing that floats.
 pub fn shadow(p: &Palette, blur: u8) -> Shadow {
-    let strength = if p.is_dark { 190 } else { 30 };
+    let strength = if p.is_dark { 110 } else { 26 };
     let color = Color32::from_black_alpha(strength);
     Shadow { offset: [0, (blur / 4) as i8], blur, spread: 0, color }
 }

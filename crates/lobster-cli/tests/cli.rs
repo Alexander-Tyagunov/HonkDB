@@ -181,7 +181,7 @@ fn import_keeps_the_data_and_export_gives_it_back() {
     );
     let visits = lobster(&dir, &["query", "a.lobster", "visits | select id, person.zip, on"]);
     let visits: Value = serde_json::from_str(&visits).unwrap();
-    assert_eq!(visits["rows"], json!([[4, "02134", "2025-01-02"], [5, "10001", null]]));
+    assert_eq!(visits["rows"], json!([["4", "02134", "2025-01-02"], ["5", "10001", null]]));
 
     fs::write(dir.join("people.jsonl"), &people).unwrap();
     lobster(&dir, &["new", "b.lobster"]);
@@ -201,7 +201,7 @@ fn a_column_becomes_a_choice() {
     // The order of the list is the order of a sort.
     let query = "bills | where state != null | sort state | select total";
     let rows: Value = serde_json::from_str(&lobster(&dir, &["query", "a.lobster", query])).unwrap();
-    assert_eq!(rows["rows"].as_array().unwrap().last().unwrap(), &json!([3]));
+    assert_eq!(rows["rows"].as_array().unwrap().last().unwrap(), &json!(["3"]));
 }
 
 #[test]
@@ -494,7 +494,7 @@ fn the_owner_can_read_the_history_and_take_back_what_an_agent_did() {
     assert!(log.contains(r#""by":"agent""#), "{log}");
     assert!(log.contains(r#""before":{"text":"hi"},"after":null"#), "{log}");
     assert!(lobster(&dir, &["undo", "a.lobster", "3"]).contains("1 records"));
-    assert!(lobster(&dir, &["query", "a.lobster", "notes"]).contains(r#"[[1,"hi"]]"#));
+    assert!(lobster(&dir, &["query", "a.lobster", "notes"]).contains(r#"[["1","hi"]]"#));
     lobster(&dir, &["purge", "a.lobster", "notes", "1"]);
     let log = lobster(&dir, &["history", "a.lobster", "notes", "1"]);
     assert!(log.contains("purged") && !log.contains("hi\""), "{log}");

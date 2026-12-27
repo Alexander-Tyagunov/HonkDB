@@ -46,6 +46,7 @@ mod links;
 mod memory;
 mod money;
 mod numbers;
+mod one_rule;
 mod pattern;
 mod pattern_rules;
 mod pattern_trial;
@@ -100,7 +101,7 @@ pub use pattern::{Fit, Part, Pattern};
 pub use pattern_trial::{PatternBreak, PatternTrial};
 pub use query::{
     Column, Params, QueryOptions, QueryResult, RowFormula, RowRunner, RowSink, Source, Stats,
-    stages, words, write_columns,
+    is_for_all, stages, words, write_columns,
 };
 pub use rename::Renamed;
 pub use repair::Refused;

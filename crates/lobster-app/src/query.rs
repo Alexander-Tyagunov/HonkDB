@@ -8,13 +8,11 @@ use eframe::egui::{
     TextBuffer, TextEdit, Ui, accesskit::Live,
 };
 use egui_phosphor::regular as icon;
-use lobster_core::{
-    Collection, Database, Error, Field, InputError, QueryOptions, QueryResult, Snapshot, Type,
-    stages,
-};
+use lobster_core::{Collection, Error, Field, InputError, QueryOptions, QueryResult, Type, stages};
 
 use crate::app::Action;
 use crate::cited::{CitedQuery, with_codes};
+use crate::data::{Database, Snapshot};
 use crate::grid::{self, with_separators};
 use crate::plates::{self, Plate};
 use crate::plot::PlotView;
@@ -100,6 +98,24 @@ impl QueryView {
     #[cfg(test)]
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// The answer as the JSON of the other programs.
+    #[cfg(test)]
+    pub fn json(&self) -> serde_json::Value {
+        match self.answer.as_ref().unwrap() {
+            Ok(result) => {
+                let text = result.clone().into_exact_json_within(usize::MAX).unwrap();
+                serde_json::from_str(&text).unwrap()
+            }
+            Err(problem) => {
+                let input = problem.input.as_ref().unwrap();
+                let place = input.span.clone().map(|span| (span.start, span.end)).unzip();
+                serde_json::json!({
+                    "error": { "code": input.code_name(), "start": place.0, "end": place.1 }
+                })
+            }
+        }
     }
 
     #[cfg(test)]
@@ -232,15 +248,22 @@ impl QueryView {
         ui.add_space(6.0);
     }
 
-    fn show_editor(&mut self, ui: &mut Ui, snapshot: &Snapshot) {
-        let p = palette(ui);
-        // The mark is right only while the text is the one that ran.
-        let mark = match &self.answer {
-            Some(Err(problem)) if self.text == self.ran => {
-                problem.input.as_ref().and_then(|input| input.span.clone())
+    /// The place of the error in the editor. It is right only while the text is the one that ran and its
+    /// answer is there: the place of an earlier error can be behind the end of a new text. The server of a
+    /// cloud database can send any numbers, also ones inside of a letter.
+    fn mark(&self) -> Option<Range<usize>> {
+        match &self.answer {
+            Some(Err(problem)) if self.text == self.ran && self.running.is_none() => {
+                let place = problem.input.as_ref()?.span.clone()?;
+                self.text.get(place.clone()).map(|_| place)
             }
             _ => None,
-        };
+        }
+    }
+
+    fn show_editor(&mut self, ui: &mut Ui, snapshot: &Snapshot) {
+        let p = palette(ui);
+        let mark = self.mark();
         let mut layouter = |ui: &Ui, text: &dyn TextBuffer, width: f32| {
             let mut job = highlight(text.as_str(), mark.as_ref(), p);
             job.wrap.max_width = width;
@@ -361,25 +384,24 @@ impl QueryView {
         ui.horizontal_wrapped(|ui| {
             crate::ui::problem(ui, &problem.message);
             if let Some(input) = &problem.input
-                && let Some(span) = &input.span
+                && let Some(place) = self.mark()
                 && let Some(word) = correction(input)
-                && self.text == self.ran
                 && button(ui, icon::CHECK, &format!("Use {word}"), Look::Quiet).clicked()
             {
-                fix = Some((span.clone(), word.to_owned()));
+                fix = Some((place, word.to_owned()));
             }
             if problem.input.is_some() && ui.link("Common mistakes").clicked() {
                 *action = Some(Action::Help("query-mistakes"));
             }
         });
-        let Some((span, word)) = fix else { return false };
-        self.text.replace_range(span, &word);
+        let Some((place, word)) = fix else { return false };
+        self.text.replace_range(place, &word);
         true
     }
 
     fn show_examples(&mut self, ui: &mut Ui, db: &Database, snapshot: &Snapshot) -> Option<Action> {
         ui.add_space(18.0);
-        ui.label("Start with a collection. Each | sends the rows to the next stage. For example:");
+        ui.label("A query in LobsterQuery starts with a collection. Each | sends the rows to the next stage. For example:");
         for collection in snapshot.catalog().collections.iter().take(4) {
             for query in examples(collection) {
                 if ui.link(RichText::new(&query).monospace()).clicked() {
@@ -464,4 +486,58 @@ fn highlight(text: &str, mark: Option<&Range<usize>>, p: &Palette) -> LayoutJob 
         job.append(&text[start..end], 0.0, format);
     }
     job
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
+
+    use std::sync::mpsc::channel;
+
+    use super::*;
+
+    #[test]
+    fn an_earlier_error_marks_nothing_in_a_new_text() {
+        let mut error = InputError::new("no such field");
+        error.span = Some(8..14);
+        let mut view = QueryView {
+            text: "things | nothing".into(),
+            ran: "things | nothing".into(),
+            answer: Some(Err(Error::Input(error).into())),
+            ..QueryView::default()
+        };
+        assert_eq!(view.mark(), Some(8..14));
+        // The new query has no answer yet, and the old one is still on the screen.
+        let (send, wait) = channel::<()>();
+        (view.text, view.ran) = ("x".into(), "x".into());
+        view.running = Some(Task::start(&Context::default(), move || {
+            let _ = wait.recv();
+            Err(Problem::from("never"))
+        }));
+        assert_eq!(view.mark(), None);
+        drop(send);
+    }
+
+    #[test]
+    #[expect(clippy::reversed_empty_ranges, reason = "a wrong server can send it")]
+    fn a_wrong_place_of_an_error_marks_nothing() {
+        for (place, is_good) in [
+            (9..11, true),
+            (10..11, false),
+            (9..10, false),
+            (9..90, false),
+            (90..99, false),
+            (5..2, false),
+        ] {
+            let mut error = InputError::new("no such field").hint("did you mean 'a'?");
+            error.span = Some(place.clone());
+            let view = QueryView {
+                text: "things | \u{e4}".into(),
+                ran: "things | \u{e4}".into(),
+                answer: Some(Err(Error::Input(error).into())),
+                ..QueryView::default()
+            };
+            assert_eq!(view.mark(), is_good.then_some(place));
+        }
+    }
 }

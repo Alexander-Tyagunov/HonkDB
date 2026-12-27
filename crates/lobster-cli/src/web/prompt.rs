@@ -11,29 +11,43 @@ pub fn new_password() -> Result<Zeroizing<String>> {
 /// Asks two times for the same password.
 #[cfg(unix)]
 pub fn new_password() -> Result<Zeroizing<String>> {
-    use std::io::{self, IsTerminal};
-
-    if !io::stdin().is_terminal() {
-        bail!("there is no terminal. Use --from FILE, or --from - for the standard input");
-    }
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    let (first, second) = runtime.block_on(async {
-        // From now on, a signal does not end the program before the terminal is as usual.
-        let stop = terminal::stop()?;
-        tokio::pin!(stop);
-        let _hidden = terminal::Hidden::new()?;
-        let mut read = async |text: &'static str| {
-            tokio::select! {
-                line = terminal::read_line(text) => line,
-                () = &mut stop => bail!("stopped, nothing changed"),
-            }
-        };
-        anyhow::Ok((read("Password").await?, read("The same password again").await?))
-    })?;
+    let texts = ["Password", "The same password again"];
+    let [first, second] = hidden(texts, "Use --from FILE, or --from - for the standard input")?;
     if *first != *second {
         bail!("the two passwords are different");
     }
     Ok(first)
+}
+
+/// Asks for one secret text. `other` tells how to give it without a terminal.
+#[cfg(unix)]
+pub fn secret(text: &str, other: &str) -> Result<Zeroizing<String>> {
+    let [text] = hidden([text], other)?;
+    Ok(text)
+}
+
+#[cfg(unix)]
+fn hidden<const N: usize>(texts: [&str; N], other: &str) -> Result<[Zeroizing<String>; N]> {
+    use std::io::{self, IsTerminal};
+
+    if !io::stdin().is_terminal() {
+        bail!("there is no terminal. {other}");
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    runtime.block_on(async {
+        // From now on, a signal does not end the program before the terminal is as usual.
+        let stop = terminal::stop()?;
+        tokio::pin!(stop);
+        let _hidden = terminal::Hidden::new()?;
+        let mut lines = std::array::from_fn(|_| Zeroizing::new(String::new()));
+        for (text, line) in texts.iter().zip(&mut lines) {
+            *line = tokio::select! {
+                line = terminal::read_line(text) => line?,
+                () = &mut stop => bail!("stopped, nothing changed"),
+            };
+        }
+        Ok(lines)
+    })
 }
 
 #[cfg(unix)]
@@ -97,7 +111,7 @@ mod terminal {
         })
     }
 
-    pub async fn read_line(text: &'static str) -> Result<Zeroizing<String>> {
+    pub async fn read_line(text: &str) -> Result<Zeroizing<String>> {
         eprint!("{text}: ");
         let (send, receive) = tokio::sync::oneshot::channel();
         // Not a thread of the runtime: its end would wait for this one after a signal.

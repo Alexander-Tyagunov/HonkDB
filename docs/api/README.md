@@ -19,7 +19,7 @@ that no server has it. The [conformance tests](../../tests/conformance/README.md
 | [Files](#files) | fixed |
 | [Writes](#writes) | fixed, [`expected`](#a-change-only-when-the-record-is-still-the-same) is a draft |
 | [When to send a request again](#when-to-send-a-request-again) | fixed, also the [key](#the-key-for-a-safe-write) |
-| [Schema, load and export](#schema-load-and-export) | the schema is fixed, load and export are drafts |
+| [Schema, load and export](#schema-load-and-export) | the schema is fixed, load, export and rules are drafts |
 | [Limits](#limits) | draft: the numbers |
 | [Versions](#versions) | fixed |
 
@@ -108,7 +108,7 @@ a database with the first file format. The answer to the repeated write then cou
 
 | Role | Routes |
 | --- | --- |
-| `read` | `GET /v1/info`, `/v1/describe`, `/v1/schema`, `/v1/file`; `POST /v1/query`, `/v1/export`, `/v1/pattern`, `/mcp` |
+| `read` | `GET /v1/info`, `/v1/describe`, `/v1/schema`, `/v1/rules`, `/v1/file`; `POST /v1/query`, `/v1/export`, `/v1/pattern`, `/mcp` |
 | `write` | also `POST /v1/write`, `/v1/load`, `/v1/history`; `PUT /v1/file`; queries with `as of` |
 | `admin` | also `POST /v1/backup`, `GET /metrics`, and changes of roles, triggers, schedules and the history |
 
@@ -123,7 +123,7 @@ a database with the first file format. The answer to the repeated write then cou
   - `schema` is for collections, fields, indexes, rules, checks, computed fields, choices, numbers, currencies and the time zone. `set_choices` with `replace`
     and `add_fields` with `fill` change records, so they also need `update`. `rename_field` and `rename_collection` need `schema` and `read`.
   - When it is built, `/v1/info`, `/mcp` and the web app give the same rule.
-  - `undo` can insert, change and delete records, so it needs all three: `insert`, `update` and `delete`.
+  - `undo` and `run` can insert, change and delete records, so each of them needs all three: `insert`, `update` and `delete`.
   - `--can` is only for the role `write`. So `purge` and all other operations of `admin` are never possible with it.
   - The server refuses each operation that this list does not name, also a new one of a later version, with `403 not_allowed`.
 - Without `admin`, a client cannot change what a role of the database shows: a computed field, a list of
@@ -135,7 +135,7 @@ a database with the first file format. The answer to the repeated write then cou
 - While a role does not work, only an `admin` can add or rename a collection or a field, or change a type, a list of choices, a computed field or the time zone. Another
   token gets the same `403 owner_only` for each name, also in a dry run. It can still write records, and add an index or a check. A change by an `admin`
   can make the role work again. `roles_changed` in the dry run then names it. (Draft)
-- `/v1/describe` and the tool `describe` show the roles and their rules only to an `admin`.
+- `/v1/describe`, `/v1/rules` and the tool `describe` show the roles and their rules only to an `admin`.
 
 ## What a client cannot see
 
@@ -729,7 +729,7 @@ After `409 key_reused`, an SDK MUST NOT try again: two calls have the same key, 
 
 ## Schema, load and export
 
-`GET /v1/schema` is fixed. `/v1/load` and `/v1/export` work, and are drafts.
+`GET /v1/schema` is fixed. `/v1/load`, `/v1/export` and `/v1/rules` work, and are drafts.
 
 `GET /v1/schema` is the structure as JSON:
 
@@ -755,6 +755,17 @@ After `409 key_reused`, an SDK MUST NOT try again: two calls have the same key, 
   `history`.
 - A field can also have `default`, `default_expression` and `auto`. `default` has the format of [Values](#values). For a date it can be
   `"today()"`, and for a timestamp `"now()"`.
+
+`GET /v1/rules` is a draft. It lists the triggers, scheduled actions and roles:
+
+```json
+{"triggers": [{"collection": "bills", "name": "pay", "rule": "on update when …"}],
+ "schedules": [{"name": "late", "rule": "every day at 09:00 do …", "next": "2026-08-01T07:00:00Z", "last": null, "error": null}],
+ "roles": [{"name": "sales", "rule": "read bills", "error": null}]}
+```
+
+- The triggers of a collection are in the order of their runs. `error` tells why the last run failed, or why a role does not work.
+- Only an `admin` gets the member `roles`. A token with a role of the database gets `403 not_allowed`.
 
 `POST /v1/load` writes many records in one transaction. The body is NDJSON (`application/x-ndjson`): one JSON value in each line. The first line
 is `{"dry_run": false, "reason": "..."}`, both optional. Each other line is one `insert`, `update` or `delete` as in `/v1/write`.

@@ -125,9 +125,12 @@ Now `http://127.0.0.1:7600` on your computer is the server. In another terminal:
 curl -q --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/describe -H @"$HOME/.lobster/cloud.header"
 ```
 
-[The server](server.md) shows the requests and how to connect an agent.
+[The server](server.md) shows the requests and how to connect an agent. For a person, no tunnel is necessary: `lobster panel ssh://HOST`
+and `lobster shell ssh://HOST` [make their own](server.md#use-it-from-your-computer-over-ssh).
 
 ## 4. Back up each hour
+
+Did you install the Debian package and no container? Then use [its own steps](install.md#back-up-each-hour).
 
 The disk must have five times the size of the database: the database, three copies, and the next one.
 
@@ -195,7 +198,14 @@ the last upload.
 
 ## 5. Restore
 
-Try this before you need it. Copy the backup to `/srv/lobster/backups`. Then:
+Try this before you need it. Copy the backup to the machine, and give it to the user of the container. With another
+owner, `restore` can fail, because it cannot read the file:
+
+```bash
+sudo install -o 65532 -g 65532 -m 600 BACKUP.lobster /srv/lobster/backups/
+```
+
+Then stop the server, restore, and start it again:
 
 ```bash
 sudo docker stop lobster
@@ -308,7 +318,8 @@ upload: one hour with the timer as it is.
 | The backup script | `tests/backup_script.rs` runs it with a real server, and a directory takes the place of the cloud |
 | Step 8 | Ran in Docker on an ARM computer: the script for the key, `key set`, the server after a stop by force, an encrypted backup, and a restore of a backup from before. **Did not run:** the command that makes the key, and the last two parts, which delete the old copies and the key |
 | The token over SSH in step 3, a new token for the backup, the last check of step 6 | **Did not run** in this form |
-| The systemd units | **Did not run** as the user `lobster` or with their limits, also not with the command line tool of a cloud |
+| The systemd units of the backup | Ran on Debian 12 on Google Cloud with `gcloud`, by hand and from the timer, but with the [Debian package](install.md#back-up-each-hour) and the user `lobsterdb`. **Did not run** as the user `lobster` beside a container |
+| The systemd unit of the key | **Did not run** |
 | TLS and a new certificate | Tests with a certificate made for the test. Certbot did not run |
 | The commands of a cloud, the tunnel | **Did not run.** They were compared with the official documents that each guide links |
 

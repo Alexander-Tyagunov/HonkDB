@@ -1,4 +1,4 @@
-//! The language, the error hints, and the link rules on a small shop.
+//! LobsterQuery, the error hints, and the link rules on a small shop.
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 

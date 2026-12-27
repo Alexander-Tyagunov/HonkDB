@@ -34,7 +34,7 @@ impl Shop {
     }
 
     fn open_panel(&mut self) {
-        self.ui.get_by_label("Open admin panel").click();
+        self.ui.get_by_label("Admin panel").click();
         self.wait("the panel starts", |app| app.panel().is_some_and(Panel::is_ready));
     }
 }
@@ -85,8 +85,8 @@ fn a_panel_that_does_not_start_gives_the_database_back() {
 #[test]
 fn an_edit_stops_the_panel() {
     let mut shop = shop("panel-edit", browser);
-    shop.click("Add a record");
-    shop.click("Open admin panel");
+    shop.click("Add record");
+    shop.click("Admin panel");
     assert!(shop.ui.state().is_open() && shop.has("Save or discard these changes first."));
 }
 #[test]
@@ -95,7 +95,7 @@ fn a_panel_that_ends_gives_the_database_back() {
     let access = r#""link":"http://a1.localhost:4000/","name":"panel","password":"pass-word""#;
     let answer = format!(r#"{{"ok":true,"start":"/run/panel/open.html",{access}}}"#);
     fs::write(shop.dir.join("answer"), answer + "\n").unwrap();
-    shop.ui.get_by_label("Open admin panel").click();
+    shop.ui.get_by_label("Admin panel").click();
     shop.ui.run_steps(2);
     shop.wait("the database opens again", App::is_open);
     assert!(shop.has("The admin panel stopped"));

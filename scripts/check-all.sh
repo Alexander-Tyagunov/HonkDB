@@ -87,7 +87,8 @@ install='apt-get -qq update </dev/null && apt-get -qq install -y </dev/null >/de
 linux() {
     for platform in ${LINUX:-linux/arm64 linux/amd64}; do
         echo "== $platform"
-        in_linux "$install curl" 'cargo clippy --workspace --all-targets --locked -- -D warnings
+        # Some tests of the app draw real pictures, and this driver needs no graphics card.
+        in_linux "$install curl mesa-vulkan-drivers" 'cargo clippy --workspace --all-targets --locked -- -D warnings
             cargo test --workspace --locked --no-fail-fast' --platform "$platform"
     done
 }

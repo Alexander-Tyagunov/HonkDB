@@ -49,7 +49,7 @@ vec3 glow(vec3 at, vec3 side) {
   vec3 to = hotAt - at;
   float far = dot(to, to);
   float facing = max(dot(normalize(to), side) * 0.7 + 0.3, 0.0);
-  return hot * hot * hotOn * facing * mix(0.16, 0.34, isDark) / (0.12 + far * 3.0);
+  return hot * hot * hotOn * facing * mix(0.05, 0.10, isDark) / (0.12 + far * 3.0);
 }
 vec3 show(vec3 color) { return pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2)); }
 `;
@@ -96,7 +96,7 @@ void main() {
   float fade = 1.0 - smoothstep(0.0, 1.7, length(past));
   vec3 ground = pow(base, vec3(2.2));
   float day = sunAt(at, vec3(0.0, 1.0, 0.0));
-  vec3 pool = mix(vec3(0.0), vec3(0.030, 0.021, 0.055), isDark) * fade * fade;
+  vec3 pool = mix(vec3(0.0), vec3(0.022, 0.021, 0.020), isDark) * fade * fade;
   vec3 color = (ground + pool) * mix(mix(0.80, 0.35, isDark), 1.0, day);
   color += glow(at, vec3(0.0, 1.0, 0.0)) * mix(0.5, 0.9, isDark);
   // Some of the mirrored blocks shine through.

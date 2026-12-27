@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use lobster_core::{ChangeInfo, History, InputError, Result, Snapshot, State};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::values::{self, Encoder, Form, quoted};
 
@@ -12,7 +12,7 @@ const MAX_LINES: usize = 1000;
 pub const DEFAULT_LINES: usize = 50;
 
 /// Which part of the history to show. Without a field, it is the log of the last changes.
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     /// With `id`: the changes of one record.

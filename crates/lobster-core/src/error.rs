@@ -138,6 +138,15 @@ impl InputError {
         }
     }
 
+    /// The name of the kind for programs, for example `not_unique`. A place in the text means that the
+    /// text of the query is wrong, and this is `invalid_query`.
+    pub fn code_name(&self) -> &'static str {
+        match self.code {
+            ErrorCode::InvalidInput if self.span.is_some() => "invalid_query",
+            code => code.name(),
+        }
+    }
+
     /// Sets the kind of the problem.
     #[must_use]
     pub fn code(mut self, code: ErrorCode) -> Self {

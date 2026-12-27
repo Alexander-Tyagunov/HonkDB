@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use lobster_core::{
     AFTER_PURGE, Access, Catalog, Check, Computed, Database, Error, ErrorCode, Field, FullRecord,
     History, InputError, JsonTexts, Replace, Result, Role, Rules, SavedAnswer, SavedNote, Schedule,
-    State, Trigger, TriggerRun, Type, Writer, Zone,
+    State, Trigger, TriggerRun, Type, Writer, Zone, is_for_all,
 };
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
@@ -176,6 +176,31 @@ pub enum Change {
     SetSchedules {
         schedules: Vec<Schedule>,
     },
+    /// Changes one trigger and keeps the others. The rule `null` removes it.
+    SetTrigger {
+        collection: String,
+        name: String,
+        #[serde(deserialize_with = "rule_or_null")]
+        rule: Option<String>,
+    },
+    /// The same for a scheduled action. A dry run also runs it one time.
+    SetSchedule {
+        name: String,
+        #[serde(deserialize_with = "rule_or_null")]
+        rule: Option<String>,
+    },
+    /// The same for a role. `expected` is the rule that the client read, or null for a new role.
+    SetRole {
+        name: String,
+        #[serde(deserialize_with = "rule_or_null")]
+        rule: Option<String>,
+        #[serde(deserialize_with = "rule_or_null")]
+        expected: Option<String>,
+    },
+    /// Runs a scheduled action now. Its planned times stay the same.
+    RunSchedule {
+        name: String,
+    },
     /// Replaces all roles of the database.
     SetRoles {
         roles: Vec<Role>,
@@ -224,6 +249,11 @@ pub enum Change {
         #[serde(default, deserialize_with = "not_null")]
         expected: Option<Map<String, Json>>,
     },
+    /// Runs `insert`, `update` or `delete` of LobsterQuery, such as
+    /// `update orders where id = 7 set status = "paid"`.
+    Run {
+        action: String,
+    },
     /// Takes back an earlier change.
     Undo {
         change: u64,
@@ -263,6 +293,13 @@ fn not_null<'de, D: Deserializer<'de>>(
     values.map(Some).ok_or_else(|| D::Error::custom(NULL_EXPECTED))
 }
 
+/// Reads a rule, which must be there: a request that forgot it must not remove anything.
+fn rule_or_null<'de, D: Deserializer<'de>>(
+    from: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    Option::deserialize(from)
+}
+
 /// Reads `fill` when it is there. A client that sends `null` wanted to fill the fields with something.
 fn filled<'de, D: Deserializer<'de>>(from: D) -> std::result::Result<Map<String, Json>, D::Error> {
     let values = Option::deserialize(from)?;
@@ -283,6 +320,8 @@ pub struct Saved {
     /// For each new record that got default values or a number: its collection, its id and these.
     defaults: Vec<(String, u64, FullRecord)>,
     triggers: Vec<TriggerRun>,
+    /// What the operations `run` did. They have no name.
+    ran: Vec<TriggerRun>,
     /// The new fields of collections that were there before.
     added: Vec<Added>,
     renames: Renames,
@@ -393,6 +432,18 @@ fn runs_json(runs: &[TriggerRun], form: Form) -> String {
     runs.iter().map(one).collect::<Json>().to_string()
 }
 
+/// The member of the answer for the operations `run`, with a comma at its start, or nothing.
+fn ran_member(runs: &[TriggerRun], form: Form) -> String {
+    let one = |run: &TriggerRun| {
+        let changed = run.changed.iter().map(|(name, ids)| (name.clone(), form.ids(ids)));
+        serde_json::json!({ "writes": run.writes, "changed": changed.collect::<Map<_, _>>() })
+    };
+    if runs.is_empty() {
+        return String::new();
+    }
+    format!(r#","ran":{}"#, runs.iter().map(one).collect::<Json>())
+}
+
 /// The members that the file can keep, without the end of the object.
 fn start_of(answer: &SavedAnswer, form: Form, has_role: bool) -> String {
     let mut json = format!(r#"{{"committed":true,"inserted_ids":{}"#, form.ids(&answer.ids()));
@@ -408,6 +459,7 @@ impl Saved {
     fn json(&self, defaults: &str, form: Form, has_role: bool) -> String {
         let mut json = start_of(&self.answer, form, has_role);
         json.push_str(defaults);
+        json.push_str(&ran_member(&self.ran, form));
         // A trigger can touch hidden records.
         if !self.triggers.is_empty() && !has_role {
             json.push_str(&format!(r#","triggers":{}"#, runs_json(&self.triggers, form)));
@@ -540,12 +592,19 @@ impl Change {
             _ if self.is_note() => return Ok(()),
             _ if author.access.is_some() && !self.is_for_records() => return check_schema(author),
             _ if author.is_owner => return Ok(()),
-            Self::SetRoles { .. } => refuse("only the owner can set roles")
+            Self::SetRoles { .. } | Self::SetRole { .. } => refuse("only the owner can set roles")
                 .hint("use lobster role, or a token with the role admin"),
             Self::CreateMemory { .. } => refuse("only the owner can make the memory")
                 .hint("use lobster memory create, or a token with the role admin"),
             // They run later without this client, so a client can only try them.
-            Self::SetTriggers { .. } | Self::SetSchedules { .. } if !is_dry => {
+            Self::RunSchedule { .. } => refuse("only the owner can run a scheduled action")
+                .hint("use lobster schedule --run, or a token with the role admin"),
+            Self::SetTriggers { .. }
+            | Self::SetSchedules { .. }
+            | Self::SetTrigger { .. }
+            | Self::SetSchedule { .. }
+                if !is_dry =>
+            {
                 refuse("only the owner can save triggers and scheduled actions").hint(
                     "try it with dry_run, then give the owner the rule for: lobster trigger, or \
                      lobster schedule",
@@ -601,6 +660,57 @@ impl Changes {
     /// can run only one such request at a time, and it has a commit of its own.
     pub fn needs_turn(&self) -> bool {
         self.changes.iter().any(|change| !change.is_for_records() && !change.is_note())
+    }
+
+    /// What these changes remove for ever, do to all records or permit, for the question before them. A dry run
+    /// does nothing.
+    #[allow(dead_code, reason = "the fuzz target does not use it")]
+    pub fn losses(&self) -> Vec<String> {
+        let loss = |change: &Change| match change {
+            Change::Purge { collection, id } => {
+                Some(format!("- removes {collection} {id} for ever"))
+            }
+            Change::KeepHistory { days: Some(days) } => {
+                Some(format!("- removes the history that is older than {days} days"))
+            }
+            Change::RemoveHistory => Some("- removes the complete history".into()),
+            Change::Run { action } if is_for_all(action).unwrap_or(false) => {
+                Some(format!("- changes all records of a collection: {action}"))
+            }
+            Change::SetTrigger { name, rule: Some(rule), .. }
+            | Change::SetSchedule { name, rule: Some(rule) }
+                if is_for_all(rule).unwrap_or(false) =>
+            {
+                Some(format!("- lets '{name}' change all records of a collection: {rule}"))
+            }
+            Change::SetRole { name, .. } => {
+                Some(format!("- changes what the role '{name}' permits"))
+            }
+            Change::SetRoles { .. } => Some("- replaces all roles, and what they permit".into()),
+            _ => None,
+        };
+        let is_saved = |_: &&Change| !self.dry_run;
+        self.changes.iter().filter(is_saved).filter_map(loss).collect()
+    }
+
+    /// Returns `true` when one of the changes runs an action, which can change very many records.
+    fn has_run(&self) -> bool {
+        let is_run =
+            |change: &Change| matches!(change, Change::Run { .. } | Change::RunSchedule { .. });
+        self.changes.iter().any(is_run)
+    }
+
+    /// Returns the name of an operation that is not for agents. They have others for the same work.
+    #[allow(dead_code, reason = "the fuzz target does not use it")]
+    pub fn not_for_agents(&self) -> Option<&'static str> {
+        self.changes.iter().find_map(|change| match change {
+            Change::Run { .. } => Some("run"),
+            Change::RunSchedule { .. } => Some("run_schedule"),
+            Change::SetTrigger { .. } => Some("set_trigger"),
+            Change::SetSchedule { .. } => Some("set_schedule"),
+            Change::SetRole { .. } => Some("set_role"),
+            _ => None,
+        })
     }
 
     /// Returns `true` when the changes need no place for new data.
@@ -677,7 +787,7 @@ impl Changes {
     ) -> Result<Run<'a>> {
         let mut run = Run::start(writer, author, self.reason.as_deref(), form)?;
         run.is_dry = self.dry_run;
-        if self.has_no_limits {
+        if self.has_no_limits && !self.has_run() {
             writer.limit_work(u64::MAX, None);
             writer.limit_rules(Duration::MAX);
             return Ok(run);
@@ -696,7 +806,8 @@ impl Changes {
             let state = |record| {
                 if let Some(fields) = record { State::Record(fields) } else { State::Absent }
             };
-            let of_triggers = saved.triggers.iter().flat_map(|run| &run.changed);
+            let runs = saved.ran.iter().chain(&saved.triggers);
+            let of_triggers = runs.flat_map(|run| &run.changed);
             let of_triggers =
                 of_triggers.flat_map(|(name, ids)| ids.iter().map(move |id| (name.clone(), *id)));
             let touched: Vec<_> = saved.records.iter().cloned().chain(of_triggers).collect();
@@ -744,7 +855,7 @@ impl Changes {
                 schema.push_str(SCHEMA_KEPT);
                 schema.push(',');
             }
-            let notes = notes::member(&saved.notes, form, true);
+            let notes = notes::member(&saved.notes, form, true) + &ran_member(&saved.ran, form);
             Ok(format!(
                 r#"{{"committed":false,"dry_run":true{notes},{types}{triggers}{schema}{records}"#
             ))
@@ -768,6 +879,11 @@ impl Changes {
                 run.check(writer, i, change)?;
             }
             has_new_names |= change.is_rename();
+        }
+        if self.has_run() && self.changes.len() > 1 {
+            // Each run has the full limits, so several of them would have no limit together.
+            let error = InputError::new("an action must be the only change of a request");
+            return Err(error.hint("put a ; between two actions of one run").into());
         }
         let parts = OnceCell::new();
         let part = |i: usize| {
@@ -924,6 +1040,28 @@ impl<'a> Run<'a> {
             Change::SetTriggers { collection, triggers } => {
                 writer.set_triggers(collection, triggers.clone())
             }
+            Change::SetTrigger { collection, name, rule } => {
+                writer.set_trigger(collection, name, rule.as_deref())
+            }
+            Change::SetSchedule { name, rule } => {
+                writer.set_schedule(name, rule.as_deref()).and_then(|()| {
+                    if *is_dry && rule.is_some() {
+                        writer.try_schedule(name).map(drop)
+                    } else {
+                        Ok(())
+                    }
+                })
+            }
+            Change::SetRole { name, rule, expected } => {
+                let now = writer.catalog().roles.iter().find(|role| role.name == *name);
+                if now.map(|role| &role.rule) == expected.as_ref() {
+                    writer.set_role(name, rule.as_deref())
+                } else {
+                    let error = InputError::new(format!("the role '{name}' has another rule now"));
+                    Err(error.code(ErrorCode::RecordChanged).hint("read it again").into())
+                }
+            }
+            Change::RunSchedule { name } => writer.try_schedule(name).map(drop),
             Change::AddFields { collection, fields, fill, roles_can_use, .. } => writer
                 .add_fields(collection, fields.clone(), fill)
                 .map(|fields| saved.added.push(Added::new(i, fields, *roles_can_use))),
@@ -966,6 +1104,7 @@ impl<'a> Run<'a> {
                 saved.answer.deleted += 1;
                 writer.delete(collection, *id)
             }
+            Change::Run { action } => writer.run_action(action).map(|run| saved.ran.push(run)),
             Change::Undo { change } => writer.undo(*change).map(|undone| {
                 saved.records.extend(undone.records);
                 saved.keeps_schema |= undone.keeps_schema;

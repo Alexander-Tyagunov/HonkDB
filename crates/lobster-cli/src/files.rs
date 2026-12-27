@@ -13,7 +13,8 @@ use serde::Deserialize;
 use serde_json::{Map, Value as Json};
 
 use crate::changes::{Author, RULE_TIME, TRIGGER_TIME, refuse_old};
-use crate::{owner, term, values, visible};
+use crate::remote::RemoteArgs;
+use crate::{owner, target, term, values, visible};
 
 /// The largest file that an agent can read as text or base64. A larger one fills its context and
 /// helps nobody.
@@ -34,6 +35,8 @@ pub enum Command {
         /// Use this media type, for example application/pdf, and not the one of the name
         #[arg(long = "type")]
         media_type: Option<String>,
+        #[command(flatten)]
+        remote: RemoteArgs,
     },
     /// Write the file of a record to a new file on the disk
     Get {
@@ -43,6 +46,8 @@ pub enum Command {
         field: String,
         /// This file must not exist
         to: PathBuf,
+        #[command(flatten)]
+        remote: RemoteArgs,
     },
 }
 
@@ -57,20 +62,44 @@ pub struct Place {
 }
 
 impl Command {
+    pub fn db(&self) -> &Path {
+        let (Self::Put { db, .. } | Self::Get { db, .. }) = self;
+        db
+    }
+
     pub fn run(self, open: impl Fn(&Path) -> Result<Database>) -> Result<()> {
         match self {
-            Self::Put { db, collection, id, field, file, name, media_type } => {
+            Self::Put { db, collection, id, field, file, name, media_type, remote } => {
                 let file = File::from_disk(&file, name.as_deref(), media_type.as_deref())
                     .with_context(|| format!("cannot use {}", file.display()))?;
                 let shown = file.to_string();
-                Place { collection, id, field }.save(&open(&db)?, file, owner::author())?;
+                let place = Place { collection, id, field };
+                match target::Target::open(&db, &remote, open)? {
+                    target::Target::File(db) => drop(place.save(&db, file, owner::author())?),
+                    #[cfg(unix)]
+                    target::Target::Remote(mut client) => client.save_file(&place, &file)?,
+                }
                 term::line(format_args!("saved {shown}"))?;
             }
-            Self::Get { db, collection, id, field, to } => {
-                let (file, content) = Place { collection, id, field }.read(&open(&db)?.read()?)?;
-                write_copy(&to, &content)
-                    .with_context(|| format!("cannot write {}", to.display()))?;
-                term::line(format_args!("wrote {file} to {}", to.display()))?;
+            Self::Get { db, collection, id, field, to, remote } => {
+                let place = Place { collection, id, field };
+                let shown = match target::Target::open(&db, &remote, open)? {
+                    target::Target::File(db) => {
+                        let (file, content) = place.read(&db.read()?)?;
+                        write_copy(&to, &content)
+                            .with_context(|| format!("cannot write {}", to.display()))?;
+                        file.to_string()
+                    }
+                    #[cfg(unix)]
+                    target::Target::Remote(mut client) => {
+                        let content = client.file(&place)?;
+                        client
+                            .write_whole(&to, &content)
+                            .with_context(|| format!("cannot write {}", to.display()))?;
+                        format!("{} bytes", content.len())
+                    }
+                };
+                term::line(format_args!("wrote {shown} to {}", to.display()))?;
             }
         }
         Ok(())

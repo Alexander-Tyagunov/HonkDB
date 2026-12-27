@@ -163,7 +163,7 @@ impl Resolved {
     /// The text with the names of another schema. `text` is the one that this rule comes from.
     ///
     /// Resolve the new text and compare it with [`Self::is_same`]: a new name can have another meaning
-    /// at its place, such as a word of the language.
+    /// at its place, such as a word of LobsterQuery.
     pub(crate) fn renamed(&self, text: &str, after: &Catalog) -> Result<String> {
         let mut words: BTreeMap<usize, (usize, &str)> = BTreeMap::new();
         for Use { span, place } in &self.uses {

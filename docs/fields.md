@@ -50,7 +50,7 @@ use `dry_run`, but its effect on existing records is not in the answer.
 write the new field. The owner of the database decides if they can, and the real request then needs `"roles_can_use": true`. Put values that a role must
 not see in their own collection.
 
-In the desktop app, open the collection and select **New field**. The app shows the same facts first, and saves nothing before you select **Add field**.
+In the desktop app, open the collection, and select **New field** in the menu with three dots. The app shows the same facts first, and saves nothing before you select **Add field**.
 
 A new field can also have the name that a role needs whose rule [does not work](#rename-a-field-or-a-collection). The role then works again, and its clients
 have their rights back. The owner gets the names of these roles and what they can read and write, and the request also needs `"roles_can_use": true`. `lobster field add`,
@@ -83,7 +83,7 @@ the name `old` or `new`. A database that has such a name already still opens.
 the links, the groups of `unique_together` and all saved rules: defaults, checks, computed fields, triggers, scheduled actions and roles. If a rule
 would then mean something else, or be too long, nothing changes.
 
-In the desktop app and in the web app, open the collection and select **Rename**. The app shows the links and the rules that change, and saves nothing
+In the desktop app and in the web app, open the collection and select **Rename** in the menu with three dots. The app shows the links and the rules that change, and saves nothing
 before you select **Save the new name**. It cannot permit an old name again: use the command or the API for that. The web app shows only how many rules
 change, because their text is for the owner.
 
@@ -222,7 +222,7 @@ name and nothing refuses it. Programs that use the name get the new values witho
 
 The time zone of the database decides when a day starts, for `today()`, for the months of a report and for the year in
 automatic numbers. Saved times do not change. The rules of all zones are in the program: it never reads those of the
-computer.
+computer. In the desktop app, select the name of the database at the top left, and then **Time zone**.
 
 ```json
 {"op": "set_time_zone", "zone": "Europe/Berlin"}
@@ -230,7 +230,8 @@ computer.
 
 ## Triggers, schedules and roles
 
-Only a token with the role `admin` can save these three. Each operation replaces all that are there now.
+Only a token with the role `admin` can save these three. Each operation replaces all that are there now. To change
+[one of them](#one-trigger-schedule-or-role), there are other operations.
 
 [Triggers](lobsterquery.md#triggers) are writes that follow a write. The answer has `triggers` with what they did:
 
@@ -253,3 +254,20 @@ Only a token with the role `admin` can save these three. Each operation replaces
 
 A role can use a computed field, a list of choices or the time zone in its condition. When one of them changes, the role can show other records. Only the
 owner can make such a change, and the dry run lists these roles in `roles_changed`. It also lists a role that did not work before and works after the change.
+
+### One trigger, schedule or role
+
+These operations are a draft. They keep the other entries, so two people can change different ones at the same time:
+
+```json
+{"op": "set_trigger", "collection": "orders", "name": "pay", "rule": "on update when …"}
+{"op": "set_schedule", "name": "late", "rule": "every day at 09:00 do …"}
+{"op": "set_role", "name": "sales", "rule": "write orders where owner = me()", "expected": null}
+```
+
+- They add an entry, or change the one with this name. `"rule": null` removes it. Without `rule`, the request is an error.
+- `set_role` needs `expected`: the rule that you read, or `null` for a new role. When the role has another rule now, the answer is
+  `409 record_changed`, and nothing is saved.
+- `run_schedule` with the `name` runs a scheduled action now, and its planned times stay the same. It must be the only change of its request.
+- Only a token with the role `admin` can save them. A token with the role `write` can try a trigger or a schedule with `dry_run`.
+- `GET /v1/rules` has [the lists](api/README.md#schema-load-and-export). Agents use the three operations above.

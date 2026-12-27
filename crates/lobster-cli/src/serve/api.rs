@@ -32,6 +32,7 @@ use super::place::{self, Disk};
 use super::repeat;
 use super::request::{Ready, random_id};
 use super::route::{Memory, Reply, Route, Step};
+use super::rules;
 use super::schema;
 use crate::changes::{Changes, Once};
 use crate::files::{self, disposition};
@@ -258,6 +259,14 @@ impl App {
                         return Err(Reply::error(Code::RESULT_TOO_LARGE, message));
                     }
                     Ok(Reply::json(text))
+                })
+                .await
+            }
+            Route::Rules => {
+                self.blocking(take(Kind::Queries).await?, move |app| {
+                    let view = app.db.read_as(access.as_ref());
+                    let text = view.and_then(|view| rules::text(&view, &client));
+                    text.map(Reply::json).map_err(|error| app.failed(error))
                 })
                 .await
             }

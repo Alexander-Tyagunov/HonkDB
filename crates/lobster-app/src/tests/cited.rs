@@ -2,7 +2,7 @@
 
 use eframe::egui::{Event, Key, accesskit::Role};
 use egui_kittest::kittest::Queryable;
-use lobster_core::{Timestamp, Value};
+use lobster_core::{Timestamp, Value, Zone};
 
 use super::Shop;
 use crate::app::Action;
@@ -37,8 +37,10 @@ impl Shop {
 
     fn change_order(&mut self, field: usize, value: &str) {
         let db = self.ui.state_mut().workspace().database();
-        db.change_alone(|writer| writer.update("orders", 17, &[(field, Value::Str(value.into()))]))
-            .unwrap();
+        let ty =
+            db.read().unwrap().catalog().collection("orders").unwrap().fields[field].ty.clone();
+        let value = Value::from_text(value, &ty, Zone::UTC).unwrap();
+        db.change_alone(|writer| writer.update("orders", 17, &[(field, value.clone())])).unwrap();
         self.settle();
     }
 

@@ -147,7 +147,7 @@ const LAMP_SIZE: f32 = 1.5;
 fn sky(dir: vec3<f32>, is_mirror: bool) -> vec3<f32> {
     let is_dark = stage.state.z > 0.5;
     let up = clamp(dir.y, 0.0, 1.0);
-    var light = select(vec3(0.62, 0.66, 0.72) + 0.38 * up, (vec3(0.012, 0.014, 0.018) + 0.06 * up * up) * vec3(0.90, 0.72, 1.60), is_dark);
+    var light = select(vec3(0.62, 0.66, 0.72) + 0.38 * up, (vec3(0.012, 0.014, 0.018) + 0.06 * up * up) * vec3(1.02, 1.0, 0.96), is_dark);
     if is_mirror {
         // The lamp, and a long light at the back that draws the edges.
         let lamp = smoothstep(0.93, 0.97, dot(dir, normalize(LAMP)));
@@ -209,7 +209,7 @@ fn follow(origin_in: vec3<f32>, dir_in: vec3<f32>) -> vec4<f32> {
                 cover = fade;
                 if fade <= 0.0 { return vec4(0.0); }
             }
-            color = select(vec3(0.86, 0.80, 0.70), vec3(0.026, 0.016, 0.056), is_dark);
+            color = select(vec3(0.86, 0.85, 0.84), vec3(0.024, 0.023, 0.022), is_dark);
             rough = 0.045;
             shine = select(0.03, 0.11, is_dark);
         } else {
@@ -298,7 +298,7 @@ fn lit(place: vec3<f32>, normal: vec3<f32>, turn: f32) -> vec3<f32> {
     }
     // Less of the sky reaches a low place.
     let open = mix(0.45, 1.0, clamp(place.y / stage.block.y * 2.0, 0.0, 1.0)) * (0.6 + 0.4 * normal.y);
-    let around = select(vec3(0.70, 0.73, 0.78), vec3(0.060, 0.050, 0.105), is_dark);
+    let around = select(vec3(0.70, 0.73, 0.78), vec3(0.070, 0.068, 0.065), is_dark);
     return vec3(1.06, 0.97, 0.86) * sum / 6.0 + around * open;
 }
 
@@ -307,7 +307,7 @@ fn surface(found: Hit, place: vec3<f32>, turn: f32) -> vec3<f32> {
     let is_dark = stage.state.z > 0.5;
     let origin = place + found.normal * 1e-3;
     if found.cell.x < 0 {
-        let color = select(vec3(0.86, 0.80, 0.70), vec3(0.026, 0.016, 0.056), is_dark);
+        let color = select(vec3(0.86, 0.85, 0.84), vec3(0.024, 0.023, 0.022), is_dark);
         return color * lit(origin, found.normal, turn);
     }
     let cell = cell_at(found.cell);

@@ -14,7 +14,7 @@ use crate::history;
 /// changed. The value tells what somebody else changed, also a file with the same name and size.
 pub(super) type Start = Vec<(String, Value<'static>)>;
 
-/// The result of [`save`].
+/// The result of a save or of a delete.
 #[derive(Debug, PartialEq)]
 pub(super) enum Saved {
     Done(u64),
@@ -22,6 +22,10 @@ pub(super) enum Saved {
     Changed(Vec<Value<'static>>),
     /// Somebody deleted the record.
     Gone,
+    /// Nothing is saved, for this reason.
+    Refused(String),
+    /// Another computer did not answer, so nobody knows.
+    Unknown(String),
 }
 
 /// Returns `true` when the user changed the field. In a new record, that is each field.
@@ -158,7 +162,7 @@ mod tests {
 
     /// The form after a click on "Edit".
     fn open(db: &Database, collection: &str, id: u64) -> RecordPanel {
-        let snapshot = db.read().unwrap();
+        let snapshot = crate::data::Snapshot::File(db.read().unwrap().into());
         let record = snapshot.get(collection, id).unwrap().unwrap();
         let schema = snapshot.catalog().collection(collection).unwrap();
         let values: Vec<_> =

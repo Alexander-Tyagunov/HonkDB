@@ -48,6 +48,7 @@ struct AccountFile {
 pub enum Command {
     /// Make an account and its token for the server. It asks for the password
     Add {
+        #[arg(value_parser = crate::remote::local())]
         db: PathBuf,
         /// The name for the sign-in. The history shows it
         name: String,
@@ -62,9 +63,16 @@ pub enum Command {
         from: Option<PathBuf>,
     },
     /// Show the names
-    List { db: PathBuf },
+    List {
+        #[arg(value_parser = crate::remote::local())]
+        db: PathBuf,
+    },
     /// Remove an account and its token. All its sessions end
-    Remove { db: PathBuf, name: String },
+    Remove {
+        #[arg(value_parser = crate::remote::local())]
+        db: PathBuf,
+        name: String,
+    },
 }
 
 pub fn run(command: Command) -> Result<()> {
@@ -283,11 +291,17 @@ pub fn open_own(path: &Path) -> Result<Option<fs::File>> {
     Ok(Some(file))
 }
 
-/// The accounts of a web server that runs. It reads the file again after a change.
+/// The accounts of a web server that runs.
 pub struct Accounts {
+    /// `None` for an account that is only in the memory.
+    files: Option<Files>,
+    loaded: Mutex<Loaded>,
+}
+
+/// It reads the file of the accounts again after a change.
+struct Files {
     db: PathBuf,
     path: PathBuf,
-    loaded: Mutex<Loaded>,
 }
 
 #[derive(Default)]
@@ -299,7 +313,20 @@ struct Loaded {
 
 impl Accounts {
     pub fn of(db: &Path) -> Self {
-        Self { db: db.into(), path: path(db), loaded: Mutex::default() }
+        let files = Files { db: db.into(), path: path(db) };
+        Self { files: Some(files), loaded: Mutex::default() }
+    }
+
+    /// One account for the time of this process. No file has the token, also not encrypted.
+    #[cfg(unix)]
+    pub fn held(name: &str, token: &ServerToken, password: &str) -> Result<Self> {
+        let account = Account::seal(name, token.expose(), password)?;
+        let loaded = Loaded {
+            stamp: None,
+            browser_key: random::<32>()?.to_vec(),
+            by_name: HashMap::from([(name.to_owned(), account)]),
+        };
+        Ok(Self { files: None, loaded: Mutex::new(loaded) })
     }
 
     /// Refuses a file that other users of the computer can use, or one with an error.
@@ -309,7 +336,8 @@ impl Accounts {
 
     fn with<T>(&self, look: impl FnOnce(&Loaded) -> T) -> Result<T> {
         let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
-        let opened = open_own(&self.path);
+        let Some(Files { path, .. }) = &self.files else { return Ok(look(&loaded)) };
+        let opened = open_own(path);
         let stamp = match &opened {
             Ok(Some(file)) => token::stamp(&file.metadata()?).ok(),
             _ => None,
@@ -317,9 +345,9 @@ impl Accounts {
         if stamp.is_none() || stamp != loaded.stamp {
             // An error in the file refuses all accounts.
             *loaded = Loaded::default();
-            let file = parse(&self.path, opened?)?;
+            let file = parse(path, opened?)?;
             if file.format > FORMAT {
-                bail!("{} is from a newer version", self.path.display());
+                bail!("{} is from a newer version", path.display());
             }
             let browser_key = unhex(&file.browser_key).context("the browser key is damaged")?;
             let by_name = file.accounts.into_iter().map(|a| (a.name.clone(), a)).collect();
@@ -356,18 +384,19 @@ impl Accounts {
     ///
     /// The lock of the file holds during 1 and 2, so nobody removes the new token between them.
     pub fn change_password(&self, name: &str, old: &str, new: &str) -> Result<Change> {
+        let Some(Files { db, path }) = &self.files else { return Ok(Change::Fixed) };
         let Some((version, token)) = self.open(name, old)? else { return Ok(Change::Wrong) };
         let secret = Zeroizing::new(token::new_secret()?);
         let account = Account::seal(name, &secret, new)?;
-        token::replace_with(&self.path, read, |file| {
+        token::replace_with(path, read, |file| {
             let place = file.accounts.iter_mut().find(|a| a.name == name && a.version == version);
             // Another command changed or removed the account in the meantime.
             let place = place.context("the account changed, try again")?;
-            token::add_next(&self.db, name, token.expose(), &secret)?;
+            token::add_next(db, name, token.expose(), &secret)?;
             *place = account;
             Ok(())
         })?;
-        Ok(match token::keep_only(&self.db, name, &secret) {
+        Ok(match token::keep_only(db, name, &secret) {
             Ok(()) => Change::Done,
             Err(error) => Change::OldTokenStays(error),
         })
@@ -375,15 +404,16 @@ impl Accounts {
 
     /// Removes tokens that a stopped change of the password left.
     pub fn tidy(&self, name: &str, version: &str, token: &ServerToken) -> Result<()> {
-        if !token::has_others(&self.db, name, token.expose())? {
+        let Some(Files { db, path }) = &self.files else { return Ok(()) };
+        if !token::has_others(db, name, token.expose())? {
             return Ok(());
         }
-        token::replace_with(&self.path, read, |file| {
+        token::replace_with(path, read, |file| {
             let is_current = |account: &Account| account.name == name && account.version == version;
             if !file.accounts.iter().any(is_current) {
                 bail!("the account changed");
             }
-            token::keep_only(&self.db, name, token.expose())
+            token::keep_only(db, name, token.expose())
         })
     }
 }
@@ -393,6 +423,8 @@ impl Accounts {
 pub enum Change {
     /// The old password is not correct.
     Wrong,
+    /// The account is only in the memory, and ends with this process.
+    Fixed,
     Done,
     /// The new password is saved, but the server still accepts the old token.
     OldTokenStays(anyhow::Error),

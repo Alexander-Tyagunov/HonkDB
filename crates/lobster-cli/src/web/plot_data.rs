@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use lobster_core::{Catalog, Column, InputError, QueryResult, Stats, Type, Value, Zone};
-use lobster_plot::{Fields, GroupNames, LinkNames, Plot, Shape, Source, link_names};
+use lobster_plot::{Fields, GroupNames, LinkNames, Plot, Shape, Source};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -48,6 +48,7 @@ impl<E> From<InputError> for Failed<E> {
 
 /// Who sees the numbers.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(unix), expect(dead_code, reason = "live frames and `charts` need Unix"))]
 pub enum Viewer {
     /// The person whose rights the query has.
     Own,
@@ -103,13 +104,14 @@ impl Known {
 
     /// Uses only these names for the linked records of a plot, or without them the ones of today.
     /// Returns the names, for the next time.
+    #[cfg(unix)]
     pub fn keep_names(
         &mut self,
         plot: &Plot,
         names: Option<&LinkNames>,
     ) -> Result<LinkNames, InputError> {
         self.names = names.cloned();
-        let names = link_names(plot, &self.fields())?;
+        let names = lobster_plot::link_names(plot, &self.fields())?;
         self.names = Some(names.clone());
         Ok(names)
     }

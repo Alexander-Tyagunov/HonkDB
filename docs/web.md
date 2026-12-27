@@ -26,6 +26,25 @@ Some things to know:
 
 If several people use the database, or programs need it at the same time, see [Start it](#start-it).
 
+## Open a database on another computer
+
+When `lobster serve` runs on another computer, for example in a private network of a cloud, and you can reach it with `ssh`:
+
+```bash
+lobster panel ssh://HOST
+```
+
+The web app runs on your computer, and its requests go through SSH to the server. The command asks for a
+[token](server.md#tokens) with the role `read` or `write`, or with a role of the database. It refuses an `admin` token. Other
+people and programs can use the database at the same time, and the history shows the name of the token.
+[Use it from your computer over SSH](server.md#use-it-from-your-computer-over-ssh) has the options.
+
+The token is only in the memory of the command. The private folder has the password of this start, which
+opens nothing after the end of the command, and the folder goes away also after `kill -9`.
+
+When the SSH connection ends, the command ends. A change that waited for its answer at that moment can be saved or not: look
+at the history before you make it again.
+
 ## Start it from the desktop app
 
 Open the database in the desktop app and select **Open admin panel**. The web app opens in your browser and signs you in. The database is
@@ -125,8 +144,8 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 | History | Shows each saved change, with who made it and when. **Take back** gives the records their old values |
 | Import a file | Reads Excel, CSV and JSON. An account that can only read does not get this |
 | New collection | Makes a collection with the fields that you choose. You see the result before it is saved. An account that can only read, or that has a role, does not get this |
-| Add field | The button above the records adds fields to a collection. **Value for the existing records** gives all of them a value. Without it, they stay empty in the new field, also when the field has a default. You first see how many records change, and if a role of the database can use the new field. In that case, you must agree before you can save. An account that can only read, or that has a role, does not get this, and an older database server does not have it |
-| Rename | The button above the records gives the collection or one of its fields [another name](fields.md#rename-a-field-or-a-collection). You first see how many links and saved rules get the name, and what keeps the old one. When a role, a trigger or a scheduled action has the name in its rule, only the owner can rename it. An account that can only read, or that has a role, does not get this |
+| Add field | In the menu with three dots at the top. It adds fields to a collection. **Value for the existing records** gives all of them a value. Without it, they stay empty in the new field, also when the field has a default. You first see how many records change, and if a role of the database can use the new field. In that case, you must agree before you can save. An account that can only read, or that has a role, does not get this, and an older database server does not have it |
+| Rename | In the same menu. It gives the collection or one of its fields [another name](fields.md#rename-a-field-or-a-collection). You first see how many links and saved rules get the name, and what keeps the old one. When a role, a trigger or a scheduled action has the name in its rule, only the owner can rename it. An account that can only read, or that has a role, does not get this |
 
 **Two people can edit the same record.** When somebody saved it before you, your save changes nothing. The form
 then shows both values, and you select one for each field. The form cannot change fields with the type `file`, and it
@@ -229,7 +248,7 @@ which also waits for your session, as the other files of a chart do.
 ## What a session can do
 
 A session ends after 30 minutes without a request and after 12 hours. The time during which the computer sleeps counts. A
-new password ends all sessions of the person and replaces the token for the server. Select **Change password** at the side
+new password ends all sessions of the person and replaces the token for the server. Select **Change password** in the menu beside your name
 to change it.
 
 After a session ends, the server answers no request of it. The browser completes a download that it already has.

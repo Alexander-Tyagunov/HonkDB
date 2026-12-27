@@ -2,7 +2,7 @@
 //!
 //! Links and saved rules get the new name with it. The second page lists them before anything is saved.
 
-use eframe::egui::{ComboBox, Key, TextEdit, Ui};
+use eframe::egui::{Key, TextEdit, Ui};
 use egui_phosphor::regular as icon;
 use lobster_core::{Collection, Database, Error, ErrorCode, Renamed, Result, Snapshot, Writer};
 
@@ -10,7 +10,7 @@ use crate::app::Action;
 use crate::confirm::{self, Step, Steps, Summary};
 use crate::schema::Answer;
 use crate::theme::{note, palette, title};
-use crate::ui::{Look, button, dialog, problem};
+use crate::ui::{Look, button, dialog, picker, problem};
 
 pub struct Rename {
     plan: Plan,
@@ -120,8 +120,8 @@ impl Rename {
             let field = &mut self.plan.field;
             let label = ui.label("Rename");
             let shown = field.clone().unwrap_or_else(|| whole.clone());
-            let picker = ComboBox::from_id_salt("rename what").width(240.0).selected_text(shown);
-            let picker = picker.show_ui(ui, |ui| {
+            let chooser = picker("rename what").width(240.0).selected_text(shown);
+            let picker = chooser.show_ui(ui, |ui| {
                 ui.selectable_value(field, None, whole);
                 // The fields of the memory of agents have fixed names.
                 if schema.memory {

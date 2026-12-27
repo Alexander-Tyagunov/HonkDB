@@ -40,12 +40,14 @@ mod load;
 mod mcp;
 mod memory;
 mod notes;
+mod one_rule;
 mod parts;
 mod pictures;
 mod planned;
 mod queries;
 mod repeat;
 mod roles;
+mod run;
 #[cfg(unix)]
 mod socket;
 mod together;

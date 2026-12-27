@@ -1,10 +1,11 @@
 //! The editor for the type of an existing field: its choices, its automatic numbers, its currency.
 
-use eframe::egui::{ComboBox, TextEdit, Ui};
+use eframe::egui::{TextEdit, Ui};
 use lobster_core::{Choices, Field, Replace, Result, Type, Writer};
 
 use crate::schema::{CHOICE, MONEY, NUMBER, type_name};
 use crate::theme::{note, palette};
+use crate::ui::picker;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -64,8 +65,8 @@ impl Retype {
             ui.label(note(self.name(self.kind), palette(ui)));
             return;
         }
-        let picker = ComboBox::from_id_salt(("type of", &self.field.name)).width(150.0);
-        picker.selected_text(self.name(self.kind)).show_ui(ui, |ui| {
+        let chooser = picker(("type of", &self.field.name)).width(150.0);
+        chooser.selected_text(self.name(self.kind)).show_ui(ui, |ui| {
             for (kind, start) in options {
                 let is_selected = self.kind == *kind;
                 if ui.selectable_label(is_selected, self.name(*kind)).clicked() && !is_selected {
@@ -104,9 +105,9 @@ impl Retype {
                     Some(None) => "No value",
                     Some(Some(name)) => name,
                 };
-                let picker = ComboBox::from_id_salt(("instead of", &self.field.name, old));
+                let chooser = picker(("instead of", &self.field.name, old));
                 let mut selected = None;
-                picker.selected_text(shown).show_ui(ui, |ui| {
+                chooser.selected_text(shown).show_ui(ui, |ui| {
                     for name in new.names() {
                         if ui.selectable_label(shown == name, name).clicked() {
                             selected = Some(Some(name.to_owned()));

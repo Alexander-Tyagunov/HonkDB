@@ -9,11 +9,13 @@ use std::time::Duration;
 
 use eframe::egui::{Context, ScrollArea, Ui, UiBuilder, vec2};
 use egui_phosphor::regular as icon;
-use lobster_core::{Database, Type};
+use lobster_core::{QueryOptions, Type};
 use lobster_import::{Export, FileKind, Source, cell_text};
 
 use crate::app::Action;
-use crate::grid::{Grid, plain, with_separators};
+use crate::cloud::Cloud;
+use crate::data::Database;
+use crate::grid::{self, Grid, plain, with_separators};
 use crate::steps::StepList;
 use crate::task::{FILE_FAULT, Task, finished};
 use crate::theme::{note, palette, title};
@@ -23,10 +25,10 @@ const PREVIEW_ROWS: usize = 200;
 const STEPS_WIDTH: f32 = 290.0;
 
 const KINDS: [(FileKind, &str, &str); 4] = [
-    (FileKind::Excel, icon::MICROSOFT_EXCEL_LOGO, "Excel"),
-    (FileKind::Csv, icon::FILE_CSV, "CSV"),
-    (FileKind::Json, icon::BRACKETS_CURLY, "JSON"),
-    (FileKind::JsonLines, icon::ROWS, "JSON lines"),
+    (FileKind::Excel, "", "Excel"),
+    (FileKind::Csv, "", "CSV"),
+    (FileKind::Json, "", "JSON"),
+    (FileKind::JsonLines, "", "JSON lines"),
 ];
 
 /// The dialog.
@@ -86,8 +88,11 @@ impl ExportView {
             self.is_stale = false;
             let (db, export) = (db.clone(), self.export.clone());
             self.loading = Some(Task::start(ctx, move || {
+                let options = QueryOptions { max_rows: PREVIEW_ROWS, ..Default::default() };
                 let snapshot = db.read().map_err(|e| e.to_string())?;
-                let table = export.preview(&snapshot, PREVIEW_ROWS).map_err(|e| e.to_string())?;
+                let rows = snapshot.query(&export.query, &options).map_err(|e| e.to_string())?;
+                let zone = grid::zone(&snapshot);
+                let table = export.preview_of(&rows, zone).map_err(|e| e.to_string())?;
                 let types = table.typed_columns().into_iter().map(|column| column.ty).collect();
                 Ok(Preview { table, types })
             }));
@@ -246,10 +251,44 @@ fn write(
     path: &Path,
     progress: impl FnMut(usize) -> bool,
 ) -> Result<usize, String> {
+    let db = match db {
+        Database::File(db) => db,
+        Database::Cloud(cloud) => return write_remote(cloud, export, path, progress),
+    };
     let snapshot = db.read().map_err(|e| e.to_string())?;
     save_as(path, |file| {
         export.run(&snapshot, BufWriter::new(file), progress).map_err(|e| e.to_string())
     })
+}
+
+/// The same for a database on another computer. The program that connects to it writes the new file, so
+/// the rows do not go through the memory of the app.
+fn write_remote(
+    cloud: &Cloud,
+    export: &Export,
+    path: &Path,
+    progress: impl FnMut(usize) -> bool,
+) -> Result<usize, String> {
+    let part = part_of(path);
+    if part.symlink_metadata().is_ok() {
+        return Err(format!("{} exists already.", part.display()));
+    }
+    let rows = cloud.export(export, &part, progress).map_err(|e| e.to_string());
+    let result = rows.and_then(|rows| {
+        fs::rename(&part, path).map_err(|e| e.to_string())?;
+        Ok(rows)
+    });
+    if result.is_err() {
+        // The program removes it too, but not when the connection ended.
+        let _ = fs::remove_file(&part);
+    }
+    result
+}
+
+fn part_of(path: &Path) -> PathBuf {
+    let mut part = path.as_os_str().to_owned();
+    part.push(".part");
+    PathBuf::from(part)
 }
 
 /// Writes a new file next to the target and then gives it the name. After an error, the earlier
@@ -258,9 +297,7 @@ pub fn save_as<T>(
     path: &Path,
     content: impl FnOnce(File) -> Result<T, String>,
 ) -> Result<T, String> {
-    let mut part = path.as_os_str().to_owned();
-    part.push(".part");
-    let part = PathBuf::from(part);
+    let part = part_of(path);
     let file = create(&part).map_err(|e| format!("Cannot create {}: {e}", part.display()))?;
     let result = content(file).and_then(|done| {
         fs::rename(&part, path).map_err(|e| e.to_string())?;

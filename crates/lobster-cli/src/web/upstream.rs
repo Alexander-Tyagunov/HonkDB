@@ -59,9 +59,15 @@ pub enum Call {
         is_dry: bool,
     },
     History,
+    /// Finds notes of the memory.
+    #[cfg(unix)]
+    Recall,
     /// The limits of the server, and the rights of the token.
     Info,
     Schema,
+    /// The triggers, scheduled actions and roles.
+    #[cfg(unix)]
+    Rules,
     /// Many records in one transaction, as lines of JSON.
     Load {
         is_dry: bool,
@@ -86,9 +92,21 @@ struct Head<'h> {
 #[derive(Clone, Copy)]
 pub struct NewFile<'f> {
     pub name: &'f str,
-    /// The SHA-256 of the file that it replaces, or `None` when there must be no file. The server
-    /// compares it in the transaction of the save.
-    pub replaces: Option<&'f str>,
+    pub replaces: Replaces<'f>,
+    /// The media type. Without it, the server uses the ending of the name.
+    pub kind: Option<&'f str>,
+}
+
+/// What the server compares in the transaction of the save.
+#[derive(Clone, Copy)]
+pub enum Replaces<'f> {
+    /// There must be no file.
+    Nothing,
+    /// The SHA-256 of the file that must be there.
+    Hash(&'f str),
+    /// Any file, or none.
+    #[cfg(unix)]
+    Anything,
 }
 
 impl Call {
@@ -99,8 +117,12 @@ impl Call {
             Self::Pattern => ("POST", "/v1/pattern"),
             Self::Write { .. } => ("POST", "/v1/write"),
             Self::History => ("POST", "/v1/history"),
+            #[cfg(unix)]
+            Self::Recall => ("POST", "/v1/recall"),
             Self::Info => ("GET", "/v1/info"),
             Self::Schema => ("GET", "/v1/schema"),
+            #[cfg(unix)]
+            Self::Rules => ("GET", "/v1/rules"),
             Self::Load { .. } => ("POST", "/v1/load"),
             Self::Export => ("POST", "/v1/export"),
             // The place comes after these.
@@ -115,7 +137,7 @@ impl Call {
     }
 
     /// The server can have saved something when its answer does not arrive.
-    fn can_save(self) -> bool {
+    pub fn can_save(self) -> bool {
         self.is_write()
             && !matches!(self, Self::Write { is_dry: true } | Self::Load { is_dry: true })
     }
@@ -287,24 +309,30 @@ impl Upstream {
         body: &[u8],
     ) -> Result<()> {
         let (method, path) = head.call.address();
-        // Both are encoded, and the hash has only hex digits, so no text of a person can end the line.
+        // The place and the name are encoded, the hash has only hex digits, and `File` checked the
+        // media type, so no text of a person can end the line.
         let mut path = head.place.map_or_else(|| path.to_owned(), Place::address);
         let mut more = String::new();
-        if let Some(NewFile { name, replaces }) = head.new {
-            more = format!("{FILE_NAME}: {}\r\n", encode(name));
-            if let Some(hash) = replaces {
-                path += "&expected=sha256";
-                more += &format!("{FILE_EXPECTED}: {hash}\r\n");
-            } else {
-                path += "&expected=null";
+        let mut kind = head.call.kind();
+        if let Some(new) = head.new {
+            more = format!("{FILE_NAME}: {}\r\n", encode(new.name));
+            match new.replaces {
+                Replaces::Hash(hash) => {
+                    path += "&expected=sha256";
+                    more += &format!("{FILE_EXPECTED}: {hash}\r\n");
+                }
+                Replaces::Nothing => path += "&expected=null",
+                #[cfg(unix)]
+                Replaces::Anything => {}
             }
+            kind = new.kind.unwrap_or(kind);
         }
         let head = Zeroizing::new(format!(
             "{method} {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\n\
              Lobster-Request-Check: {check}\r\nContent-Type: {}\r\n{}Content-Length: {}\r\n\r\n",
             self.server.host(),
             head.token.expose(),
-            head.call.kind(),
+            kind,
             more,
             body.len()
         ));

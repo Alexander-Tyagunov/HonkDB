@@ -2,10 +2,10 @@
 // scrolls, so a collection with a million records is as fast as a small one.
 
 import { icon, make } from "./ui.js";
-import { hasOrder, isNumber, typeIcon } from "./schema.js";
+import { hasOrder, isNumber, markChoice } from "./schema.js";
 
-const ROW = 34;
-const HEAD = 38;
+const ROW = 36;
+const HEAD = 30;
 const EXTRA = 10;
 const GAP = 24;
 /** A browser cannot make an element of any height. A longer table has its own scale. */
@@ -116,10 +116,10 @@ export class Grid {
 
   #header(column, index, sorted) {
     const isSorted = sorted?.name === column.name;
-    const picture = isSorted ? (sorted.isDown ? "down" : "up") : typeIcon(column.type);
     const name = make("span", { textContent: column.name });
     const canSort = this.onSort && hasOrder(column.type);
-    const title = make(canSort ? "button" : "span", { className: "grid-title" }, icon(picture), name);
+    const title = make(canSort ? "button" : "span", { className: "grid-title" }, name);
+    if (isSorted) title.append(icon(sorted.isDown ? "down" : "up"));
     title.title = canSort ? `${column.type}. Click to sort.` : column.type;
     if (canSort) title.addEventListener("click", () => this.onSort(column.name));
     const edge = make("span", { className: "grid-edge" });
@@ -256,6 +256,7 @@ export class Grid {
     this.#mark(row);
     row.texts.forEach((text, i) => {
       text.textContent = values ? this.#columns[i].text(values) : "";
+      markChoice(text, this.#columns[i], text.textContent);
     });
   }
 

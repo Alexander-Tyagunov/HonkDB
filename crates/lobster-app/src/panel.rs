@@ -199,7 +199,7 @@ impl Panel {
         self.stopping = Some(Task::start(ui.ctx(), move || stop(server.child)));
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn is_ready(&self) -> bool {
         self.starting.is_none() && self.opening.is_none() && self.stopping.is_none()
     }

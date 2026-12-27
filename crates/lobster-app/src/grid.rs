@@ -1,17 +1,23 @@
 //! Tables and cells that the views share.
 
-use eframe::egui::{Align, Frame, Label, Layout, RichText, ScrollArea, Sense, Stroke, Ui, vec2};
+use eframe::egui::{
+    Align, Color32, Label, Layout, Rangef, Rect, RichText, ScrollArea, Sense, Stroke, TextStyle,
+    Ui, vec2,
+};
 use egui_extras::{Column, TableBuilder};
 use egui_phosphor::regular as icon;
-use lobster_core::{ID, QueryResult, Snapshot, Type, Value, Zone};
+use lobster_core::{ID, QueryResult, Type, Value, Zone};
 use lobster_plot::name_field;
 pub use lobster_plot::scale::with_separators;
 
 use crate::app::Action;
+use crate::data::Snapshot;
 use crate::theme::{icons, note, palette};
 
-pub const ROW_HEIGHT: f32 = 34.0;
-const HEADER_HEIGHT: f32 = 38.0;
+pub const ROW_HEIGHT: f32 = 36.0;
+/// The plate of a row is wider than its line.
+const ROW_EDGE: f32 = 10.0;
+const HEADER_HEIGHT: f32 = 30.0;
 
 /// Returns `true` for types that align to the right.
 pub fn is_number(ty: &Type) -> bool {
@@ -51,12 +57,16 @@ pub fn cell(ui: &mut Ui, snapshot: &Snapshot, value: &Value<'_>, ty: &Type) -> O
     let mut action = None;
     match (ty, value) {
         (Type::Link(target), Value::Int(id)) => {
-            let name = record_name(snapshot, target, *id);
+            let name = RichText::new(record_name(snapshot, target, *id)).color(palette(ui).ink);
             if ui.link(name).on_hover_text(format!("{target} {id}")).clicked()
                 && let Ok(id) = u64::try_from(*id)
             {
                 action = Some(Action::ShowRecord { collection: target.clone(), id });
             }
+        }
+        (_, Value::Choice(place, name)) => {
+            dot(ui, *place);
+            plain(ui, name.as_ref());
         }
         (Type::Money(_), Value::Decimal(_)) => plain(ui, with_separators(&value.show(ty))),
         (Type::Int | Type::Decimal, value) => plain(ui, text(value, zone(snapshot))),
@@ -65,26 +75,24 @@ pub fn cell(ui: &mut Ui, snapshot: &Snapshot, value: &Value<'_>, ty: &Type) -> O
     action
 }
 
+/// A dot with the color of a choice. The colors start again after the last one.
+pub fn dot(ui: &mut Ui, place: u16) {
+    let dots = palette(ui).dots;
+    // As high as the text after it, so that both have one middle.
+    let height = ui.text_style_height(&TextStyle::Body);
+    let (area, _) = ui.allocate_exact_size(vec2(7.0, height), Sense::empty());
+    ui.painter().circle_filled(area.center(), 3.5, dots[usize::from(place) % dots.len()]);
+}
+
 pub fn plain(ui: &mut Ui, text: impl Into<RichText>) {
     // A click on the text must select the row.
     ui.add(Label::new(text.into()).truncate().selectable(false).sense(Sense::empty()));
 }
 
-/// A picture for a type.
-fn type_icon(ty: &Type) -> &'static str {
-    match ty {
-        Type::Int | Type::Float | Type::Decimal => icon::HASH,
-        Type::String => icon::TEXT_AA,
-        Type::Date => icon::CALENDAR_BLANK,
-        Type::Timestamp => icon::CLOCK,
-        Type::Appointment => icon::CALENDAR_CHECK,
-        Type::Bool => icon::TOGGLE_LEFT,
-        Type::Json => icon::BRACKETS_CURLY,
-        Type::File => icon::PAPERCLIP,
-        Type::Link(_) => icon::LINK_SIMPLE,
-        Type::Choice(_) => icon::LIST_BULLETS,
-        Type::Money(_) => icon::MONEY,
-    }
+/// A small sign after or before a text.
+fn sign(ui: &mut Ui, icon: &str) {
+    let ink = palette(ui).muted;
+    plain(ui, RichText::new(icon).family(icons()).size(13.0).color(ink));
 }
 
 /// The layout of a column.
@@ -121,9 +129,10 @@ impl Grid<'_> {
     fn widths(&self, available: f32) -> Vec<f32> {
         /// The space between two columns.
         const GAP: f32 = 24.0;
+        const ID_WIDTH: f32 = 52.0;
         // The smallest width and the best width.
         let limits = |(name, ty): &(&str, &Type)| match ty {
-            _ if *name == ID => (48.0, 64.0),
+            _ if *name == ID => (48.0, ID_WIDTH),
             Type::Timestamp => (170.0, 200.0),
             Type::Appointment => (210.0, 250.0),
             Type::Bool => (60.0, 80.0),
@@ -135,30 +144,36 @@ impl Grid<'_> {
         let least: f32 = limits.iter().map(|l| l.0).sum();
         let best: f32 = limits.iter().map(|l| l.1).sum();
         if room >= best {
-            return limits.into_iter().map(|(_, width)| width * room / best).collect();
+            // The column of the ids keeps its width, because its texts are short.
+            let fixed = if self.columns.first().is_some_and(|(name, _)| *name == ID) {
+                ID_WIDTH
+            } else {
+                0.0
+            };
+            let grow = (room - fixed) / (best - fixed).max(1.0);
+            let width = |(i, (_, width)): (usize, (f32, f32))| {
+                if i == 0 && fixed > 0.0 { width } else { width * grow }
+            };
+            return limits.into_iter().enumerate().map(width).collect();
         }
         let part = ((room - least) / (best - least).max(1.0)).max(0.0);
         limits.into_iter().map(|(least, best)| least + (best - least) * part).collect()
     }
 
-    pub fn show(self, ui: &mut Ui, add_cell: impl FnMut(&mut Ui, usize, usize)) -> GridClicks {
-        let frame = Frame::new();
-        frame.show(ui, |ui| self.show_table(ui, add_cell)).inner
-    }
-
-    fn show_table(
-        self,
-        ui: &mut Ui,
-        mut add_cell: impl FnMut(&mut Ui, usize, usize),
-    ) -> GridClicks {
+    pub fn show(self, ui: &mut Ui, mut add_cell: impl FnMut(&mut Ui, usize, usize)) -> GridClicks {
         let mut clicks = GridClicks::default();
         let p = palette(ui);
         let widths = self.widths(ui.available_width());
+        let line = ui.available_rect_before_wrap().x_range();
         // The widths fit the panel. A new width of the panel makes them again.
         let salt = (&self.name, (ui.available_width() / 24.0) as i32);
         ScrollArea::horizontal().id_salt((&self.name, "sideways")).show(ui, |ui| {
             // Quiet lines: a column shows its edge only when the pointer can move it.
             ui.visuals_mut().widgets.noninteractive.bg_stroke = Stroke::NONE;
+            // `show_row` paints one plate for the whole row.
+            ui.visuals_mut().selection.bg_fill = Color32::TRANSPARENT;
+            ui.visuals_mut().selection.stroke.color = p.ink;
+            ui.visuals_mut().table.hovered_row_fill = Some(Color32::TRANSPARENT);
             let mut table = TableBuilder::new(ui)
                 .id_salt(salt)
                 .striped(false)
@@ -173,20 +188,20 @@ impl Grid<'_> {
                     for (i, (name, ty)) in self.columns.iter().enumerate() {
                         let (_, response) = header.col(|ui| {
                             ui.with_layout(cell_layout(ty), |ui| {
-                                let (arrow, ink) = match self.sorted {
-                                    Some((sorted, true)) if sorted == *name => {
-                                        (icon::ARROW_DOWN, p.live)
-                                    }
-                                    Some((sorted, false)) if sorted == *name => {
-                                        (icon::ARROW_UP, p.live)
-                                    }
-                                    _ => (type_icon(ty), p.muted),
-                                };
-                                plain(
-                                    ui,
-                                    RichText::new(arrow).family(icons()).size(14.0).color(ink),
-                                );
+                                let arrow = self.sorted.filter(|(sorted, _)| sorted == name);
+                                let arrow = arrow.map(|(_, down)| match down {
+                                    true => icon::ARROW_DOWN,
+                                    false => icon::ARROW_UP,
+                                });
+                                // The arrow is on the right side of the name in both layouts.
+                                let is_right = is_number(ty);
+                                if let Some(arrow) = arrow.filter(|_| is_right) {
+                                    sign(ui, arrow);
+                                }
                                 plain(ui, note(*name, p));
+                                if let Some(arrow) = arrow.filter(|_| !is_right) {
+                                    sign(ui, arrow);
+                                }
                             });
                         });
                         if response.on_hover_text(ty.to_string()).clicked() {
@@ -200,10 +215,9 @@ impl Grid<'_> {
                         row.set_selected(self.selected == Some(index));
                         for (i, (_, ty)) in self.columns.iter().enumerate() {
                             row.col(|ui| {
-                                let line = Stroke::new(1.0, p.line.gamma_multiply(0.5));
-                                let area = ui.max_rect().expand2(vec2(12.0, 0.0));
-                                let painter = ui.painter().with_clip_rect(area);
-                                painter.hline(area.x_range(), area.bottom() - 0.5, line);
+                                if i == 0 {
+                                    show_row(ui, line, self.selected == Some(index));
+                                }
                                 ui.with_layout(cell_layout(ty), |ui| add_cell(ui, index, i));
                             });
                         }
@@ -214,6 +228,26 @@ impl Grid<'_> {
                 });
         });
         clicks
+    }
+}
+
+/// Paints the plate and the line of a row, before the text of its cells.
+fn show_row(ui: &Ui, line: Rangef, is_selected: bool) {
+    let p = palette(ui);
+    let row = Rect::from_x_y_ranges(line, ui.max_rect().y_range());
+    // A row can be partly outside of the table.
+    let seen = Rect::from_x_y_ranges(line.expand(ROW_EDGE), ui.clip_rect().y_range());
+    let mut painter = ui.painter().clone();
+    // The first cell paints for all cells of the row.
+    painter.set_clip_rect(seen);
+    let is_pointed = ui.ctx().rect_contains_pointer(ui.layer_id(), row.intersect(seen));
+    if is_selected || is_pointed {
+        let strength = if is_selected { 0.075 } else { 0.035 };
+        let plate = row.expand2(vec2(ROW_EDGE, 0.0));
+        painter.rect_filled(plate, 8.0, p.ink.gamma_multiply(strength));
+    } else {
+        let ink = p.ink.gamma_multiply(0.06);
+        painter.hline(row.x_range(), row.bottom() - 0.5, Stroke::new(1.0, ink));
     }
 }
 

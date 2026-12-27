@@ -86,12 +86,34 @@ The error says where the problem is, and often what to write. [Errors](query-ref
 | `... where a lock or a sync may not work` | the file is on a network disk | move the file to a local disk |
 | `the certificate and the key do not fit` | the two files are not a pair | give the certificate and the key from the same request |
 
+## A command with ssh:// does not connect
+
+| Message | What to do |
+| --- | --- |
+| `there is no SSH connection to HOST` | read the line of `ssh` above it, and try `ssh HOST` |
+| `Connection refused` | no server answers at the port on that computer. Start it, or give its port with `--server-port` |
+| `there is no good answer from the database server` | another program has the port, or the server uses TLS: give `--server-cert` |
+| `does not accept this token` | the token is wrong, was removed or ended |
+| `nobody knows if the change is saved` | the answer did not arrive. Look at `lobster history ssh://HOST` before you repeat the change |
+| `the server has an older version of LobsterDB` | nothing was saved. Install the same version on that computer |
+| `the SSH connection to HOST ended` | start the command again. Look at the history before you repeat a change |
+| `ssh cannot use the temporary folder` | set `TMPDIR` to a folder with a simple name |
+
+The desktop app shows the same messages, and these:
+
+| Message | What to do |
+| --- | --- |
+| `This computer does not know that computer yet` | run `ssh HOST` in a terminal, compare the key, and connect again |
+| `The key of that computer is not the one that this computer knows` | do not connect. Ask the person who runs that computer if its key is new |
+| `Permission denied` | the key needs a password that the app does not ask for. Add it to the agent with `ssh-add` |
+| `The program lobster next to this app has another version` | install LobsterDB again |
+
 ## The server refuses a request
 
 | Status | What to do |
 | --- | --- |
 | 400 | read `message` and `hint` in the answer. Nothing was saved |
-| 401 | the token is wrong, was removed or ended. `lobster token list` shows the last days |
+| 401 | the token is wrong, was removed or ended. `lobster token list` shows the last days. When the server refuses **every** token and its log says `cannot read ....tokens`, `root` ran a command: see [Commands on the database of the service](install.md#commands-on-the-database-of-the-service) |
 | 403 | the role of the token does not permit this. Do not use an admin token for it: make a role that fits |
 | 421 | the server does not know the name in the address. Use its literal address, or start it with [`--host`](server.md#open-it-to-other-computers) |
 | 429 | too many requests, or too many wrong tokens. Wait for the time in `Retry-After`. A valid token still works after wrong ones |

@@ -119,7 +119,8 @@ function draw(answer) {
   if (text === shown) return;
   clearView();
   show(title, answer.title);
-  show(note, answer.note || (answer.data.note ? `${answer.data.note}.` : ""));
+  const about = answer.note || (answer.data.note ? `${answer.data.note}.` : "");
+  show(note, [about, answer.rounding].filter(Boolean).join(" "));
   view.classList.toggle("solid", answer.view !== "flat");
   VIEWS[answer.view](answer.data, answer.title);
   shown = text;

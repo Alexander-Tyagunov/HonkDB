@@ -32,13 +32,13 @@ the buttons **Import a file** and **New collection**.
 2. Select the title of a column to sort by it. Select it again to turn the order around.
 3. Select a row. The complete record opens at the right. The name in `customer` is a link: select it to open the customer.
 4. In a customer, **Linked from** counts the orders that point to this customer.
-5. Write a condition into the field above the table and select **Filter**:
+5. Write a condition into the field above the table and press Enter:
 
    ```
    status = "open" and total > 100
    ```
 
-**Show all** removes the filter. Cmd K, or Ctrl K, finds a collection by its name.
+The cross beside the number of records shows all of them again. Cmd K, or Ctrl K, finds a collection by its name.
 
 ## Add and change a record
 
@@ -76,7 +76,7 @@ totals, and show the largest sum first. A query never changes your data, so you 
 
 - While you type, the editor suggests names and words. Tab takes the one with the hint.
 - An error is below the editor, and often names the correct word.
-- **Edit as query** above the records opens your filter as a query, which is a good start.
+- The button **Edit as query** beside the filter opens it as a query, which is a good start.
 - **Export** writes all rows to a file, and **Plot** makes a plot of them.
 
 [Learn LobsterQuery](query-guide.md) goes on from here, with a result for each query.

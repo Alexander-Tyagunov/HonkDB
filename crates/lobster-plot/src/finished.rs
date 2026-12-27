@@ -2,6 +2,7 @@
 
 use lobster_core::Type;
 
+use crate::digits::Digits;
 use crate::{Amount, Axis, Group, GroupKind, Kind, Series, Shape};
 
 impl Shape {
@@ -41,7 +42,7 @@ impl Shape {
             of: count as u64,
             without_x: Vec::new(),
             is_of_records: false,
-            has_all_digits: true,
+            digits: Digits::All,
         }
         .with_short_names()
     }

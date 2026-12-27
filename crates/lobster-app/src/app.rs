@@ -3,10 +3,10 @@
 use std::path::Path;
 
 use eframe::egui::{Align2, Area, Context, Frame, Id, Order, RawInput, Ui, Vec2};
-use lobster_core::Database;
 use lobster_plot::Plot;
 
 use crate::cited::{Citation, CitedQuery};
+use crate::cloud::Place;
 use crate::panel::{Closed, Panel, Programs};
 use crate::share::{self, Picture};
 use crate::shot;
@@ -72,6 +72,10 @@ pub enum Action {
     Panel,
     /// Closes the database.
     Close,
+    /// Reads all data of a database on another computer again.
+    Reload,
+    /// Asks for the token again, after the connection to another computer ended.
+    Reconnect(Place),
     /// Writes the file again in the newest format, and opens it.
     Upgrade,
 }
@@ -86,11 +90,11 @@ impl App {
             programs: Programs::default(),
         };
         if let Some(path) = path {
-            app.screen = match Database::open(path) {
+            app.screen = match lobster_core::Database::open(path) {
                 Ok(db) => {
                     // The clock of the window starts at zero.
                     app.notice = db.is_recovered().then(|| (RECOVERED.into(), WARNING_TIME));
-                    Screen::Open(Box::new(Workspace::new(db, path)))
+                    Screen::Open(Box::new(Workspace::new(db.into(), path)))
                 }
                 Err(error) => Screen::Start(Start::with_error(path, &error)),
             };
@@ -101,8 +105,8 @@ impl App {
     pub fn show(&mut self, ui: &mut Ui) {
         match &mut self.screen {
             Screen::Start(start) => {
-                if let Some((db, path)) = start.show(ui) {
-                    if db.is_recovered() {
+                if let Some((db, path)) = start.show(ui, &self.programs.lobster) {
+                    if db.file().is_some_and(lobster_core::Database::is_recovered) {
                         let until = ui.input(|i| i.time) + WARNING_TIME;
                         self.notice = Some((RECOVERED.into(), until));
                     }
@@ -116,6 +120,11 @@ impl App {
                             self.screen = Screen::Start(Start::default());
                             break;
                         }
+                        Action::Reconnect(place) => {
+                            self.screen = Screen::Start(Start::connect_again(place));
+                            break;
+                        }
+                        Action::Reload => workspace.reload(),
                         Action::Panel if workspace.is_encrypted() => {
                             self.notice =
                                 Some((NO_PANEL.into(), ui.input(|i| i.time) + NOTICE_TIME));
@@ -218,7 +227,7 @@ impl App {
         matches!(self.screen, Screen::Open(_))
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn panel(&self) -> Option<&Panel> {
         match &self.screen {
             Screen::Panel(panel) => Some(panel),

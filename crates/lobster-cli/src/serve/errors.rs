@@ -44,10 +44,6 @@ impl Code {
     /// The code of a problem that the engine found.
     pub fn of(error: &InputError) -> Self {
         let status = match error.code {
-            // A place in the text means that the text of the query is wrong.
-            ErrorCode::InvalidInput if error.span.is_some() => {
-                return Self("invalid_query", StatusCode::BAD_REQUEST);
-            }
             ErrorCode::NotAllowed | ErrorCode::OwnerOnly => StatusCode::FORBIDDEN,
             ErrorCode::RecordNotFound => StatusCode::NOT_FOUND,
             ErrorCode::IdExists
@@ -68,7 +64,7 @@ impl Code {
             // With InvalidInput, InvalidValue, UnknownName and SameName.
             _ => StatusCode::BAD_REQUEST,
         };
-        Self(error.code.name(), status)
+        Self(error.code_name(), status)
     }
 }
 

@@ -227,7 +227,7 @@ def pages(start):
     )
     text = f"These documents are for version {version}, which has no release yet. The apps have them too, under Help."
     body = f'<div class="docs all"><main id="content"><h1>Documents</h1><p>{text}</p>{lists}</main></div>'
-    files["index.html"] = frame(start, "Documents | LobsterDB", "How to use LobsterDB and its query language.", body)
+    files["index.html"] = frame(start, "Documents | LobsterDB", "How to use LobsterDB and its query language, LobsterQuery.", body)
     check(files)
     found = {f"docs/{name}": text.encode() for name, text in files.items()}
     found["docs/docs.json"] = DOCUMENTS.read_bytes()

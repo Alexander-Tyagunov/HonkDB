@@ -1,7 +1,7 @@
 // The records of one collection: a filter, a table, and one open record at the side.
 
 import { Requests } from "./session.js";
-import { button, icon, make, mayLeave, plural, showError } from "./ui.js";
+import { button, icon, make, mayLeave, menu, plural, showError } from "./ui.js";
 import { Grid } from "./grid.js";
 import { Rows } from "./rows.js";
 import { changesOf } from "./history.js";
@@ -15,7 +15,7 @@ import { askNewFields, canAdd } from "./new-fields.js";
 import { askRename, canRename } from "./rename.js";
 import { askRules } from "./rules.js";
 import { canCompare, compare, fieldsOf } from "./citation.js";
-import { columnsOf, idOf, isNumber, linkTarget, show, typeIcon } from "./schema.js";
+import { columnsOf, idOf, isNumber, linkTarget, markChoice, show } from "./schema.js";
 
 const FILTER = "Shows only the records that match, for example total > 100. It changes nothing in your data.";
 const RELOAD = "Loads the records again. While other people save changes, rows can come from different times.";
@@ -23,10 +23,10 @@ const RELOAD = "Loads the records again. While other people save changes, rows c
 /** A condition that works for this collection. */
 function example(columns) {
   for (const { name, type } of columns.slice(1)) {
-    if (isNumber(type)) return `Try ${name} > 100`;
-    if (type === "date") return `Try ${name} >= today() - 30`;
+    if (isNumber(type)) return `Filter, for example ${name} > 100`;
+    if (type === "date") return `Filter, for example ${name} >= today() - 30`;
   }
-  return "Try id > 100";
+  return "Filter, for example id > 100";
 }
 
 /** The fields to ask for, and the columns that show them. A link also needs the name of its record. */
@@ -35,10 +35,11 @@ async function plan(schema, collection, open, requests) {
   // The next step asks for the fields of other collections.
   requests.check();
   const fields = columns.map(({ name }) => name);
+  const stored = schema.fields(collection);
   const shown = await Promise.all(columns.map(async ({ name, type }, i) => {
     const text = (row) => show(row[i], type, schema.zone);
     const target = linkTarget(type);
-    if (!target) return { name, type, text };
+    if (!target) return { name, type, text, choices: stored.find((field) => field.name === name)?.choices };
     const nameField = await schema.nameField(target).catch(() => null);
     return { name, type, target, nameField, at: i };
   }));
@@ -80,7 +81,7 @@ export class Records {
     this.count.setAttribute("role", "status");
     this.error = make("p", { className: "problem", hidden: true });
     this.error.setAttribute("role", "alert");
-    this.all = button({ text: "Show all" }, () => {
+    this.all = button({ name: "close", title: "Show all" }, () => {
       this.input.value = "";
       this.#apply();
     });
@@ -90,35 +91,13 @@ export class Records {
       button({ name: "reload", text: "Load it again", look: "quiet" }, () => this.load(true)));
     this.stale.setAttribute("role", "status");
     const line = make("form", { className: "filter" },
-      make("label", { htmlFor: "filter", className: "note", textContent: "Show where" }), this.input,
-      make("button", { className: "quiet", title: FILTER }, icon("funnel"), "Filter"), this.all,
-      button({ name: "terminal", text: "Edit as query", title: "Opens this list as a query that you can change." },
-        () => go.query(this.query)),
+      make("label", { htmlFor: "filter", className: "said", textContent: "Show where" }),
+      make("div", { className: "search" }, make("button", { type: "submit", title: "Filter", ariaLabel: "Filter" }, icon("funnel")), this.input),
+      this.count, this.all,
+      button({ name: "terminal", title: "Edit as query" }, () => go.query(this.query)),
       button({ name: "export", title: "Export these records as a file" },
-        () => askExport(this.query, this.collection)),
-      button({ name: "reload", title: RELOAD }, () => this.load(true)), this.count);
-    if (schema.canWrite(collection)) {
-      const change = (name, title, id, ask) => button({ name, title, id }, async () => {
-        if (await mayLeave()) ask(this.schema, collection, () => this.go.changed());
-      });
-      if (canAdd(schema, collection)) {
-        // An open form stays, so there is no question about its texts.
-        line.append(button({ name: "plus", text: "Add field", look: "quiet", id: "add-field" },
-          () => askNewFields(this.schema, collection, () => this.#hasNewFields())));
-      }
-      if (canRename(schema, collection)) {
-        line.append(button({ name: "pencil", text: "Rename", look: "quiet", id: "rename" }, async () => {
-          if (await mayLeave()) askRename(this.schema, collection, (change) => this.#renamed(change), () => this.go.changed());
-        }));
-      }
-      if (canMake(schema)) {
-        line.append(change("toggle", "Rules and indexes", "rules", askRules));
-        line.append(this.choices = change("list", "Choices, currency and numbers of a field", "fields", askFields));
-      }
-      line.append(button({ name: "plus", text: "Add a record", look: "main", id: "add" }, async () => {
-        if (await mayLeave()) this.#edit(null);
-      }));
-    }
+        () => askExport(this.query, this.collection)));
+    this.actions = this.#makeActions();
     line.addEventListener("submit", (event) => {
       event.preventDefault();
       this.#apply();
@@ -126,6 +105,33 @@ export class Records {
     this.panel = make("aside", { className: "panel", hidden: true });
     this.element = make("section", { className: "records" }, line, this.error, this.stale,
       make("div", { className: "split" }, this.grid.element, this.panel));
+  }
+
+  /** The buttons at the top of the page: the menu, and the main button for an account that can write. */
+  #makeActions() {
+    const { schema, collection } = this;
+    const more = [button({ text: "Load again", title: RELOAD, id: "reload" }, () => this.load(true))];
+    if (!schema.canWrite(collection)) return [menu("More for this collection", ...more)];
+    const change = (text, id, ask) => button({ text, id }, async () => {
+      if (await mayLeave()) ask(this.schema, collection, () => this.go.changed());
+    });
+    if (canAdd(schema, collection)) {
+      // An open form stays, so there is no question about its texts.
+      more.push(button({ text: "Add field", id: "add-field" },
+        () => askNewFields(this.schema, collection, () => this.#hasNewFields())));
+    }
+    if (canRename(schema, collection)) {
+      more.push(button({ text: "Rename", id: "rename" }, async () => {
+        if (await mayLeave()) askRename(this.schema, collection, (change) => this.#renamed(change), () => this.go.changed());
+      }));
+    }
+    if (canMake(schema)) {
+      more.push(change("Rules and indexes", "rules", askRules));
+      more.push(this.choices = change("Choices, currency and numbers", "fields", askFields));
+    }
+    return [menu("More for this collection", ...more), button({ text: "Add a record", look: "main", id: "add" }, async () => {
+      if (await mayLeave()) this.#edit(null);
+    })];
   }
 
   /** The list as a query. The filter has its own lines, so it cannot hide the stages after it. */
@@ -243,7 +249,7 @@ export class Records {
     }
     if (requests.signal.aborted) return;
     if (content.matches("dl") && canWrite) {
-      title.after(button({ name: "pencil", text: "Edit", look: "quiet", id: "edit" }, () => this.#edit(id, files)));
+      title.after(button({ name: "pencil", title: "Edit", id: "edit" }, () => this.#edit(id, files)));
     }
     this.panel.replaceChildren(head, ...(cited ? [cited.element] : []), content);
     this.panel.hidden = false;
@@ -362,14 +368,18 @@ class Cited {
   }
 }
 
-const nameOf = (column, type) => make("dt", { title: type }, icon(typeIcon(type)), column.name);
+const nameOf = (column, type) => make("dt", { title: type }, column.name);
 
 /** The name and the value of one field in the panel. */
 function field(column, type, row) {
   const text = column.text(row);
   const name = nameOf(column, type);
   if (!text) return [name, make("dd", { className: "note", textContent: "empty" })];
-  if (!column.onLink) return [name, make("dd", { textContent: text })];
+  if (!column.onLink) {
+    const value = make("dd", { textContent: text });
+    markChoice(value, column, text);
+    return [name, value];
+  }
   const link = make("button", { type: "button", className: "link", textContent: text });
   link.addEventListener("click", () => column.onLink(row));
   return [name, make("dd", {}, link)];

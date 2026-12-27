@@ -7,11 +7,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use eframe::egui::{
     Align2, CursorIcon, FontId, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2,
 };
-use lobster_core::{Collection, Snapshot, Type, Value, Zone};
+use lobster_core::{Collection, Type, Value, Zone};
 use lobster_plot::{Bucket, Kind, Plot, Source};
 
 use crate::app::Action;
 use crate::charts::{Measure, agg, categories, fits, full_months, or_empty, plain, run, sentence};
+use crate::data::Snapshot;
 use crate::grid;
 use crate::scale::{
     Tick, exact, month_name, month_short, month_step, numbers, parse_month, round_step, short,
@@ -115,10 +116,10 @@ fn months(
     if to - first < 3 {
         return None;
     }
-    let cells = run(snapshot, &query)?.rows.into_iter().filter_map(|row| {
-        let month = parse_month(&grid::text(&row[0], Zone::UTC))?;
+    let cells = run(snapshot, &query)?.into_iter().filter_map(|[month, row, value]| {
+        let month = parse_month(&grid::text(&month, Zone::UTC))?;
         let column = usize::try_from(month - first).ok().filter(|_| month <= to)?;
-        Some((column, grid::text(&row[1], Zone::UTC), row[2].as_f64()?))
+        Some((column, grid::text(&row, Zone::UTC), value.as_f64()?))
     });
     let columns = Columns::Months { path: date.to_owned(), first };
     let what =
@@ -150,9 +151,13 @@ fn steps(
         _ => String::new(),
     };
     let query = format!("{name} | where {number} != null | select n = {number}, c = {row}{value}");
-    let rows = run(snapshot, &query)?.rows;
-    let number_of = |row: &Vec<Value<'static>>| row[0].as_f64().filter(|v| v.is_finite());
-    let mut sorted: Vec<f64> = rows.iter().filter_map(number_of).collect();
+    let rows: Vec<_> = if value.is_empty() {
+        run(snapshot, &query)?.into_iter().map(|[n, row]| (n, row, Some(1.0))).collect()
+    } else {
+        run(snapshot, &query)?.into_iter().map(|[n, row, v]| (n, row, v.as_f64())).collect()
+    };
+    let number_of = |n: &Value<'_>| n.as_f64().filter(|v| v.is_finite());
+    let mut sorted: Vec<f64> = rows.iter().filter_map(|(n, ..)| number_of(n)).collect();
     sorted.sort_by(f64::total_cmp);
     // A few very high values must not press all others into one step.
     let (low, high) = (*sorted.first()?, sorted[(sorted.len() - 1) * 99 / 100]);
@@ -165,10 +170,10 @@ fn steps(
     if count < 4 {
         return None;
     }
-    let cells = rows.iter().filter_map(|row| {
-        let column = ((number_of(row)? - start) / step) as usize;
-        let value = if value.is_empty() { 1.0 } else { row[2].as_f64()? };
-        (column < count).then(|| (column, grid::text(&row[1], Zone::UTC), value))
+    let cells = rows.iter().filter_map(|(n, row, value)| {
+        let column = ((number_of(n)? - start) / step) as usize;
+        let value = (*value)?;
+        (column < count).then(|| (column, grid::text(row, Zone::UTC), value))
     });
     let columns = Columns::Steps { path: number.to_owned(), start, step };
     let measure = if value.is_empty() { Measure::Count.name() } else { measure.name() };
@@ -526,61 +531,6 @@ fn fit(area: Rect, half: [f32; 3]) -> Camera {
     Camera { turn: START.x, tilt: START.y, distance: far, target, area, lens: 0.13 }
 }
 
-/// Items sold in the demo shop for each month of 2025 and 2026, for five categories.
-const DEMO: [[u16; 23]; 5] = [
-    [
-        865, 689, 980, 1041, 1159, 1134, 1049, 1008, 1191, 1349, 1903, 2352, 1179, 943, 1361, 1461,
-        1747, 1637, 1472, 1451, 1618, 1966, 2658,
-    ],
-    [
-        793, 707, 968, 988, 1096, 1054, 947, 981, 1243, 1441, 1931, 2244, 1153, 1061, 1424, 1318,
-        1527, 1630, 1374, 1246, 1724, 1850, 2463,
-    ],
-    [
-        677, 646, 892, 1000, 1180, 999, 930, 957, 1154, 1251, 1629, 2135, 937, 903, 1198, 1321,
-        1489, 1407, 1183, 1226, 1445, 1649, 2167,
-    ],
-    [
-        691, 638, 786, 935, 925, 935, 885, 908, 1051, 1302, 1754, 2137, 977, 952, 1162, 1383, 1498,
-        1374, 1302, 1113, 1375, 1754, 2222,
-    ],
-    [
-        607, 551, 744, 805, 880, 910, 745, 803, 973, 1168, 1474, 1764, 879, 796, 983, 1171, 1275,
-        1201, 1092, 1150, 1257, 1558, 1955,
-    ],
-];
-
-/// The stage of the start screen: the demo shop, in the lower part of the window.
-pub fn show_demo(ui: &Ui, area: Rect, done: &Arc<AtomicU32>) {
-    let grow = appear(ui.ctx(), Id::unique("demo stage"), 1.6);
-    let p = palette(ui);
-    let (rows, columns) = (DEMO.len(), DEMO[0].len());
-    let max = f32::from(DEMO[0][columns - 1]);
-    let cell = |i: usize| {
-        let (row, column) = (i / columns, i % columns);
-        let part = f32::from(DEMO[row][column]) / max;
-        let late = column as f32 / columns as f32 * 0.5;
-        let up = (grow * 1.5 - late).clamp(0.0, 1.0).powi(2);
-        let glow = if part == 1.0 { up } else { 0.0 };
-        [part * part * up, part * part, glow, 0.0]
-    };
-    let half = [2.6, 0.9, 0.9];
-    // The blocks go out of the picture on both sides.
-    let target = [-0.1, 0.55, 0.0];
-    let camera = Camera { turn: 0.30, tilt: 0.30, distance: 9.0, target, area, lens: 0.13 };
-    let scene = Scene {
-        columns,
-        rows,
-        half,
-        cells: (0..rows * columns).map(cell).collect(),
-        camera,
-        scale: 0.0,
-        is_dark: p.is_dark,
-        colors: [p.scale[0], p.scale[1], p.hot],
-    };
-    stage::paint(ui.painter(), scene, None, done);
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
@@ -593,12 +543,25 @@ mod tests {
             for column in [0, table.values[0].len() / 2, table.values[0].len() - 1] {
                 let filter = table.filter(row, column);
                 let query = format!("{} | where {filter} | agg n = {agg}", table.collection);
-                let found = run(snapshot, &query).unwrap();
-                let value = found.rows[0][0].as_f64().unwrap_or(0.0);
+                let [[value]] = run(snapshot, &query).unwrap().try_into().unwrap();
+                let value = value.as_f64().unwrap_or(0.0);
                 let shown = table.values[row][column];
                 assert!((value - shown).abs() < 0.01, "{filter}: {value} is not {shown}");
             }
         }
+    }
+
+    #[test]
+    fn rows_with_another_number_of_columns_are_no_rows() {
+        let path = std::env::temp_dir().join(format!("columns-{}.lobster", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let db = Database::create(&path).unwrap();
+        lobster_import::demo::fill(&db).unwrap();
+        let snapshot = Snapshot::File(db.read().unwrap().into());
+        let query = "orders | select id, status";
+        assert!(run::<1>(&snapshot, query).is_none() && run::<3>(&snapshot, query).is_none());
+        assert!(run::<2>(&snapshot, query).is_some());
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]
@@ -607,7 +570,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let db = Database::create(&path).unwrap();
         lobster_import::demo::fill(&db).unwrap();
-        let snapshot = db.read().unwrap();
+        let snapshot = Snapshot::File(db.read().unwrap().into());
         let schema = |name: &str| snapshot.catalog().collection(name).unwrap();
         let sum = Measure::Sum("quantity".into());
         let by_month = select(&snapshot, schema("items"), &sum).unwrap();

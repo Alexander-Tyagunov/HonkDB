@@ -57,7 +57,7 @@ fn the_owner_adds_a_field() {
     let text = good(&dir, &add(&["people", "score", "int", "--fill", "-5", "--required"]));
     assert!(text.contains("2 records of people get a value in score"), "{text}");
     let rows = good(&dir, &["query", "a.lobster", "people | where score = -5 | agg count()"]);
-    assert!(rows.contains("[[2]]"), "{rows}");
+    assert!(rows.contains(r#"[["2"]]"#), "{rows}");
 
     let text = good(&dir, &add(&["bills", "paid_by", "link people"]));
     assert!(text.contains("has(bills.person)"), "{text}");
@@ -184,7 +184,7 @@ fn the_owner_renames_a_field_and_a_collection() {
     assert!(text.contains("link fields that get the new name: 1"), "{text}");
     let query = "bills | where person.full_name = \"Ann\" | agg count()";
     let rows = good(&dir, &["query", "a.lobster", query]);
-    assert!(rows.contains("[[1]]"), "{rows}");
+    assert!(rows.contains(r#"[["1"]]"#), "{rows}");
 
     // An old name comes back only with a clear wish.
     let old = ["field", "rename", "a.lobster", "bills", "total", "sum", "--yes"];
@@ -213,7 +213,7 @@ fn an_old_recipe_names_the_column_of_a_renamed_field() {
     fs::write(dir.join("a.recipe"), "rename name to full_name\ninto people\n").unwrap();
     good(&dir, &import);
     let rows = good(&dir, &["query", "a.lobster", "people | agg count()"]);
-    assert!(rows.contains("[[4]]"), "{rows}");
+    assert!(rows.contains(r#"[["4"]]"#), "{rows}");
 
     // After a second field had the name, it belongs to none of the two.
     good(&dir, &add(&["people", "nick", "string"]));
@@ -226,7 +226,7 @@ fn an_old_recipe_names_the_column_of_a_renamed_field() {
         assert!(text.contains("'name'") && text.contains("belongs to no field"), "{text}");
     }
     let rows = good(&dir, &["query", "a.lobster", "people | agg count()"]);
-    assert!(rows.contains("[[4]]"), "{rows}");
+    assert!(rows.contains(r#"[["4"]]"#), "{rows}");
 }
 
 #[test]
@@ -262,7 +262,7 @@ fn an_import_makes_no_collection_with_a_reserved_name() {
     fs::write(dir.join("words.csv"), "And,Not,Old\n1,2,3\n").unwrap();
     good(&dir, &["import", "a.lobster", "words.csv", "--into", "words"]);
     let rows = good(&dir, &["query", "a.lobster", "words | select f_and, f_not, old"]);
-    assert!(rows.contains("[[1,2,3]]"), "{rows}");
+    assert!(rows.contains(r#"[["1","2","3"]]"#), "{rows}");
 }
 
 #[test]

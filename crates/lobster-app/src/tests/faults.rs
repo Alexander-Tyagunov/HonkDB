@@ -33,7 +33,7 @@ fn each_dialog_that_changes_the_database_says_a_fault_and_closes() {
     let mut shop = Shop::new("faults");
     shop.go(Action::Browse { collection: "customers".into(), filter: String::new() });
 
-    shop.click("Rename");
+    shop.more("Rename");
     shop.write("New name", "clients");
     shop.click("Continue");
     shop.click_with_fault("Save the new name");
@@ -41,10 +41,10 @@ fn each_dialog_that_changes_the_database_says_a_fault_and_closes() {
     assert!(shop.database().read().unwrap().catalog().collection("clients").is_ok());
 
     shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
-    shop.click("Rules");
+    shop.more("Rules");
     shop.click_with_fault("Save rules");
 
-    shop.click("Faster searches");
+    shop.more("Faster searches");
     shop.fault(true);
     shop.click("Index note");
     shop.fault(false);
@@ -64,7 +64,7 @@ fn each_dialog_that_changes_the_database_says_a_fault_and_closes() {
 fn a_look_at_a_change_says_a_fault_and_can_run_again() {
     let mut shop = Shop::new("fault-look");
     shop.go(Action::Browse { collection: "customers".into(), filter: String::new() });
-    shop.click("Rename");
+    shop.more("Rename");
     shop.write("New name", "clients");
     shop.fault(true);
     shop.click("Continue");
@@ -88,9 +88,9 @@ fn an_import_and_an_export_say_a_fault() {
     assert_eq!(shop.value("towns | agg count()"), "2");
 
     shop.go(Action::Export("orders".into()));
-    let (ctx, db, path) = (shop.ui.ctx.clone(), shop.database(), shop.dir.join("orders.csv"));
+    let (ctx, path) = (shop.ui.ctx.clone(), shop.dir.join("orders.csv"));
     shop.fault(true);
-    shop.ui.state_mut().workspace().export.as_mut().unwrap().start(&ctx, &db, path);
+    shop.ui.state_mut().workspace().export_to(&ctx, path);
     shop.settle();
     shop.fault(false);
     assert!(shop.has(FILE_FAULT));
@@ -127,7 +127,7 @@ fn the_start_page_says_a_fault() {
             set_fault(ui.ctx(), true);
             start.open(ui, path.clone());
         }
-        assert!(start.show(ui).is_none());
+        assert!(start.show(ui, Path::new("")).is_none());
     };
     let mut ui =
         Harness::builder().with_size(vec2(1280.0, 820.0)).build_ui_state(show, Start::default());

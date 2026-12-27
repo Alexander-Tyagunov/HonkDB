@@ -123,3 +123,37 @@ async fn an_answer_too_many_does_not_go_to_the_next_person() {
     }
     assert_eq!(connections.load(Ordering::Relaxed), 2, "the second one needs a new connection");
 }
+
+/// The rules are only in the text of the structure, as before. A frame refuses a new member of the schema.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_does_not_get_the_list_of_the_rules() {
+    let web = Web::start().await;
+    let set = |writer: &mut Writer<'_>| {
+        writer.set_trigger("items", "a", Some("on insert do delete items where id = 9"))?;
+        writer.set_schedule("b", Some("every day at 09:00 do delete items where id = 9"))?;
+        writer.set_role("c", Some("read items"))
+    };
+    web.database.change(set).unwrap();
+    let anna = web.sign_in("anna").await;
+    let rules = web.call(&anna, "/api/rules", &json!({})).await;
+    assert_eq!(rules.status, 404, "{}", rules.body);
+    let schema = web.call(&anna, "/api/schema", &json!({})).await;
+    assert_eq!(schema.status, 200, "{}", schema.body);
+    for name in ["triggers", "schedules", "roles", "on insert", "every day", "read items"] {
+        assert!(!schema.body.contains(name), "{name}: {}", schema.body);
+    }
+}
+
+/// The panel and the web app cannot run a line of LobsterQuery that changes data.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_cannot_run_an_action() {
+    let web = Web::start().await;
+    let anna = web.sign_in("anna").await;
+    let insert = json!({ "op": "insert", "collection": "items", "record": { "name": "a" } });
+    let run = json!({ "op": "run", "action": "insert items { name: \"b\" }" });
+    for changes in [json!([run]), json!([insert, run])] {
+        let answer = web.call(&anna, "/api/write", &json!({ "changes": changes })).await;
+        assert_eq!(answer.status, 403, "{}", answer.body);
+    }
+    assert_eq!(web.rows(&anna, "items | agg count()").await, json!([["0"]]));
+}

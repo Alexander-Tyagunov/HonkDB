@@ -6,7 +6,8 @@ use anyhow::anyhow;
 use lobster_core::{ErrorCode, InputError, Type, Value, Zone};
 use lobster_plot::cloud::{self, Data, Picture};
 use lobster_plot::{
-    Kind, LinkNames, MAX_FILE, Measure, Numbers, Shape, Source, cloud_data, short_name, solid_data,
+    Kind, LinkNames, MAX_FILE, Measure, Numbers, Seen, Shape, Source, cloud_data, short_name,
+    solid_data,
 };
 use serde_json::json;
 
@@ -208,12 +209,21 @@ impl Finished {
         }
     }
 
+    /// How the numbers are rounded. The page says it as soon as a number is long enough.
+    pub fn rounding_rule(&self) -> String {
+        match self {
+            Self::Plot { shape, .. } => shape.rounding_rule(),
+            Self::Records { picture, .. } => picture.rounding_rule(),
+        }
+    }
+
     /// The form that stays in the memory. It is refused when an answer would be too large.
     pub fn store(&self) -> Result<Drawn, Trouble> {
         Ok(match self {
             Self::Records { picture, .. } => {
                 let view = View::Records(cloud_data(picture).map_err(|error| too_large(&error))?);
-                Drawn { title: picture.title().to_owned(), note: "", view }
+                let title = picture.title().to_owned();
+                Drawn { title, note: "", rounding: picture.rounding(), view }
             }
             Self::Plot { shape, has_blocks } => {
                 let blocks = if *has_blocks { solid_data(shape).ok() } else { None };
@@ -221,11 +231,13 @@ impl Finished {
                 let is_points = matches!(shape.kind, Kind::Scatter { .. });
                 let note = if is_points { "" } else { SMALL_GROUPS };
                 // Blocks cannot show a number below zero. Then the same numbers are a flat heatmap.
-                let view = match blocks {
-                    Some(blocks) => View::Blocks(blocks),
-                    None => flat(shape.clone()).map_err(|error| too_large(&error))?,
+                let (view, seen) = match blocks {
+                    Some(blocks) => (View::Blocks(blocks), Seen::Blocks),
+                    None => {
+                        (flat(shape.clone()).map_err(|error| too_large(&error))?, Seen::Picture)
+                    }
                 };
-                Drawn { title, note, view }
+                Drawn { title, note, rounding: shape.rounding(seen), view }
             }
         })
     }
@@ -253,6 +265,8 @@ pub struct Drawn {
     title: String,
     /// A sentence of this program below the picture.
     note: &'static str,
+    /// What the reader must know about the digits.
+    rounding: Option<String>,
     view: View,
 }
 
@@ -282,8 +296,9 @@ impl Drawn {
             View::Records(data) => ("records", data.as_bytes()),
         };
         let (title, note) = (json!(self.title), json!(self.note));
+        let rounding = json!(self.rounding);
         let head = format!(
-            "{{\"title\":{title},\"note\":{note},\"result\":{number},\"next\":{next},\
+            "{{\"title\":{title},\"note\":{note},\"rounding\":{rounding},\"result\":{number},\"next\":{next},\
              \"view\":\"{name}\",\"data\":"
         );
         Ok([head.as_bytes(), data, b"}"].concat())

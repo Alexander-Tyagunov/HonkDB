@@ -169,7 +169,7 @@ The guides have the sources.
 | # | Gate | Must | Status |
 |---|---|---|---|
 | Q1 | T | All checks pass on Linux, macOS and Windows | part: local only, see below. Nothing ran on Windows |
-| Q2 | R | Guides: start, query language, file format, server, backup, security, limits | done: [start](start.md), [LobsterQuery](lobsterquery.md), [format](format.md), [server](server.md), [backup](backup.md), [security](../SECURITY.md), [limits](limits.md) |
+| Q2 | R | Guides: start, LobsterQuery, file format, server, backup, security, limits | done: [start](start.md), [LobsterQuery](lobsterquery.md), [format](format.md), [server](server.md), [backup](backup.md), [security](../SECURITY.md), [limits](limits.md) |
 | Q3 | R | Each limit has a number and a test (record size, key size, fields, collections, file size, readers) | done: [limits.md](limits.md) names the test of each one |
 | Q4 | R | Examples in the documents run in a test | done: queries, triggers, schedules, the options of each `lobster` command and the requests to the server |
 | Q5 | R | Version numbers follow semantic versioning, and a change log exists | done: [CHANGELOG.md](../CHANGELOG.md) |

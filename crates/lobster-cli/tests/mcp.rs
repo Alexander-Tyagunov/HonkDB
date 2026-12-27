@@ -791,3 +791,31 @@ fn a_reader_gets_no_number_of_a_change_in_a_citation() {
     }
     client.stop();
 }
+
+/// The same queries as for the server, see `tests/conformance/README.md`.
+#[test]
+fn a_query_means_the_same_for_an_agent() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/conformance/language.json");
+    let cases: Value = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+    let mut client = Client::with_writes("language");
+    let (data, queries) = cases["cases"].as_array().unwrap().split_first().unwrap();
+    client.write(&data["json"]["changes"]);
+    for case in queries {
+        let (wanted, name) = (&case["answer"], &case["name"]);
+        let (text, is_error) = client.call("query", &case["json"]);
+        let answer: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(is_error, wanted["status"] != 200, "{name}: {text}");
+        if is_error {
+            assert_eq!(answer["error"]["code"], wanted["code"], "{name}: {text}");
+            for part in ["start", "end"] {
+                assert_eq!(answer["error"][part], wanted["has"]["error"][part], "{name}: {text}");
+            }
+        } else {
+            for part in ["columns", "types", "rows"] {
+                assert_eq!(answer[part], wanted["has"][part], "{name}");
+            }
+        }
+        // An agent has a limit of calls for each second.
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}

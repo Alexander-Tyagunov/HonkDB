@@ -378,7 +378,7 @@ pub(crate) fn validate_name(name: &str) -> Result<(), InputError> {
     Ok(())
 }
 
-/// Refuses a new name that a query reads as a word of the language. Such words ignore upper and lower
+/// Refuses a new name that a query reads as a word of LobsterQuery. Such words ignore upper and lower
 /// case, so a field `True` would give the value `true`.
 ///
 /// It is not in [`validate_name`], because an earlier version made files with such names.

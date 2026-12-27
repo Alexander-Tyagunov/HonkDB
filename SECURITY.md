@@ -154,6 +154,61 @@ Only `lobster serve`, `lobster web`, `lobster frames` and `lobster charts` use t
 - **When it stops, an open page says so** and sends nothing more. The page asks for no password, because another program
   can have the port.
 
+### A database on another computer
+
+`ssh://HOST` in the place of a database file starts the `ssh` of the system. LobsterDB has no SSH code of its own. The web app of
+`lobster panel ssh://HOST` still works only for browsers on the same computer.
+
+- **SSH proves the computer, and not the server on it.** The check of the host key is always on, also when `~/.ssh/config` turns
+  it off. Without a terminal, an unknown key is an error. A program that takes the port of the server on that computer gets the token.
+  With `--server-cert`, only the server with this certificate gets it, and there is no way back to a connection without TLS.
+- **The token is only in the memory.** No file has it, also not encrypted, and it is in no argument, variable, message or log.
+  The folder of the panel has a password that ends with the process. An `admin` token does not work with the panel, but the other commands accept it.
+- **A change goes out one time.** When its answer does not arrive, the command says that the change can be saved or not, also after a
+  signal, and never sends it again. A change that removes data for ever, or an action with `where true`, asks first and names the computer.
+- **The operation `run` gives no new right.** It is for a client that can write all records. A client with a role of the database is
+  refused before the server reads the action. The tools for agents and the web app do not have it. It has the limits of a scheduled
+  action, is the only change of its request, and its text is in no log.
+- **Only an `admin` token saves a trigger, a scheduled action or a role, or runs a scheduled action.** The operations for one entry
+  have the rules of the ones for a complete list, and a request without a rule removes nothing. The command shows the old and the new rule of a
+  role before it saves, and the server refuses the change when the role has another rule by then. The tools for agents and the web app do not have them.
+- **The address cannot become an option or a command.** The parts have only letters, digits, dots, `-` and `_`, and start with a letter or a
+  digit. No shell gets them from LobsterDB. `ssh` comes from a full path of `PATH`, and never from the current folder.
+- **Options in `~/.ssh/config` cannot weaken the connection in these points:** no shared connection, no process in the background, no
+  forwarding of the agent, of X11 or of a network, and no command here or there. `ProxyCommand` and other forwardings stay as they are.
+- **Only this user can use the local end.** It is a socket in a folder with the mode 700, and the web app asks the system for the
+  user at the other end before each connection.
+- **`ssh` ends with the command**, also after `kill -9`. A small process holds it and sees the end of the command. If somebody kills
+  only this small process with `kill -9`, `ssh` can stay until the connection ends or somebody stops it. The command then ends too.
+- **The other server can send anything.** Its answers have limits of size and time, a redirect is an error, and its texts cannot control
+  the terminal. An export writes only the file that you named, and replaces none.
+- **The administrator of that computer sees all that you send to the server**, with the token. Use a token with only the rights
+  that you need, and remove it when you do not trust the computer any more.
+
+The desktop app uses the same connection. It has no code for a network, and starts `lobster app-link` for it:
+
+- **The app starts only the `lobster` next to it**, by its full path and never through `PATH`. Both must have the same version.
+- **Only a program that holds both ends can use the link.** It is the input and the output of `lobster app-link`, which must be pipes. There
+  is no port, no file and no way to find it. At a terminal, the command ends.
+- **The link has a fixed list of calls.** Of all changes, it knows only a new, a changed and a deleted record, and the last two
+  must have the values that the person saw. It has no call for the schema, for scripts, for a purge or for an undo. The app cannot
+  select an address, a header or a file of the other computer. An unknown call, an unknown field or a wrong length ends the connection
+  or is an error.
+- **`ssh` asks nothing.** A key that this computer does not know and a key that changed are errors, with no button to go on. No
+  program for passwords starts, also when `SSH_ASKPASS` has one.
+- **The token goes through the pipe one time.** The field for it has no undo, and its memory gets empty after the use. The app shows it
+  nowhere and saves neither the token nor the path of its file. **Limit:** the system and the library for the window can have copies in the memory,
+  for example of the clipboard. An `admin` token does not work.
+- **Texts of `ssh` and of the server are plain text.** They have no link and no format, and a sign that nobody can see gets a code.
+- **The address of the other computer is always in the window.** When it is too long, its start goes away and never its end.
+- **A change never replaces the one of another person without a question.** It sends the values that the person saw, and the server
+  compares them in the transaction of the change. **Limit:** the server cannot compare `json` fields. The question before a delete says so. A
+  collection with only such fields cannot be changed in the app.
+- **A change goes out one time.** Without an answer, the app says that nobody knows if it was saved, and the button for a save is gone until
+  the person looked at the data of now. The question before a delete names the other computer.
+- **A file from the server goes only to the place that the person selects.** The SHA-256 of a file in a record must fit.
+- **`lobster app-link` and `ssh` end with the app**, also after `kill -9`.
+
 ### Files, saves and sign-out in the web app
 
 - **A process of its own reads each uploaded file.** It gets no environment, no name of a file and no token, and it ends
@@ -439,7 +494,7 @@ and what it can read and write. **Limit:** only a new field, an import, and the 
 The server looks at the role before it reads the body of a request. For a write with an `Idempotency-Key`, it reads the body only for its hash, so
 that a client can learn that its write is saved. It does so for a role that is gone and for one that does not work.
 
-Only the owner sees the roles and their rules in `describe`, over HTTP and in the MCP server. A client without a role of the database sees the
+Only the owner sees the roles and their rules in `describe` and `/v1/rules`, over HTTP and in the MCP server. A client without a role of the database sees the
 triggers and the scheduled actions there. A client with one does not.
 
 Only the owner can change a computed field, a list of choices, a currency or the time zone when a role uses it in a condition, because the role can then show other

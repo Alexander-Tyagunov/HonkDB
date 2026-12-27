@@ -1,5 +1,8 @@
 # LobsterQuery v0
 
+LobsterQuery is the query language of LobsterDB. The same query means the same in the command, in the web app and the desktop
+app, on the server, over `ssh://`, for an agent and in each SDK. [Only the limits are different](#where-you-can-use-it).
+
 A query starts with a collection. Each `|` sends the rows to the next stage. You read it
 from left to right, and that is also the order in which it runs. [The reference](query-reference.md) has each stage,
 operator, function, type and limit.
@@ -217,20 +220,40 @@ one index is sufficient for all filters. The plan then starts with `count`.
 ```json
 {"columns":["id","total"],
  "types":["int","decimal"],
- "rows":[[981,1874.35],[17,1820.10]],
+ "rows":[["981","1874.35"],["17","1820.10"]],
  "stats":{"plan":"index orders.total in reverse","rows":2,"scanned":2,"truncated":false,"elapsed_us":41}}
 ```
 
 The column names occur once. This keeps large results short for an agent. `truncated` is true
-when the caller's row limit removed rows. Here, decimals are JSON numbers with all their digits.
-The [HTTP API](api/README.md#values) gives ids, whole numbers and decimals as strings, so that no program rounds them. An agent
-gets [a shorter form](mcp.md#the-answer-of-a-query) with the same strings.
+when the caller's row limit removed rows. Ids, whole numbers, decimals and money are strings, so that no program rounds them, see
+[Values](api/README.md#values). `lobster query` prints the same JSON for a file, for `ssh://HOST` and as the answer of the
+[HTTP API](api/README.md). An agent gets [a shorter form](mcp.md#the-answer-of-a-query) with the same strings.
 
 An error gives a code for programs, a message, often a hint, and the position:
 
 ```json
 {"error":{"code":"unknown_name","message":"unknown field 'totl'","hint":"did you mean 'total'?","start":15,"end":19}}
 ```
+
+## Where you can use it
+
+A test runs the same queries on each of these paths. They give the same rows, and an error with the same code, hint and place.
+
+| Path | Rows without a limit of your own | The most rows |
+| --- | --- | --- |
+| `lobster query` with a file, `lobster export` | all | all |
+| `lobster query ssh://HOST` | 100,000 | 100,000 |
+| `lobster shell` | 100 | 100 |
+| `POST /v1/query` of the server, and each SDK | 1,000 | 100,000 |
+| the tool `query` of an agent | 100 | 1,000 |
+| **Ask a query** in the web app | 10,000 | 10,000 |
+| **Ask a query** in the desktop app | 100,000 | 100,000 |
+
+`truncated` in the result, or a line below the table, says that there are more rows. For all rows, use `lobster export`.
+
+- Only the message of an error can be different. The server does not repeat a value of the query, because programs write errors to a log. With
+  a file and for an agent, the message names the value: `'2026-02-30' is not a valid date`.
+- The web app and the desktop app have no field for [parameters](#parameters) and use the time zone of the database.
 
 ## Computed fields
 
@@ -245,7 +268,7 @@ collection: `customer.overdue` is an error.
   with null. A file shows its name, type, size and `sha256`.
 - The orders of a customer as a column, or a condition in `has()`. Start from `orders` and group by
   `customer`: `orders | where status = "paid" | group customer | agg count()`.
-- Writes. Use `import`, the Rust API, or the `write` tool of the MCP server.
+- Writes in a query. [Change records by hand](#change-records-by-hand) with `lobster write`, use `import`, the Rust API, or the `write` tool of the MCP server.
 
 ## Grammar
 
@@ -295,8 +318,24 @@ on delete do delete notes where order = old.id; insert log { text: old.name }
   a server have 5 seconds. Over a limit, nothing is saved.
 
 Set them in the app under Rules, or with `lobster trigger shop.lobster orders pay 'on update …'`. Over the
-server, `set_triggers` needs a token with the role admin. Other clients can try a trigger with `dry_run`.
+server, `set_trigger` needs a token with the role admin. Other clients can try a trigger with `dry_run`.
 The answer of a write lists the triggers that ran.
+
+## Change records by hand
+
+`lobster write` and `lobster shell` run the actions of a trigger directly:
+
+```text
+insert customers { name: "Bo", country: "DE" }
+update orders where id = 7 set status = "paid"
+delete orders where status = "draft" and created_at < today() - 30
+```
+
+- A `;` is between two actions. All of them are one change, so all are saved, or none.
+- To change all records, write `where true`. The commands ask before that.
+- The limits are those of [a scheduled action](#scheduled-actions): 100,000 records and 5 seconds. The text has at most 4000 bytes.
+- `old` and `new` do not exist here, because there is no event.
+- `lobster query` and the tools for agents refuse them.
 
 ## Scheduled actions
 
@@ -327,5 +366,5 @@ every 15 minutes skip missed do delete sessions where ends < now()
 - The history shows each run with the name `schedule` and the name of the action.
 
 Set them in the app under Rules, or with `lobster schedule shop.lobster late 'every day at …'`. Add `--run` in
-place of the rule to run one now. Over the server, `set_schedules` needs a token with the role admin.
-Other clients can try them: with `dry_run`, each action in the list runs one time and nothing is saved.
+place of the rule to run one now. Over the server, `set_schedule` needs a token with the role admin.
+Other clients can try it: with `dry_run`, the action runs one time and nothing is saved.

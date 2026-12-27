@@ -1,6 +1,6 @@
 // The frame around all screens: the collections at the side, and one screen next to them.
 
-import { button, icon, make, mayLeave, separated, showError } from "./ui.js";
+import { button, icon, make, mayLeave, menu, separated, showError } from "./ui.js";
 import { readSchema } from "./schema.js";
 import { Records } from "./records.js";
 import { Query } from "./query.js";
@@ -58,7 +58,7 @@ export class Workspace {
       () => this.#leave(() => this.#history()));
     this.bring = button({ name: "import", text: "Import a file", title: "Reads Excel, CSV and JSON. You see everything before it is saved." },
       () => this.#leave(() => this.#import()));
-    this.fresh = button({ name: "plus", text: "New collection", title: "Makes a place for records, with the fields that you choose.", id: "new-collection" },
+    this.fresh = button({ name: "plus", title: "New collection", id: "new-collection" },
       () => this.#leave(() => this.#make()));
     this.help = button({ name: "help", text: "Help", title: "How to use the app and LobsterQuery.", id: "help" },
       () => this.#leave(() => this.#help(HELP.get(this.#screen?.constructor))));
@@ -66,21 +66,23 @@ export class Workspace {
     this.fresh.hidden = this.bring.hidden = true;
     this.list = make("ul", {});
     this.zone = make("p", { className: "zone" });
-    const out = button({ name: "out", text: "Sign out", id: "sign-out" }, () => this.#leave(leave));
+    const out = button({ text: "Sign out", id: "sign-out" }, () => this.#leave(leave));
     this.side = make("nav", { className: "side" },
       make("p", { className: "brand" }, make("img", { src: "/mark.svg", alt: "", width: 28, height: 28 }), "LobsterDB"),
-      go, this.ask, this.past, this.bring, this.fresh, this.help, make("h2", { textContent: "Collections" }), this.list,
-      make("div", { className: "foot" }, this.zone,
-        make("p", { id: "who", textContent: `Signed in as ${name}` }),
-        button({ name: "key", text: "Change password" }, () => this.#leave(() => askNewPassword(name, renew))), out));
+      go, this.ask, this.past, this.bring,
+      make("div", { className: "line" }, make("h2", { textContent: "Collections" }), this.fresh), this.list,
+      make("div", { className: "foot" }, this.help, this.zone,
+        make("div", { className: "line" }, make("p", { id: "who", textContent: `Signed in as ${name}` }),
+          menu("Your account", button({ text: "Change password" }, () => this.#leave(() => askNewPassword(name, renew))), out))));
     this.side.setAttribute("aria-label", "Collections and screens");
     this.title = make("h1", { id: "title" });
     this.tabs = make("div", { className: "tabs", hidden: true });
     this.tabs.setAttribute("role", "group");
     this.tabs.setAttribute("aria-label", "How to show this collection");
+    this.actions = make("div", { className: "actions" });
     this.content = make("div", { className: "content" });
     this.element = make("div", { className: "workspace" }, this.side,
-      make("div", { className: "stage" }, make("header", {}, this.title, this.tabs), this.content));
+      make("div", { className: "stage" }, make("header", {}, this.title, this.tabs, this.actions), this.content));
     const { signal } = this.#abort;
     // A link to a section of the help, also one that a person puts into the address.
     addEventListener("hashchange", () => {
@@ -178,7 +180,7 @@ export class Workspace {
     this.bring.hidden = !this.#schema.canImport;
     this.zone.replaceChildren(icon("globe"), `Time zone: ${this.#schema.zone}`);
     this.list.replaceChildren(...this.#schema.collections.map(({ name, count }) => {
-      const entry = button({ name: "layers", text: name }, () => this.#leave(() => this.#open(name)));
+      const entry = button({ text: name }, () => this.#leave(() => this.#open(name)));
       entry.dataset.collection = name;
       if (name === current) entry.setAttribute("aria-current", "page");
       if (count !== null) entry.append(make("span", { className: "count", textContent: separated(count) }));
@@ -263,6 +265,7 @@ export class Workspace {
     this.#screen = screen;
     this.title.textContent = title;
     this.#drawTabs(screen);
+    this.actions.replaceChildren(...(screen.actions ?? []));
     for (const entry of this.side.querySelectorAll("button")) {
       if (entry === current) entry.setAttribute("aria-current", "page");
       else entry.removeAttribute("aria-current");
@@ -282,10 +285,10 @@ export class Workspace {
       return entry;
     };
     this.tabs.replaceChildren(
-      tab(Records, { name: "table", text: "Records" }, () => this.#open(collection)),
-      tab(Charts, { name: "bars", text: "Charts", title: "Draws what the numbers of this collection say." },
+      tab(Records, { text: "Records" }, () => this.#open(collection)),
+      tab(Charts, { text: "Charts", title: "Draws what the numbers of this collection say." },
         () => this.#charts(collection)),
-      tab(PlotScreen, { name: "pie", text: "Plot", title: "Makes a plot from the fields that you select." },
+      tab(PlotScreen, { text: "Plot", title: "Makes a plot from the fields that you select." },
         () => this.#plot({ collection })));
   }
 

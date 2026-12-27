@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Rect, Theme, TouchPhase, Vec2,
-    accesskit::Role, pos2, vec2,
+    Event, IconData, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Rect, Theme, TouchPhase,
+    Vec2, accesskit::Role, pos2, vec2,
 };
+use eframe::icon_data::IconDataExt;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use lobster_core::{AFTER_PURGE, Computed, Database, Field, File, QueryOptions, Type, Value};
@@ -29,7 +30,6 @@ use crate::rules::Rules;
 use crate::scene;
 use crate::share::ShareView;
 use crate::stage;
-use crate::start::EXAMPLE;
 use crate::theme;
 use crate::workspace::View;
 
@@ -39,8 +39,11 @@ mod delete_history;
 mod edits;
 mod faults;
 mod help;
+mod language;
 #[cfg(unix)]
 mod panel;
+#[cfg(unix)]
+mod remote;
 mod rename;
 
 /// An app with the demo shop in a private directory. Drop removes the directory.
@@ -100,6 +103,12 @@ impl Shop {
         self.settle();
     }
 
+    /// Selects a command in the menu of the collection.
+    fn more(&mut self, command: &str) {
+        self.click("More for this collection");
+        self.click(command);
+    }
+
     fn has(&self, text: &str) -> bool {
         self.ui.query_all_by_label_contains(text).next().is_some()
     }
@@ -153,12 +162,39 @@ impl Shop {
     }
 
     fn save_picture(&mut self, name: &str) {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/screenshots").join(name);
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/screenshots").join(name);
         let workspace = self.ui.state_mut().workspace();
         let mode = workspace.analysis.as_ref().map(|a| a.mode);
         let on_stage = workspace.view == View::Charts && mode == Some(Mode::Blocks);
         picture(&mut self.ui, on_stage, &path);
+        if IN_DOCUMENTS.contains(&name) {
+            let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/screenshots");
+            std::fs::write(folder.join(name), half(&mut self.ui)).unwrap();
+        }
     }
+}
+
+/// The pictures that the documents show. The other ones are only for a look at the app.
+const IN_DOCUMENTS: [&str; 6] =
+    ["blocks.png", "charts.png", "export.png", "import.png", "query.png", "records.png"];
+
+/// A PNG file of the window with half of the width and height: each new version of a file stays in the repository
+/// for ever.
+fn half(ui: &mut Harness<'static, App>) -> Vec<u8> {
+    let image = ui.render().unwrap();
+    let (width, height) = (image.width() / 2, image.height() / 2);
+    let mut rgba = Vec::new();
+    for (y, x) in (0..height).flat_map(|y| (0..width).map(move |x| (y, x))) {
+        let four = [(0, 0), (1, 0), (0, 1), (1, 1)]
+            .map(|(right, down)| image[(2 * x + right, 2 * y + down)].0.map(u16::from));
+        let [mut sum, others @ ..] = four;
+        for other in others {
+            sum = std::array::from_fn(|part| sum[part] + other[part]);
+        }
+        rgba.extend(sum.map(|part| (part / 4) as u8));
+    }
+    IconData { rgba, width, height }.to_png_bytes().unwrap()
 }
 
 /// The light of the stage gets clean with the number of drawn frames.
@@ -190,16 +226,6 @@ fn harness(app: App, look: Theme) -> Harness<'static, App> {
 }
 
 #[test]
-fn the_example_on_the_start_page_is_true() {
-    let mut shop = Shop::new("example");
-    let mut query = String::new();
-    for (stage, rows) in EXAMPLE {
-        query = if query.is_empty() { stage.into() } else { format!("{query} | {stage}") };
-        assert_eq!(shop.value(&format!("{query} | agg n = count()")), rows.to_string(), "{query}");
-    }
-}
-
-#[test]
 fn a_page_fits_the_window_and_only_its_content_scrolls() {
     let mut shop = Shop::new("fit");
     shop.go(Action::Browse { collection: "items".into(), filter: String::new() });
@@ -211,11 +237,11 @@ fn a_page_fits_the_window_and_only_its_content_scrolls() {
             shop.go(Action::ShowRecord { collection: "items".into(), id: 1 });
         }
         shop.ui.set_size(size);
-        for (view, first) in [(View::Records, "price"), (View::Charts, "Sum of quantity")] {
+        for (view, first) in [(View::Records, "price"), (View::Charts, "Open as a query")] {
             shop.ui.state_mut().workspace().view = view;
             shop.settle();
             let window = Rect::from_min_size(pos2(0.0, 0.0), size);
-            let add = shop.ui.get_by_label("Add a record").rect();
+            let add = shop.ui.get_by_label("Add record").rect();
             assert!(add.width() > 10.0);
             assert!(window.contains_rect(add), "{view:?} at {size}: {add}");
             let top = |shop: &Shop| shop.ui.get_all_by_label(first).last().unwrap().rect();
@@ -303,12 +329,12 @@ fn a_collection_with_choices_gets_a_record_from_the_menu() {
     })
     .unwrap();
     shop.go(Action::Browse { collection: "bills".into(), filter: String::new() });
-    shop.click("Add a record");
+    shop.click("Add record");
     shop.ui.get_by_role(Role::ComboBox).click();
     shop.settle();
     assert!(shop.has("Gets the next number"));
     shop.click("sent");
-    shop.click("Add record");
+    shop.click("Save record");
     assert_eq!(shop.value("bills | select status"), "sent");
     assert_eq!(shop.value("bills | select number"), "B001");
 }
@@ -340,6 +366,7 @@ fn a_delete_asks_first_and_never_breaks_a_link() {
     shop.go(Action::Query("orders | take 1 | select customer".into()));
     let id = shop.value("orders | take 1 | select customer").parse().unwrap();
     shop.show("customers", id);
+    shop.click("More for this record");
     shop.click("Delete");
     assert!(shop.has("Delete this record? You can take it back"));
     shop.click("Delete record");
@@ -371,6 +398,7 @@ fn a_change_and_a_delete_can_be_taken_back() {
     undo(&mut shop, 2);
     assert!(shop.has("changed again in change"));
 
+    shop.click("More for this record");
     shop.click("Delete");
     shop.click("Delete record");
     assert_eq!(shop.value(&query), "0");
@@ -396,6 +424,7 @@ fn delete_for_ever_tells_the_next_steps() {
     });
     for (id, label) in ids.into_iter().zip(["Delete record", "Delete for ever"]) {
         shop.show("customers", id);
+        shop.click("More for this record");
         shop.click("Delete");
         shop.click(label);
         assert!(shop.has(&format!("Deleted record {id} from customers")));
@@ -409,7 +438,7 @@ fn an_existing_field_gets_an_index() {
     let query = "orders | where note = \"gift wrap\" | agg count()";
     let count = shop.value(query);
     shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
-    shop.click("Faster searches");
+    shop.more("Faster searches");
     assert!(shop.has("Has an index"));
     shop.click("Index note");
     assert!(shop.has("orders.note has an index now"));
@@ -430,6 +459,8 @@ fn a_time_zone_changes_the_shown_times() {
     })
     .unwrap();
     shop.go(Action::Browse { collection: "visits".into(), filter: String::new() });
+    shop.ui.get_by_label_contains("Database ").click();
+    shop.settle();
     shop.click("Time zone: UTC");
     let search = shop.ui.get_by_role_and_label(Role::TextInput, "City or region");
     search.focus();
@@ -460,7 +491,7 @@ fn a_new_record_gets_a_calculated_default() {
     })
     .unwrap();
     shop.go(Action::Browse { collection: "bills".into(), filter: String::new() });
-    shop.click("Rules");
+    shop.more("Rules");
     shop.click("Defaults");
     shop.click("Add a default");
     for (nth, text) in [(2, "due"), (3, "= issued + 14")] {
@@ -474,8 +505,8 @@ fn a_new_record_gets_a_calculated_default() {
     }
     shop.click("Save rules");
     assert!(shop.has("Saved the rules of bills"));
-    shop.click("Add a record");
     shop.click("Add record");
+    shop.click("Save record");
     shop.settle();
     assert_eq!(shop.value("bills | select due"), "2027-01-06");
 }
@@ -505,7 +536,7 @@ fn an_existing_field_gets_choices_and_a_currency() {
         shop.settle();
     };
     shop.go(Action::Browse { collection: "bills".into(), filter: String::new() });
-    shop.click("Rules");
+    shop.more("Rules");
     shop.ui.get_all_by_role(Role::ComboBox).next().unwrap().click();
     shop.settle();
     shop.click("Choice");
@@ -523,7 +554,7 @@ fn an_existing_field_gets_choices_and_a_currency() {
     assert_eq!((ty("state"), ty("price")), ("choice [draft, sent]".into(), "money EUR".into()));
 
     // A new name for a choice.
-    shop.click("Rules");
+    shop.more("Rules");
     write(&mut shop, "Choices, in their order (state)", "draft, mailed");
     assert!(shop.has("Records with 'sent' get"));
     shop.ui.get_all_by_role(Role::ComboBox).last().unwrap().click();
@@ -538,7 +569,7 @@ fn an_existing_field_gets_choices_and_a_currency() {
 fn an_existing_collection_gets_a_check() {
     let mut shop = Shop::new("rules");
     shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
-    shop.click("Rules");
+    shop.more("Rules");
     shop.click("Checks");
     shop.click("Add a check");
     let write = |shop: &mut Shop, text: &str| {
@@ -559,7 +590,7 @@ fn an_existing_collection_gets_a_check() {
     assert_eq!(catalog.collection("orders").unwrap().checks[0].condition, "total >= 0");
 
     // The window opens with the rules that are there, and keeps them.
-    shop.click("Rules");
+    shop.more("Rules");
     shop.click("Unique together");
     shop.click("Add a group");
     let count = shop.ui.get_all_by_role(Role::TextInput).count();
@@ -577,7 +608,7 @@ fn an_existing_collection_gets_a_check() {
 
     // One name and one rule for each part.
     let mut add = |part: &str, button: &str, rule: &str| {
-        shop.click("Rules");
+        shop.more("Rules");
         shop.click(part);
         shop.click(button);
         for (from_end, text) in [(1, "tidy"), (0, rule)] {
@@ -883,9 +914,7 @@ fn a_query_becomes_an_excel_file() {
     let path = shop.dir.join("paid.xlsx");
     std::fs::write(&path, "an earlier file").unwrap();
     let ctx = shop.ui.ctx.clone();
-    let workspace = shop.ui.state_mut().workspace();
-    let db = workspace.database().clone();
-    workspace.export.as_mut().unwrap().start(&ctx, &db, path.clone());
+    shop.ui.state_mut().workspace().export_to(&ctx, path.clone());
     shop.settle();
     assert!(shop.has("Exported 9 rows to paid.xlsx"));
     let tabs = lobster_import::read_tabs(&path).unwrap();
@@ -1036,11 +1065,11 @@ fn the_charts_say_what_caused_a_change() {
 }
 
 #[test]
-#[ignore = "it changes docs/screenshots"]
+#[ignore = "it changes docs/screenshots, and writes all pictures into target/screenshots"]
 fn take_screenshots() {
     let mut start = harness(App::new(None), Theme::Dark);
     start.run_steps(90);
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/screenshots");
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/screenshots");
     std::fs::create_dir_all(&folder).unwrap();
     picture(&mut start, true, &folder.join("start.png"));
 
@@ -1100,10 +1129,10 @@ fn take_screenshots() {
     shop.click("3D records");
     shop.save_picture("space-light.png");
     shop.click("Records");
-    shop.click("Faster searches");
+    shop.more("Faster searches");
     shop.save_picture("index.png");
     shop.click("Done");
-    shop.click("Rules");
+    shop.more("Rules");
     shop.click("Checks");
     shop.click("Add a check");
     shop.save_picture("rules.png");
@@ -1117,15 +1146,15 @@ fn history_pictures(shop: &mut Shop) {
     let db = shop.ui.state_mut().workspace().database().clone();
     let schema = db.read().unwrap().catalog().collection("orders").unwrap().clone();
     let status = schema.field("status").unwrap();
-    let sign = |by: &'static str, reason: Option<&'static str>, text: &'static str| {
+    let sign = |by: &'static str, reason: Option<&'static str>, place, text: &'static str| {
         db.change(move |writer| {
             writer.sign(by, reason);
-            writer.update("orders", 7, &[(status, Value::Str(text.into()))])
+            writer.update("orders", 7, &[(status, Value::Choice(place, text.into()))])
         })
         .unwrap();
     };
-    sign("Maria", None, "pending");
-    sign("invoice-agent", Some("the bank confirmed the payment"), "paid");
+    sign("Maria", None, 0, "open");
+    sign("invoice-agent", Some("the bank confirmed the payment"), 1, "paid");
     shop.go(Action::Browse { collection: "orders".into(), filter: "total > 100".into() });
     shop.show("orders", 7);
     shop.save_picture("record-history.png");

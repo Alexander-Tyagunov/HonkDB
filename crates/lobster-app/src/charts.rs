@@ -1,12 +1,13 @@
 //! The queries of the charts, and the answer that each chart gives in words.
 
-use lobster_core::{Collection, Date, QueryOptions, QueryResult, Snapshot, Type, Value};
+use lobster_core::{Collection, Date, QueryOptions, Type, Value};
 pub use lobster_plot::Measure;
 use lobster_plot::{
     Amount, Axis, Bars, Bucket, Fields, GroupKind, MAX_ROWS, Order, Plot, Shape, Source, short_name,
 };
 
-use crate::grid::{self, record_name, with_separators, zone};
+use crate::data::Snapshot;
+use crate::grid::{self, record_name, zone};
 use crate::insights::{self, signed};
 use crate::relief::{self, Table};
 use crate::scale::{exact, month_name, month_of, month_short, short};
@@ -112,7 +113,7 @@ pub fn select(snapshot: &Snapshot, schema: &Collection, measure: &Measure) -> Pa
         charts.extend(weekdays);
     }
     let total = run(snapshot, &format!("{name} | {agg}"))
-        .and_then(|r| r.rows.first()?.first()?.as_f64())
+        .and_then(|rows| rows.first().and_then(|[sum]| sum.as_f64()))
         .unwrap_or_default();
     let largest = |x: &str| Plot {
         measure: measure.clone(),
@@ -195,21 +196,23 @@ pub fn or_empty(name: &str) -> String {
     if name.is_empty() { "Empty".to_owned() } else { short_name(name) }
 }
 
-pub fn run(snapshot: &Snapshot, query: &str) -> Option<QueryResult> {
-    snapshot.query(query, &QueryOptions::default()).ok()
+/// The rows of a query that has `N` columns. The server of a cloud database can send another number.
+pub fn run<const N: usize>(snapshot: &Snapshot, query: &str) -> Option<Vec<[Value<'static>; N]>> {
+    let rows = snapshot.query(query, &QueryOptions::default()).ok()?.rows;
+    rows.into_iter().map(|row| row.try_into().ok()).collect()
 }
 
 /// Reads rows of a link and a number. The database sorts them, because a link can have more
 /// records than a plot can have groups.
 fn linked(snapshot: &Snapshot, query: &str, target: &str) -> Option<Vec<(String, f64)>> {
-    let rows = run(snapshot, query)?.rows;
-    let named = rows.iter().map(|row| {
-        let name = match &row[0] {
+    let rows = run(snapshot, query)?;
+    let named = rows.iter().map(|[id, value]| {
+        let name = match id {
             // Two customers can have the same name.
             Value::Int(id) => format!("{} ({id})", record_name(snapshot, target, *id)),
             _ => String::new(),
         };
-        (name, row[1].as_f64().unwrap_or_default())
+        (name, value.as_f64().unwrap_or_default())
     });
     Some(named.collect())
 }
@@ -288,12 +291,13 @@ fn time(snapshot: &Snapshot, name: &str, field: &str, shape: &Shape) -> Option<T
 /// The first and the last day.
 fn days(snapshot: &Snapshot, name: &str, field: &str) -> Option<(Date, Date)> {
     let ends = run(snapshot, &format!("{name} | agg a = min({field}), b = max({field})"))?;
-    let day = |i: usize| match ends.rows.first()?.get(i)? {
+    let [first, last] = ends.first()?;
+    let day = |value: &Value<'_>| match value {
         Value::Date(date) => Some(*date),
         Value::Timestamp(time) => Some(zone(snapshot).date(*time)),
         _ => None,
     };
-    Some((day(0)?, day(1)?))
+    Some((day(first)?, day(last)?))
 }
 
 /// The first and the last month, and whether each has only a part of its days.
@@ -337,8 +341,8 @@ impl Time {
 /// Half of the records are between these two values.
 fn middle(snapshot: &Snapshot, name: &str, field: &str) -> Option<(f64, f64)> {
     let query = format!("{name} | where {field} != null | select {field} | sort {field}");
-    let rows = run(snapshot, &query)?.rows;
-    let value = |i: usize| rows.get(i)?.first()?.as_f64();
+    let rows = run(snapshot, &query)?;
+    let value = |i: usize| rows.get(i).and_then(|[value]| value.as_f64());
     Some((value(rows.len() / 4)?, value(rows.len() * 3 / 4)?))
 }
 
@@ -378,19 +382,14 @@ fn facts(
     measure: &Measure,
     charts: &[Chart],
 ) -> Vec<Fact> {
-    let count = snapshot.count(schema).unwrap_or_default();
-    let mut facts = vec![Fact {
-        name: "Records".into(),
-        value: with_separators(&count.to_string()),
-        note: format!("in {}", schema.name),
-    }];
+    let mut facts = Vec::new();
     if let Measure::Sum(field) = measure
-        && let Some(result) = run(
+        && let Some(rows) = run(
             snapshot,
             &format!("{} | where {field} != null | select {field} | sort {field}", schema.name),
         )
     {
-        let values: Vec<f64> = result.rows.iter().filter_map(|r| r[0].as_f64()).collect();
+        let values: Vec<f64> = rows.iter().filter_map(|[value]| value.as_f64()).collect();
         if !values.is_empty() {
             let sum: f64 = values.iter().sum();
             let average = sum / values.len() as f64;
@@ -418,7 +417,7 @@ fn facts(
     {
         let (now, before) = (time.values[last], time.values[earlier]);
         let month = |i: usize| time.first + i as i64;
-        // Short, because five of these stand in one line.
+        // Short, because four of these stand in one line.
         let since = |i| format!("{} since {}", month_short(month(last)), month_name(month(i)));
         if before > 0.0 {
             facts.push(Fact {

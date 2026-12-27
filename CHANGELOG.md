@@ -12,6 +12,10 @@ New in LobsterQuery:
 
 - `matches` tests a complete text with a regular expression: `code matches "[A-Z]{2}-\d+"`. It works in queries, checks, calculated fields,
   defaults, triggers, scheduled actions and roles, see [Patterns](docs/lobsterquery.md#patterns).
+- A wrong text of a query has the code `invalid_query` everywhere. Before, `lobster query` with a file and `lobster mcp` said `invalid_input`.
+  A wrong `--zone` or a wrong value in `--params` is an error in JSON now, with a file as with `ssh://HOST`.
+- `lobster query` with a file prints whole numbers, links, decimals and money as strings, as the server and `ssh://HOST` do: `"12.30"` and not `12.3`.
+  A script that calculates with them must change the strings to numbers, for example with `tonumber` in `jq`.
 
 New in the command and the server:
 
@@ -20,6 +24,19 @@ New in the command and the server:
 - `lobster charts` keeps charts up to date as finished web pages in a folder, see [charts](docs/charts.md). You copy the pages to a website or a
   cloud and decide there who can open them, and the database can stay in a private network. A page shows only groups of at least 5 records, and a
   new name of a group only after you confirmed it.
+- `ssh://HOST` in the place of the database file works with a server on another computer: `lobster panel ssh://HOST` opens its database in your
+  browser, and most other commands read and change it, for example `shell`, `query`, `import`, `undo`, `file`, `trigger` and `role`. `ssh` makes the connection, and the token stays in the memory, see
+  [Use it from your computer over SSH](docs/server.md#use-it-from-your-computer-over-ssh).
+- `lobster shell` and the new command `lobster write` change records with a line of LobsterQuery, such as
+  `update orders where id = 7 set status = "paid"`, in a file and with `ssh://HOST`, see
+  [Change records](docs/commands.md#change-records). In `/v1/write`, this is the operation `run`, which is a draft.
+- `set_trigger`, `set_schedule` and `set_role` in `/v1/write` change one entry and keep the others, and `run_schedule` runs a scheduled action
+  now. `GET /v1/rules` lists the triggers, scheduled actions and roles. All of these are drafts, see [One trigger, schedule or role](docs/fields.md#one-trigger-schedule-or-role).
+- The desktop app opens a database on another computer over SSH, on macOS and Linux: **Connect to a cloud database**. It reads
+  records, charts, plots, queries and the history, and exports them. It adds, changes and deletes records, see
+  [In the desktop app](docs/server.md#in-the-desktop-app).
+- A web page of a chart, a live frame and a page of `lobster charts` say when their numbers are rounded, and how. Before, 18,646 was shown as 18,600
+  without a word. The commands say it before you confirm. The numbers are the same as before.
 - `lobster docs` prints the documents of this version, or one section of them, and searches in them.
 - The tool `docs` of `lobster mcp` and of the server gives `cite`, the text with which an agent names the section of a statement, and `more`
   for the other sections of a page.
@@ -34,6 +51,8 @@ New installers, see [Install](docs/install.md):
 
 New in the web app:
 
+- The new look of the desktop app is here too. **Add field**, **Rename**, **Rules and indexes**, **Choices, currency and numbers** and **Load again**
+  are in the menu with three dots beside **Add a record**. **Change password** and **Sign out** are in the menu beside your name.
 - **Help** shows the documents without the internet. It searches, opens the section that an agent cites, and runs an example on your data.
   A message about a wrong query has a link to the common mistakes.
 - **Go to** and **Help** open the record that an agent cites, mark the cited fields, and say if they changed since then.
@@ -41,10 +60,17 @@ New in the web app:
 
 New in the desktop app:
 
+- The app has a new look: a quiet warm gray in place of the dark purple, one sheet for the content, and red only on the main button and on the
+  answer of a chart. Exported pages have the same colors.
+- **Rules**, **Rename**, **New field** and **Faster searches** of a collection are in the menu with three dots beside **Add record**, and **Delete**
+  of a record is in the same menu of the record. **Time zone** and **Close database** are in the menu of the database at the top left. **Go to** has
+  **Rules**, **Rename**, **New field**, **Faster searches** and **Time zone** too.
+- A field with a list of choices shows a colored dot in front of each value.
 - **Help** shows the same documents as the web app, with the same search and citations. An example that fits your data has a button that runs it.
   The query page has links to the guide, the common mistakes and the list of functions.
 - **Go to** and **Help** open a record that an agent cites, mark the cited fields, and say if they changed since then. A cited query goes into the
   editor and waits there. The editor shows the codes of signs that nobody can see.
+- The app does not stop any more when you run a shorter query directly after one with an error.
 
 Changed:
 

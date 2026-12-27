@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    Align, ComboBox, Context, DragValue, Grid as Lines, Label, Layout, RichText, ScrollArea,
-    TextEdit, Ui, UiBuilder,
+    Align, Context, DragValue, Grid as Lines, Label, Layout, RichText, ScrollArea, TextEdit, Ui,
+    UiBuilder,
 };
 use egui_phosphor::regular as icon;
 use lobster_core::{Catalog, Collection, Field, ID, Type};
@@ -19,7 +19,7 @@ use crate::schema::{CHOICE, type_name};
 use crate::steps::StepList;
 use crate::task::{Task, finished};
 use crate::theme::{icons, note, palette};
-use crate::ui::{card, icon_button, is_narrow, problem, tabs};
+use crate::ui::{card, icon_button, is_narrow, picker, problem, tabs};
 
 /// The preview reads only these rows, so that a change in a large file shows its result at once.
 const PREVIEW_ROWS: usize = 5_000;
@@ -203,12 +203,9 @@ impl TabView {
         }
         ui.add_space(6.0);
         let narrow = is_narrow(ui) || ui.available_width() < STEPS_WIDTH * 2.3;
-        let mut parts = vec![
-            (Part::Columns, icon::COLUMNS, "Columns"),
-            (Part::Rows, icon::TABLE, "First rows"),
-        ];
+        let mut parts = vec![(Part::Columns, "", "Columns"), (Part::Rows, "", "First rows")];
         if narrow {
-            parts.push((Part::Steps, icon::LIST_NUMBERS, "Steps"));
+            parts.push((Part::Steps, "", "Steps"));
         } else if self.part == Part::Steps {
             self.part = Part::Columns;
         }
@@ -247,7 +244,7 @@ impl TabView {
             let width = (ui.available_width() - 505.0).clamp(100.0, 180.0);
             ui.add(TextEdit::singleline(&mut self.into).id_salt("into").desired_width(width));
             if !catalog.collections.is_empty() {
-                let existing = ComboBox::from_id_salt("existing").selected_text("Existing");
+                let existing = picker("existing").selected_text("Existing");
                 existing.show_ui(ui, |ui| {
                     for collection in &catalog.collections {
                         let name = &collection.name;
@@ -416,18 +413,15 @@ impl ColumnLine<'_> {
         let is_known =
             existing.fields.iter().any(|field| field.name == *column) || self.new_field().is_some();
         let text = if is_known { RichText::new(column) } else { RichText::new("Choose a field") };
-        ComboBox::from_id_salt(("field", self.i)).width(NAME_WIDTH).selected_text(text).show_ui(
-            ui,
-            |ui| {
-                for field in &existing.fields {
-                    if ui.selectable_label(field.name == *column, &field.name).clicked()
-                        && field.name != *column
-                    {
-                        rename(recipe, column, &field.name);
-                    }
+        picker(("field", self.i)).width(NAME_WIDTH).selected_text(text).show_ui(ui, |ui| {
+            for field in &existing.fields {
+                if ui.selectable_label(field.name == *column, &field.name).clicked()
+                    && field.name != *column
+                {
+                    rename(recipe, column, &field.name);
                 }
-            },
-        );
+            }
+        });
     }
 
     /// The field that the import adds for this column, after a yes.
@@ -450,8 +444,8 @@ impl ColumnLine<'_> {
             };
             return;
         }
-        let picker = ComboBox::from_id_salt(("type", self.i)).width(TYPE_WIDTH);
-        picker.selected_text(type_name(ty)).show_ui(ui, |ui| {
+        let chooser = picker(("type", self.i)).width(TYPE_WIDTH);
+        chooser.selected_text(type_name(ty)).show_ui(ui, |ui| {
             if ui.selectable_label(false, "Find the type").clicked() {
                 set_type(recipe, column, None);
             }
@@ -481,18 +475,15 @@ impl ColumnLine<'_> {
         if let Some(link) = recipe.links.iter_mut().find(|link| link.column == *column) {
             ui.label("by").on_hover_text("The field that finds the record");
             let shown = link.by.clone().unwrap_or_else(|| "record id".into());
-            ComboBox::from_id_salt(("by", self.i)).width(94.0).selected_text(shown).show_ui(
-                ui,
-                |ui| {
-                    ui.selectable_value(&mut link.by, None, "record id");
-                    let fields = self.targets.iter().find(|(to, _)| *to == link.to);
-                    for field in fields.into_iter().flat_map(|(_, fields)| fields) {
-                        if field != ID {
-                            ui.selectable_value(&mut link.by, Some(field.clone()), field);
-                        }
+            picker(("by", self.i)).width(94.0).selected_text(shown).show_ui(ui, |ui| {
+                ui.selectable_value(&mut link.by, None, "record id");
+                let fields = self.targets.iter().find(|(to, _)| *to == link.to);
+                for field in fields.into_iter().flat_map(|(_, fields)| fields) {
+                    if field != ID {
+                        ui.selectable_value(&mut link.by, Some(field.clone()), field);
                     }
-                },
-            );
+                }
+            });
             return;
         }
         if self.existing.is_none() && self.preview.types[self.i].can_have_index() {

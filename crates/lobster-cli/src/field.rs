@@ -7,9 +7,10 @@ use anyhow::{Context, Result, bail};
 use lobster_core::{Catalog, Database, Field, RoleChange, Type};
 use serde_json::{Value as Json, json};
 
-use crate::changes::Changes;
+use crate::remote::RemoteArgs;
+use crate::target::Target;
+use crate::term;
 use crate::values::Form;
-use crate::{owner, term};
 
 /// The commands of `lobster field`.
 #[derive(clap::Subcommand)]
@@ -45,6 +46,8 @@ pub struct RenameField {
     to: String,
     #[command(flatten)]
     options: RenameOptions,
+    #[command(flatten)]
+    remote: RemoteArgs,
 }
 
 #[derive(clap::Args)]
@@ -55,6 +58,8 @@ pub struct RenameCollection {
     to: String,
     #[command(flatten)]
     options: RenameOptions,
+    #[command(flatten)]
+    remote: RemoteArgs,
 }
 
 #[derive(clap::Args)]
@@ -94,37 +99,51 @@ pub struct Add {
     /// scripts
     #[arg(long)]
     roles_can_use: bool,
+    #[command(flatten)]
+    remote: RemoteArgs,
 }
 
 impl Command {
+    pub fn db(&self) -> &Path {
+        match self {
+            Self::Add(args) => &args.db,
+            Self::Rename(args) => &args.db,
+        }
+    }
+
     pub fn run(self, open: impl Fn(&Path) -> Result<Database>) -> Result<()> {
         match self {
-            Self::Add(add) => add.run(&open(&add.db)?),
-            Self::Rename(RenameField { db, collection, field, to, options }) => {
+            Self::Add(add) => add.run(&mut Target::open(&add.db, &add.remote, open)?),
+            Self::Rename(RenameField { db, collection, field, to, options, remote }) => {
                 let change = json!({
                     "op": "rename_field", "collection": collection, "field": field, "to": to,
                 });
-                options.run(&open(&db)?, change, &to)
+                options.run(&mut Target::open(&db, &remote, open)?, change, &to)
             }
         }
     }
 }
 
 impl CollectionCommand {
+    pub fn db(&self) -> &Path {
+        let Self::Rename(args) = self;
+        &args.db
+    }
+
     pub fn run(self, open: impl Fn(&Path) -> Result<Database>) -> Result<()> {
-        let Self::Rename(RenameCollection { db, collection, to, options }) = self;
+        let Self::Rename(RenameCollection { db, collection, to, options, remote }) = self;
         let change = json!({ "op": "rename_collection", "collection": collection, "to": to });
-        options.run(&open(&db)?, change, &to)
+        options.run(&mut Target::open(&db, &remote, open)?, change, &to)
     }
 }
 
 impl RenameOptions {
     /// Tries the rename, shows what it means, and asks before it is saved.
-    fn run(&self, db: &Database, mut change: Json, to: &str) -> Result<()> {
+    fn run(&self, target: &mut Target, mut change: Json, to: &str) -> Result<()> {
         if self.reuse_name {
             change["reuse_names"] = json!([to]);
         }
-        let tried = send(db, &change, true)?;
+        let tried = target.send(&change, true, Form::EXACT)?;
         let renamed = &tried["renamed"][0];
         for rule in renamed["rules"].as_array().into_iter().flatten() {
             let rule = rule.as_str().unwrap_or_default();
@@ -153,41 +172,32 @@ impl RenameOptions {
         if !agree_to_lines(&notes, self.yes, "Rename?", "--yes")? {
             bail!("nothing was changed");
         }
-        send(db, &change, false)?;
+        target.send(&change, false, Form::EXACT)?;
         term::line(format_args!("the new name is {to}"))?;
         Ok(())
     }
 }
 
-/// Sends an operation as a client does, and returns the answer.
-fn send(db: &Database, change: &Json, is_dry: bool) -> Result<Json> {
-    let changes: Changes =
-        serde_json::from_value(json!({ "changes": [change], "dry_run": is_dry }))?;
-    // The file is open only here, so no other writer waits.
-    let answer = changes.without_limits().save_as(db, owner::author(), Form::EXACT)?;
-    Ok(serde_json::from_str(&answer)?)
-}
-
 impl Add {
-    fn run(&self, db: &Database) -> Result<()> {
-        let before = db.read()?;
-        let catalog = before.catalog();
-        // A wrong name is an error before the first question.
-        catalog.collection(&self.collection)?;
-        let field = Field::new(self.name.as_str(), self.ty.clone());
-        let after = catalog.with_fields(&self.collection, &[field]);
-        let is_agreed = agree_to_roles(&catalog.roles_changed(&after), self.roles_can_use)?
-            && (self.roles_can_use || agree(catalog, &self.collection)?);
+    fn run(&self, target: &mut Target) -> Result<()> {
+        let is_agreed = match target {
+            Target::File(db) => self.agree(db.read()?.catalog())?,
+            #[cfg(unix)]
+            Target::Remote(_) => {
+                let tried = self.send(target, true)?;
+                agree_to_answer(&tried, self.roles_can_use)?
+            }
+        };
         if !is_agreed {
             bail!("nothing was changed");
         }
         if self.fill.is_some() {
-            let answer = self.send(db, true)?;
+            let answer = self.send(target, true)?;
             let count = &answer["added_fields"][0]["filled"];
             let (collection, name) = (&self.collection, &self.name);
             term::line(format_args!("{count} records of {collection} get a value in {name}"))?;
         }
-        let answer = self.send(db, false)?;
+        let answer = self.send(target, false)?;
         term::line(format_args!("added the field {} to {}", self.name, self.collection))?;
         for link in answer["second_links"].as_array().into_iter().flatten() {
             let (target, instead) = (&link["target"], &link["use"]);
@@ -201,7 +211,16 @@ impl Add {
         Ok(())
     }
 
-    fn send(&self, db: &Database, is_dry: bool) -> Result<Json> {
+    fn agree(&self, catalog: &Catalog) -> Result<bool> {
+        // A wrong name is an error before the first question.
+        catalog.collection(&self.collection)?;
+        let field = Field::new(self.name.as_str(), self.ty.clone());
+        let after = catalog.with_fields(&self.collection, &[field]);
+        Ok(agree_to_roles(&catalog.roles_changed(&after), self.roles_can_use)?
+            && (self.roles_can_use || agree(catalog, &self.collection)?))
+    }
+
+    fn send(&self, target: &mut Target, is_dry: bool) -> Result<Json> {
         let mut field = json!({
             "name": self.name, "type": self.ty.to_string(), "required": self.required,
             "unique": self.unique, "indexed": self.indexed,
@@ -216,7 +235,7 @@ impl Add {
         if let Some(fill) = &self.fill {
             change["fill"] = json!({ self.name.as_str(): self.value(fill)? });
         }
-        send(db, &change, is_dry)
+        target.send(&change, is_dry, Form::EXACT)
     }
 
     /// Reads a value of the command line. Only a number and a bool are not a text in JSON.
@@ -227,6 +246,37 @@ impl Add {
             _ => Ok(text.into()),
         }
     }
+}
+
+/// The same questions as for a file, from the answer to a dry run of `add_fields`. Only an admin gets the
+/// names of the roles.
+#[cfg(unix)]
+pub fn agree_to_answer(tried: &Json, has_yes: bool) -> Result<bool> {
+    let names = |roles: &Json| -> Option<String> {
+        match roles {
+            Json::Bool(true) => Some("yes, but only an admin sees their names".into()),
+            Json::Array(names) if !names.is_empty() => {
+                let names: Vec<_> = names.iter().filter_map(Json::as_str).collect();
+                Some(term::one_line(&names.join(", ")))
+            }
+            _ => None,
+        }
+    };
+    let mut lines = Vec::new();
+    if let Some(roles) = names(&tried["roles_changed"]) {
+        lines.push(format!("Roles that can show something else, or work again: {roles}."));
+    }
+    for added in tried["added_fields"].as_array().into_iter().flatten() {
+        let Some(readers) = names(&added["visible_to_roles"]) else { continue };
+        let writers = names(&added["writable_by_roles"]).unwrap_or_else(|| "nobody".into());
+        let field = |name: &str| term::one_line(added[name].as_str().unwrap_or_default());
+        lines.push(format!(
+            "Roles that can read the new field {} of {}: {readers}. Roles that can write it: {writers}.",
+            field("field"),
+            field("collection"),
+        ));
+    }
+    agree_to_lines(&lines, has_yes, "Continue?", "--roles-can-use")
 }
 
 /// Asks if the roles that can use the collection can also use its new fields. Returns `true` when
@@ -256,7 +306,12 @@ pub fn agree_to_roles(changed: &[RoleChange], has_yes: bool) -> Result<bool> {
 
 /// Prints each text on a line of its own, and then asks. There is no question without a text, or when
 /// the person said yes with the option.
-fn agree_to_lines(lines: &[String], has_yes: bool, question: &str, option: &str) -> Result<bool> {
+pub fn agree_to_lines(
+    lines: &[String],
+    has_yes: bool,
+    question: &str,
+    option: &str,
+) -> Result<bool> {
     let Some((last, others)) = lines.split_last() else { return Ok(true) };
     for line in others {
         term::line(format_args!("{line}"))?;

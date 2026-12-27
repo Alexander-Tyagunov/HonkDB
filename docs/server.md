@@ -25,6 +25,8 @@ While the server runs, no other program can open the file. Stop it with `Ctrl+C`
 requests first.
 
 Run the server as an ordinary user that owns only the database folder. As `root`, it starts with a warning.
+Run each `lobster` command on its database as this user too, such as `token add` or `restore`. A file that `root`
+writes there belongs to `root`, and then the server cannot open it.
 
 ### A socket and no port
 
@@ -87,7 +89,7 @@ curl -q --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/describe -H @"$HOME/.lobste
 | `admin` | also make a backup, read the metrics, remove a record for ever and set how long the history stays |
 
 For a client that must not see everything, make a role of the database. The server has the file open, so stop it first,
-or use the app or `set_roles` with an `admin` token:
+or use an `admin` token with [`ssh://HOST`](#use-it-from-your-computer-over-ssh) or with the operation `set_role`:
 
 ```bash
 lobster role shop.lobster sales 'read orders'
@@ -140,6 +142,7 @@ the server are encrypted with the same key. The token file is not encrypted.
 | `GET /v1/info` | read | | the version and the commit of the server, the role of the token and the limits |
 | `GET /v1/describe` | read | | collections, fields, links and indexes, as text |
 | `GET /v1/schema` | read | | the same as JSON, for a program |
+| `GET /v1/rules` | read | | the triggers and scheduled actions, and for `admin` the roles |
 | `POST /v1/query` | read | `{"query": "...", "max_rows": 100, "zone": "Europe/Berlin"}`; only `query` is necessary. `params` has [values](#values-in-a-query) | columns, rows and statistics |
 | `POST /v1/pattern` | read | `{"pattern": "...", "values": ["..."]}`, see [patterns](#try-a-pattern) | what the pattern means, and what fits |
 | `POST /v1/recall` | read | `{"text": "refund"}`, see [the contract](api/README.md#memory) | notes of the [memory](memory.md) |
@@ -290,6 +293,10 @@ write as another one:
 A query can also show earlier data: `orders as of "2026-12-01" | agg sum(total)`. It needs the role `write`
 too. [LobsterQuery](lobsterquery.md#earlier-data) has the rules.
 
+`{"op": "run", "action": "update orders where id = 7 set status = \"paid\""}` in a write runs [an action](lobsterquery.md#change-records-by-hand)
+of LobsterQuery. It must be the only change of its request. It needs a token with the role `write` or `admin` and without a role of the
+database. The answer has `ran` with the number of records. (Draft)
+
 `{"op": "undo", "change": 1841}` in a write gives all records of that change their earlier values.
 Send it with `dry_run` first to see them. An undo follows all rules, and you can undo it too. It fails
 when a later change touched one of the records. The schema always stays as it is, see
@@ -398,6 +405,97 @@ Claude Code connected and showed the tools. A complete run with queries used the
 and not through `--scope local`. A proxy was tried only with `NO_PROXY` as `127.0.0.1,localhost` alone. The
 line that sets both names did not run in this form, and nobody tested `no_proxy` in Claude Code. Nobody tried the steps
 on Linux, on Windows or with other agents.
+
+## Use it from your computer over SSH
+
+When the server runs on another computer and you can reach that computer with `ssh`, use `ssh://HOST` in the place of the
+database file:
+
+```bash
+lobster shell ssh://HOST
+```
+
+`HOST` is what you give to `ssh`: a name from `~/.ssh/config`, or an address such as `anna@db.example.com:2222`. This works
+on macOS and Linux with these commands:
+
+| Command | Effect |
+| --- | --- |
+| `lobster shell ssh://HOST` | runs queries and changes interactively |
+| `lobster write ssh://HOST ACTION` | [changes records](commands.md#change-records) with one line of LobsterQuery |
+| `lobster query ssh://HOST QUERY` | runs one query and prints JSON |
+| `lobster describe ssh://HOST` | shows the collections, fields, links and indexes |
+| `lobster export ssh://HOST QUERY -o FILE` | writes a file on your computer |
+| `lobster history ssh://HOST` | shows who changed what. The token needs the role `write` |
+| `lobster panel ssh://HOST` | opens [the web app](web.md#open-a-database-on-another-computer) in your browser |
+| `lobster import ssh://HOST FILE` | imports a file of your computer |
+| `lobster file put`, `file get` | saves a file in a record, or writes it to your computer |
+| `lobster undo`, `zone`, `field`, `collection`, `schema apply`, `memory` | do the same as with a file |
+| `lobster purge`, `history --keep` | remove data for ever. The token needs the role `admin` |
+
+First `ssh` connects, and asks for a password when it needs one. Then the command asks for a [token](#tokens) of the
+server. The token decides what you can read and change. It is only in the memory of the command. The server needs no
+open port and no other option, because the connection goes to `127.0.0.1` on its computer.
+
+| Option | Effect |
+| --- | --- |
+| `--token-file FILE` | reads the token from a private file and does not ask |
+| `--server-port PORT` | uses another port than 7600 on the other computer |
+| `--server-cert FILE` | is the certificate of a server that uses TLS. No other server gets the token |
+
+Some things to know:
+
+- LobsterDB starts the `ssh` of your system, so your keys, your agent and `~/.ssh/config` work as usual. It turns off a shared
+  connection (`ControlMaster`), the forwarding of your agent, and commands at the start of a connection. Other
+  forwardings in `~/.ssh/config` stay on, and when one of them fails, the connection fails.
+- A new computer needs your answer to the question about its key. Without a terminal, `ssh` asks nothing: connect one
+  time by hand first.
+- SSH proves the computer and not the program at the port. Another user of that computer can take the port while the server is
+  stopped, and then gets the token. `--server-cert` prevents this.
+- When the connection ends, the command ends too, and does not connect again.
+- A command sends a change one time. When the connection ends before the answer, or you stop the command, it says that nobody knows
+  if the change is saved. Look with `lobster history ssh://HOST` before you try again.
+- For daily work, use a token with the role `write`. Make an `admin` token only when you need it, for a short time: `--days 1`.
+- `purge`, `history --keep` and an action with `where true` ask first and name the computer. `schema apply` asks when its file has one of
+  them. A script needs `--yes`.
+- An import that is too large for one request sends new collections, fields and indexes first. It says so. The records are always one
+  transaction. It cannot replace files in old records.
+- `field add` and `import` ask when a role can use the new fields. Only an `admin` token shows the names of the roles.
+- `schema apply` has [the limits of the server](limits.md), and not the ones of the command with a file.
+- `memory forget` needs `--note-version`, the version that `memory recall` shows, because others can write at the same time.
+- `query` prints the JSON of [the server](#requests), which has whole and decimal numbers as texts, and at most 100,000 rows.
+- `trigger`, `schedule` and `role` need an `admin` token for a change, and `role` also for its list. They change one entry and keep the
+  others, so two people can work at the same time.
+- `role` shows the old and the new rule and asks. `trigger` and `schedule` ask when an action has `where true`. A script needs `--yes`.
+- The commands that need the file itself, such as `backup` and `token`, run on the computer with the file.
+
+### In the desktop app
+
+On macOS and Linux, the desktop app opens the same database in its own windows: select **Connect to a cloud database** on the
+start page. It asks for these values:
+
+| Field | Value |
+| --- | --- |
+| Computer | the `HOST` from above, such as `anna@db.example.com:2222` |
+| Port | the port of `lobster serve` on that computer, 7600 when you did not select another one |
+| Token | a [token](#tokens) with the role `read` or `write`, or a private file with it. The app refuses the role `admin` |
+| Certificate | the certificate of a server that uses TLS. No other server gets the token |
+
+You can read records, charts, plots, queries and the history, and export them to a file on your computer. With the role `write`, you
+can also add, change and delete records. For all other changes, such as an import, a new field, a file in a record or an undo, use
+`lobster panel ssh://HOST`. Some things are different from a file:
+
+- The app asks no question of `ssh`. Your key must work without a password, or be in the agent of your system. Connect one time in
+  a terminal first, so that your computer knows the key of the other one.
+- The name of the other computer and a cloud are always at the top left.
+- The app does not see when another program changes the data. **Refresh** reads it again.
+- A list shows at most 100,000 records. Use a filter to see others.
+- A save and a delete compare the values that you saw with the ones on the server. When somebody changed them, nothing is saved, and the form
+  marks the new values. The server cannot compare fields with JSON.
+- When no answer comes to a change, the app says that nobody knows if it was saved. It never sends the change again. Load the
+  record again before you try once more.
+- When the connection ends, the data that you see stays. **Connect again** asks for the token again, because the app keeps no token.
+- An app from the Finder does not have the `PATH` of your terminal. When `~/.ssh/config` has a `ProxyCommand`, write its program with the
+  full path.
 
 ## Open it to other computers
 

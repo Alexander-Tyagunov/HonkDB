@@ -24,6 +24,7 @@ use super::{role_limits, user};
 pub const LIMITS: Limits =
     Limits { file: 64 << 20, unpacked: 512 << 20, cells: 5_000_000, text: 256 << 20 };
 /// The largest file that an export writes.
+#[cfg(unix)]
 pub const MOST_EXPORT: u64 = 256 << 20;
 /// The file and this text about it are in one file, so the text needs an end.
 const MOST_JOB: u64 = 128 << 20;
@@ -180,6 +181,7 @@ impl Schema {
 
     /// The schema without the fields that have a type this program does not know. Who needs one of them
     /// then gets the error for a field that is not there.
+    #[cfg(unix)]
     pub fn without_unknown_types(mut self) -> Self {
         for part in &mut self.collections {
             part.fields.retain(|field| field.field().is_ok());
@@ -349,7 +351,7 @@ pub fn read(mut file: File, out: &mut impl Write) -> Result<()> {
 
 /// Each change is a line. The last line has the numbers and the changes of the schema, so a reader
 /// knows that nothing is missing.
-fn changes(
+pub fn changes(
     tabs: &[Tab],
     catalog: &Catalog,
     recipe: &Recipe,
@@ -506,7 +508,7 @@ fn rows(from: &[Vec<Json>], left: &mut usize) -> Json {
     rows.into()
 }
 
-/// Writes a file from the lines of `/v1/export`.
+/// Does a [`WriteJob`].
 pub fn write(mut lines: impl BufRead, out: File) -> Result<()> {
     let mut line = String::new();
     lines.read_line(&mut line)?;
@@ -514,12 +516,24 @@ pub fn write(mut lines: impl BufRead, out: File) -> Result<()> {
     let kind: FileKind = job.kind.parse()?;
     let steps = job.steps.iter().map(|step| Step::read(step)).collect::<Result<Vec<_>>>()?;
     let zone = Zone::find(&job.zone)?;
+    write_table(lines, BufWriter::new(out), kind, &job.name, &steps, zone).map(drop)
+}
+
+/// Writes a file from the lines of `/v1/export`. `name` is the name of the sheet in Excel.
+pub fn write_table(
+    mut lines: impl BufRead,
+    out: impl Write + Send + 'static,
+    kind: FileKind,
+    name: &str,
+    steps: &[Step],
+    zone: Zone,
+) -> Result<usize> {
+    let mut line = String::new();
     #[derive(Deserialize)]
     struct Head {
         columns: Vec<String>,
         types: Vec<String>,
     }
-    line.clear();
     lines.read_line(&mut line)?;
     let head: Head = serde_json::from_str(&line)?;
     if head.columns.len() != head.types.len() {
@@ -529,8 +543,8 @@ pub fn write(mut lines: impl BufRead, out: File) -> Result<()> {
     let columns = columns.map(|(name, ty)| Ok(Column { name, ty: type_of(ty)? }));
     let columns = columns.collect::<Result<Vec<_>>>()?;
     let rows = Rows { lines, line, count: 0, is_done: false };
-    let start = |columns| TableWriter::new(BufWriter::new(out), kind, &job.name, columns);
-    write_rows(columns, rows, &steps, zone, start).map(drop)
+    let start = |columns| TableWriter::new(out, kind, name, columns);
+    write_rows(columns, rows, steps, zone, start)
 }
 
 /// The server does not send the list of a choice, and sends only the description of a file.

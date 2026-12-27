@@ -79,7 +79,7 @@ pub(crate) fn tokenize(text: &str) -> Result<Vec<(Token, Span)>, InputError> {
     Ok(tokens)
 }
 
-/// All words of a query or an expression: the names in it, and the words of the language. A word in
+/// All words of a query or an expression: the names in it, and the words of LobsterQuery. A word in
 /// quotes or in a comment is not one of them.
 ///
 /// # Errors

@@ -1,21 +1,21 @@
 # Design of the app
 
-The colors are those of the lobster in `assets/mascot`: the night of its mask, the sand of its hat,
-the blue of its bandana, and its own red. **Red is the answer.** The title of a chart says something,
-and the one mark that it talks about is red. Outside the data, red is only on the main button and on
-the place where you are.
+The app is quiet, so that a person sees the data and not the app. The window is a warm gray, and the content is on one
+sheet in it. There are no gradients, no glow and no frames around controls. **Red is the answer.** The title of a chart
+says something, and the one mark that it talks about is the red of the lobster. Outside the data, red is only on the
+main button. The place where you are has a gray plate.
 
 ## The first chart
 
 The Charts page shows one table of two things that split the records, for example months and
 categories, in one of two forms:
 
-- **Flat** is the default. Each category is a lane of bars, and all lanes have one scale. No bar hides
-  another one, and a pointer shows the numbers of all lanes at one place.
+- **Flat** is the default. Each category is a lane of bars, and all lanes have one scale. A lane is as high as its
+  highest bar, so small categories take little space. No bar hides another one, and a pointer shows the numbers of all lanes at one place.
 - **3D blocks** is the same table as solid blocks on a floor.
 
-`stage.wgsl` draws the blocks by following light: soft shadows, reflections, and the light of the hot
-block on its neighbors.
+`stage.wgsl` draws the blocks by following light: soft shadows, reflections, and a little light of the
+hot block on its neighbors.
 
 - The window never shows grain. While something moves, a quick drawing without chance is visible. When
   nothing moves, the exact light gets clean behind it and then comes over it.
@@ -43,9 +43,8 @@ on a page with data of the user.
 
 | Role | Font | Size, weight |
 | --- | --- | --- |
-| Name of a view | Inter, optical size 32 | 26, 680 |
-| Answer of the stage | Inter | 22, 680 |
-| Answer of a chart | Inter | 16, 600 |
+| Name of a record, answer of a plot | Inter, optical size 32 | 20 to 22, 680 |
+| Name of a view, answer of a chart | Inter | 17, 600 |
 | Text and controls | Inter | 13.5, 400 to 500 |
 | Notes and axes | Inter | 11.5, 450 |
 | Queries | JetBrains Mono | 14, 450 |
@@ -57,26 +56,29 @@ picture. Digits have one width (`tnum`), so numbers in a column line up.
 
 | Token | Dark | Light | Use |
 | --- | --- | --- | --- |
-| `base` | `#150F20` | `#FFFCF6` | the page |
-| `raised` | `#1D162B` | `#FFFFFF` | the editor, the record panel |
-| `overlay` | `#281F3A` | `#FFFFFF` | menus, floating panels |
-| `quiet`, `lit` | `#251C36`, `#33264D` | `#F6EFE1`, `#EFE4CE` | a control, and one under the pointer |
-| `line` | `#3A2E52` | `#E8DDC8` | borders, grids |
-| `ink` | `#F8EBD2` | `#241A38` | text |
-| `muted` | `#A99DB8` | `#6B5F7D` | notes, axes |
-| `live` | `#8FAEFF` | `#2F55C4` | links, the focus, the selection |
-| `press` | `#FF4B2E` | `#C42A22` | the main button |
-| `hot` | `#FF4B2E` | `#E63A1E` | the answer of a chart, the current place |
-| `mark` | `#756A8C` | `#8F86A0` | all other marks |
-| `scale` | `#4B3A7C` to `#F3DFB8` | `#F3DFB8` to `#B9853F` | a low and a high block |
-| `cooked` | `#FF86C0` | `#8E1277` | not saved, errors |
+| `window` | `#161615` | `#F1F0EE` | the window and the sidebar, behind the sheet |
+| `base` | `#1F1E1D` | `#FFFFFF` | the sheet with the content |
+| `raised` | `#252423` | `#FFFFFF` | cards on the sheet |
+| `overlay` | `#2A2928` | `#FFFFFF` | menus, floating panels |
+| `quiet`, `lit` | `#2B2A29`, `#383735` | `#F4F3F2`, `#EAE9E7` | a control, and one under the pointer |
+| `line` | `#343331` | `#E9E8E6` | the lines between rows, grids |
+| `ink` | `#ECEAE6` | `#1E1D1B` | text |
+| `muted` | `#A5A19A` | `#64615C` | notes, axes |
+| `live` | `#86AFF2` | `#2B62BC` | links in a text, the focus |
+| `press`, `hot` | `#D43E27` | `#D3361E` | the main button, the answer of a chart |
+| `mark` | `#4A4844` | `#D3D0CA` | all other marks |
+| `scale` | `#55524D` to `#B5B0A6` | `#EDEAE5` to `#BDB8AF` | a low and a high block |
+| `cooked` | `#E5B25C` | `#8A5200` | not saved, errors |
 
-The sidebar is night (`#1F1730`) on both themes.
+The web app has the same colors, in `app.css`.
 
-- **Errors are not lobster red.** They are pink on dark and plum on light, and a warning sign and a
-  text are always with them. So nobody must see the difference between two reds.
-- **Contrast** (WCAG 2.2, AA): text needs 4.5 to 1, and marks need 3 to 1. The lowest text is above
-  4.5 on `base`, `raised`, `overlay` and `quiet`, and `mark` is above 3 on `base` and `raised`.
+- **Errors are not lobster red.** They are amber, and a sign or a text is always with them. So nobody must see the
+  difference between two reds.
+- **Contrast** (WCAG 2.2, AA): text needs 4.5 to 1. `mark` is below the 3 to 1 for marks on purpose, so that the
+  answer is what a person sees first. For this reason a chart never needs its gray bars alone: the numbers are at the
+  pointer, in **Export this chart** and in the records behind it.
+- **The choices of a field** have a dot in front of their name, in the order of the list: amber, green, blue, gray. The
+  name is always there, so the color is never the only sign.
 - **Groups** use eight colors in a fixed order: blue, amber, green, coral, violet, pink, olive, teal.
   A script checked the order for color blindness on both themes.
 - **Points in 3D** cross each other, so each pair of colors must differ. Only the first three do.
@@ -88,7 +90,10 @@ The sidebar is night (`#1F1730`) on both themes.
 ## Space and depth
 
 - Distances: 4, 8, 12, 16, 24, 40. Radius: 6 to 9 for controls, 12 to 16 for floating panels.
-- Space separates things, and not boxes. Only a thing that floats or takes text has an edge.
+- Space separates things, and not boxes. Only a thing that floats has an edge. A control has a fill and no frame.
+- A row of a table is 36 high, with a thin line below it.
+- One view has one main button. Actions that a person needs less often are in the menu with three dots, and each of
+  them is also in **Go to** of the desktop app, for the keyboard.
 - The page fits the window, and only its content scrolls. It does not stretch past its edge.
 
 ## Motion
