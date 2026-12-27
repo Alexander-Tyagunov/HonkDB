@@ -31,6 +31,7 @@ mod pool;
 mod remote;
 mod serve;
 mod shell;
+mod switch;
 mod table;
 mod target;
 mod term;
@@ -413,13 +414,17 @@ fn run(command: Command) -> Result<ExitCode> {
                     _ => error,
                 })
             })?;
-            match target.address() {
+            let next = match target.address() {
                 Some(address) => {
                     let name = address.name();
                     term::line(format_args!("Connected to {name}. A change is saved at once."))?;
-                    shell::run(&mut target, &name, &format!("{name}> "))?;
+                    shell::run(&mut target, &name, &format!("{name}> "))?
                 }
                 None => shell::run(&mut target, &db.display().to_string(), "lobster> ")?,
+            };
+            drop(target);
+            if let Some(next) = next {
+                return next.start();
             }
         }
         Command::Mcp { db, allow_writes, web_address, access } => {

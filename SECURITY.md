@@ -168,6 +168,8 @@ Only `lobster serve`, `lobster web`, `lobster frames` and `lobster views` use th
   so when it asks for the token. Use a socket when other people have an account.
 - **A token never goes to a network without a check.** `http://` and `https://` accept only `127.0.0.1` and `localhost`, which the command does not
   look up. Another name, a user or a password in the address is an error, and no error repeats the address.
+- **A change to another database carries nothing over.** `.open` and `.new` close the first one and start the program again, so the second one
+  asks for its own token and key.
 - **The shell gives no right.** `.create`, `.add` and `.rename` are operations of `/v1/write`, and the server checks the token for each.
 
 ### A database on another computer

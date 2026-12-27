@@ -124,10 +124,12 @@ fn a_wrong_line_changes_nothing_and_the_shell_goes_on() {
 .rename tasks
 .rename a b c
 .drop tasks
+.open other
+.new other
 .schema
 ";
     let shown = good(&shop, &["file"], lines);
-    assert_eq!(shown.matches("error: ").count(), 11, "{shown}");
+    assert_eq!(shown.matches("error: ").count(), 13, "{shown}");
     assert!(shown.contains("the database has no collections"), "{shown}");
 }
 

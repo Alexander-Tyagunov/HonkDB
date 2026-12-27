@@ -14,6 +14,7 @@ use serde_json::{Value as Json, json};
 
 #[cfg(unix)]
 use crate::remote::commands;
+use crate::switch::Next;
 use crate::target::Target;
 use crate::values::Form;
 use crate::{describe, field, new_fields, owner, table, term};
@@ -31,19 +32,22 @@ Make and change collections, with the fields as .schema shows them:
   .add tasks done: bool, note: string
   .rename tasks.note text
   .rename tasks jobs
+Go to another database, which closes this one:
+  .open shop.lobster     .open ssh://HOST     .open http://127.0.0.1:7600
+  .new shop.lobster      makes the file first
 .undo N  take back the change N  .schema  show the collections
 .help    show this text          .quit    leave";
 
-/// Runs until the person leaves. `name` is the name of the database for its questions.
-pub fn run(target: &mut Target, name: &str, prompt: &str) -> Result<()> {
+/// Runs until the person leaves, or goes to another database. `name` is the name of the database for its questions.
+pub fn run(target: &mut Target, name: &str, prompt: &str) -> Result<Option<Next>> {
     let zone = target.zone()?;
-    term::line(format_args!("LobsterDB shell. Write .help for help."))?;
+    term::line(format_args!("LobsterDB shell for {name}. Write .help for help."))?;
     let mut editor = DefaultEditor::new()?;
     loop {
         let line = match editor.readline(prompt) {
             Ok(line) => line,
             Err(ReadlineError::Interrupted) => continue,
-            Err(ReadlineError::Eof) => return Ok(()),
+            Err(ReadlineError::Eof) => return Ok(None),
             Err(error) => return Err(error.into()),
         };
         let line = line.trim();
@@ -54,7 +58,7 @@ pub fn run(target: &mut Target, name: &str, prompt: &str) -> Result<()> {
         let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         let rest = rest.trim();
         match word {
-            ".quit" | ".exit" => return Ok(()),
+            ".quit" | ".exit" => return Ok(None),
             ".help" => writeln!(term::out(), "{HELP}")?,
             ".schema" => write!(term::out(), "{}", schema(target)?)?,
             ".undo" => match rest.parse::<u64>() {
@@ -64,6 +68,13 @@ pub fn run(target: &mut Target, name: &str, prompt: &str) -> Result<()> {
             ".create" => show(create(target, rest))?,
             ".add" => show(add(target, rest))?,
             ".rename" => show(rename(target, rest))?,
+            ".open" | ".new" => {
+                let next = if word == ".open" { Next::open(rest) } else { new(target, rest) };
+                match next {
+                    Ok(next) => return Ok(Some(next)),
+                    Err(error) => term::line(format_args!("error: {error:#}"))?,
+                }
+            }
             word if word.starts_with('.') => {
                 term::line(format_args!(
                     "error: there is no command {word}. Write .help for help"
@@ -86,6 +97,16 @@ fn show(result: Result<()>) -> io::Result<()> {
         Ok(()) => Ok(()),
         Err(error) => term::line(format_args!("error: {error:#}")),
     }
+}
+
+fn new(target: &Target, text: &str) -> Result<Next> {
+    if target.address().is_some() {
+        bail!(
+            "each server has one database. For a new one there, run lobster new and lobster serve on \
+             its computer. For a new file here, leave and use lobster new"
+        );
+    }
+    Next::new(text)
 }
 
 fn schema(target: &mut Target) -> Result<String> {
