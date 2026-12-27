@@ -12,7 +12,7 @@ use serde_json::{Value as Json, json};
 
 use crate::changes::{Author, Changes};
 use crate::history::{DEFAULT_LINES, Request, setting};
-use crate::remote::host::is_remote;
+use crate::remote::address::is_remote;
 use crate::remote::{self, RemoteArgs, Task};
 use crate::target::{Named, Target};
 use crate::values::Form;
@@ -354,7 +354,7 @@ pub fn zone(target: &mut Target, name: Option<&str>) -> Result<()> {
 /// The arguments of `lobster write`.
 #[derive(Args)]
 pub struct WriteArgs {
-    /// The file, or <ssh://HOST> for a server on another computer
+    /// The file, or the address of a server, <ssh://HOST> or <http://127.0.0.1:7600>
     pub db: PathBuf,
     /// For example: update orders where id = 7 set status = "paid"
     action: String,
@@ -388,6 +388,9 @@ impl WriteArgs {
     }
 }
 
+/// After an undo of a change of the schema.
+pub const SCHEMA_STAYS: &str = "what it changed in the schema stays, for example a new field";
+
 pub fn undo(target: &mut Target, change: u64) -> Result<()> {
     let keeps_schema = match target {
         Target::File(db) => {
@@ -414,7 +417,7 @@ pub fn undo(target: &mut Target, change: u64) -> Result<()> {
         }
     };
     if keeps_schema {
-        term::line(format_args!("what it changed in the schema stays, for example a new field"))?;
+        term::line(format_args!("{SCHEMA_STAYS}"))?;
     }
     Ok(())
 }
@@ -432,7 +435,7 @@ pub fn damaged(error: &Error) -> Option<String> {
 /// The arguments of `lobster purge`.
 #[derive(Args)]
 pub struct PurgeArgs {
-    /// The file, or <ssh://HOST> for a server on another computer
+    /// The file, or the address of a server, <ssh://HOST> or <http://127.0.0.1:7600>
     pub db: PathBuf,
     collection: String,
     id: u64,

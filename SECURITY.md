@@ -158,6 +158,20 @@ Only `lobster serve`, `lobster web`, `lobster frames` and `lobster views` use th
 - **When it stops, an open page says so** and sends nothing more. The page asks for no password, because another program
   can have the port.
 
+### A server on the same computer
+
+`unix:DIR`, `http://127.0.0.1:7600` or `https://127.0.0.1:7600` in the place of a database file connects a command with a server on this computer.
+
+- **At a socket, the system proves the user of the server** before the token goes out, as for `lobster web`. With `https://`, only the
+  server with the certificate of `--server-cert` gets the token.
+- **Limit: `http://` has no proof.** Another user of the computer can take the port while the server is stopped, and gets the token. The command says
+  so each time, also with `--token-file`. Use a socket when other people have an account.
+- **A token never goes to a network without a check.** `http://` and `https://` accept only `127.0.0.1` and `localhost`, which the command does not
+  look up. Another name, a user or a password in the address is an error, and no error repeats the address.
+- **A change to another database carries nothing over.** `.open` and `.new` close the first one and start the program again, so the second one
+  asks for its own token and key.
+- **The shell gives no right.** `.create`, `.add` and `.rename` are operations of `/v1/write`, and the server checks the token for each.
+
 ### A database on another computer
 
 `ssh://HOST` in the place of a database file starts the `ssh` of the system. LobsterDB has no SSH code of its own. The web app of

@@ -1,4 +1,4 @@
-//! The shell and the commands that read a database on another computer.
+//! The commands that read a database of a server, and what the shell reads.
 
 use std::fs;
 use std::io::{BufWriter, Write};
@@ -13,17 +13,15 @@ use serde_json::{Map, Value as Json, json};
 
 use super::client::{Access, Client};
 use super::{Export, Place, Task};
-use crate::shell::{MAX_ROWS, Source, print_error};
-use crate::target::Answered;
+use crate::target::Refusal;
+use crate::term;
 use crate::web::files::{type_of, write_table};
 use crate::web::upstream::Call;
-use crate::{table, term};
 
 /// With steps, all rows are in the memory.
 const MOST_WITH_STEPS: u64 = 1 << 30;
 
 pub fn run(place: Place, task: Task<'_>) -> Result<ExitCode> {
-    let name = place.host.to_string();
     // A wrong text of the person must not wait for a connection.
     let body = match &task {
         Task::Query { query, max_rows, zone, params } => {
@@ -40,11 +38,11 @@ pub fn run(place: Place, task: Task<'_>) -> Result<ExitCode> {
         }
         Task::Export(export) => json!({ "query": export.query }).to_string(),
         Task::History(request) => serde_json::to_string(request)?,
-        Task::Describe | Task::Shell | Task::Write { .. } => String::new(),
+        Task::Describe | Task::Write { .. } => String::new(),
     };
     let mut client = Client::new(Access::open(place)?)?;
     match task {
-        Task::Describe => write!(term::out(), "{}", client.get(Call::Describe, b"")?)?,
+        Task::Describe => write!(term::out(), "{}", describe(&mut client)?)?,
         Task::History(_) => {
             let text = client.get(Call::History, body.as_bytes())?;
             term::line(format_args!("{}", text.trim_end()))?;
@@ -65,11 +63,6 @@ pub fn run(place: Place, task: Task<'_>) -> Result<ExitCode> {
             return Ok(code);
         }
         Task::Export(export) => write_file(&mut client, &export, &body)?,
-        Task::Shell => {
-            let zone = zone(&mut client)?;
-            term::line(format_args!("Connected to {name}. A change is saved at once."))?;
-            crate::shell::run(&mut Remote { client, zone }, &name, &format!("{name}> "))?;
-        }
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -112,35 +105,26 @@ pub fn zone(client: &mut Client) -> Result<Zone> {
     Ok(Zone::find(&schema.zone)?)
 }
 
-struct Remote {
-    client: Client,
-    zone: Zone,
+pub fn describe(client: &mut Client) -> Result<String> {
+    client.get(Call::Describe, b"")
 }
 
-impl Source for Remote {
-    fn schema(&mut self) -> Result<String> {
-        self.client.get(Call::Describe, b"")
-    }
-
-    fn query(&mut self, query: &str) -> Result<()> {
-        let body = json!({ "query": query, "max_rows": MAX_ROWS }).to_string();
-        match self.client.ask(Call::Query, body.as_bytes())? {
-            Ok(text) => {
-                let rows: Rows = serde_json::from_str(&text)
-                    .context("the database server sent rows in another form")?;
-                table::print(&rows.result(self.zone)?, &mut term::out())?;
-            }
-            Err(refused) => {
-                let place = refused.parts.start.zip(refused.parts.end);
-                print_error(query, place.map(|(start, end)| start..end), &refused.into_error())?;
-            }
+/// Runs a query. `zone` is the one of the database.
+pub fn rows(
+    client: &mut Client,
+    query: &str,
+    max_rows: usize,
+    zone: Zone,
+) -> Result<std::result::Result<QueryResult, Refusal>> {
+    let body = json!({ "query": query, "max_rows": max_rows }).to_string();
+    Ok(match client.ask(Call::Query, body.as_bytes())? {
+        Ok(text) => {
+            let rows: Rows = serde_json::from_str(&text)
+                .context("the database server sent rows in another form")?;
+            Ok(rows.result(zone)?)
         }
-        Ok(())
-    }
-
-    fn save(&mut self, body: &Json) -> Result<Answered> {
-        self.client.save(body)
-    }
+        Err(refused) => Err(refused.into()),
+    })
 }
 
 /// An answer of `/v1/query` with all that the shell shows.

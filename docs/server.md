@@ -408,6 +408,27 @@ and not through `--scope local`. A proxy was tried only with `NO_PROXY` as `127.
 line that sets both names did not run in this form, and nobody tested `no_proxy` in Claude Code. Nobody tried the steps
 on Linux, on Windows or with other agents.
 
+## Use it on the same computer
+
+A server has its database file open, so no other command can open the file. Give the command the address of the server instead:
+
+```bash
+lobster shell unix:$HOME/.lobster-run
+```
+
+| Address | For |
+| --- | --- |
+| `unix:DIR` | a server with [`--socket DIR`](#a-socket-and-no-port). Use this one when you can |
+| `https://127.0.0.1:7600` | a server with TLS. `--server-cert FILE` has its certificate, and no other server gets the token |
+| `http://127.0.0.1:7600` | a server without TLS |
+
+The command asks for a [token](#tokens), or reads it from the private file of `--token-file FILE`. The token decides what you can read and change.
+The addresses work with the commands of the next section, but not with `lobster web-view`. Without a port, it is 7600.
+
+- **At `http://`, nothing proves which program answers.** While your server is stopped, another user of the computer can take the port, and
+  then gets your token. A socket and a certificate prevent this.
+- `http://` and `https://` work only with `127.0.0.1` or `localhost`. For another computer, use `ssh://HOST`.
+
 ## Use it from your computer over SSH
 
 When the server runs on another computer and you can reach that computer with `ssh`, use `ssh://HOST` in the place of the

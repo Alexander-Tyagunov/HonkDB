@@ -236,6 +236,17 @@ fn only_the_server_with_the_certificate_gets_the_token() {
     assert!(text(&wrong.stderr).contains("not the one of --server-cert"), "{wrong:?}");
     assert!(!ask(&[]).status.success());
     shop.is_clean();
+
+    // The same for the port of this computer, which needs no `ssh`.
+    let here = |scheme: &str, cert: &[&str]| {
+        let address = format!("{scheme}://{}", shop.address);
+        let args = [&["query", &address, "orders", "--token-file", "read"], cert].concat();
+        shop.command(&args).output().unwrap()
+    };
+    assert!(here("https", &["--server-cert", &mine[0]]).status.success());
+    let wrong = here("https", &["--server-cert", &other[0]]);
+    assert!(text(&wrong.stderr).contains("not the one of --server-cert"), "{wrong:?}");
+    assert!(!here("http", &[]).status.success());
 }
 
 #[test]
@@ -279,7 +290,7 @@ fn an_address_is_never_an_option_a_file_or_a_program_of_this_folder() {
     }
     fails(&["query", HOST, "orders", "--role", "x"], "The token has its own role");
     fails(&["--key-file", "x", "query", HOST, "orders"], "for a file on this computer");
-    fails(&["query", "db", "orders", "--server-port", "1"], "only for ssh://HOST");
+    fails(&["query", "db", "orders", "--server-port", "1"], "only for a server");
     fails(&["export", HOST, "orders", "-f", "xlsx"], "needs a name");
 
     // The current folder has a program with the name ssh, and PATH leads there.

@@ -11,6 +11,9 @@
 //! With `ssh://HOST`, the socket is the one of our own `ssh`, and the server is on another computer. `ssh`
 //! proves that computer. Only a certificate also proves the server on it.
 //!
+//! A command at the terminal can also use a port of this computer without TLS, as other clients of the
+//! server do. Nothing proves that program then, and the command says so. `lobster web` never does this.
+//!
 //! A program of the same user passes the first check. It can also read the database file.
 
 use std::fs;
@@ -67,6 +70,11 @@ pub enum Server {
         address: SocketAddr,
         connector: TlsConnector,
     },
+    /// A port of this computer without a proof, only for [`crate::remote`].
+    #[cfg(unix)]
+    Here {
+        port: u16,
+    },
 }
 
 impl Server {
@@ -96,6 +104,15 @@ impl Server {
         Ok(Self::Pinned { address, connector: pinned(file)? })
     }
 
+    /// A port of `127.0.0.1`. Without a certificate, the connection has no TLS.
+    #[cfg(unix)]
+    pub fn here(port: u16, cert: Option<&Path>) -> Result<Self> {
+        match cert {
+            Some(file) => Self::pinned((Ipv4Addr::LOCALHOST, port).into(), file),
+            None => Ok(Self::Here { port }),
+        }
+    }
+
     /// The only `Host` that the server accepts here.
     pub fn host(&self) -> &'static str {
         match self {
@@ -103,6 +120,8 @@ impl Server {
             Self::Socket { .. } => SOCKET,
             #[cfg(unix)]
             Self::Tunnel { .. } => LOCAL,
+            #[cfg(unix)]
+            Self::Here { .. } => LOCAL,
             Self::Pinned { .. } => LOCAL,
         }
     }
@@ -119,6 +138,12 @@ impl Server {
                     Some(connector) => secure(connector, Ipv4Addr::LOCALHOST.into(), stream).await,
                     None => Ok(Box::new(stream)),
                 }
+            }
+            #[cfg(unix)]
+            Self::Here { port } => {
+                let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, *port)).await?;
+                stream.set_nodelay(true)?;
+                Ok(Box::new(stream))
             }
             Self::Pinned { address, connector } => {
                 let stream = TcpStream::connect(address).await?;

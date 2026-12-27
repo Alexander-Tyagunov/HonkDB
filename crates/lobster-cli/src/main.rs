@@ -21,6 +21,7 @@ mod log;
 mod mcp;
 mod memory;
 mod names;
+mod new_fields;
 mod notes;
 mod owner;
 mod pattern;
@@ -28,6 +29,7 @@ mod pool;
 mod remote;
 mod serve;
 mod shell;
+mod switch;
 mod table;
 mod target;
 mod term;
@@ -51,10 +53,10 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use lobster_core::{
-    DEFAULT_CACHE, Database, Error, InputError, QueryOptions, QueryResult, Snapshot, Zone,
-    write_json_text,
+    DEFAULT_CACHE, Database, Error, InputError, QueryOptions, QueryResult, Snapshot, StoreError,
+    Zone, write_json_text,
 };
-use remote::host::is_remote;
+use remote::address::is_remote;
 use remote::{RemoteArgs, Task};
 use serde_json::{Map, Value as Json};
 use target::Target;
@@ -83,7 +85,7 @@ enum Command {
     Export(export::Args),
     /// Show the collections, fields, links and indexes
     Describe {
-        /// The file, or <ssh://HOST> for a server on another computer
+        /// The file, or the address of a server, <ssh://HOST> or <http://127.0.0.1:7600>
         db: PathBuf,
         #[command(flatten)]
         remote: RemoteArgs,
@@ -128,7 +130,7 @@ enum Command {
     },
     /// Run one query in LobsterQuery and print JSON
     Query {
-        /// The file, or <ssh://HOST> for a server on another computer
+        /// The file, or the address of a server, <ssh://HOST> or <http://127.0.0.1:7600>
         db: PathBuf,
         query: String,
         /// Return at most this number of rows
@@ -193,9 +195,9 @@ enum Command {
     ///
     /// One command can change at most 100,000 records, and all of them are saved or none.
     Write(owner::WriteArgs),
-    /// Query and change a database interactively
+    /// Query and change a database interactively, and make collections
     Shell {
-        /// The file, or <ssh://HOST> for a server on another computer
+        /// The file, or the address of a server, <ssh://HOST> or <http://127.0.0.1:7600>
         db: PathBuf,
         #[command(flatten)]
         remote: RemoteArgs,
@@ -368,7 +370,7 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Query { db, query, max_rows, zone, params, access, remote } => {
             if let Some(place) = remote.place(&db)? {
                 if access.is_given() {
-                    bail!("--role does not work with ssh://. The token has its own role");
+                    bail!("--role does not work with a server. The token has its own role");
                 }
                 let (zone, params) = (zone.as_deref(), params.as_deref());
                 let task = Task::Query { query: &query, max_rows, zone, params };
@@ -402,10 +404,30 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Purge(command) => command.run(open)?,
         Command::Write(command) => return command.run(open),
         Command::File(command) => command.run(open)?,
-        Command::Shell { db, remote } => match remote.place(&db)? {
-            Some(place) => return remote::run(place, Task::Shell),
-            None => shell::run(&mut &open(&db)?, &db.display().to_string(), "lobster> ")?,
-        },
+        Command::Shell { db, remote } => {
+            let mut target = Target::open(&db, &remote, |path| {
+                open(path).map_err(|error| match error.downcast_ref() {
+                    Some(Error::Store(StoreError::Locked)) => error.context(
+                        "an app or a server has this database open. For a server on this computer, use \
+                         its address: lobster shell unix:DIR with --socket DIR of the server, or \
+                         lobster shell http://127.0.0.1:7600",
+                    ),
+                    _ => error,
+                })
+            })?;
+            let next = match target.address() {
+                Some(address) => {
+                    let name = address.name();
+                    term::line(format_args!("Connected to {name}. A change is saved at once."))?;
+                    shell::run(&mut target, &name, &format!("{name}> "))?
+                }
+                None => shell::run(&mut target, &db.display().to_string(), "lobster> ")?,
+            };
+            drop(target);
+            if let Some(next) = next {
+                return next.start();
+            }
+        }
         Command::Mcp { db, allow_writes, web_address, access } => {
             mcp::run(open(&db)?, db, allow_writes, access.access(), web_address)?;
         }
