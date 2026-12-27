@@ -1,6 +1,5 @@
 //! Opening a database file and starting transactions.
 
-use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -59,34 +58,63 @@ pub(crate) struct WriterState {
 
 /// The places in the file that a complete sync made durable. A commit that writes to another place makes
 /// the file longer, or fills a hole in it, and needs a complete sync.
+///
+/// A copy of the file that shares its blocks, such as a snapshot of the file system, gives a known page a
+/// new place at its next write. This code cannot see that, so it relies on the system there: a data sync
+/// must also keep what is needed to read the data.
 #[derive(Default)]
 pub(crate) struct Places {
     /// All known places are before this page.
     end: PageId,
     /// The pages before `end` that perhaps nobody wrote. A transaction can drop a new page before its
     /// commit, and the page is then free and has no place on the disk.
-    unknown: HashSet<PageId>,
+    unknown: Marks,
 }
 
 impl Places {
     /// For a file that was there. Each free page can be a hole.
     fn of_file(meta: &Meta, free: &Freelist) -> Self {
+        let mut unknown = Marks::default();
         let pending = free.pending.iter().flat_map(|batch| &batch.pages);
-        let unknown = free.reusable.iter().chain(pending).copied().collect();
+        free.reusable.iter().chain(pending).for_each(|&id| unknown.set(id));
         Self { end: meta.page_count, unknown }
     }
 
     pub(crate) fn has_all(&self, mut pages: impl Iterator<Item = PageId>) -> bool {
-        pages.all(|id| id < self.end && !self.unknown.contains(&id))
+        pages.all(|id| id < self.end && !self.unknown.has(id))
     }
 
     /// After a complete sync of a commit that wrote `pages`.
     pub(crate) fn add<T>(&mut self, pages: &IdMap<T>, page_count: u64) {
-        for id in pages.keys() {
-            self.unknown.remove(id);
-        }
-        self.unknown.extend((self.end..page_count).filter(|id| !pages.contains_key(id)));
+        pages.keys().for_each(|&id| self.unknown.clear(id));
+        (self.end..page_count)
+            .filter(|id| !pages.contains_key(id))
+            .for_each(|id| self.unknown.set(id));
         self.end = self.end.max(page_count);
+    }
+}
+
+/// A set of pages with one bit for each page of the file, because a file can have millions of free pages.
+#[derive(Default)]
+struct Marks(Vec<u64>);
+
+impl Marks {
+    fn set(&mut self, id: PageId) {
+        let word = (id / 64) as usize;
+        if word >= self.0.len() {
+            self.0.resize(word + 1, 0);
+        }
+        self.0[word] |= 1 << (id % 64);
+    }
+
+    fn clear(&mut self, id: PageId) {
+        if let Some(word) = self.0.get_mut((id / 64) as usize) {
+            *word &= !(1 << (id % 64));
+        }
+    }
+
+    fn has(&self, id: PageId) -> bool {
+        self.0.get((id / 64) as usize).is_some_and(|word| word & (1 << (id % 64)) != 0)
     }
 }
 
