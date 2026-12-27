@@ -65,6 +65,7 @@ New in the web app:
 
 New in the desktop app:
 
+- When a crash stopped an export, its part `FILE.part` stays and stops the next export to that file. The error now says so, and what to do.
 - The app has a new look: a quiet warm gray in place of the dark purple, one sheet for the content, and red only on the main button and on the
   answer of a chart. Exported pages have the same colors.
 - **Rules**, **Rename**, **New field** and **Faster searches** of a collection are in the menu with three dots beside **Add record**, and **Delete**
