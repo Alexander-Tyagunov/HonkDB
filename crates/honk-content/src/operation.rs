@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
 
+use crate::store::{BLOCKS, DOCUMENTS, FACTS, FILES, PUBLIC_FILES, PUBLISHED, TYPES, VERSIONS};
+
 /// Makes or changes a type.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -224,6 +226,18 @@ impl Operation {
             | Self::MoveBlock(_)
             | Self::DeleteBlock(_)
             | Self::RestoreDocument(_) => false,
+        }
+    }
+
+    /// The collections that a client must be able to read. A check of all blocks also tells something
+    /// about them.
+    pub(crate) fn reads(&self) -> &'static [&'static str] {
+        match self {
+            Self::Publish(_) => &[TYPES, DOCUMENTS, BLOCKS, FILES, VERSIONS, PUBLISHED, FACTS],
+            Self::RestoreDocument(_) => &[TYPES, DOCUMENTS, BLOCKS, VERSIONS, PUBLISHED, FACTS],
+            Self::GoBack(_) => &[VERSIONS],
+            Self::EraseVersion(_) => &[VERSIONS, PUBLISHED, FACTS, PUBLIC_FILES],
+            _ => &[TYPES, DOCUMENTS, BLOCKS],
         }
     }
 }

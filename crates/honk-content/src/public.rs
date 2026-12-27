@@ -1,7 +1,7 @@
 //! Makes the public content of a draft.
 
+use std::collections::BTreeMap;
 use std::collections::btree_map::Entry as Place;
-use std::collections::{BTreeMap, BTreeSet};
 
 use honk_core::{File, InputError, Result, Value, sha256_text};
 
@@ -38,7 +38,6 @@ pub(crate) fn make(types: &mut Types, from: &mut impl Source, draft: &Draft) -> 
     let blocks = draft.blocks(from)?;
     let (mut kinds, mut names) = (BTreeMap::new(), BTreeMap::new());
     let (mut media, mut files) = (BTreeMap::new(), Vec::new());
-    let mut documents = BTreeSet::new();
     let mut out = Vec::with_capacity(blocks.len());
     for block in blocks {
         let stored = types.get(from, block.kind)?;
@@ -50,9 +49,7 @@ pub(crate) fn make(types: &mut Types, from: &mut impl Source, draft: &Draft) -> 
         let mut pictures = Vec::new();
         values::references(settings, &settings_out, &mut |kind, id| match kind {
             Kind::Media => pictures.push(id),
-            _ => {
-                documents.insert(id);
-            }
+            _ => {}
         });
         for id in pictures {
             if let Place::Vacant(place) = media.entry(id) {
@@ -74,16 +71,7 @@ pub(crate) fn make(types: &mut Types, from: &mut impl Source, draft: &Draft) -> 
     }
     let body = Body { types: names, media, blocks: out };
     let document = Document::new(kinds, body.blocks.clone(), body.media.clone())?;
-    let root = &document.root().definition;
-    let (is_page, has_template) = (root.head.is_some(), root.template.is_some());
-    let facts = Facts {
-        blocks: body.blocks.len(),
-        bytes: if has_template { document.own_size()? } else { 0 },
-        shows: if has_template { document.uses() } else { Vec::new() },
-        names: documents.into_iter().collect(),
-        is_page,
-        is_part: has_template && !is_page,
-    };
+    let facts = Facts::of(&document, &body.types)?;
     let text = to_text(&body)?;
     Ok(Made { sha256: sha256_text(text.as_bytes()), text, facts, body, files, document })
 }

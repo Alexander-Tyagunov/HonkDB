@@ -1,6 +1,6 @@
 //! A version of the site, and what must be true for all its documents together.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use honk_core::{Result, Snapshot, Value, Writer};
@@ -11,7 +11,8 @@ use crate::definition::{BlockType, wrong};
 use crate::draft::name_of;
 use crate::render::{Document, MAX_BLOCKS, MAX_PAGE, Picture, PublicBlock, too_large, too_many};
 use crate::store::{
-    PUBLISHED, SITE, SITE_ID, Source, VERSIONS, damaged, json_of, missing, number_of, text_of,
+    FACTS, PUBLISHED, SITE, SITE_ID, Source, VERSIONS, damaged, json_of, missing, number_of,
+    text_of,
 };
 
 /// The most documents of a site.
@@ -50,14 +51,32 @@ pub(crate) struct Facts {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shows: Vec<u64>,
     /// All documents in its values.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub names: Vec<u64>,
-    /// It becomes a page of the site.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub is_page: bool,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub names: BTreeSet<u64>,
     /// It is only a part of pages: it has a template and no head.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_part: bool,
+    /// The SHA-256 of its types, by their names.
+    pub types: BTreeMap<String, String>,
+    /// The SHA-256 of its pictures and fonts.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub media: BTreeSet<String>,
+}
+
+impl Facts {
+    pub(crate) fn of(document: &Document, types: &BTreeMap<String, String>) -> Result<Self> {
+        let root = &document.root().definition;
+        let has_template = root.template.is_some();
+        Ok(Self {
+            blocks: document.blocks().len(),
+            bytes: if has_template { document.own_size()? } else { 0 },
+            shows: if has_template { document.uses() } else { Vec::new() },
+            names: document.names(),
+            is_part: has_template && root.head.is_none(),
+            types: types.clone(),
+            media: document.media().values().map(|picture| picture.sha256.clone()).collect(),
+        })
+    }
 }
 
 /// A version of the site.
@@ -115,30 +134,31 @@ pub(crate) fn live(from: &mut impl Source) -> Result<Option<u64>> {
     Ok(values.first().and_then(number_of))
 }
 
-/// The record of a published document or type.
-pub(crate) fn published(
-    from: &mut impl Source,
-    sha256: &str,
-) -> Result<Option<(u64, honk_core::Values)>> {
-    let ids = from.ids(PUBLISHED, "sha256", &Value::Str(sha256.into()))?;
-    let Some(id) = ids.first() else { return Ok(None) };
-    Ok(from.record(PUBLISHED, *id)?.map(|values| (*id, values)))
+/// The id of the record with a SHA-256.
+pub(crate) fn id_of(from: &mut impl Source, collection: &str, sha256: &str) -> Result<Option<u64>> {
+    Ok(from.ids(collection, "sha256", &Value::Str(sha256.into()))?.first().copied())
 }
 
-pub(crate) fn part<T: for<'a> Deserialize<'a>>(
+/// The JSON of a record in [`PUBLISHED`] or [`FACTS`].
+fn part<T: for<'a> Deserialize<'a>>(
     from: &mut impl Source,
+    collection: &str,
     sha256: &str,
-    field: usize,
 ) -> Result<T> {
-    let found = published(from, sha256)?;
-    let json = found.as_ref().and_then(|(_, values)| json_of(values.get(field)?));
+    let id = id_of(from, collection, sha256)?;
+    let values = id.map(|id| from.record(collection, id)).transpose()?.flatten();
+    let json = values.and_then(|values| json_of(values.get(1)?));
     let read = json.and_then(|json| serde_json::from_value(json).ok());
     Ok(read.ok_or_else(|| damaged("a published document is missing"))?)
 }
 
+pub(crate) fn facts(from: &mut impl Source, sha256: &str) -> Result<Facts> {
+    part(from, FACTS, sha256)
+}
+
 /// Reads the content of a published document.
 pub(crate) fn body(from: &mut impl Source, sha256: &str) -> Result<Body> {
-    part(from, sha256, 1)
+    part(from, PUBLISHED, sha256)
 }
 
 /// The published types, each read one time.
@@ -150,7 +170,7 @@ impl PublicTypes {
         if let Some(known) = self.0.get(sha256) {
             return Ok(Arc::clone(known));
         }
-        let definition: Json = part(from, sha256, 1)?;
+        let definition: Json = part(from, PUBLISHED, sha256)?;
         let block = Arc::new(BlockType::new(name, &definition)?);
         self.0.insert(sha256.to_owned(), Arc::clone(&block));
         Ok(block)
@@ -216,7 +236,7 @@ pub(crate) fn check_version(
     for entry in entries {
         let facts = match made.get(&entry.sha256) {
             Some(made) => made.clone(),
-            None => part(writer, &entry.sha256, 2)?,
+            None => facts(writer, &entry.sha256)?,
         };
         all.insert(entry.id, (entry.path.as_str(), facts));
     }

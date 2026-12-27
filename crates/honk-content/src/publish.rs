@@ -17,11 +17,10 @@ use crate::draft::{Batch, check_ids, to_text};
 use crate::operation::{GoBack, Publish};
 use crate::public::{Made, Ready, in_place, make};
 use crate::store::{
-    BLOCKS, DOCUMENTS, Draft, FILES, PUBLIC_FILES, PUBLISHED, SITE, SITE_ID, Source, TYPES,
-    VERSIONS, missing,
+    Draft, FACTS, PUBLIC_FILES, PUBLISHED, SITE, SITE_ID, Source, VERSIONS, missing,
 };
 use crate::values;
-use crate::version::{Entry, Facts, Version, body, check_version, live, published};
+use crate::version::{Entry, Version, body, check_version, facts, id_of, live};
 
 /// The most bytes of the name of a version.
 const MAX_LABEL: usize = 200;
@@ -30,9 +29,6 @@ const MAX_SHOWN: usize = 20;
 
 impl Batch {
     pub(crate) fn publish(&mut self, writer: &mut Writer<'_>, change: &Publish) -> Result<Json> {
-        for collection in [TYPES, DOCUMENTS, BLOCKS, FILES] {
-            writer.check_read(collection)?;
-        }
         let now = live(writer)?;
         if now != change.expected {
             return Err(other_version(now).into());
@@ -91,8 +87,9 @@ impl Batch {
             made.insert(new.sha256.clone(), new);
         }
         entries.sort_by(|a, b| a.path.cmp(&b.path));
-        let facts = made.iter().map(|(sha256, new)| (sha256.clone(), new.facts.clone())).collect();
-        check_version(writer, &entries, &facts)?;
+        let new_facts =
+            made.iter().map(|(sha256, new)| (sha256.clone(), new.facts.clone())).collect();
+        check_version(writer, &entries, &new_facts)?;
         let list = to_text(&entries)?;
         let sha256 = sha256_text(list.as_bytes());
         if change.sha256.as_ref().is_some_and(|expected| *expected != sha256) {
@@ -136,7 +133,7 @@ impl Batch {
         let mut now: HashMap<String, Option<String>> = HashMap::new();
         let mut old = Vec::new();
         for entry in live.iter().filter(|entry| !listed.contains(&entry.id)) {
-            for (name, sha256) in body(writer, &entry.sha256)?.types {
+            for (name, sha256) in facts(writer, &entry.sha256)?.types {
                 if !now.contains_key(&name) {
                     let found = self.types.find(writer, &name)?;
                     now.insert(name.clone(), found.map(|found| found.sha256));
@@ -156,10 +153,10 @@ impl Batch {
     /// Saves a document with its types and files. What is there already stays.
     fn save(&mut self, writer: &mut Writer<'_>, new: &Made) -> Result<()> {
         for (name, sha256) in &new.body.types {
-            if published(writer, sha256)?.is_none() {
+            if id_of(writer, PUBLISHED, sha256)?.is_none() {
                 let stored = self.types.named(writer, name)?;
                 let text = to_text(&stored.block.definition)?;
-                insert_published(writer, sha256, text, &Facts::default())?;
+                insert(writer, PUBLISHED, sha256, text)?;
             }
         }
         for Ready { picture, source, file } in &new.files {
@@ -174,8 +171,9 @@ impl Batch {
                 writer.write_content(PUBLIC_FILES, |w| w.insert(PUBLIC_FILES, None, &values))?;
             }
         }
-        if published(writer, &new.sha256)?.is_none() {
-            insert_published(writer, &new.sha256, new.text.clone(), &new.facts)?;
+        if id_of(writer, PUBLISHED, &new.sha256)?.is_none() {
+            insert(writer, PUBLISHED, &new.sha256, new.text.clone())?;
+            insert(writer, FACTS, &new.sha256, to_text(&new.facts)?)?;
         }
         Ok(())
     }
@@ -196,15 +194,9 @@ fn set_live(writer: &mut Writer<'_>, version: u64) -> Result<()> {
     writer.write_content(SITE, |w| w.update(SITE, SITE_ID, &values))
 }
 
-fn insert_published(
-    writer: &mut Writer<'_>,
-    sha256: &str,
-    text: String,
-    facts: &Facts,
-) -> Result<()> {
-    let facts = to_text(facts)?;
-    let values = [Value::Str(sha256.into()), Value::Json(text.into()), Value::Json(facts.into())];
-    writer.write_content(PUBLISHED, |w| w.insert(PUBLISHED, None, &values)).map(drop)
+fn insert(writer: &mut Writer<'_>, collection: &str, sha256: &str, text: String) -> Result<()> {
+    let values = [Value::Str(sha256.into()), Value::Json(text.into())];
+    writer.write_content(collection, |w| w.insert(collection, None, &values)).map(drop)
 }
 
 fn other_version(now: Option<u64>) -> InputError {

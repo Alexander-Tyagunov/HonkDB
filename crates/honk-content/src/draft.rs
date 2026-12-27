@@ -59,6 +59,9 @@ impl Batch {
             let error = InputError::new("the database has no website content");
             return Err(error.hint("the owner can make it with honk content create").into());
         }
+        for collection in operation.reads() {
+            writer.check_read(collection)?;
+        }
         match operation {
             Operation::SetType(new) => self.set_type(writer, new),
             Operation::DeleteType(old) => self.delete_type(writer, old),

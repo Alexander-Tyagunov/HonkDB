@@ -11,10 +11,11 @@ use crate::draft::{Batch, known, values_of};
 use crate::operation::{EraseVersion, RestoreDocument};
 use crate::place::{GAP, check_root, check_slot, delete_all};
 use crate::store::{
-    BLOCKS, DOCUMENTS, Draft, PUBLIC_FILES, PUBLISHED, Source, VERSIONS, damaged, json_of, missing,
+    BLOCKS, DOCUMENTS, Draft, FACTS, PUBLIC_FILES, PUBLISHED, Source, VERSIONS, damaged, json_of,
+    missing,
 };
 use crate::values;
-use crate::version::{Body, Version, body, live, published};
+use crate::version::{Facts, Version, body, facts, id_of, live};
 
 impl Batch {
     /// The history of the records goes away too, so nothing of the version stays in the database. The
@@ -40,47 +41,29 @@ impl Batch {
         }
         let (mut types, mut files) = (HashSet::new(), HashSet::new());
         for sha256 in &documents {
-            let body = body(writer, sha256)?;
-            types.extend(body.types.into_values());
-            files.extend(body.media.into_values().map(|picture| picture.sha256));
-        }
-        let mut erased = Vec::new();
-        for sha256 in &documents {
-            if let Some((id, _)) = published(writer, sha256)? {
-                erased.push((PUBLISHED, id));
-            }
-        }
-        for (collection, id) in &erased {
-            writer.write_content(collection, |w| w.purge(collection, *id))?;
+            let facts = facts(writer, sha256)?;
+            types.extend(facts.types.into_values());
+            files.extend(facts.media);
+            purge(writer, PUBLISHED, sha256)?;
+            purge(writer, FACTS, sha256)?;
         }
         // A type or a file can be a part of a document that stays.
         if !(types.is_empty() && files.is_empty()) {
-            for id in writer.all(PUBLISHED)? {
-                let values = writer.record(PUBLISHED, id)?;
-                let body = values.as_ref().and_then(|values| json_of(values.get(1)?));
-                let Some(body) = body.and_then(|json| serde_json::from_value::<Body>(json).ok())
-                else {
-                    // A definition of a type is no body.
-                    continue;
-                };
-                body.types.values().for_each(|sha256| {
+            for id in writer.all(FACTS)? {
+                let values = writer.record(FACTS, id)?;
+                let facts = values.and_then(|values| json_of(values.get(1)?));
+                let facts = facts.and_then(|json| serde_json::from_value::<Facts>(json).ok());
+                let facts = facts.ok_or_else(|| damaged("the facts of a document"))?;
+                facts.types.values().for_each(|sha256| {
                     types.remove(sha256);
                 });
-                body.media.values().for_each(|picture| {
-                    files.remove(&picture.sha256);
+                facts.media.iter().for_each(|sha256| {
+                    files.remove(sha256);
                 });
             }
         }
-        for sha256 in &types {
-            if let Some((id, _)) = published(writer, sha256)? {
-                writer.write_content(PUBLISHED, |w| w.purge(PUBLISHED, id))?;
-            }
-        }
-        for sha256 in &files {
-            for id in writer.ids(PUBLIC_FILES, "sha256", &Value::Str(sha256.as_str().into()))? {
-                writer.write_content(PUBLIC_FILES, |w| w.purge(PUBLIC_FILES, id))?;
-            }
-        }
+        types.iter().try_for_each(|sha256| purge(writer, PUBLISHED, sha256))?;
+        files.iter().try_for_each(|sha256| purge(writer, PUBLIC_FILES, sha256))?;
         writer.write_content(VERSIONS, |w| w.purge(VERSIONS, version.id))?;
         Ok(json!({ "version": version.id, "documents": documents.len(), "types": types.len(),
             "media": files.len() }))
@@ -92,9 +75,6 @@ impl Batch {
         writer: &mut Writer<'_>,
         change: &RestoreDocument,
     ) -> Result<Json> {
-        for collection in [VERSIONS, PUBLISHED] {
-            writer.check_read(collection)?;
-        }
         let version = Version::get(writer, change.version)?;
         let entry = version.documents.into_iter().find(|entry| entry.id == change.document);
         let entry = entry.ok_or_else(|| {
@@ -172,5 +152,13 @@ impl Batch {
         }
         self.forget_count(draft.id);
         Ok(json!({ "document": draft.id, "revision": revision, "blocks": body.blocks.len() }))
+    }
+}
+
+/// Deletes a record with its history.
+fn purge(writer: &mut Writer<'_>, collection: &str, sha256: &str) -> Result<()> {
+    match id_of(writer, collection, sha256)? {
+        Some(id) => writer.write_content(collection, |w| w.purge(collection, id)),
+        None => Ok(()),
     }
 }

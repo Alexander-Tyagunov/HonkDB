@@ -11,7 +11,7 @@ use crate::store::{
     BLOCKS, DOCUMENTS, Draft, MAX_LEVELS, PUBLIC_FILES, PUBLISHED, Source, TYPES, Types, VERSIONS,
     damaged, text_of,
 };
-use crate::version::{Body, PublicTypes, Version, live};
+use crate::version::{Body, Facts, PublicTypes, Version, facts, live};
 
 /// What the check found.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -56,7 +56,10 @@ pub fn check(snapshot: &Snapshot) -> Result<Report> {
         let version = Version::get(from, id)?;
         for entry in &version.documents {
             if done.insert(entry.sha256.clone()) {
-                let (body, _) = public.document(snapshot, &entry.sha256)?;
+                let (body, document) = public.document(snapshot, &entry.sha256)?;
+                if facts(from, &entry.sha256)? != Facts::of(&document, &body.types)? {
+                    return Err(damaged("the facts of a published document").into());
+                }
                 check_files(from, &body)?;
             }
         }

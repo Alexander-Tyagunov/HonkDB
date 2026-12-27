@@ -3,7 +3,7 @@
 //! It uses its own stack, so a deep tree cannot use up the stack of the program. The limits for the
 //! work are in [`crate::template`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::slice;
 use std::sync::Arc;
 
@@ -128,15 +128,7 @@ impl Document {
     pub(crate) fn own_size(&self) -> Result<usize, InputError> {
         // The address of the site stands in the head two times.
         const MAX_ORIGIN: usize = 2 * 300;
-        let mut paths = BTreeMap::new();
-        for (i, block) in self.blocks.iter().enumerate() {
-            let settings = &self.kind(i).definition.settings;
-            references(settings, &block.settings, &mut |kind, id| {
-                if kind == Kind::Document {
-                    paths.insert(id, "x".repeat(MAX_PATH));
-                }
-            });
-        }
+        let paths = self.names().into_iter().map(|id| (id, "x".repeat(MAX_PATH))).collect();
         let site = Site { documents: &BTreeMap::new(), paths: &paths, origin: None };
         let mut html = String::new();
         if self.root().definition.head.is_some() {
@@ -144,6 +136,19 @@ impl Document {
         }
         site.write(self, &mut html, false)?;
         Ok(html.len())
+    }
+
+    /// All documents in the values.
+    pub(crate) fn names(&self) -> BTreeSet<u64> {
+        let mut names = BTreeSet::new();
+        for (i, block) in self.blocks.iter().enumerate() {
+            references(&self.kind(i).definition.settings, &block.settings, &mut |kind, id| {
+                if kind == Kind::Document {
+                    names.insert(id);
+                }
+            });
+        }
+        names
     }
 
     /// The documents that this one shows, each as often as it does. The work is the one of a page, but

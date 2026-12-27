@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use honk_content::{
-    Ask, Batch, FILES, Operation, PUBLIC_FILES, PUBLISHED, answer, check, create_in,
+    Ask, Batch, FACTS, FILES, Operation, PUBLIC_FILES, PUBLISHED, answer, check, create_in,
 };
 use honk_core::{Database, File, QueryOptions, Result, Value};
 use serde_json::{Value as Json, json};
@@ -362,6 +362,7 @@ impl Test {
         let count = |name| snapshot.count(snapshot.catalog().collection(name).unwrap()).unwrap();
         assert_eq!(count(PUBLISHED) as usize, bodies.len() + types.len());
         assert_eq!(count(PUBLIC_FILES) as usize, files.len());
+        assert_eq!(count(FACTS) as usize, bodies.len());
     }
 
     fn change_media(&mut self) {

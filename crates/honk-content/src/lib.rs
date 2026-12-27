@@ -40,8 +40,8 @@ pub use path::{FIRST_PAGE, MEDIA, address, check_path};
 pub use read::{Ask, answer};
 pub use render::{Document, MAX_BLOCKS, MAX_PAGE, Page, Picture, PublicBlock, Site};
 pub use store::{
-    BLOCKS, DOCUMENTS, FILES, MAX_LEVELS, PUBLIC_FILES, PUBLISHED, SITE, TYPES, VERSIONS, create,
-    create_in,
+    BLOCKS, DOCUMENTS, FACTS, FILES, MAX_LEVELS, PUBLIC_FILES, PUBLISHED, SITE, TYPES, VERSIONS,
+    create, create_in,
 };
 pub use template::{MAX_NODES, Template};
 pub use values::MAX_SETTINGS;

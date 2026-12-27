@@ -9,7 +9,7 @@ use crate::definition::{BlockType, wrong};
 use crate::draft::{Batch, changed, known, to_text};
 use crate::operation::{DeleteType, SetType};
 use crate::place::check_slot;
-use crate::store::{BLOCKS, Block, DOCUMENTS, Source, StoredType, TYPES};
+use crate::store::{BLOCKS, Block, Source, StoredType, TYPES};
 use crate::values;
 
 /// The most problems that an error lists.
@@ -17,9 +17,6 @@ const MAX_SHOWN: usize = 5;
 
 impl Batch {
     pub(crate) fn set_type(&mut self, writer: &mut Writer<'_>, new: &SetType) -> Result<Json> {
-        for collection in [DOCUMENTS, BLOCKS] {
-            writer.check_read(collection)?;
-        }
         let block = BlockType::new(&new.name, &new.definition)?;
         // This order of the parts is always the same, so the same definition has the same hash.
         let text = to_text(&block.definition)?;
@@ -118,7 +115,6 @@ impl Batch {
         writer: &mut Writer<'_>,
         old: &DeleteType,
     ) -> Result<Json> {
-        writer.check_read(BLOCKS)?;
         let stored = self.types.named(writer, &old.name)?;
         if stored.sha256 != old.expected {
             let error = format!("the type '{}' is another one than you read", old.name);

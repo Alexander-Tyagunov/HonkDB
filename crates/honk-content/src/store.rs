@@ -21,6 +21,9 @@ pub const BLOCKS: &str = "content_blocks";
 pub const FILES: &str = "content_media";
 /// The published documents and types, by their SHA-256.
 pub const PUBLISHED: &str = "content_published";
+/// A few numbers about each published document. A publish looks at the ones of the whole site, and does
+/// not have to read the documents.
+pub const FACTS: &str = "content_facts";
 /// The published pictures and fonts.
 pub const PUBLIC_FILES: &str = "content_public_media";
 /// The versions of the site.
@@ -53,7 +56,7 @@ fn unique(name: &str) -> Field {
     Field { unique: true, ..text(name) }
 }
 
-fn collections() -> [(&'static str, Vec<Field>); 8] {
+fn collections() -> [(&'static str, Vec<Field>); 9] {
     let site = vec![link("live", VERSIONS)];
     [
         (TYPES, vec![unique("name"), text("sha256"), json("definition")]),
@@ -72,7 +75,8 @@ fn collections() -> [(&'static str, Vec<Field>); 8] {
             ],
         ),
         (FILES, vec![unique("name"), Field::new("file", Type::File), text("alt")]),
-        (PUBLISHED, vec![unique("sha256"), json("body"), json("facts")]),
+        (PUBLISHED, vec![unique("sha256"), json("body")]),
+        (FACTS, vec![unique("sha256"), json("facts")]),
         (
             PUBLIC_FILES,
             vec![
