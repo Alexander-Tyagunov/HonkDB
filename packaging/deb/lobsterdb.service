@@ -5,7 +5,10 @@ After=network.target
 RequiresMountsFor=/var/lib/lobsterdb-backup
 
 [Service]
-Type=exec
+# The server says when it has its port. Until then, lobsterdb-backup.service waits: another program can have the port, and
+# would get its token. A large database can need more time to open than the usual limit of 90 seconds.
+Type=notify
+TimeoutStartSec=infinity
 User=lobsterdb
 Group=lobsterdb
 UMask=0077

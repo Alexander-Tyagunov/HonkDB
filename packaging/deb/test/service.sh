@@ -488,6 +488,62 @@ t "and it does not start the server" off enabled
 systemctl start $unit
 t "the server runs" runs
 
+echo "== a backup while another program has the port"
+# It lets connections wait, so the server needs two seconds to see that the port is taken. Then it reads what they sent.
+cat >/tmp/taker.pl <<'E'
+use strict;
+use Socket qw(:DEFAULT SOCK_NONBLOCK);
+socket(my $in, PF_INET, SOCK_STREAM, 0) or die;
+setsockopt($in, SOL_SOCKET, SO_REUSEADDR, 1);
+bind($in, sockaddr_in(7600, INADDR_LOOPBACK)) && listen($in, 0) or die "no port: $!";
+$| = 1;
+print "ready\n";
+while (1) {
+    my @fill;
+    for (1 .. 4) {
+        socket(my $out, PF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+        connect($out, sockaddr_in(7600, INADDR_LOOPBACK));
+        push @fill, $out;
+    }
+    sleep 3;
+    @fill = ();
+    my $end = time + 4;
+    while (time < $end) {
+        my $ready = "";
+        vec($ready, fileno($in), 1) = 1;
+        next unless select($ready, undef, undef, 0.2);
+        accept(my $one, $in) or next;
+        my $wait = "";
+        vec($wait, fileno($one), 1) = 1;
+        next unless select($wait, undef, undef, 0.5);
+        my $text = "";
+        sysread($one, $text, 4096) and print "got: $text\n";
+    }
+}
+E
+chmod 644 /tmp/taker.pl
+systemctl stop $unit
+as nobody perl /tmp/taker.pl >/tmp/taken 2>&1 &
+sleep 1
+t "the other program has the port" grep -q ready /tmp/taken
+# This request shows that the program reads what it gets.
+curl -q -s --noproxy '*' --max-time 8 -H 'X-Test: hello' $at/ >/dev/null
+t "it reads a request" grep -q 'X-Test: hello' /tmp/taken
+before=$(ls $cloud)
+systemctl start --no-block $unit
+starts=$(systemctl show -p NRestarts --value $unit)
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    timeout 4 systemctl start lobsterdb-backup.service >/dev/null 2>&1
+done
+t "systemd started the server again and again" test "$(systemctl show -p NRestarts --value $unit)" -gt "$((starts + 4))"
+t "the other program got no token from 10 backups" no grep -q -i authorization /tmp/taken
+t "and there is no new backup" is "$(ls $cloud)" "$before"
+pkill -x -u nobody perl
+sleep 6
+t "when the port is free, the server runs" runs
+t "and a backup works" backup
+t "it is in the cloud" no is "$(ls $cloud)" "$before"
+
 echo "== the timer, removal and purge"
 # Units that somebody installed by hand before the package had them.
 printf '[Service]\nExecStart=/bin/true\n' >/etc/systemd/system/lobster-backup.service

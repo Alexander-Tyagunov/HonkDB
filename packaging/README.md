@@ -71,7 +71,9 @@ Each test needs a new container or machine, with systemd if the test does not sa
     the memory.
 28. `/etc/fstab` has a disk for one of the two folders that is not mounted: the installation stops and says why.
 29. An encrypted database: the server gets the key before it starts, and does not start without it.
-30. An update of a machine whose owner installed an earlier backup by hand: both go on, and the new timer is off.
+30. A program of another user has port 7600 and lets connections wait, while systemd starts the server again and again. Ten backups in a row do not
+    send the token to it. When the port is free, the server and the backup work again.
+31. An update of a machine whose owner installed an earlier backup by hand: both go on, and the new timer is off.
 
 [deb/test/service.sh](deb/test/service.sh) has the tests that need systemd, for a new container. It removes
 `/usr/sbin/policy-rc.d` there first, because the image of Ubuntu forbids that packages start services.

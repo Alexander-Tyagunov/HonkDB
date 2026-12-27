@@ -16,6 +16,7 @@ pub mod limits;
 mod listen;
 mod load;
 mod metrics;
+mod notify;
 pub mod pictures;
 pub mod place;
 mod planned;
@@ -205,6 +206,7 @@ pub fn run(args: Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> R
     app.hosts = Hosts::new(args.hosts);
     let state = runtime.block_on(async {
         let listeners = Listeners::open(listen, args.socket.as_deref()).await?;
+        notify::ready()?;
         serve(listeners, tls, app, stop_signal()).await
     });
     end(runtime, state)
@@ -326,6 +328,7 @@ async fn serve(
             }
         });
     }
+    notify::stopping();
     drop(listeners);
     watch.abort();
     planned.abort();

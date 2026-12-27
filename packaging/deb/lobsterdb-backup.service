@@ -1,7 +1,8 @@
 [Unit]
 Description=Back up LobsterDB to another place
 Documentation=https://github.com/Alexander-Tyagunov/LobsterDB
-# Without the server, another program can have its port, and would get the token.
+# Without the server, another program can have its port, and would get the token. This is an error when the server is
+# off. A backup waits for a server that starts, and is an error when that fails.
 Requisite=lobsterdb.service
 After=lobsterdb.service network-online.target
 Wants=network-online.target

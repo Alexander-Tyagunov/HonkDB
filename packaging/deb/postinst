@@ -66,8 +66,8 @@ if ! test -d /run/systemd/system; then
     exit 0
 fi
 systemctl daemon-reload
-# systemd counts a start as good before the server opens its port, and starts a server that failed again after two
-# seconds. So the server must run each time that this looks.
+# An owner can have another ExecStart, and systemd starts a server that failed again after two seconds. So the server must
+# run each time that this looks.
 runs() {
     for look in 1 2 3 4 5; do
         sleep 1
