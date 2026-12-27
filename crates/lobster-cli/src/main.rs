@@ -409,7 +409,8 @@ fn run(command: Command) -> Result<ExitCode> {
                 open(path).map_err(|error| match error.downcast_ref() {
                     Some(Error::Store(StoreError::Locked)) => error.context(
                         "an app or a server has this database open. For a server on this computer, use \
-                         its address: lobster shell http://127.0.0.1:7600",
+                         its address: lobster shell unix:DIR with --socket DIR of the server, or \
+                         lobster shell http://127.0.0.1:7600",
                     ),
                     _ => error,
                 })

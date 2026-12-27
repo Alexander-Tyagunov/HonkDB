@@ -67,6 +67,10 @@ pub fn run(
         if !field::agree_to_answer(&tried, roles_can_use, "--roles-can-use")? {
             bail!("nothing was imported");
         }
+        let has_yes = roles_can_use || field::has_question(&tried);
+        for change in structure.iter_mut().filter(|change| change["op"] == "add_fields") {
+            change["roles_can_use"] = has_yes.into();
+        }
     }
     send(client, &structure, &ready.lines, ready.values)?;
     for tab in ready.summary["tabs"].as_array().into_iter().flatten() {
@@ -90,7 +94,7 @@ fn new_fields(before: &Catalog, recipe: &Recipe, tabs: &[Tab]) -> Result<(Catalo
             continue;
         }
         changes.push(json!({
-            "op": "add_fields", "collection": tab.into, "fields": fields, "roles_can_use": true,
+            "op": "add_fields", "collection": tab.into, "fields": fields,
         }));
         after = after.with_fields(&tab.into, &fields);
     }

@@ -5,7 +5,6 @@
 
 mod common;
 
-use std::fs;
 use std::io::Write;
 use std::process::{Output, Stdio};
 
@@ -144,15 +143,17 @@ fn a_wrong_address_or_certificate_gets_no_token() {
         (&[&port, "--server-cert", "a.csv"], "--server-cert"),
         (&[&port, "--server-port", "7600"], "--server-port"),
         (&["unix:tmp"], "tmp"),
-        (&["db"], "http://127.0.0.1:7600"),
+        (&["db"], "lobster shell unix:DIR"),
     ] {
         let args = if args == ["db"] { args.to_vec() } else { [args, &token].concat() };
         let error = bad(&shop, &args);
         assert!(error.contains(reason), "{args:?}: {error}");
     }
-    fs::write(shop.dir.join("wrong"), "lob_marker").unwrap();
-    let wrong = shop.command(&["shell", &port, "--token-file", "clerk"]).output().unwrap();
+    let wrong = shop.command(&["shell", &port, "--token-file", "gone"]).output().unwrap();
     assert_eq!(wrong.status.code(), Some(1));
+    // A script has no question for the token, so it needs the warning too.
+    let output = shell(&shop, &[&port, "--token-file", "read"], ".quit\n");
+    assert!(text(&output.stderr).contains("Nothing proves"), "{output:?}");
     // The commands that need `ssh` or the file say so.
     for args in [&["panel", &port][..], &["check", &port], &["backup", "unix:run", "copy"]] {
         let output = shop.command(args).output().unwrap();

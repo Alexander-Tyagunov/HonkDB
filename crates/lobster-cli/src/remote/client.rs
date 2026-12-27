@@ -67,6 +67,14 @@ impl Access {
             Address::Socket(folder) => (None, Server::socket(folder.clone())?),
             Address::Here(here) => (None, Server::here(here.port, cert)?),
         };
+        if let (Address::Here(_), None) = (&place.address, cert) {
+            // Also for a script, which can run while the server is stopped.
+            eprintln!(
+                "The token goes to the program at this computer, port {}. Nothing proves that it is \
+                 lobster serve. A socket or a certificate does.",
+                place.port
+            );
+        }
         let text = match &place.token_file {
             Some(file) => token_text(file)?,
             None => ask(&place)?,
@@ -82,10 +90,7 @@ fn ask(place: &Place) -> Result<Zeroizing<String>> {
         Address::Ssh(host) => {
             (format!("{host}, port {port}"), "SSH proves the computer, and not the program there.")
         }
-        Address::Here(_) => (
-            format!("this computer, port {port}"),
-            "Nothing proves that it is lobster serve. A socket or a certificate does.",
-        ),
+        Address::Here(_) => (format!("this computer, port {port}"), ""),
         Address::Socket(folder) => (folder.display().to_string(), ""),
     };
     if server_cert.is_none() && !proof.is_empty() {

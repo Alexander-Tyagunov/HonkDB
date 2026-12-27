@@ -144,7 +144,7 @@ fn create(target: &mut Target, text: &str) -> Result<()> {
     let count = fields.as_array().map_or(0, Vec::len);
     let change = json!({ "op": "create_collection", "collection": name, "fields": fields });
     // A role that did not work can work again with the new name.
-    agree_and_send(target, &change, "lobster schema apply --yes")?;
+    agree_and_send(target, change, "lobster schema apply --yes")?;
     let s = if count == 1 { "" } else { "s" };
     term::line(format_args!("made the collection {name} with {count} field{s}"))?;
     Ok(())
@@ -153,11 +153,8 @@ fn create(target: &mut Target, text: &str) -> Result<()> {
 /// `.add tasks done: bool`
 fn add(target: &mut Target, text: &str) -> Result<()> {
     let (name, fields) = name_and_fields(text, ".add tasks done: bool")?;
-    // The yes is the answer to the question.
-    let change = json!({
-        "op": "add_fields", "collection": name, "fields": fields, "roles_can_use": true,
-    });
-    let answer = agree_and_send(target, &change, "lobster field add --roles-can-use")?;
+    let change = json!({ "op": "add_fields", "collection": name, "fields": fields });
+    let answer = agree_and_send(target, change, "lobster field add --roles-can-use")?;
     for field in fields.as_array().into_iter().flatten() {
         let field = field["name"].as_str().unwrap_or_default();
         term::line(format_args!("added the field {field} to {name}"))?;
@@ -197,10 +194,13 @@ fn name_and_fields<'t>(text: &'t str, example: &str) -> Result<(&'t str, Json)> 
 }
 
 /// Tries the change, asks when a role gets something new, and saves it.
-fn agree_and_send(target: &mut Target, change: &Json, option: &str) -> Result<Json> {
-    let tried = target.send(change, true, Form::EXACT)?;
+fn agree_and_send(target: &mut Target, mut change: Json, option: &str) -> Result<Json> {
+    let tried = target.send(&change, true, Form::EXACT)?;
     ensure!(field::agree_to_answer(&tried, false, option)?, "nothing was changed");
-    target.send(change, false, Form::EXACT)
+    if change["op"] == "add_fields" {
+        change["roles_can_use"] = field::has_question(&tried).into();
+    }
+    target.send(&change, false, Form::EXACT)
 }
 
 /// Returns `true` for `insert`, `update` or `delete` with the name of a collection after it. A

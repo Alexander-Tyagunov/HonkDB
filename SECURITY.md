@@ -165,7 +165,7 @@ Only `lobster serve`, `lobster web`, `lobster frames` and `lobster views` use th
 - **At a socket, the system proves the user of the server** before the token goes out, as for `lobster web`. With `https://`, only the
   server with the certificate of `--server-cert` gets the token.
 - **Limit: `http://` has no proof.** Another user of the computer can take the port while the server is stopped, and gets the token. The command says
-  so when it asks for the token. Use a socket when other people have an account.
+  so each time, also with `--token-file`. Use a socket when other people have an account.
 - **A token never goes to a network without a check.** `http://` and `https://` accept only `127.0.0.1` and `localhost`, which the command does not
   look up. Another name, a user or a password in the address is an error, and no error repeats the address.
 - **A change to another database carries nothing over.** `.open` and `.new` close the first one and start the program again, so the second one
