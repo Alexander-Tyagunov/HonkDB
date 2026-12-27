@@ -446,6 +446,29 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
 - The name `frames.localhost` is tested only in Chrome.
 - A program of the same user can read the token of each frame.
 
+### Live views
+
+A live view is one chart that people without an account can read, see [the guide](docs/live-views.md). `lobster serve` makes its page with `--views`, and
+[another program](#the-port-for-live-views) shows it.
+
+- **Only a permitted token publishes, changes or stops a view:** an `admin` token, or one that the owner permitted with `lobster token publish` on the
+  computer of the database. A `write` token alone cannot do it, and an agent has no tool for it. A token with a role of the database cannot even see the list.
+- **A view ends with the right of its token.** The server looks each 5 seconds. A removed token, an old one and one without the right stop their views, and
+  the page is gone. When the server cannot read the list of views or the tokens, it takes all pages away.
+- **No page has single records**, and groups with fewer than 5 records are not shown, as in a [live frame](#the-numbers-of-a-live-frame).
+- **Nothing new goes out by itself.** The definition has the names of the groups and the formulas that the publisher saw. Another name goes into "Other", also
+  when its group is large. Another formula, or another field for the name of a linked record, takes the page away. All queries of a page read one state of the database.
+- **Two digits of each number** are the default. All digits with less than one hour between two readings need a second yes of the publisher.
+- **A view cannot stop the database.** One thread reads one view at a time, for at most 10 seconds and with the memory of one query, and then waits for at
+  least 10 times as long as the reading took. There are at most 50 views. A crash of a reading ends only this reading.
+- **Pages end by themselves.** Each file has its last moment. After a new start, the server first takes away all pages of the earlier one.
+
+What this does not protect:
+
+- Who compares two pages can see what new records added together. Longer times and two digits make this harder, and do not prevent it.
+- Who can write records can change the numbers. Who can change the schema can add a choice to a field, and its name can then be on a page.
+- The settings, with the confirmed names, are beside the database in a private file. This file and the pages are not encrypted.
+
 ### The port for live views
 
 `lobster views serve` sends finished pages to readers. It is the only program of LobsterDB whose port can be for everybody, and it runs on the

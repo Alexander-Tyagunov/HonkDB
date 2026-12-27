@@ -31,6 +31,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 
 - [The server](server.md): requests, tokens, roles, files, history and limits of `lobster serve`.
 - [The web app](web.md): start `lobster web`, add people, and look at and change records in a browser on the same computer.
+- [Live views](live-views.md): show charts that update themselves to other people, at a port that has no way to the data.
 - [Live frames](frames.md): show a plot with its newest numbers in a website on the same computer.
 - [Charts for another computer or a cloud](charts.md): keep charts up to date as web pages in a folder, while the database stays private.
 - [The MCP server](mcp.md): connect an agent, the tools, the rights and the limits for agents.

@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -20,6 +21,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{Result, anyhow, bail, ensure};
 use lobster_core::{Catalog, Database, Date, Timestamp};
 
+use crate::files::with_suffix;
 use crate::reading::{Fitting, Limits, Trouble};
 use crate::view::{Listed, State};
 use crate::{Draft, Id, Label, Preview, Publish, Shelf, View, Views};
@@ -118,6 +120,11 @@ impl Drop for Running {
             let _ = thread.join();
         }
     }
+}
+
+/// The folder for the pages of an owner without a server. It is beside the database.
+pub fn folder(db: &Path) -> PathBuf {
+    with_suffix(db, ".pages")
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

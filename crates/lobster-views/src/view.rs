@@ -207,6 +207,19 @@ pub struct Listed {
     pub new_names: usize,
 }
 
+/// The live views of a server, and what the person who asks can do with them.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct Listing {
+    /// The server makes the pages of live views.
+    pub is_on: bool,
+    /// The person can publish and stop them.
+    pub can_publish: bool,
+    /// The address where readers find them, when the server knows it.
+    pub address: Option<String>,
+    /// All views.
+    pub views: Vec<Listed>,
+}
+
 /// Control characters and all that a person cannot see, which can show a text in another way.
 pub fn is_hidden(c: char) -> bool {
     c.is_control() || is_invisible(c)

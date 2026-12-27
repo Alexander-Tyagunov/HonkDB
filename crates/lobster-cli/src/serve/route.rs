@@ -30,6 +30,12 @@ pub enum Route {
     Backup,
     GetFile,
     PutFile,
+    /// The live views.
+    #[cfg(unix)]
+    Views,
+    /// Publishes, changes or stops one of them.
+    #[cfg(unix)]
+    ChangeViews,
     Mcp,
 }
 
@@ -53,6 +59,10 @@ impl Route {
             "/v1/backup" => Self::Backup,
             "/v1/file" if method == Method::PUT => Self::PutFile,
             "/v1/file" => Self::GetFile,
+            #[cfg(unix)]
+            "/v1/views" if method == Method::POST => Self::ChangeViews,
+            #[cfg(unix)]
+            "/v1/views" => Self::Views,
             "/mcp" => Self::Mcp,
             _ => return None,
         })
@@ -79,12 +89,21 @@ impl Route {
             Self::Backup => ("backup", Method::POST, Some(Role::Admin)),
             Self::GetFile => ("get_file", Method::GET, Some(Role::Read)),
             Self::PutFile => ("put_file", Method::PUT, Some(Role::Write)),
+            #[cfg(unix)]
+            Self::Views => ("views", Method::GET, Some(Role::Read)),
+            // The token also needs the right to publish.
+            #[cfg(unix)]
+            Self::ChangeViews => ("change_views", Method::POST, Some(Role::Read)),
             // The server of the tools looks at the role again before a write.
             Self::Mcp => ("mcp", Method::POST, Some(Role::Read)),
         }
     }
 
     pub fn has_body(self) -> bool {
+        #[cfg(unix)]
+        if self == Self::ChangeViews {
+            return true;
+        }
         matches!(
             self,
             Self::Query

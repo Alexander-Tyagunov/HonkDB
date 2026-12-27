@@ -53,6 +53,8 @@ mod run;
 mod socket;
 mod together;
 mod values;
+#[cfg(unix)]
+mod views;
 mod work;
 
 struct Server {
@@ -113,6 +115,12 @@ impl Server {
         let backups = Some(Backups::new(dir.to_path_buf(), false).unwrap());
         let mut app = App::new(db.clone(), path.clone(), Tokens::of(&path), limits, backups, None);
         app.clock = clock.clone();
+        #[cfg(unix)]
+        if dir.join("views").exists() {
+            let address = Some("https://views.example.com".into());
+            let args = super::views::Args { folder: Some(dir.join("views")), address };
+            app.views = super::views::Board::open(args, &db, &path, 64 << 20);
+        }
         let address = listeners.addresses().unwrap().first().map(ToString::to_string);
         let (stop, stopped) = oneshot::channel();
         let task = tokio::spawn(async move {

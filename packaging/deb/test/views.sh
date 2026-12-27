@@ -19,13 +19,20 @@ as() { runuser -u "$1" -- sh -c "$2" 2>/dev/null; }
 t "the port is closed after the installation" "$(get healthz)" ""
 t "the units are off" "$(systemctl is-enabled $unit.socket)" disabled
 t "the rights of the folder" "$(stat -c '%U:%G %a' $pages)" "lobsterdb:lobsterdb-views 2750"
-as lobsterdb "umask 027; printf '{\"format\":1,\"website\":null,\"until\":99999999999}\n<p>page</p>' >$pages/$id.view; : >$pages/alive"
+# The server takes away pages that it did not make, so it does not run while the test has its own.
+page() {
+    systemctl stop lobsterdb
+    as lobsterdb "umask 027; printf '{\"format\":1,\"website\":null,\"until\":99999999999}\n<p>page</p>' >$pages/$id.view; : >$pages/alive"
+}
+page
 systemctl enable --now $unit.socket 2>/dev/null
 t "a page" "$(get $id)" "<p>page</p>"
 t "no other file" "$(get alive | grep -c 'not available')" 1
 t "the user of the port cannot change a page" "$(as $unit "echo x >$pages/$id.view" && echo changed)" ""
 t "and cannot open the database" "$(as $unit "cat /var/lib/lobsterdb/main.lobster" | wc -c)" 0
 t "the port is only on this computer" "$(ss -Hltn 'sport = 7720' 2>/dev/null | awk '{print $4}')" "127.0.0.1:7720"
+
+systemctl start lobsterdb
 
 # Ends its connection with a reset.
 reset() {
@@ -62,5 +69,6 @@ rm -r $changes
 systemctl daemon-reload
 systemctl reset-failed $unit.service $unit.socket 2>/dev/null
 systemctl start $unit.socket
+page
 t "a page after all this" "$(get $id)" "<p>page</p>"
 exit $wrong

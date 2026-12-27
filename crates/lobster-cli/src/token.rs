@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context, Result, bail};
 use aws_lc_rs::digest::{SHA256, digest};
@@ -51,6 +51,9 @@ pub struct Token {
     pub sha256: String,
     /// The last day, in UTC and as days after 1970-01-01.
     pub last_day: Option<i32>,
+    /// It can publish live views, which people without a token can read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub publish: bool,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -81,6 +84,18 @@ pub enum Command {
     List {
         #[arg(value_parser = crate::remote::local())]
         db: PathBuf,
+    },
+    /// Let a token publish live views, or take this right away with --off. An admin token always has it
+    ///
+    /// Everybody whom the network lets reach the port of live views can read them, without a token.
+    #[cfg(unix)]
+    Publish {
+        #[arg(value_parser = crate::remote::local())]
+        db: PathBuf,
+        name: String,
+        /// Take the right away. The live views of this token stop
+        #[arg(long)]
+        off: bool,
     },
     /// Remove a token. A server that runs refuses it from the next request
     Remove {
@@ -116,12 +131,24 @@ pub fn run(command: Command) -> Result<()> {
                 };
                 let role = format!("{:?}", token.role).to_lowercase();
                 let role = token.only.unwrap_or(role);
-                writeln!(out, "{}  {role}  {end}", token.name)?;
+                let publish = if token.publish { "  can publish live views" } else { "" };
+                writeln!(out, "{}  {role}  {end}{publish}", token.name)?;
+            }
+        }
+        #[cfg(unix)]
+        Command::Publish { db, name, off } => {
+            permit_publish(&db, &name, !off)?;
+            let can = if off { "cannot" } else { "can" };
+            writeln!(out, "{name} {can} publish live views now")?;
+            if off {
+                say_stop(&db, &name)?;
             }
         }
         Command::Remove { db, name } => {
             remove(&db, &name)?;
             writeln!(out, "removed {name}")?;
+            #[cfg(unix)]
+            say_stop(&db, &name)?;
         }
     }
     Ok(())
@@ -153,6 +180,7 @@ pub fn add(
         only: only.map(str::to_owned),
         sha256: hash(&secret),
         last_day: days.map(|days| Date::today().days() + i32::from(days)),
+        publish: false,
     };
     change(db, |file| {
         if file.tokens.iter().any(|token| token.name == name) {
@@ -162,6 +190,37 @@ pub fn add(
         Ok(())
     })?;
     Ok(secret)
+}
+
+/// A name can have two tokens for a short time, and the right belongs to the name.
+#[cfg(unix)]
+fn permit_publish(db: &Path, name: &str, can: bool) -> Result<()> {
+    change(db, |file| {
+        let mut own = file.tokens.iter_mut().filter(|token| token.name == name).peekable();
+        own.peek().with_context(|| format!("there is no token '{name}'"))?;
+        for token in own {
+            if can && token.only.is_some() {
+                bail!(
+                    "a token with a role of the database sees only some records. It cannot publish"
+                );
+            }
+            token.publish = can;
+        }
+        Ok(())
+    })
+}
+
+/// Tells how many live views end with the right of a token.
+#[cfg(unix)]
+fn say_stop(db: &Path, name: &str) -> Result<()> {
+    let views = lobster_views::Views::of(db).all()?;
+    let is_own =
+        |view: &&lobster_views::View| view.by.as_deref() == Some(name) && view.stopped.is_none();
+    let count = views.iter().filter(is_own).count();
+    if count > 0 {
+        eprintln!("The server stops its live views within some seconds: {count}");
+    }
+    Ok(())
 }
 
 /// What a look into the database tells about a role.
@@ -289,6 +348,16 @@ impl Token {
         let role = self.only.clone()?;
         Some(Access { role, user: self.name.clone() })
     }
+
+    /// Whether this client can show numbers of the database to people without a token.
+    #[cfg(unix)]
+    pub fn can_publish(&self) -> bool {
+        self.only.is_none() && (self.publish || self.role == Role::Admin)
+    }
+
+    fn is_valid(&self) -> bool {
+        self.last_day.is_none_or(|day| Date::today().days() <= day)
+    }
 }
 
 /// The tokens of a server that runs. It reads the file again after a change.
@@ -319,6 +388,19 @@ impl Tokens {
     }
 
     fn find_hash(&self, hash: &str) -> Result<Option<Token>> {
+        let loaded = self.load()?;
+        Ok(loaded.by_hash.get(hash).filter(|token| token.is_valid()).cloned())
+    }
+
+    /// Whether a valid token with this name can publish live views.
+    #[cfg(unix)]
+    pub fn can_publish(&self, name: &str) -> Result<bool> {
+        let is_good = |token: &Token| token.name == name && token.is_valid() && token.can_publish();
+        Ok(self.load()?.by_hash.values().any(is_good))
+    }
+
+    /// Reads the file again after a change.
+    fn load(&self) -> Result<MutexGuard<'_, Loaded>> {
         let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
         let stamp = fs::metadata(&self.path).and_then(|file| stamp(&file)).ok();
         if stamp.is_none() || stamp != loaded.stamp {
@@ -327,9 +409,7 @@ impl Tokens {
             let by_hash = tokens.into_iter().map(|token| (token.sha256.clone(), token)).collect();
             *loaded = Loaded { stamp, by_hash };
         }
-        let today = Date::today().days();
-        let token = loaded.by_hash.get(hash);
-        Ok(token.filter(|token| token.last_day.is_none_or(|day| today <= day)).cloned())
+        Ok(loaded)
     }
 
     pub fn is_empty(&self) -> bool {

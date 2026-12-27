@@ -35,8 +35,10 @@ use tokio::task::JoinSet;
 
 use super::stream::Stream;
 use crate::log;
+use crate::panel::input_end;
 use crate::serve::limits::network;
 use crate::serve::tls::Tls;
+use crate::term::line;
 use crate::web::user;
 
 /// All connections. Each one has at most one page and the buffer of a request in the memory.
@@ -84,6 +86,10 @@ pub struct Args {
     /// The most KiB that all readers together get in a second. A public port can cost traffic
     #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(256..))]
     kib_per_second: u32,
+    /// For another program: print the address as one line of JSON, and stop when the standard input
+    /// ends
+    #[arg(long, conflicts_with = "socket_from_system")]
+    app: bool,
 }
 
 pub fn run(args: &Args) -> Result<()> {
@@ -124,7 +130,13 @@ pub fn run(args: &Args) -> Result<()> {
     runtime.block_on(async {
         let listener = TcpListener::from_std(listener)?;
         log::line(&serde_json::json!({ "event": "start", "address": address.to_string() }));
-        port.run(listener).await;
+        if args.app {
+            line(format_args!("{}", serde_json::json!({ "address": address.to_string() })))?;
+        }
+        tokio::select! {
+            () = port.run(listener) => {}
+            () = input_end(), if args.app => {}
+        }
         Ok(())
     })
 }

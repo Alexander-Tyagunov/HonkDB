@@ -92,6 +92,11 @@ fn has_dns_name(certificate: &[u8], name: &str) -> bool {
 #[cfg(unix)]
 fn warn_if_open(key: &Path) {
     use std::os::unix::fs::PermissionsExt;
+    // systemd opens these files to one user with a list that the mode does not show.
+    let of_systemd = std::env::var_os("CREDENTIALS_DIRECTORY");
+    if of_systemd.is_some_and(|folder| key.starts_with(folder)) {
+        return;
+    }
     let Ok(file) = key.metadata() else { return };
     if file.permissions().mode() & 0o077 != 0 {
         let path = key.display();

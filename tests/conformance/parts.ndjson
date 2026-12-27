@@ -35,6 +35,7 @@
 {"kind": "address", "name": "/v1/info", "sdk": "yes"}
 {"kind": "address", "name": "/v1/describe", "sdk": "yes"}
 {"kind": "address", "name": "/v1/schema", "sdk": "yes"}
+{"kind": "address", "name": "/v1/views", "sdk": "no: a draft for the apps"}
 {"kind": "address", "name": "/v1/rules", "sdk": "no: a draft for the lobster command"}
 {"kind": "address", "name": "/v1/query", "sdk": "yes"}
 {"kind": "address", "name": "/v1/export", "sdk": "yes"}
