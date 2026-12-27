@@ -8,7 +8,7 @@ use std::net::TcpStream;
 use std::process::Command;
 
 use super::*;
-use crate::panel::Programs;
+use crate::web_view::Programs;
 
 #[path = "../../../lobster-cli/tests/common/dir.rs"]
 mod dir;
@@ -158,7 +158,7 @@ fn a_cloud_database_is_open_like_a_file() {
     let name = remote.far_value("customers | sort id | take 1 | select name");
     remote.wait(&name);
     assert!(remote.shop.has(PLACE));
-    for only_for_a_file in ["Add record", "Import a file", "Admin panel", "New collection"] {
+    for only_for_a_file in ["Add record", "Import a file", "Open Web view", "New collection"] {
         assert!(!remote.shop.has(only_for_a_file), "{only_for_a_file}");
     }
 

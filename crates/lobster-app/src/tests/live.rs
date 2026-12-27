@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use super::remote::{Remote, program};
 use super::*;
-use crate::panel::Programs;
+use crate::web_view::Programs;
 
 impl Shop {
     /// Opens the export of a plot of the orders.

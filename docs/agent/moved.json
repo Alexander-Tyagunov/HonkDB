@@ -25,6 +25,7 @@
  "charts-gcp#take-a-page-away-in-an-emergency": "live-views#when-a-page-is-gone",
  "deploy#1-build-the-image-and-copy-it": "deploy#1-build-the-package-and-copy-it",
  "deploy-gcp#6-copy-the-image-and-connect": "deploy-gcp#6-copy-the-package-and-connect",
+ "install#the-admin-panel": "install#the-web-view",
  "security#charts-as-files": "security#live-views",
  "server#the-container": "server#docker-for-local-development"
 }

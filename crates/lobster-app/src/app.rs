@@ -7,20 +7,20 @@ use lobster_plot::Plot;
 
 use crate::cited::{Citation, CitedQuery};
 use crate::cloud::Place;
-use crate::panel::{Closed, Panel, Programs};
 use crate::share::{self, Picture};
 use crate::shot;
 use crate::start::Start;
 use crate::task::{FILE_FAULT, Task, finished};
 use crate::theme::{palette, shadow};
 use crate::values::Values;
+use crate::web_view::{Closed, Programs, WebView};
 use crate::workspace::Workspace;
 
 /// How long a message stays, in seconds.
 const NOTICE_TIME: f64 = 4.0;
 /// The time for a text about possible damage, or with steps that the person must do.
 const WARNING_TIME: f64 = 30.0;
-const NO_PANEL: &str = "The admin panel cannot open an encrypted database yet. This comes later.";
+const NO_WEB_VIEW: &str = "The Web view cannot open an encrypted database yet. This comes later.";
 const RECOVERED: &str = "One part of this file is damaged, and the app uses the copy. This is normal \
                          after a power cut. If there was none, the last change can be missing: check \
                          your disk.";
@@ -37,8 +37,8 @@ pub struct App {
 enum Screen {
     Start(Start),
     Open(Box<Workspace>),
-    /// The admin panel has the database.
-    Panel(Box<Panel>),
+    /// The Web view has the database.
+    WebView(Box<WebView>),
 }
 
 /// What a view asks the window to do.
@@ -71,8 +71,8 @@ pub enum Action {
     Changed(String),
     /// Like `Changed`, but the text has the steps after a purge and stays longer.
     Purged(String),
-    /// Closes the database here, and opens the admin panel for it.
-    Panel,
+    /// Closes the database here, and opens the Web view for it.
+    WebView,
     /// Closes the database.
     Close,
     /// Reads all data of a database on another computer again.
@@ -128,16 +128,16 @@ impl App {
                             break;
                         }
                         Action::Reload => workspace.reload(),
-                        Action::Panel if workspace.is_encrypted() => {
+                        Action::WebView if workspace.is_encrypted() => {
                             self.notice =
-                                Some((NO_PANEL.into(), ui.input(|i| i.time) + NOTICE_TIME));
+                                Some((NO_WEB_VIEW.into(), ui.input(|i| i.time) + NOTICE_TIME));
                         }
-                        Action::Panel => {
+                        Action::WebView => {
                             let path = workspace.path().to_owned();
-                            // This closes the database, because the panel needs the file alone.
+                            // This closes the database, because the Web view needs the file alone.
                             self.screen = Screen::Start(Start::default());
-                            let panel = Panel::start(ui, path, &self.programs);
-                            self.screen = Screen::Panel(Box::new(panel));
+                            let web_view = WebView::start(ui, path, &self.programs);
+                            self.screen = Screen::WebView(Box::new(web_view));
                             break;
                         }
                         Action::Upgrade => {
@@ -167,12 +167,12 @@ impl App {
                     }
                 }
             }
-            Screen::Panel(panel) => {
-                if let Some(Closed(message)) = panel.show(ui) {
+            Screen::WebView(web_view) => {
+                if let Some(Closed(message)) = web_view.show(ui) {
                     let until = ui.input(|i| i.time) + NOTICE_TIME;
                     self.notice = message.map(|message| (message, until));
                     let mut start = Start::default();
-                    start.open(ui, panel.path.clone());
+                    start.open(ui, web_view.path.clone());
                     self.screen = Screen::Start(start);
                 }
             }
@@ -231,9 +231,9 @@ impl App {
     }
 
     #[cfg(all(test, unix))]
-    pub fn panel(&self) -> Option<&Panel> {
+    pub fn web_view(&self) -> Option<&WebView> {
         match &self.screen {
-            Screen::Panel(panel) => Some(panel),
+            Screen::WebView(web_view) => Some(web_view),
             _ => None,
         }
     }

@@ -48,9 +48,9 @@ turn off Gatekeeper.
 
 To remove it, delete the app and the link in `/usr/local/bin`. Your databases stay where you saved them.
 
-### The admin panel
+### The Web view
 
-Open a database in the app, and select **Open admin panel**. The app closes the database and opens [the web app](web.md)
+Open a database in the app, and select **Open Web view**. The app closes the database and opens it in [the web app](web.md)
 in your browser, and you are signed in. Only this computer can reach it. To end it, select **Stop** in the app. The app
 then opens the database again. [Start it from the desktop app](web.md#start-it-from-the-desktop-app) has the details.
 
@@ -60,7 +60,7 @@ then opens the database again. [Start it from the desktop app](web.md#start-it-f
 is not always open: after some changes, the older version cannot open a file any more. See
 [Before you use a newer version](backup.md#before-you-use-a-newer-version).
 
-1. Close the app with Command-Q. Stop `lobster panel`, `lobster serve` and `lobster web` with Control-C, if they run.
+1. Close the app with Command-Q. Stop `lobster web-view`, `lobster serve` and `lobster web` with Control-C, if they run.
 2. Copy each database that you need, while no program uses it.
 3. Compare the checksum of the new disk image as above, and open it.
 4. Drag **LobsterDB** to **Applications**, and select **Replace**.
@@ -104,7 +104,7 @@ time. [Tokens](server.md#tokens) shows how to write it to a file and not to the 
 sudo -u lobsterdb lobster token add /var/lib/lobsterdb/main.lobster laptop --role read
 ```
 
-From your own computer, `lobster panel ssh://HOST` opens the database in your browser, and `lobster shell ssh://HOST` asks
+From your own computer, `lobster web-view ssh://HOST` opens the database in your browser, and `lobster shell ssh://HOST` asks
 queries, see [Use it from your computer over SSH](server.md#use-it-from-your-computer-over-ssh). A program needs a tunnel:
 
 ```bash

@@ -34,10 +34,10 @@ use tokio::task::JoinSet;
 use super::share::{Place, Shares};
 use super::stream::Stream;
 use crate::log;
-use crate::panel::input_end;
 use crate::serve::tls::Tls;
 use crate::term::line;
 use crate::web::user;
+use crate::web_view::input_end;
 
 const MOST_HEAD: usize = 8 << 10;
 /// For the handshake, the request and the complete answer. Then the connection ends in any case.
