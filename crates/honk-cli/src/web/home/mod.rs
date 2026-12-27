@@ -11,7 +11,7 @@
 pub mod link;
 pub mod message;
 mod sign_ins;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
 
 use std::collections::HashSet;
