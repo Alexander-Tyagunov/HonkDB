@@ -215,7 +215,8 @@ An AVIF picture with a gain map or a crop is refused too.
 
 A setting of the type `file` takes all that is no picture and no font, for example a 3D shape or a page with a plot. Such a file goes out exactly as it is, with at most 25 MB. HonkDB does not look into it, so the dry run of a
 publish lists each new one in `files_as_uploaded`. Look at them before you publish. All that starts as a picture or a film is refused here, also when it is damaged or has a format that the site does not take,
-because it can have the data of a camera.
+because it can have the data of a camera. A picture with other bytes before its start does not look like one, and goes out with all its data. So look at
+each file in the list.
 
 **The file always gets the ending `.bin`.** With `.html` or `.svg`, a file that somebody uploaded would run as a part of your website, with all its rights. So your script reads the file and shows it.
 

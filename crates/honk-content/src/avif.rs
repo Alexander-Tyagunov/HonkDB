@@ -17,6 +17,8 @@ use std::ops::Range;
 const MAX_PARTS: usize = 10_000;
 /// The most items of a picture. A large one is a grid of smaller ones.
 const MAX_ITEMS: usize = 1000;
+/// The most ids in all links together. A picture needs one for each item, and few more.
+const MAX_LINKED: usize = 10_000;
 /// The most boxes with pixels. Each piece of an item is compared with all of them.
 const MAX_DATA: usize = 100;
 /// The most bytes of the list of formats at the start.
@@ -206,11 +208,14 @@ fn links(file: &mut Copy<'_>, list: &Range<usize>) -> Option<Vec<Link>> {
     let mut read = Numbers::new(file.from, list);
     let size = if read.version()? == 0 { 2 } else { 4 };
     file.keep(list.start..read.at);
-    let mut links = Vec::new();
+    let (mut links, mut left) = (Vec::new(), MAX_LINKED);
     for part in boxes(file.from, read.at..list.end)? {
         let mut read = Numbers::new(file.from, &part.body);
         let from = read.next(size)?;
-        let to = (0..read.next(2)?).map(|_| read.next(size)).collect::<Option<_>>()?;
+        let count = read.next(2)?;
+        // Before the ids are kept, because a damaged file can have millions of them.
+        left = left.checked_sub(usize::try_from(count).ok()?)?;
+        let to = (0..count).map(|_| read.next(size)).collect::<Option<_>>()?;
         if read.at != part.body.end {
             return None;
         }
@@ -486,6 +491,13 @@ mod tests {
             assert!(first_gone != second_gone, "exactly one is a part of the picture");
             assert!(if first_gone { kept(&second) } else { kept(&first) });
             assert!(clean(&new).unwrap().0 == new);
+        }
+        // A list with too many ids is refused, also when its lines are good.
+        for (lines, is_good) in [(3, true), (4, false)] {
+            let line = [&b"\0\0\x17\x7Ccdsc\0\x01\x0B\xB8"[..], &[0; 6000]].concat();
+            let bytes = [&[0; 4][..], &line.repeat(lines)].concat();
+            let mut file = Copy { from: &bytes, out: vec![0; bytes.len()] };
+            assert_eq!(links(&mut file, &(0..bytes.len())).is_some(), is_good);
         }
         // The kind of a layer cannot be another text.
         let at = CAMERA.windows(9).position(|part| part == b"auxiliary").unwrap();
