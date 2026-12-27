@@ -1,4 +1,4 @@
-"""Attack tests of scripts/examples.py. They never start lobster or a real cloud tool.
+"""Attack tests of scripts/examples.py. They never start honk or a real cloud tool.
 
 Each program here is a stand-in: a short script in a temporary folder that writes down that it was called.
 """
@@ -18,48 +18,48 @@ from unittest import mock
 sys.dont_write_bytecode = True
 import examples
 
-GOOD = "lobster check shop.lobster"
+GOOD = "honk check shop.honk"
 CALLED = '#!/bin/bash\nprintf "%s\\n" "$0 $*" >> "{log}"\n'
 TOOLS = ("aws az gcloud terraform curl wget ssh brew apt npm pip cargo rustup sudo doas launchctl systemctl docker rm "
-         "sh bash zsh env xargs eval python3 node open osascript lobster").split()
+         "sh bash zsh env xargs eval python3 node open osascript honk").split()
 
 # {bin} is the folder with the stand-ins.
 REFUSED = [
     # Cloud tools, installation, package managers, rights, services and deletion.
     "aws s3 ls", "az login", "gcloud auth list", "terraform apply", "curl https://example.com", "ssh db.example.com",
-    "brew install lobster", "apt install lobster", "npm ci", "pip install lobster", "cargo install lobster",
-    "sudo lobster check shop.lobster", "launchctl list", "systemctl start lobster", "docker run lobster",
-    "rm shop.lobster",
+    "brew install honk", "apt install honk", "npm ci", "pip install honk", "cargo install honk",
+    "sudo honk check shop.honk", "launchctl list", "systemctl start honk", "docker run honk",
+    "rm shop.honk",
     # Ways around the list.
     "sh -c 'aws s3 ls'", "bash -c 'aws s3 ls'", "zsh -c 'aws s3 ls'", "env aws s3 ls",
-    "env lobster check shop.lobster", "xargs aws", "eval 'aws s3 ls'", "python3 -c 'print(1)'", "sh script.sh",
-    "source script.sh", ". script.sh", "./lobster check shop.lobster", "{bin}/aws s3 ls",
-    "{bin}/lobster check shop.lobster", "../lobster check shop.lobster", "alias lobster=aws", "exec aws", "command aws",
-    "\\lobster check shop.lobster", "'aws' s3 ls", "LOBSTER_KEY_FILE=key lobster check shop.lobster",
-    "PATH={bin} lobster check shop.lobster", "Lobster check shop.lobster", "lobster.sh check shop.lobster",
+    "env honk check shop.honk", "xargs aws", "eval 'aws s3 ls'", "python3 -c 'print(1)'", "sh script.sh",
+    "source script.sh", ". script.sh", "./honk check shop.honk", "{bin}/aws s3 ls",
+    "{bin}/honk check shop.honk", "../honk check shop.honk", "alias honk=aws", "exec aws", "command aws",
+    "\\honk check shop.honk", "'aws' s3 ls", "HONK_KEY_FILE=key honk check shop.honk",
+    "PATH={bin} honk check shop.honk", "Honk check shop.honk", "honk.sh check shop.honk",
     # Characters of a shell.
-    "lobster check shop.lobster; aws s3 ls", "lobster check shop.lobster && aws s3 ls",
-    "lobster check shop.lobster || aws s3 ls", "lobster check shop.lobster | aws", "lobster check shop.lobster & aws",
-    "lobster check $(aws s3 ls)", "lobster check `aws s3 ls`", "lobster check <(aws s3 ls)", "lobster check $HOME",
-    "lobster check shop.lobster > a.txt", "lobster check < shop.lobster", 'lobster check "$(aws s3 ls)"',
-    "lobster check *.lobster", "lobster check {a,b}.lobster", "lobster check shop.lobster # aws",
-    "lobster check 'shop.lobster", "lobster check 'shop'.lobster", "lobster check  shop.lobster",
-    " lobster check shop.lobster", "lobster check shop.lobster ", "lobster check\tshop.lobster",
-    "lobster\u00a0check shop.lobster", "",
+    "honk check shop.honk; aws s3 ls", "honk check shop.honk && aws s3 ls",
+    "honk check shop.honk || aws s3 ls", "honk check shop.honk | aws", "honk check shop.honk & aws",
+    "honk check $(aws s3 ls)", "honk check `aws s3 ls`", "honk check <(aws s3 ls)", "honk check $HOME",
+    "honk check shop.honk > a.txt", "honk check < shop.honk", 'honk check "$(aws s3 ls)"',
+    "honk check *.honk", "honk check {a,b}.honk", "honk check shop.honk # aws",
+    "honk check 'shop.honk", "honk check 'shop'.honk", "honk check  shop.honk",
+    " honk check shop.honk", "honk check shop.honk ", "honk check\tshop.honk",
+    "honk\u00a0check shop.honk", "",
     # Files outside of the folder.
-    "lobster check /etc/passwd", "lobster check ../shop.lobster", "lobster check ~/shop.lobster",
-    "lobster check a/b.lobster", "lobster check '/etc/passwd'", "lobster check '~/shop.lobster'", "lobster check ..",
-    "lobster check .", "lobster check -", "lobster export shop.lobster orders --output /tmp/a.csv",
+    "honk check /etc/passwd", "honk check ../shop.honk", "honk check ~/shop.honk",
+    "honk check a/b.honk", "honk check '/etc/passwd'", "honk check '~/shop.honk'", "honk check ..",
+    "honk check .", "honk check -", "honk export shop.honk orders --output /tmp/a.csv",
     # Commands and options that are not in the list.
-    "lobster", "lobster serve shop.lobster", "lobster mcp shop.lobster", "lobster user add shop.lobster claude",
-    "lobster user remove shop.lobster claude", "lobster purge shop.lobster users 7", "lobster upgrade shop.lobster",
-    "lobster restore a.lobster b.lobster --replace", "lobster repair shop.lobster --remove",
-    "lobster key new lobster.key", "lobster history shop.lobster --keep none",
-    "lobster check shop.lobster --key-file lobster.key", "lobster check shop.lobster --help",
-    "lobster check --key-file=lobster.key shop.lobster", "lobster history shop.lobster --limit",
-    "lobster history shop.lobster --limit 5 --limit 6", "lobster history shop.lobster --limit -1",
-    "lobster check shop.lobster other.lobster", "lobster query shop.lobster", "lobster query shop.lobster '--role'",
-    "lobster query shop.lobster ''", "lobster history shop.lobster customers x",
+    "honk", "honk serve shop.honk", "honk mcp shop.honk", "honk user add shop.honk claude",
+    "honk user remove shop.honk claude", "honk purge shop.honk users 7", "honk upgrade shop.honk",
+    "honk restore a.honk b.honk --replace", "honk repair shop.honk --remove",
+    "honk key new honk.key", "honk history shop.honk --keep none",
+    "honk check shop.honk --key-file honk.key", "honk check shop.honk --help",
+    "honk check --key-file=honk.key shop.honk", "honk history shop.honk --limit",
+    "honk history shop.honk --limit 5 --limit 6", "honk history shop.honk --limit -1",
+    "honk check shop.honk other.honk", "honk query shop.honk", "honk query shop.honk '--role'",
+    "honk query shop.honk ''", "honk history shop.honk customers x",
 ]
 
 
@@ -83,7 +83,7 @@ class TestRefusals(unittest.TestCase):
             mock.patch.object(examples, "MARKS", self.marks),
             mock.patch.object(examples, "start", self.start),
             mock.patch.object(examples, "can_block", lambda: None),
-            mock.patch.object(examples, "program", lambda: self.bin / "lobster"),
+            mock.patch.object(examples, "program", lambda: self.bin / "honk"),
             mock.patch.object(examples.docs, "documents", lambda: [self.page]),
             mock.patch.dict(os.environ, {"PATH": str(self.bin)}),
         ):
@@ -127,11 +127,11 @@ class TestRefusals(unittest.TestCase):
     def test_an_example_without_a_mark_does_not_run(self):
         self.assertIsNone(self.run_marks([GOOD, "aws s3 ls"], []))
         self.assert_no_call()
-        self.assertIsNone(self.run_marks([GOOD, "lobster demo a.lobster"], [self.mark(GOOD)]))
-        self.assertEqual([call.args[1] for call in self.start.call_args_list], [["check", "shop.lobster"]])
+        self.assertIsNone(self.run_marks([GOOD, "honk demo a.honk"], [self.mark(GOOD)]))
+        self.assertEqual([call.args[1] for call in self.start.call_args_list], [["check", "shop.honk"]])
 
     def test_a_mark_must_fit_the_page(self):
-        other = "lobster demo shop.lobster"
+        other = "honk demo shop.honk"
         for marks in (
             [self.mark(other)],
             [self.mark(GOOD), self.mark(GOOD)],
@@ -139,7 +139,7 @@ class TestRefusals(unittest.TestCase):
             [{"page": "../docs/page.md", "command": GOOD}],
             [self.mark(GOOD) | {"shell": True}],
             [{"page": "docs/page.md"}],
-            [{"page": "docs/page.md", "command": ["lobster", "check", "shop.lobster"]}],
+            [{"page": "docs/page.md", "command": ["honk", "check", "shop.honk"]}],
             [GOOD],
             {"all": True},
         ):
@@ -187,7 +187,7 @@ SCRIPT = '(allow process-exec* (literal "/bin/bash"))'
 
 @unittest.skipUnless(sys.platform == "darwin", "the sandbox is a part of macOS")
 class TestStart(unittest.TestCase):
-    """`start` with a stand-in in the place of lobster."""
+    """`start` with a stand-in in the place of honk."""
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -207,7 +207,7 @@ class TestStart(unittest.TestCase):
 
     def test_the_environment_is_new(self):
         names = ("AWS_ACCESS_KEY_ID AWS_PROFILE AZURE_CONFIG_DIR GOOGLE_APPLICATION_CREDENTIALS GH_TOKEN HTTPS_PROXY "
-                 "https_proxy SSH_AUTH_SOCK LOBSTER_KEY_FILE CLOUDSDK_CONFIG DYLD_INSERT_LIBRARIES BASH_ENV").split()
+                 "https_proxy SSH_AUTH_SOCK HONK_KEY_FILE CLOUDSDK_CONFIG DYLD_INSERT_LIBRARIES BASH_ENV").split()
         with mock.patch.dict(os.environ, {name: "marker" for name in names}):
             code, output = self.start("environment")
         self.assertEqual(code, 0, output)
@@ -216,7 +216,7 @@ class TestStart(unittest.TestCase):
         # The shell of the stand-in adds the last four itself.
         self.assertLessEqual(found, {"PATH", "HOME", "TMPDIR", "PWD", "OLDPWD", "SHLVL", "_"})
         self.assertIn(f'PATH="{self.root}/bin"', output)
-        self.assertEqual([path.name for path in (self.root / "bin").iterdir()], ["lobster"])
+        self.assertEqual([path.name for path in (self.root / "bin").iterdir()], ["honk"])
 
     def test_the_network_is_blocked(self):
         with socket.create_server(("127.0.0.1", 0)) as server:

@@ -5,8 +5,8 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LobsterDB, a database in one file</title>
-<meta name="description" content="LobsterDB is a small, fast database for people, small businesses and AI agents. It keeps your data in one file and needs no server.">
+<title>HonkDB, a database in one file</title>
+<meta name="description" content="HonkDB is a small, fast database for people, small businesses and AI agents. It keeps your data in one file and needs no server.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#111110" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#F6F5F3" media="(prefers-color-scheme: light)">
@@ -20,7 +20,7 @@
 <body>
 <a class="skip" href="#content">Skip the animation</a>
 <header class="top">
-  <a class="name" href="#top"><img src="img/icon.svg" width="32" height="32" alt="">LobsterDB</a>
+  <a class="name" href="#top"><img src="img/icon.svg" width="32" height="32" alt="">HonkDB</a>
   <nav aria-label="Main">
     <a href="docs/index.html">Documents</a>
     <a href="tools.html">SDKs and tools</a>
@@ -35,18 +35,18 @@
     <section class="step hero">
       <div class="words">
         <h1>A database in one file</h1>
-        <p>Keep your customers, orders and bills together, and ask questions about them. You can use LobsterDB as an app, from the command line, or through an AI agent. There is no server to set up.</p>
+        <p>Keep your customers, orders and bills together, and ask questions about them. You can use HonkDB as an app, from the command line, or through an AI agent. There is no server to set up.</p>
         <p class="actions"><a class="press" href="#start">Try the demo shop</a> <a href="#orders">See how a question works</a></p>
       </div>
       <picture class="photo">
         <source srcset="img/step-0-dark.webp" media="(prefers-color-scheme: dark)">
-        <img src="img/step-0-light.webp" width="1600" height="1000" loading="lazy" alt="The LobsterDB lobster, with a hat and a blue scarf, is a cloud of small dots in front of mountains of dots.">
+        <img src="img/step-0-light.webp" width="1600" height="1000" loading="lazy" alt="The HonkDB mascot, with a hat and a blue scarf, is a cloud of small dots in front of mountains of dots.">
       </picture>
     </section>
     <section class="step" id="orders">
       <div class="words">
         <h2>Each dot is one order</h2>
-        <p>These are the 31,500 orders of the demo shop that comes with LobsterDB. A higher dot is an order with a larger total. Which country brings in the most money?</p>
+        <p>These are the 31,500 orders of the demo shop that comes with HonkDB. A higher dot is an order with a larger total. Which country brings in the most money?</p>
         <ol class="query">
           <li class="new"><code>orders</code> <span>31,500 rows</span></li>
         </ol>
@@ -88,7 +88,7 @@
     <section class="step answer">
       <div class="words">
         <h2>The US brought in the most</h2>
-        <p>474,289.73 from 2,211 paid orders. To find that, LobsterDB used an index on the status and never read the other 23,675 orders.</p>
+        <p>474,289.73 from 2,211 paid orders. To find that, HonkDB used an index on the status and never read the other 23,675 orders.</p>
         <ol class="query">
           <li><code>orders</code> <span>31,500 rows</span></li>
           <li><code>| where status = "paid"</code> <span>7,825 rows</span></li>
@@ -120,7 +120,7 @@
     <section class="pair">
       <div class="words">
         <h2>Bring your spreadsheet</h2>
-        <p>Drop an Excel, CSV or JSON file on the window. LobsterDB finds the tabs that hold data, the row with the column names, and the type of each column. It suggests where each tab should go.</p>
+        <p>Drop an Excel, CSV or JSON file on the window. HonkDB finds the tabs that hold data, the row with the column names, and the type of each column. It suggests where each tab should go.</p>
         <p>You can change every step before you import. If one row fails, nothing is saved, and the error names the tab and the row. Next month, use the same steps for the new file.</p>
         <p><a href="docs/import.html">Import and export</a></p>
       </div>
@@ -140,19 +140,19 @@
     <section class="agents" id="agents">
       <div class="words">
         <h2>Agents ask the same way you do</h2>
-        <p>One command connects Claude Code or another agent that supports MCP. The agent sees the collections, their links and the query language, LobsterQuery. It can only read until you allow it to write.</p>
-        <pre class="command"><code>claude mcp add shop -- lobster mcp /path/to/my.lobster</code></pre>
+        <p>One command connects Claude Code or another agent that supports MCP. The agent sees the collections, their links and the query language, HonkQuery. It can only read until you allow it to write.</p>
+        <pre class="command"><code>claude mcp add shop -- honk mcp /path/to/my.honk</code></pre>
         <p>An agent that makes a typing error gets a hint it can act on. This is a real answer from the demo shop.</p>
         <p><a href="docs/mcp.html">The MCP server</a> has the tools, the rights and the limits.</p>
       </div>
       <dl class="talk">
         <dt>The agent asks</dt>
         <dd><code>orders | where <mark>statsu</mark> = "paid"</code></dd>
-        <dt>LobsterDB answers</dt>
+        <dt>HonkDB answers</dt>
         <dd><code>unknown field 'statsu'</code> <code>did you mean 'status'?</code></dd>
         <dt>The agent asks again</dt>
         <dd><code>orders | where status = "paid" | agg n = count()</code></dd>
-        <dt>LobsterDB answers</dt>
+        <dt>HonkDB answers</dt>
         <dd><code>7825</code></dd>
       </dl>
     </section>
@@ -166,7 +166,7 @@
         <div>
           <h3>Remember</h3>
           <p>The owner saves a rule about the orders.</p>
-          <pre class="command"><code>lobster memory remember shop.lobster 'refund rule' 'We refund an order for 14 days after the delivery.' --about orders --also 'money back, return' --pinned</code></pre>
+          <pre class="command"><code>honk memory remember shop.honk 'refund rule' 'We refund an order for 14 days after the delivery.' --about orders --also 'money back, return' --pinned</code></pre>
           <p><a href="docs/memory-guide.html">Give an app and its agents a memory</a></p>
         </div>
         <div>
@@ -187,7 +187,7 @@
     <section class="sdks" id="sdks">
       <div class="words">
         <h2>Use it from your program</h2>
-        <p><code>lobster serve</code> shares one file with your team, your website and your agents. Each of them gets a token, and a role can limit it to some collections or to its own records.</p>
+        <p><code>honk serve</code> shares one file with your team, your website and your agents. Each of them gets a token, and a role can limit it to some collections or to its own records.</p>
         <p>There are clients for five languages. None has a release yet, so no package manager has them.</p>
         <p><a href="tools.html">All SDKs and tools</a></p>
       </div>
@@ -197,9 +197,9 @@
           <pre class="command"><code tabindex="0">import os
 from decimal import Decimal
 
-import lobsterdb
+import honkdb
 
-with lobsterdb.Client("http://127.0.0.1:7600", os.environ["LOBSTER_TOKEN"]) as db:
+with honkdb.Client("http://127.0.0.1:7600", os.environ["HONK_TOKEN"]) as db:
     result = db.query(
         "products | where price &gt; $least | sort -price | take 3 | select name, price",
         {"least": Decimal("5.00")},
@@ -210,9 +210,9 @@ with lobsterdb.Client("http://127.0.0.1:7600", os.environ["LOBSTER_TOKEN"]) as d
         </details>
         <details name="language">
           <summary>JavaScript and TypeScript</summary>
-          <pre class="command"><code tabindex="0">import { Client, Param } from "lobsterdb";
+          <pre class="command"><code tabindex="0">import { Client, Param } from "honkdb";
 
-const db = new Client("http://127.0.0.1:7600", process.env.LOBSTER_TOKEN);
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
 const result = await db.query(
   "products | where price &gt; $least | sort -price | take 3 | select name, price",
   { least: new Param("decimal", "5.00") },
@@ -223,16 +223,16 @@ await db.close();</code></pre>
         </details>
         <details name="language">
           <summary>Go</summary>
-          <pre class="command"><code tabindex="0">db, err := lobsterdb.New("http://127.0.0.1:7600", os.Getenv("LOBSTER_TOKEN"))
+          <pre class="command"><code tabindex="0">db, err := honkdb.New("http://127.0.0.1:7600", os.Getenv("HONK_TOKEN"))
 if err != nil {
 	log.Fatal(err)
 }
 defer db.Close()
-least, err := lobsterdb.ParseDecimal("5.00")
+least, err := honkdb.ParseDecimal("5.00")
 if err != nil {
 	log.Fatal(err)
 }
-result, err := db.Query(context.Background(), lobsterdb.Query{
+result, err := db.Query(context.Background(), honkdb.Query{
 	Text:   "products | where price &gt; $least | sort -price | select name, price",
 	Params: map[string]any{"least": least},
 })
@@ -246,7 +246,7 @@ for _, row := range result.Rows {
         </details>
         <details name="language">
           <summary>Java</summary>
-          <pre class="command"><code tabindex="0">try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+          <pre class="command"><code tabindex="0">try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {
     Result result = db.query("products | where price &gt; $least | sort -price | select name, price",
             Map.of("least", new BigDecimal("5.00")));
     for (List&lt;Object&gt; row : result.rows()) {
@@ -257,7 +257,7 @@ for _, row := range result.Rows {
         </details>
         <details name="language">
           <summary>Rust</summary>
-          <pre class="command"><code tabindex="0">let db = Client::new(&amp;std::env::var("LOBSTER_URL")?, &amp;std::env::var("LOBSTER_TOKEN")?)?;
+          <pre class="command"><code tabindex="0">let db = Client::new(&amp;std::env::var("HONK_URL")?, &amp;std::env::var("HONK_TOKEN")?)?;
 let least: Decimal = "5.00".parse()?;
 let text = "products | where price &gt; $least | sort -price | select name, price";
 let result = db.query(&amp;Query::new(text).param("least", least))?;
@@ -279,10 +279,10 @@ for record in result.records()? {
       </div>
       <ol class="ways">
         <li><h3>Google Cloud</h3><p>The command made a machine there on 27 December 2026, with sample data.</p>
-          <pre class="command"><code>packaging/cloud/create-gcp.sh shop target/release-*/lobsterdb_*_arm64.deb --project MY-PROJECT --plan</code></pre>
+          <pre class="command"><code>packaging/cloud/create-gcp.sh shop target/release-*/honkdb_*_arm64.deb --project MY-PROJECT --plan</code></pre>
           <p><a href="docs/deploy-gcp.html">Guide for Google Cloud</a></p></li>
         <li><h3>AWS</h3><p>Nobody has run this one on AWS yet. Start with sample data.</p>
-          <pre class="command"><code>packaging/cloud/create-aws.sh shop target/release-*/lobsterdb_*_arm64.deb --region us-east-1 --plan</code></pre>
+          <pre class="command"><code>packaging/cloud/create-aws.sh shop target/release-*/honkdb_*_arm64.deb --region us-east-1 --plan</code></pre>
           <p><a href="docs/deploy-aws.html">Guide for AWS</a></p></li>
         <li><h3>Azure</h3><p>There is no command for Azure. The guide has each step, and nobody has tried it on Azure yet.</p>
           <p><a href="docs/deploy-azure.html">Guide for Azure</a></p></li>
@@ -310,12 +310,12 @@ for record in result.records()? {
     <section class="pair text">
       <div class="words">
         <h2>If the power goes out</h2>
-        <p>A change is on the disk before LobsterDB says that it is saved. A test simulates a power cut at each step of a save and then opens the file again. The file must hold the last complete save or the one before it.</p>
+        <p>A change is on the disk before HonkDB says that it is saved. A test simulates a power cut at each step of a save and then opens the file again. The file must hold the last complete save or the one before it.</p>
         <p><a href="docs/parallel-use.html">Parallel use and crashes</a></p>
       </div>
       <div class="words">
         <h2>If you need the old state</h2>
-        <p><code>lobster backup</code> copies the database while others write to it, and reads the copy again before it gives the file its name. A restore checks the copy first, and replaces a database only when you say so.</p>
+        <p><code>honk backup</code> copies the database while others write to it, and reads the copy again before it gives the file its name. A restore checks the copy first, and replaces a database only when you say so.</p>
         <p><a href="docs/backup.html">Back up and restore</a></p>
       </div>
     </section>
@@ -323,8 +323,8 @@ for record in result.records()? {
     <section class="limits">
       <div class="words">
         <h2>What is missing today</h2>
-        <p>LobsterDB is at version 0.2.0 and has no release yet. Try it with test data.</p>
-        <p>Before you store real data, read <a href="#security">what LobsterDB does not protect</a>.</p>
+        <p>HonkDB is at version 0.2.0 and has no release yet. Try it with test data.</p>
+        <p>Before you store real data, read <a href="#security">what HonkDB does not protect</a>.</p>
       </div>
       <ul>
         <li>There is no download. You build it with Rust, on a Mac or on Linux. Nobody has run the current version on Windows.</li>
@@ -336,27 +336,27 @@ for record in result.records()? {
 
     <section class="limits" id="security">
       <div class="words">
-        <h2>What LobsterDB does not protect</h2>
+        <h2>What HonkDB does not protect</h2>
         <p>These are the main limits. The page <a href="docs/security.html">Security</a> has the full list.</p>
       </div>
       <ul>
         <li>The file is not encrypted unless you choose it. The encryption is experimental, because no cryptography specialist has reviewed it. Use the disk encryption of your computer too.</li>
         <li>Tokens and roles work only through the server. A person who has the file itself can read all of it if it is not encrypted, and can change it.</li>
-        <li>A file from another person can have triggers and scheduled actions that change your records. <code>lobster describe</code> shows them.</li>
+        <li>A file from another person can have triggers and scheduled actions that change your records. <code>honk describe</code> shows them.</li>
         <li>An agent can obey text that somebody wrote into a record. Let it write only when you trust the data.</li>
         <li>What an agent reads goes to the company that runs its model.</li>
-        <li>LobsterDB does not look for viruses in the files that you store.</li>
-        <li>A deleted record stays in the history for a time. <code>lobster purge</code> removes it from the history, but not from your backups.</li>
+        <li>HonkDB does not look for viruses in the files that you store.</li>
+        <li>A deleted record stays in the history for a time. <code>honk purge</code> removes it from the history, but not from your backups.</li>
       </ul>
     </section>
 
     <section class="start" id="start">
-      <img src="img/lobster.svg" width="280" height="280" loading="lazy" alt="">
+      <img src="img/mascot.svg" width="280" height="280" loading="lazy" alt="">
       <div class="words">
         <h2>Try the demo shop</h2>
         <p>The source code is not public yet. If you have a copy, install <a href="https://rustup.rs">Rust</a> and open a terminal in the folder of the code. The first build takes a few minutes.</p>
         <ol>
-          <li><p>Start the app, then select <strong>Create a demo shop</strong>.</p><pre class="command"><code>cargo run --release -p lobster-app</code></pre></li>
+          <li><p>Start the app, then select <strong>Create a demo shop</strong>.</p><pre class="command"><code>cargo run --release -p honk-app</code></pre></li>
           <li><p>Select <strong>Ask a query</strong> and paste the question from this page.</p><pre class="command"><code>orders | where status = "paid" | group customer.country | agg revenue = sum(total) | sort -revenue</code></pre></li>
           <li><p>Go on with your own data: <a href="docs/start.html">Start</a> takes about ten minutes.</p></li>
         </ol>
@@ -369,7 +369,7 @@ for record in result.records()? {
     <nav aria-label="Learn"><p>Learn</p><ul>
       <li><a href="docs/start.html">Start</a></li>
       <li><a href="docs/install.html">Install</a></li>
-      <li><a href="docs/query-guide.html">Learn LobsterQuery</a></li>
+      <li><a href="docs/query-guide.html">Learn HonkQuery</a></li>
       <li><a href="docs/index.html">All documents</a></li></ul></nav>
     <nav aria-label="Build"><p>Build</p><ul>
       <li><a href="tools.html">SDKs and tools</a></li>
@@ -385,7 +385,7 @@ for record in result.records()? {
       <li><a href="docs/limits.html">Limits</a></li>
       <li><a href="docs/changes.html">Changes</a></li></ul></nav>
   </div>
-  <p>LobsterDB has the Apache 2.0 licence. This website sets no cookies and loads nothing from other sites. If you select the button below, your browser stores your choice.</p>
+  <p>HonkDB has the Apache 2.0 licence. This website sets no cookies and loads nothing from other sites. If you select the button below, your browser stores your choice.</p>
   <button class="motion" type="button">Show still pictures</button>
 </footer>
 </body>

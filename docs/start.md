@@ -1,10 +1,10 @@
 # Start
 
-LobsterDB keeps data in *collections*, such as customers and orders. A collection is like a sheet of a spreadsheet: a
+HonkDB keeps data in *collections*, such as customers and orders. A collection is like a sheet of a spreadsheet: a
 *record* is one row, and a *field* is one column. A *link* in an order points to its customer.
 
 This takes about ten minutes. You make a small shop with customers and orders, ask questions, and connect
-an agent. All data is in one file, `my.lobster`.
+an agent. All data is in one file, `my.honk`.
 
 ## Install
 
@@ -12,14 +12,14 @@ There is no download yet. You need [Rust](https://rustup.rs). The branch `main` 
 branch `m2-links`:
 
 ```bash
-git clone --branch m2-links https://github.com/Alexander-Tyagunov/LobsterDB.git && cd LobsterDB
+git clone --branch m2-links https://github.com/Alexander-Tyagunov/HonkDB.git && cd HonkDB
 ```
 
 ```bash
-cargo install --locked --path crates/lobster-cli
+cargo install --locked --path crates/honk-cli
 ```
 
-The app needs no installation: `cargo run --release -p lobster-app`. Each step below also works in the app.
+The app needs no installation: `cargo run --release -p honk-app`. Each step below also works in the app.
 **Help** in the app has these documents, also without the internet.
 Close the app before you use a command, because one program at a time can have the file open.
 
@@ -36,22 +36,22 @@ printf 'id,name,country\n1,Ada,UK\n2,Grace,US\n3,Linus,FI\n' > customers.csv
 printf 'customer,status,total,placed\n1,paid,120.50,2026-12-01\n1,open,30,2026-12-05\n2,paid,75.25,2026-12-06\n' > orders.csv
 ```
 
-Make a database and import them. LobsterDB finds the type of each column. A column with the `id` of another
+Make a database and import them. HonkDB finds the type of each column. A column with the `id` of another
 collection becomes a link, and `--choice` allows only the texts that are in the file:
 
 ```bash
-lobster new my.lobster
+honk new my.honk
 ```
 
 ```bash
-lobster import my.lobster customers.csv --into customers
+honk import my.honk customers.csv --into customers
 ```
 
 ```bash
-lobster import my.lobster orders.csv --into orders --link customer=customers --choice status
+honk import my.honk orders.csv --into orders --link customer=customers --choice status
 ```
 
-`lobster describe my.lobster` shows the result:
+`honk describe my.honk` shows the result:
 
 ```text
 customers (3 records)
@@ -66,7 +66,7 @@ orders (3 records)
   placed: date
 ```
 
-For an Excel file with several tabs, `lobster import my.lobster shop.xlsx` suggests what to do with each tab.
+For an Excel file with several tabs, `honk import my.honk shop.xlsx` suggests what to do with each tab.
 See [Import and export](import.md).
 
 ## Ask
@@ -74,11 +74,11 @@ See [Import and export](import.md).
 A query reads from left to right, and a dot follows a link:
 
 ```bash
-lobster query my.lobster 'orders | where status = "paid" | select customer.name, total | sort -total'
+honk query my.honk 'orders | where status = "paid" | select customer.name, total | sort -total'
 ```
 
 ```bash
-lobster query my.lobster 'customers | where not has(orders) | select name'
+honk query my.honk 'customers | where not has(orders) | select name'
 ```
 
 The first one gives Ada with 120.5 and Grace with 75.25. The second one gives Linus, who has no orders. The answer is
@@ -88,7 +88,7 @@ one line of JSON. `columns` has the names, and `rows` the values in the same ord
 {"columns":["customer.name","total"],"types":["string","decimal"],"rows":[["Ada","120.5"],["Grace","75.25"]],"stats":{"plan":"scan orders, then filter","rows":2,"truncated":false,"scanned":3,"elapsed_us":198}}
 ```
 
-`lobster shell my.lobster` is the place to try more of [LobsterQuery](lobsterquery.md). It also
+`honk shell my.honk` is the place to try more of [HonkQuery](honkquery.md). It also
 [makes collections and changes records](commands.md#use-the-shell).
 
 ## Take a mistake back
@@ -96,16 +96,16 @@ one line of JSON. `columns` has the names, and `rows` the values in the same ord
 A new database keeps its history for 90 days. This shows each change with its number:
 
 ```bash
-lobster history my.lobster
+honk history my.honk
 ```
 
 Here, change 3 is the import of the orders. This takes it back:
 
 ```bash
-lobster undo my.lobster 3
+honk undo my.honk 3
 ```
 
-An undo is a change too, so `lobster undo my.lobster 4` brings the orders back. The history is not a backup:
+An undo is a change too, so `honk undo my.honk 4` brings the orders back. The history is not a backup:
 [make one](backup.md).
 
 ## Connect an agent
@@ -113,12 +113,12 @@ An undo is a change too, so `lobster undo my.lobster 4` brings the orders back. 
 For Claude Code, with the complete path of your file:
 
 ```bash
-claude mcp add shop -- lobster mcp /home/me/my.lobster
+claude mcp add shop -- honk mcp /home/me/my.honk
 ```
 
 The agent can read the complete database, and what it reads goes to the service that runs its model. So do not connect
 it to data that must stay on your computer. It can change data only after you add `--allow-writes` before the path. For
-other agents, use the command `lobster mcp` with the path as a local MCP server. [The MCP server](mcp.md) has the tools,
+other agents, use the command `honk mcp` with the path as a local MCP server. [The MCP server](mcp.md) has the tools,
 the rights and the limits.
 
 ## Go on

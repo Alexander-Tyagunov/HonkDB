@@ -1,0 +1,12 @@
+[package]
+name = "honk-store"
+description = "Copy-on-write B+tree storage engine for HonkDB"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+repository.workspace = true
+
+[lints]
+workspace = true

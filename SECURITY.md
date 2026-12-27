@@ -1,6 +1,6 @@
 # Security
 
-LobsterDB reads files, queries and imports that can come from an attacker. This document tells what
+HonkDB reads files, queries and imports that can come from an attacker. This document tells what
 it protects, how we test that, and what stays your responsibility. No software is impenetrable, and
 we do not claim that this one is.
 
@@ -20,13 +20,13 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | An Excel file | Full memory from a small file, a fault in the reader | The import unpacks all parts first and throws them away: at most 2 GiB, and 256 MiB for the list of texts. At most 1 GiB of text in the cells. It runs no macro and no formula, and opens no link. A panic of the library at a damaged file becomes an error. |
 | Exported data | A text that Excel runs as a formula | In CSV, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it, also after spaces or invisible signs, and also for the signs of full width such as `=` with the number U+FF1D. A program that splits a CSV file at semicolons or tabs can still make a formula from the middle of a text: quotes around the text prevent it only in the first column. In Excel, all texts have the type text, so this format is the safe one for data from others. The file is only for its owner. The command never replaces a file, and the app only after the question of the system. |
 | A pattern (regular expression) | Endless work, full memory | The search has no way back in the text. Its size, memory and time have limits: see [patterns](#patterns) |
-| An exported chart | Numbers that a person did not want to share, a file that runs code, full memory from long names | The dialog lists the fields that leave the database, and says that the rights of LobsterDB do not protect the file. For a scatter plot, the 3D view of single records and a plot of the lowest or highest values, it says for each type of file that the values of single records are in it. The points of such a file have the order of their shown values, so they do not tell the order of the records. The file has only what the chart shows: the small groups inside of "Other" have no names in it, the numbers are rounded, and exact numbers are a separate choice. A plot of one number shows all its digits, so each of its files has them. In CSV, each text that starts with `=`, `+`, `-`, `@`, a tab or a line break gets a `'` before it, also when it has only digits, when spaces or invisible signs are before the sign, or when the sign has its wide form. A text with a semicolon or a tab has quotes around it, which help only in the first column, as for records. An SVG file has only shapes and escaped text: no script, no link and no address. A web page has the same, a table and one style sheet. Its policy forbids all other content (`default-src 'none'` and the hash of the style sheet), and the code to put it into a website gives a frame without rights (`sandbox=""`). The page of a 3D view also has one script, so that a reader can turn it. Its policy permits only the hashes of this script and of the style sheet. The numbers are in one block of JSON without a less-than sign, the script puts each text on the page as text, and the frame permits only scripts (`sandbox="allow-scripts"`), so it cannot reach the website around it. The page of the 3D view of single records has the values of each point: rounded numbers, exact dates and the name of its group. It has no id and no hidden axis. The dialog says that a person cannot take back a shared page. A PNG file has only the pixels of the chart, and the app waits while a dialog or a hint is over it. No file says who made it, or where: no name, path or address in its metadata. Each name in a file has at most 200 characters, with `…` in place of its end, and no invisible sign that changes the direction of a text or that no script needs. Two names that look equal, also when they differ only in invisible signs, get a number or the id of their record. A file has at most 8 MiB, and that of single records 64 MiB: the work stops there with a message. |
-| An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 40,000 bytes in an answer (a picture can have 4.7 MB), 256 MiB of memory and 30 seconds for each call. One client can make 10 calls a second, with bursts of up to 60, and use only a part of the places for queries. `lobster mcp` opens no network port. [docs/mcp.md](docs/mcp.md) has all limits. |
-| An agent that writes | Wrong changes, hidden traces | The history shows each change with the name of the token and the values before it, and the owner can take it back. An agent cannot remove a part of the history without an `admin` token, and `lobster mcp` never lets it. |
-| A trigger | Hidden or endless writes, a server that waits | It is LobsterQuery with writes to this database: no files, no network, no loop. It does not start itself. One write starts at most 8 of them, which change at most 10,000 records in 1 second with 64 MiB of memory. All triggers of one request have 5 seconds. Over a limit, nothing is saved. Only the owner or a token with the role `admin` can save one; `describe` shows all of them, and an answer lists those that ran. |
+| An exported chart | Numbers that a person did not want to share, a file that runs code, full memory from long names | The dialog lists the fields that leave the database, and says that the rights of HonkDB do not protect the file. For a scatter plot, the 3D view of single records and a plot of the lowest or highest values, it says for each type of file that the values of single records are in it. The points of such a file have the order of their shown values, so they do not tell the order of the records. The file has only what the chart shows: the small groups inside of "Other" have no names in it, the numbers are rounded, and exact numbers are a separate choice. A plot of one number shows all its digits, so each of its files has them. In CSV, each text that starts with `=`, `+`, `-`, `@`, a tab or a line break gets a `'` before it, also when it has only digits, when spaces or invisible signs are before the sign, or when the sign has its wide form. A text with a semicolon or a tab has quotes around it, which help only in the first column, as for records. An SVG file has only shapes and escaped text: no script, no link and no address. A web page has the same, a table and one style sheet. Its policy forbids all other content (`default-src 'none'` and the hash of the style sheet), and the code to put it into a website gives a frame without rights (`sandbox=""`). The page of a 3D view also has one script, so that a reader can turn it. Its policy permits only the hashes of this script and of the style sheet. The numbers are in one block of JSON without a less-than sign, the script puts each text on the page as text, and the frame permits only scripts (`sandbox="allow-scripts"`), so it cannot reach the website around it. The page of the 3D view of single records has the values of each point: rounded numbers, exact dates and the name of its group. It has no id and no hidden axis. The dialog says that a person cannot take back a shared page. A PNG file has only the pixels of the chart, and the app waits while a dialog or a hint is over it. No file says who made it, or where: no name, path or address in its metadata. Each name in a file has at most 200 characters, with `…` in place of its end, and no invisible sign that changes the direction of a text or that no script needs. Two names that look equal, also when they differ only in invisible signs, get a number or the id of their record. A file has at most 8 MiB, and that of single records 64 MiB: the work stops there with a message. |
+| An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 40,000 bytes in an answer (a picture can have 4.7 MB), 256 MiB of memory and 30 seconds for each call. One client can make 10 calls a second, with bursts of up to 60, and use only a part of the places for queries. `honk mcp` opens no network port. [docs/mcp.md](docs/mcp.md) has all limits. |
+| An agent that writes | Wrong changes, hidden traces | The history shows each change with the name of the token and the values before it, and the owner can take it back. An agent cannot remove a part of the history without an `admin` token, and `honk mcp` never lets it. |
+| A trigger | Hidden or endless writes, a server that waits | It is HonkQuery with writes to this database: no files, no network, no loop. It does not start itself. One write starts at most 8 of them, which change at most 10,000 records in 1 second with 64 MiB of memory. All triggers of one request have 5 seconds. Over a limit, nothing is saved. Only the owner or a token with the role `admin` can save one; `describe` shows all of them, and an answer lists those that ran. |
 | A scheduled action | Writes that nobody sees, a server that waits | The same language as a trigger, and only the owner or a token with the role `admin` can save one. A run changes at most 100,000 records in 5 seconds with 64 MiB of memory. The checks and computed fields of these records have 5 seconds together. It saves nothing when it fails. The log, `/metrics` and the history show each run. |
 | A client with a role of the database | Records that it must not see or change | See [roles](#roles). |
-| A client of `lobster serve` | Use without permission, stolen tokens, a server that stops | See [the server](#the-server). |
+| A client of `honk serve` | Use without permission, stolen tokens, a server that stops | See [the server](#the-server). |
 | A file in a record | A program or a page that runs, a false name, a full disk | At most 25 MiB. The database never opens or shows the content. The server sends each file as a download of the type `application/octet-stream`, with `nosniff` and a policy that permits nothing. The app only saves a copy. A name cannot have a path, no marks that hide its real ending, and no invisible characters. |
 | Text in a record | Prompt injection, control of the terminal | The server tells the agent that values are data and not instructions. Values are only in the results of tools, and a character that nobody sees is written as its code. The shell removes control characters. |
 
@@ -55,7 +55,7 @@ export. The app has no browser engine, does not use the network and never execut
 
 ## The server
 
-Only `lobster serve`, `lobster web`, `lobster frames` and `lobster views` use the network. [docs/server.md](docs/server.md) has all limits.
+Only `honk serve`, `honk web`, `honk frames` and `honk views` use the network. [docs/server.md](docs/server.md) has all limits.
 
 - It listens on `127.0.0.1`, and takes the same port on `[::1]`, or it does not start. It also does not start when another program answers on that port. Another address needs TLS, or a flag that says what is wrong with it.
 - A port on this computer does not tell a client who answers: when the server does not run, another user of the computer can take
@@ -75,7 +75,7 @@ Only `lobster serve`, `lobster web`, `lobster frames` and `lobster views` use th
   attacks through a browser, also when a page makes its own name point to this computer.
 - Time, size, connections, queries, memory and the work of one write have limits, so one client cannot stop the others.
 - Before a part of the server builds something from JSON, one pass counts its values and levels, and refuses a name
-  that is two times in an object. `/v1`, `/mcp` and `lobster mcp` use the same pass. The server reserves memory
+  that is two times in an object. `/v1`, `/mcp` and `honk mcp` use the same pass. The server reserves memory
   for the number of values and for the bytes.
 - A number in a `json` field has at most 1,000 digits and an exponent from -400 to 400. The server sends it back as it was written, and
   some JSON readers fail or need much memory at a larger one.
@@ -96,11 +96,11 @@ Only `lobster serve`, `lobster web`, `lobster frames` and `lobster views` use th
 
 ### The web app
 
-`lobster web` is a second program between a browser and `lobster serve`. It never opens the database.
+`honk web` is a second program between a browser and `honk serve`. It never opens the database.
 [docs/web.md](docs/web.md) shows how to start it.
 
 - **It works only on the same computer.** It refuses another address, also with TLS. Access from other
-  computers needs its own security review first, the open rules of `lobster serve`, and a sandbox of the system for the
+  computers needs its own security review first, the open rules of `honk serve`, and a sandbox of the system for the
   process that reads uploaded files.
 - **Each person has an account with an own token.** The engine thus applies the role, and the history has the
   name. An account cannot be `admin`. `DB.web-accounts` has the token encrypted with AES-256-GCM. The key
@@ -162,7 +162,7 @@ Only `lobster serve`, `lobster web`, `lobster frames` and `lobster views` use th
 
 `unix:DIR`, `http://127.0.0.1:7600` or `https://127.0.0.1:7600` in the place of a database file connects a command with a server on this computer.
 
-- **At a socket, the system proves the user of the server** before the token goes out, as for `lobster web`. With `https://`, only the
+- **At a socket, the system proves the user of the server** before the token goes out, as for `honk web`. With `https://`, only the
   server with the certificate of `--server-cert` gets the token.
 - **Limit: `http://` has no proof.** Another user of the computer can take the port while the server is stopped, and gets the token. The command says
   so each time, also with `--token-file`. Use a socket when other people have an account.
@@ -174,8 +174,8 @@ Only `lobster serve`, `lobster web`, `lobster frames` and `lobster views` use th
 
 ### A database on another computer
 
-`ssh://HOST` in the place of a database file starts the `ssh` of the system. LobsterDB has no SSH code of its own. The web app of
-`lobster web-view ssh://HOST` still works only for browsers on the same computer.
+`ssh://HOST` in the place of a database file starts the `ssh` of the system. HonkDB has no SSH code of its own. The web app of
+`honk web-view ssh://HOST` still works only for browsers on the same computer.
 
 - **SSH proves the computer, and not the server on it.** The check of the host key is always on, also when `~/.ssh/config` turns
   it off. Without a terminal, an unknown key is an error. A program that takes the port of the server on that computer gets the token.
@@ -191,7 +191,7 @@ Only `lobster serve`, `lobster web`, `lobster frames` and `lobster views` use th
   have the rules of the ones for a complete list, and a request without a rule removes nothing. The command shows the old and the new rule of a
   role before it saves, and the server refuses the change when the role has another rule by then. The tools for agents and the web app do not have them.
 - **The address cannot become an option or a command.** The parts have only letters, digits, dots, `-` and `_`, and start with a letter or a
-  digit. No shell gets them from LobsterDB. `ssh` comes from a full path of `PATH`, and never from the current folder.
+  digit. No shell gets them from HonkDB. `ssh` comes from a full path of `PATH`, and never from the current folder.
 - **Options in `~/.ssh/config` cannot weaken the connection in these points:** no shared connection, no process in the background, no
   forwarding of the agent, of X11 or of a network, and no command here or there. `ProxyCommand` and other forwardings stay as they are.
 - **Only this user can use the local end.** It is a socket in a folder with the mode 700, and the web app asks the system for the
@@ -203,10 +203,10 @@ Only `lobster serve`, `lobster web`, `lobster frames` and `lobster views` use th
 - **The administrator of that computer sees all that you send to the server**, with the token. Use a token with only the rights
   that you need, and remove it when you do not trust the computer any more.
 
-The desktop app uses the same connection. It has no code for a network, and starts `lobster app-link` for it:
+The desktop app uses the same connection. It has no code for a network, and starts `honk app-link` for it:
 
-- **The app starts only the `lobster` next to it**, by its full path and never through `PATH`. Both must have the same version.
-- **Only a program that holds both ends can use the link.** It is the input and the output of `lobster app-link`, which must be pipes. There
+- **The app starts only the `honk` next to it**, by its full path and never through `PATH`. Both must have the same version.
+- **Only a program that holds both ends can use the link.** It is the input and the output of `honk app-link`, which must be pipes. There
   is no port, no file and no way to find it. At a terminal, the command ends.
 - **The link has a fixed list of calls.** Of all changes, it knows only a new, a changed and a deleted record, and the last two
   must have the values that the person saw. It has no call for the schema, for scripts, for a purge or for an undo. The app cannot
@@ -236,7 +236,7 @@ The desktop app uses the same connection. It has no code for a network, and star
 - **A change goes out one time.** Without an answer, the app says that nobody knows if it was saved, and the button for a save is gone until
   the person looked at the data of now. The question before a delete names the other computer.
 - **A file from the server goes only to the place that the person selects.** The SHA-256 of a file in a record must fit.
-- **`lobster app-link` and `ssh` end with the app**, also after `kill -9`.
+- **`honk app-link` and `ssh` end with the app**, also after `kill -9`.
 
 ### Files, saves and sign-out in the web app
 
@@ -331,14 +331,14 @@ The desktop app uses the same connection. It has no code for a network, and star
 
 ### What the web app does not protect
 
-- **Do not use `lobster web` without `--tls-cert` on a computer that other people use.** The protection against other
+- **Do not use `honk web` without `--tls-cert` on a computer that other people use.** The protection against other
   programs on the same computer changed, and the security review of the change is not complete.
 - Somebody with a copy of `DB.web-accounts` can try passwords without a limit of the server. Argon2id makes each try
   slow and expensive. Use a long password.
-- While `lobster web` is stopped, another program on this computer can take its port. A tab that is still open then
+- While `honk web` is stopped, another program on this computer can take its port. A tab that is still open then
   shows what that program sends after a reload, for example a false page that asks for the password. Without TLS, the
   browser cannot see the difference. An open tab checks the form of the answers, which stops only a program that is there
-  by accident. One that imitates LobsterDB can get what a person types in this tab. On a shared computer, use `--tls-cert`
+  by accident. One that imitates HonkDB can get what a person types in this tab. On a shared computer, use `--tls-cert`
   with a certificate that the browser trusts.
 - The new address is tested only in Chrome 159. Safari and Firefox are not tested.
 - A stranger who guesses all the time at the name of a person can make a **new** browser of this person wait. After each
@@ -346,7 +346,7 @@ The desktop app uses the same connection. It has no code for a network, and star
 - A program on this computer that sends very many sign-ins at the same time can fill the queue for strangers. It can also
   replace connections that have no session yet. A new browser can then wait or get "busy". People who are signed in, and
   browsers that signed in before, are not affected.
-- When a computer without IPv6 gets it while `lobster web` runs, another program can have the port on `[::1]` for up to
+- When a computer without IPv6 gets it while `honk web` runs, another program can have the port on `[::1]` for up to
   one second.
 - A program on this computer can add a cookie again and again. A person then cannot stay signed in, but the program gets
   no data and no session.
@@ -387,11 +387,11 @@ The desktop app uses the same connection. It has no code for a network, and star
 
 ### Live frames
 
-`lobster frames` shows published charts in the pages of other websites. It is a program of its own and off until the owner
+`honk frames` shows published charts in the pages of other websites. It is a program of its own and off until the owner
 starts it. [docs/frames.md](docs/frames.md) shows how to use it.
 
 - **It works only on the same computer.** It listens on `127.0.0.1` and `[::1]` and has no option for another address. It
-  uses the name `frames.localhost`, which no other program of LobsterDB uses, because browsers share cookies between the
+  uses the name `frames.localhost`, which no other program of HonkDB uses, because browsers share cookies between the
   ports of one name. `Host` must be exactly this name and the port. It does not start on Windows. Each of its commands
   refuses to run as root before it opens a file or a port.
 - **Only a command on this computer publishes, changes or stops a frame.** There is no address for administration. The
@@ -411,7 +411,7 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
   private file and never on the screen.
 - **A key works only at a private Unix socket**, and the port has no address for it. Another program can take the port while
   this one does not run, but it cannot get into the folder of the socket. The program checks the folder and asks the system
-  which user is at the other end, with the same code as `lobster serve`. So the server of the website must run as the same
+  which user is at the other end, with the same code as `honk serve`. So the server of the website must run as the same
   user. A key that comes with the headers of a browser is refused.
 - **A pass works one time and for 5 minutes**, for one frame and one version of it. It is after the hash sign of the
   address, so the browser does not send it with the address, and the page removes it first. A session has at most one hour
@@ -473,10 +473,10 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
 
 ### Live views
 
-A live view is one chart that people without an account can read, see [the guide](docs/live-views.md). `lobster serve` makes its page with `--views`, and
+A live view is one chart that people without an account can read, see [the guide](docs/live-views.md). `honk serve` makes its page with `--views`, and
 [another program](#the-port-for-live-views) shows it.
 
-- **Only a permitted token publishes, changes or stops a view:** an `admin` token, or one that the owner permitted with `lobster user publish` on the
+- **Only a permitted token publishes, changes or stops a view:** an `admin` token, or one that the owner permitted with `honk user publish` on the
   computer of the database. A `write` token alone cannot do it, and an agent has no tool for it. A token with a role of the database cannot even see the list.
 - **A view ends with the right of its token.** The server looks each 5 seconds. A removed token, an old one and one without the right stop their views, and
   the page is gone. When the server cannot read the list of views or the tokens, it takes all
@@ -495,16 +495,16 @@ What this does not protect:
 - Who can write records can change the numbers. Who can change the schema can add a choice to a field, and its name can then be on a page.
 - The settings, with the confirmed names, are beside the database in a private file. This file and the pages are not encrypted.
 
-In the desktop app, the owner of a file publishes without a token. The app starts `lobster views serve` only after a click, at an address of this computer, and
-the program ends with the app. For a server, the app can only list, show, publish, stop and remove views through `lobster app-link`, with the right of its token. It
+In the desktop app, the owner of a file publishes without a token. The app starts `honk views serve` only after a click, at an address of this computer, and
+the program ends with the app. For a server, the app can only list, show, publish, stop and remove views through `honk app-link`, with the right of its token. It
 gives a link to the browser only when the address has the form of a website.
 
 ### The port for live views
 
-`lobster views serve` sends finished pages to readers. It is the only program of LobsterDB whose port can be for everybody, and it runs on the
+`honk views serve` sends finished pages to readers. It is the only program of HonkDB whose port can be for everybody, and it runs on the
 computer of the database. So it has nothing worth taking:
 
-- **It has no way to the data.** It knows no token and no key, opens no connection, and reads only the folder with the pages. `lobster serve`
+- **It has no way to the data.** It knows no token and no key, opens no connection, and reads only the folder with the pages. `honk serve`
   writes this folder and never reads it. A reader never starts a query.
 - **A stranger gets only a page whose name they know.** The name has 128 random bits. All other requests get one equal answer, also those with a
   parameter or with another method. There is no list. The network decides who reaches the port, and the program does not know its readers.
@@ -517,7 +517,7 @@ computer of the database. So it has nothing worth taking:
   most a quarter too, and never wait. The short answers have no limit of traffic: `busy`, `/healthz` and the refusal of a request that is
   not HTTP. The program writes no request to its log.
 
-With the Debian package, systemd keeps the program apart from the database. **The port is closed until root enables `lobsterdb-views.socket`**, and then
+With the Debian package, systemd keeps the program apart from the database. **The port is closed until root enables `honkdb-views.socket`**, and then
 it is open only on this computer:
 
 - The program has a user of its own, who cannot open the database, its settings and its backups, and cannot change a page.
@@ -543,9 +543,9 @@ a file, a dry run or an error text, and the client cannot read the history, the 
 the triggers. The answer to its write has no number of the change and does not name a trigger.
 
 A role whose rule does not work with the schema permits nothing. It never counts as no role, or as a role without a condition. Each request of its
-clients gets the same error before the server reads a name or a record. A role that is gone gives this error too. `lobster user add` makes no token for a
+clients gets the same error before the server reads a name or a record. A role that is gone gives this error too. `honk user add` makes no token for a
 role that does not work when it can open the file. When it cannot, or when the role is not there, it says so. The other clients work. The owner sees the
-role and the reason in the log, in `lobster check` and in `lobster describe`, and can correct or remove it.
+role and the reason in the log, in `honk check` and in `honk describe`, and can correct or remove it.
 
 Until then, only the owner can add or rename a collection or a field, or change a type, a list of choices, a computed field or the time zone. Another client gets one error for
 all names, so it cannot make the role work again and cannot find out which name the rule needs. When a change by the owner makes the role work
@@ -605,21 +605,21 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
 [the roles, triggers and scheduled actions](docs/reviews/roles.md), and at
 [the encryption](docs/reviews/encryption.md). The lists have what they found.
 
-## What LobsterDB does not protect
+## What HonkDB does not protect
 
 - **The file is not encrypted unless you choose it.** Without encryption, a person who can read the file
   can read the data. The [encryption](docs/encryption.md) is experimental: no person who knows
   cryptography has reviewed it. It does not find an earlier page or file that somebody put back. Use the
   disk encryption of your system too.
 - **An old page at its own place is not found.** If a disk loses the write of one page and says
-  nothing, the older page there still has a correct checksum. `lobster check` finds this only when
+  nothing, the older page there still has a correct checksum. `honk check` finds this only when
   the older page does not fit the rest of the data.
 - **The file is not signed.** The checksum finds damage and not a careful change. A person who can
   write a file without encryption can change the data.
 - **A program that opens the file can do everything.** Only the server has tokens. The roles are
   for its clients, and not for a person who has the file.
 - **A file from another person can have triggers and scheduled actions.** They can change or delete
-  records of this file when you write to it or serve it. `lobster describe FILE` shows them.
+  records of this file when you write to it or serve it. `honk describe FILE` shows them.
 - **The hash of a file tells which file it is.** Queries, exports and the history have the SHA-256 of each file that the client can see. It does not
   give the content, but who has a copy of some file can find out that the database has the same one. Keep an export with hashes as private as
   the files.
@@ -636,7 +636,7 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
 - **A picture can have instructions for an agent.** `read_file` sends a PNG, JPEG, GIF or WebP as an image. The bytes decide
   what is a picture, and one with more than one frame gets an error. The server writes before each picture that it is data,
   but a model can still obey a text in it. The picture goes to the company that runs the model, with the place and other
-  data in the file. Give such an agent a role with only the rights that it needs. `lobster serve` reserves the memory
+  data in the file. Give such an agent a role with only the rights that it needs. `honk serve` reserves the memory
   for a picture until the client has it. Pictures always leave a part of this memory free, over all and for each token, but other
   answers can still wait, see the limit. A token has at most two pictures at a time, also one with the role `admin`. **Limit:** clients that
   read large pictures slowly can still make the pictures of other tokens wait, and these then get an error that says "try again".
@@ -646,17 +646,17 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
   and a large waiting answer can delay the small answers of other tokens for up to 10 s. A token with the role `admin` did not wait and still gets its pictures, and nobody gets data of another token. Such a client can keep its answer for up to 4 minutes. Then its memory is
   free again, but the client can ask again. The server has no least speed for it yet, see S14 in [docs/release-ready.md](docs/release-ready.md#3-server).
   Large answers to queries use the same memory, and there each token can have a half. A picture that waited goes only to a
-  token that is still valid with the same rights, and the wait ends when the client closes its connection. `lobster mcp` keeps at
+  token that is still valid with the same rights, and the wait ends when the client closes its connection. `honk mcp` keeps at
   most four pictures for a client that does not read them. A fifth one waits for up to 10 s and then gets the same error. Other
   answers have at most 40,000 bytes each, and no such limit.
 - **An old `.xls` file can need much memory.** The library that reads it has no limit for the texts. So the import
   takes at most 32 MiB and 10 million cells. Save a file from somebody you do not know as `.xlsx`.
-- **A deleted record stays in the history** until its days are over. `lobster purge` removes it with its
+- **A deleted record stays in the history** until its days are over. `honk purge` removes it with its
   earlier values and files. It cannot change your backups. Only a client that can write reads the history, also
   with `as of` in a query.
 - **Bytes of a deleted, changed or purged record can stay in the file**, in free pages and also in pages in use, until
-  `lobster upgrade` writes a new file. Parts of a value in an index can stay there too, and a backup that you make before the upgrade
-  can have them. So run `lobster upgrade`, then make a new backup and check it with `lobster check`, and then delete the older copies, including the
+  `honk upgrade` writes a new file. Parts of a value in an index can stay there too, and a backup that you make before the upgrade
+  can have them. So run `honk upgrade`, then make a new backup and check it with `honk check`, and then delete the older copies, including the
   `.before-upgrade` file and older backups. Do not delete them until somebody has checked the new file. But keep a damaged file, also one that is now `.before-restore`, while newer data can be only in it.
   [Erase data](docs/after-purge.md) has the steps.
 - **A restored backup does not have the later keys of safe writes.** A client that repeats a write after a restore can save it a second time.
@@ -670,14 +670,14 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
 
 ## How we test it
 
-- `crates/lobster-store/tests/hostile.rs` changes thousands of files, computes correct checksums and
+- `crates/honk-store/tests/hostile.rs` changes thousands of files, computes correct checksums and
   uses each operation. It is one of the normal tests.
-- `crates/lobster-core/tests/limits.rs` and `crates/lobster-import/tests/limits.rs` test the limits.
+- `crates/honk-core/tests/limits.rs` and `crates/honk-import/tests/limits.rs` test the limits.
 - Ten fuzz targets take any file, query, pattern, import, Excel file, recipe, list of changes, list of ids,
   picture and change of an encrypted file. They need a nightly compiler and `cargo-fuzz`. The first one starts with real files:
 
   ```bash
-  mkdir -p fuzz/corpus/file && cp crates/lobster-core/tests/files/*.lobster fuzz/corpus/file/
+  mkdir -p fuzz/corpus/file && cp crates/honk-core/tests/files/*.honk fuzz/corpus/file/
   cargo +nightly fuzz run file
   ```
 

@@ -1,6 +1,6 @@
 # The web app
 
-`lobster web` lets people use a database of `lobster serve` in a browser on the same computer. They can look at
+`honk web` lets people use a database of `honk serve` in a browser on the same computer. They can look at
 records and change them, ask queries, see charts, import and export files, and take changes back.
 
 ## Open a database with one command
@@ -8,13 +8,13 @@ records and change them, ask queries, see charts, import and export files, and t
 For a database that only you use, on your own computer:
 
 ```bash
-lobster web-view shop.lobster
+honk web-view shop.honk
 ```
 
 This opens the **Web view**: the web app in your browser, for this one database. It signs you in as `web-view`. This account can read and change the complete
 database. Stop the command with Ctrl-C. While it runs, no other program can open the database, and the desktop app can't either.
 
-The command needs no `lobster serve` and no account. The tokens and the accounts of the database do not work here, and their
+The command needs no `honk serve` and no account. The tokens and the accounts of the database do not work here, and their
 files stay as they are. The password is new for each start, and it is in a private temporary folder that goes away at the end.
 Some things to know:
 
@@ -28,10 +28,10 @@ If several people use the database, or programs need it at the same time, see [S
 
 ## Open a database on another computer
 
-When `lobster serve` runs on another computer, for example in a private network of a cloud, and you can reach it with `ssh`:
+When `honk serve` runs on another computer, for example in a private network of a cloud, and you can reach it with `ssh`:
 
 ```bash
-lobster web-view ssh://HOST
+honk web-view ssh://HOST
 ```
 
 The web app runs on your computer, and its requests go through SSH to the server. The command asks for a
@@ -50,36 +50,36 @@ at the history before you make it again.
 Open the database in the desktop app and select **Open Web view**. The web app opens in your browser and signs you in. This database is
 closed in the desktop app until you select **Stop** there. This also stops when you close the desktop app.
 
-An encrypted database cannot do this yet. Close it in the app and use `lobster web-view`.
+An encrypted database cannot do this yet. Close it in the app and use `honk web-view`.
 
 ## Start it
 
-Use a normal user for all commands here. `lobster web` and `lobster web-account` refuse to run as root.
-On Linux, start `lobster web` without capabilities, because the import and the export of files refuse to run with them.
+Use a normal user for all commands here. `honk web` and `honk web-account` refuse to run as root.
+On Linux, start `honk web` without capabilities, because the import and the export of files refuse to run with them.
 
 Make a database with example data:
 
 ```bash
-lobster demo shop.lobster
+honk demo shop.honk
 ```
 
 Add a person. The command asks for a password of at least 12 characters:
 
 ```bash
-lobster web-account add shop.lobster anna --role write
+honk web-account add shop.honk anna --role write
 ```
 
 Start the database server, and then the web app in a second terminal, as the same user and in the same directory:
 
 ```bash
-lobster serve shop.lobster --socket run
+honk serve shop.honk --socket run
 ```
 
 ```bash
-lobster web shop.lobster --socket run
+honk web shop.honk --socket run
 ```
 
-`run` is a directory that `lobster serve` makes. Only your user can open it. `lobster web` asks the system which user runs
+`run` is a directory that `honk serve` makes. Only your user can open it. `honk web` asks the system which user runs
 the server, and sends no token when it is another one.
 
 The second command prints an address with a long random name, such as `3f0c…9a.localhost:7700`. Copy the complete address
@@ -88,17 +88,17 @@ from the terminal, and open it in a browser. Each start makes a new address, so 
 before it. This address does not change.
 
 The program needs its port on `127.0.0.1` and on `[::1]`. If another program uses one of them, stop that program, or
-select another port with `--listen 127.0.0.1:PORT`. With port 0, `lobster web` finds a free one.
+select another port with `--listen 127.0.0.1:PORT`. With port 0, `honk web` finds a free one.
 
 Google Chrome is the only supported browser. The tests ran in Chrome 159. Safari and Firefox are not tested. A browser
 without WebCrypto gets no form for the sign-in.
 
-An older version of LobsterDB can fail to open a database file after a newer one has used it. Before you change the
+An older version of HonkDB can fail to open a database file after a newer one has used it. Before you change the
 version, make a [backup](backup.md) and read the [changelog](../CHANGELOG.md).
 
 ### Use a port and a certificate for the server
 
-A server that other programs reach over a port can serve the web app too. `lobster web` then needs the certificate of the
+A server that other programs reach over a port can serve the web app too. `honk web` then needs the certificate of the
 server, and accepts no other one. You need `openssl` and a directory that only you can write to:
 
 ```bash
@@ -110,20 +110,20 @@ chmod 600 server-private server-cert
 ```
 
 ```bash
-lobster serve shop.lobster --listen 127.0.0.1:7600 --tls-cert server-cert --tls-key server-private
+honk serve shop.honk --listen 127.0.0.1:7600 --tls-cert server-cert --tls-key server-private
 ```
 
 ```bash
-lobster web shop.lobster --server 127.0.0.1:7600 --server-cert server-cert
+honk web shop.honk --server 127.0.0.1:7600 --server-cert server-cert
 ```
 
 ## Accounts
 
 | Command | Result |
 | --- | --- |
-| `lobster web-account add DB NAME --role read` | Adds a person, and makes a token of the server for this person |
-| `lobster web-account list DB` | Shows the names |
-| `lobster web-account remove DB NAME` | Removes the person and the token. The server ends open sessions at the next request. An open page asks each minute |
+| `honk web-account add DB NAME --role read` | Adds a person, and makes a token of the server for this person |
+| `honk web-account list DB` | Shows the names |
+| `honk web-account remove DB NAME` | Removes the person and the token. The server ends open sessions at the next request. An open page asks each minute |
 
 The role can be `read`, `write` or a role of the database, but not `admin`. An account ends after 365 days, or after
 the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner can read this file.
@@ -132,7 +132,7 @@ the time in `--days`. The accounts are in `DB.web-accounts`, and only its owner 
 
 | Screen | What it does |
 | --- | --- |
-| Records | Shows a collection. The filter takes a condition of [LobsterQuery](lobsterquery.md), such as `total > 100`. Select a record to read it, and **Edit** to change it. **Linked from** counts the records that link to it |
+| Records | Shows a collection. The filter takes a condition of [HonkQuery](honkquery.md), such as `total > 100`. Select a record to read it, and **Edit** to change it. **Linked from** counts the records that link to it |
 | Choices, currency and numbers | The list button above the records changes the choices of a field, makes a choice of a text field, or gives an exact number a currency. For a removed choice, you select what its records get. It can also start [automatic numbers](fields.md#automatic-numbers) in a text field, but only the owner can stop them, with the command or the API. You see the result before it is saved |
 | Rules and indexes | The switch button above the records shows the rules of a collection: required and unique fields, defaults, checks, fields that are unique together, computed fields and indexes. The server tries a change on all records before you save it. When records break a new rule, nothing changes. When the structure changed after you opened the window, the page saves nothing and tells you. An account that can only read, or that has a role, does not get this |
 | Test a pattern | Explains a pattern for texts part by part, tries it on your own examples, and counts the records whose value fits. Open it below a query, or with the button next to a field in **Rules and indexes**. When all values fit, you can make a rule of the pattern. An account that can only read, or that has a role, can test a pattern but not make a rule. Everybody who can read the structure of a collection can read the patterns in its rules |
@@ -211,15 +211,15 @@ When it takes too long to read a file, the page says so. Use a smaller file, or 
 
 **Save the recipe** writes your tabs, steps and links to a file. For the file of the next month, open that file first, and
 then select **Use a recipe**. It replaces the steps on the page. A recipe for a file with other tabs changes nothing, and the
-page says so. The desktop app and `lobster import` use the same recipes, see [import.md](import.md).
+page says so. The desktop app and `honk import` use the same recipes, see [import.md](import.md).
 
 A column with numbers as text stays text until you select **Change to a number**. Codes with a zero at the start, such as
 `0017`, always stay text unless you change the type yourself.
 
 The import cannot add a field to a collection that exists. It refuses a recipe with the line `new fields`. Use the
-command [`lobster import`](import.md#the-lines-of-a-recipe) for it. An index on a large collection can be too much work for
+command [`honk import`](import.md#the-lines-of-a-recipe) for it. An index on a large collection can be too much work for
 the running server. The page then says so: stop the server, and create the index with
-[`lobster schema apply`](commands.md#large-changes-of-the-schema).
+[`honk schema apply`](commands.md#large-changes-of-the-schema).
 
 **An account with a role of the database can do less.** The server gives the ids of its new records. So a new record of
 the file cannot link to another new record of the same file, and the import cannot make a collection. The preview says
@@ -243,8 +243,8 @@ A [live view](live-views.md) is a chart as a web page that updates itself. Other
 **Live views** on the left side then has the chart, with its state, its link and the code for a website. **Change** keeps the link.
 **Stop** takes the page away at once, for everybody.
 
-Your account can publish after the owner permits it with [`lobster user publish`](live-views.md#who-can-publish). Without this
-right, you see the list and cannot change it. With `lobster web-view` and a file on your computer, you are the owner. The links then
+Your account can publish after the owner permits it with [`honk user publish`](live-views.md#who-can-publish). Without this
+right, you see the list and cannot change it. With `honk web-view` and a file on your computer, you are the owner. The links then
 work only on this computer, while the command that **Live views** shows runs in a terminal. The numbers stay new while the Web view is open.
 
 ### Export
@@ -280,7 +280,7 @@ A file of a chart that becomes ready behind the cover is saved after you come ba
 | Another person signed in at another tab of this browser | The data of the first person leaves the page, and nothing is saved in the name of the second one |
 | The time of the session is over | The data leaves the page at once, also before an answer of the server |
 | The server gives an error or no answer to this question | The data stays covered, and the page asks again. When the last confirmation is more than 5 minutes old, the data and unsaved text leave the page |
-| `lobster web` stopped, and the computer refuses the connection | A page that you look at can stay readable for up to 30 minutes after your last request, as long as nobody leaves the tab. The 12 hours of the session also end it. A covered page loses its data at once |
+| `honk web` stopped, and the computer refuses the connection | A page that you look at can stay readable for up to 30 minutes after your last request, as long as nobody leaves the tab. The 12 hours of the session also end it. A covered page loses its data at once |
 | The connection breaks, or another program answers | The data and unsaved text leave the page at once, and the page says how many changes were not saved |
 
 When a session ends while a change is on its way to the server, the page says that a change had no answer yet. Look at the
@@ -303,29 +303,29 @@ A sign-out does not stop a save that has reached the database. The database comp
 answer any more. When you signed out during a save, look at the record after the next sign-in.
 
 The web app refuses operations that remove data for ever, and those that change roles, triggers, schedules, the
-history or the time zone. Use the command `lobster` for them.
+history or the time zone. Use the command `honk` for them.
 
 ## Before you use it on a shared computer
 
-Do not use `lobster web` without `--tls-cert` on a computer that other people use. The security review of the
+Do not use `honk web` without `--tls-cert` on a computer that other people use. The security review of the
 protection against other programs on the same computer is not complete.
 
-Without TLS, a browser cannot know which program answers. While `lobster web` is stopped, another program on this
+Without TLS, a browser cannot know which program answers. While `honk web` is stopped, another program on this
 computer can take the port. It can then:
 
 - show a false page for the sign-in in a tab that is still open, and get the password,
-- get what you type in a tab that is still open, when it imitates LobsterDB,
+- get what you type in a tab that is still open, when it imitates HonkDB,
 - use what the browser stores for the old address, such as the key for the session. The session itself ended with the
   program.
 
-It cannot reach the address of the next start. Close the tabs of `lobster web` when you stop it.
+It cannot reach the address of the next start. Close the tabs of `honk web` when you stop it.
 
-Use `--tls-cert` and `--tls-key` with a certificate that the browser trusts. `lobster web` refuses each address that is
+Use `--tls-cert` and `--tls-key` with a certificate that the browser trusts. `honk web` refuses each address that is
 not on this computer, also with TLS. [SECURITY.md](../SECURITY.md#the-web-app) has all protections and their limits.
 
 ## Memory
 
-`lobster web` has no setting for its memory. These are the most bytes that it reserves at one time, and most of the time it uses
+`honk web` has no setting for its memory. These are the most bytes that it reserves at one time, and most of the time it uses
 only a small part:
 
 | For | Memory |
@@ -344,11 +344,11 @@ request waits for up to 10 seconds, and then the page says that the server is bu
 With Node 24 and Google Chrome:
 
 ```bash
-cargo build -p lobster-cli
+cargo build -p honk-cli
 ```
 
 ```bash
-node --test --test-force-exit crates/lobster-cli/tests/browser/{security,sessions,ends,exports,messages,marks,owners,covered,plots,records,edit,files,pictures,late-files,place,collection,helpers,rules,pattern,new-fields,web-view,help}.mjs
+node --test --test-force-exit crates/honk-cli/tests/browser/{security,sessions,ends,exports,messages,marks,owners,covered,plots,records,edit,files,pictures,late-files,place,collection,helpers,rules,pattern,new-fields,web-view,help}.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library. When a run ends, also after an

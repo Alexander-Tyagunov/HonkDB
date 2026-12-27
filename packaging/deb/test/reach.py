@@ -1,4 +1,4 @@
-"""Plays "lobster views" after somebody took it over: tries to reach another port of the machine with the sockets it has.
+"""Plays "honk views" after somebody took it over: tries to reach another port of the machine with the sockets it has.
 
 service of the port: ExecStart=/usr/bin/python3 -u reach.py PORT new|listener|accepted|fastopen|bind
 """

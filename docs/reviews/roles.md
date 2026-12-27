@@ -20,4 +20,4 @@ found these points around that:
 | 10 | The documents said that a rule cannot use the clock | The documents were wrong: it can, and each request calculates it again |
 | 11 | One change that fails makes the others in its group run again | Fixed: a change of 0.1 s ran 29 times with 30 failures next to it, and now at most 2 times |
 
-The tests are in `crates/lobster-core/tests/roles.rs` and `crates/lobster-cli/src/serve/tests.rs`.
+The tests are in `crates/honk-core/tests/roles.rs` and `crates/honk-cli/src/serve/tests.rs`.

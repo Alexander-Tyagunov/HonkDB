@@ -1,5 +1,5 @@
 #!/bin/bash
-# Makes one Google Cloud machine with LobsterDB, from your computer:
+# Makes one Google Cloud machine with HonkDB, from your computer:
 #
 #   create-gcp.sh NAME PACKAGE.deb --project ID [--size small|medium|large] [--disk GB] [--zone ZONE] [--plan | --continue]
 #
@@ -47,7 +47,7 @@ This makes in the project $project, and it costs money from the first hour:
   account   $name-db, which can only add files to this bucket
   network   $name, which lets in only SSH through the Identity-Aware Proxy of Google
 Whoever has a role for the whole project can normally read the backups, and so can other machines with an editor account.
-Use a project only for LobsterDB.
+Use a project only for HonkDB.
 X
 [[ -e ~/.ssh/google_compute_engine ]] ||
     echo "You have no SSH key for Google Cloud, so gcloud makes ~/.ssh/google_compute_engine, without a passphrase." >&2
@@ -55,7 +55,7 @@ X
 read -rp "Make all of this? Write the name of the database: " answer
 [[ $answer == "$name" ]] || fail "nothing was made"
 
-mark="lobsterdb-setup-$name"
+mark="honkdb-setup-$name"
 # What the project has now. Each line of a list is "NAME MARK", and for a disk and a machine "NAME ZONE MARK". An error of gcloud stops the script.
 state() { # KIND: prints "no", "ours" or "other"
     local list
@@ -141,7 +141,7 @@ if new firewall; then
         --rules=tcp:22 --source-ranges=35.235.240.0/20 --description="$mark"
 fi
 if new account; then
-    g iam service-accounts create "$name-db" --display-name="LobsterDB $name" --description="$mark"
+    g iam service-accounts create "$name-db" --display-name="HonkDB $name" --description="$mark"
 fi
 if new bucket; then
     g storage buckets create "gs://$bucket" --location="$region" --uniform-bucket-level-access \
@@ -159,7 +159,7 @@ for try in 1 2 3 4 5 6; do
 done
 if new machine; then
     # One command makes both, so that a zone without a free machine does not keep a disk.
-    options="name=$name-data,device-name=lobster-data,auto-delete=no"
+    options="name=$name-data,device-name=honk-data,auto-delete=no"
     if new disk; then
         disk=(--create-disk="$options,size=${disk_size}GB,type=hyperdisk-balanced,description=$mark")
     else
@@ -182,18 +182,18 @@ for try in $(seq 12); do
     if ((try == 12)); then cat "$files/ssh.log" >&2; echo "error: SSH does not answer. Look if the machine runs" >&2; stopped; fi
     sleep "${WAIT:-10}"
 done
-g compute ssh "$name" "${at[@]}" --command='mkdir -p lobster-setup'
+g compute ssh "$name" "${at[@]}" --command='mkdir -p honk-setup'
 # The machine cannot join the parts of a file in the bucket, because it can only add files.
 cat >"$files/upload.conf" <<X
 export CLOUDSDK_STORAGE_PARALLEL_COMPOSITE_UPLOAD_ENABLED=False
 upload() { gcloud storage cp --quiet "\$1" gs://$bucket; }
 X
-g compute scp "$package" "$here/setup-machine.sh" "$files/upload.conf" "$name:lobster-setup/" "${at[@]}"
+g compute scp "$package" "$here/setup-machine.sh" "$files/upload.conf" "$name:honk-setup/" "${at[@]}"
 g compute ssh "$name" "${at[@]}" \
-    --command="sudo bash lobster-setup/setup-machine.sh /dev/disk/by-id/google-lobster-data lobster-setup/$(basename "$package") lobster-setup/upload.conf"
+    --command="sudo bash honk-setup/setup-machine.sh /dev/disk/by-id/google-honk-data honk-setup/$(basename "$package") honk-setup/upload.conf"
 # The machine cannot look into the bucket, so your own account looks.
 list=$(g storage ls "gs://$bucket")
-if [[ $list != *main-*.lobster* ]]; then echo "error: there is no backup in gs://$bucket" >&2; stopped; fi
+if [[ $list != *main-*.honk* ]]; then echo "error: there is no backup in gs://$bucket" >&2; stopped; fi
 cat <<X
 The database $name runs, and its first backup is in gs://$bucket.
 Log in:  gcloud compute ssh $name --zone=$zone --tunnel-through-iap --project=$project

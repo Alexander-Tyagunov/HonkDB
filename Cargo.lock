@@ -1925,6 +1925,127 @@ dependencies = [
 ]
 
 [[package]]
+name = "honk-app"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "eframe",
+ "egui-phosphor",
+ "egui_extras",
+ "egui_kittest",
+ "honk-core",
+ "honk-docs",
+ "honk-import",
+ "honk-plot",
+ "honk-store",
+ "honk-views",
+ "jiff",
+ "rfd",
+ "rust_xlsxwriter",
+ "rustix 1.1.7",
+ "serde",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
+name = "honk-cli"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "aws-lc-rs",
+ "clap",
+ "honk-core",
+ "honk-docs",
+ "honk-import",
+ "honk-plot",
+ "honk-store",
+ "honk-views",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rcgen",
+ "rmcp",
+ "rustix 1.1.7",
+ "rustls",
+ "rustyline",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
+ "zeroize",
+ "zip",
+]
+
+[[package]]
+name = "honk-core"
+version = "0.2.0"
+dependencies = [
+ "argon2",
+ "aws-lc-rs",
+ "honk-store",
+ "jiff",
+ "jiff-tzdb",
+ "regex-automata",
+ "regex-syntax",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
+name = "honk-docs"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "honk-import"
+version = "0.2.0"
+dependencies = [
+ "calamine",
+ "cfb",
+ "csv",
+ "encoding_rs",
+ "honk-core",
+ "rust_xlsxwriter",
+ "serde_json",
+ "thiserror 2.0.21",
+ "zip",
+]
+
+[[package]]
+name = "honk-plot"
+version = "0.2.0"
+dependencies = [
+ "honk-core",
+ "honk-import",
+ "serde_json",
+]
+
+[[package]]
+name = "honk-store"
+version = "0.2.0"
+
+[[package]]
+name = "honk-views"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "aws-lc-rs",
+ "honk-core",
+ "honk-plot",
+ "rustix 1.1.7",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "http"
 version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2281,127 +2402,6 @@ name = "litrs"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
-
-[[package]]
-name = "lobster-app"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "bytemuck",
- "eframe",
- "egui-phosphor",
- "egui_extras",
- "egui_kittest",
- "jiff",
- "lobster-core",
- "lobster-docs",
- "lobster-import",
- "lobster-plot",
- "lobster-store",
- "lobster-views",
- "rfd",
- "rust_xlsxwriter",
- "rustix 1.1.7",
- "serde",
- "serde_json",
- "zeroize",
-]
-
-[[package]]
-name = "lobster-cli"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "argon2",
- "aws-lc-rs",
- "clap",
- "http-body-util",
- "hyper",
- "hyper-util",
- "lobster-core",
- "lobster-docs",
- "lobster-import",
- "lobster-plot",
- "lobster-store",
- "lobster-views",
- "rcgen",
- "rmcp",
- "rustix 1.1.7",
- "rustls",
- "rustyline",
- "serde",
- "serde_json",
- "tokio",
- "tokio-rustls",
- "zeroize",
- "zip",
-]
-
-[[package]]
-name = "lobster-core"
-version = "0.2.0"
-dependencies = [
- "argon2",
- "aws-lc-rs",
- "jiff",
- "jiff-tzdb",
- "lobster-store",
- "regex-automata",
- "regex-syntax",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "zeroize",
-]
-
-[[package]]
-name = "lobster-docs"
-version = "0.2.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "lobster-import"
-version = "0.2.0"
-dependencies = [
- "calamine",
- "cfb",
- "csv",
- "encoding_rs",
- "lobster-core",
- "rust_xlsxwriter",
- "serde_json",
- "thiserror 2.0.21",
- "zip",
-]
-
-[[package]]
-name = "lobster-plot"
-version = "0.2.0"
-dependencies = [
- "lobster-core",
- "lobster-import",
- "serde_json",
-]
-
-[[package]]
-name = "lobster-store"
-version = "0.2.0"
-
-[[package]]
-name = "lobster-views"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "aws-lc-rs",
- "lobster-core",
- "lobster-plot",
- "rustix 1.1.7",
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "lock_api"

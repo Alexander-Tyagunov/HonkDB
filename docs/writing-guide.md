@@ -5,7 +5,7 @@ app, error messages and the READMEs of the SDKs.
 
 The list of signs comes from Wikipedia,
 [Signs of AI writing](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing), read in December 2026. That page is
-for editors of an encyclopedia. This one is for LobsterDB, in our own words. As in
+for editors of an encyclopedia. This one is for HonkDB, in our own words. As in
 [CONVENTIONS.md](../CONVENTIONS.md), use ASD-STE100 style where it helps: short sentences, active voice, one word for
 one meaning.
 
@@ -22,8 +22,8 @@ Ask for each sentence:
 
 | Do not write | Write |
 |---|---|
-| LobsterDB offers robust, blazing-fast performance. | A read by id takes about 0.3 µs in the process, on an Apple silicon Mac with the demo shop. |
-| Seamlessly import your data. | `lobster import shop.lobster orders.csv --into orders` reads a CSV file and finds the type of each column. |
+| HonkDB offers robust, blazing-fast performance. | A read by id takes about 0.3 µs in the process, on an Apple silicon Mac with the demo shop. |
+| Seamlessly import your data. | `honk import shop.honk orders.csv --into orders` reads a CSV file and finds the type of each column. |
 | Security is at the heart of everything we do. | Each request except `/healthz` and `/readyz` needs a token. |
 
 ## Content
@@ -84,10 +84,10 @@ documents, a record is stored in a collection, and a row is a line in the result
 
 **Say what it is.** Do not first deny something that nobody said.
 
-- Not: "LobsterDB is not just a database, it's a new way to think about data."
-- But: "LobsterDB stores a database in one file."
+- Not: "HonkDB is not just a database, it's a new way to think about data."
+- But: "HonkDB stores a database in one file."
 
-"X and not Y" is good when the reader could really expect Y: "The tokens are in `shop.lobster.users` and not in the
+"X and not Y" is good when the reader could really expect Y: "The tokens are in `shop.honk.users` and not in the
 database."
 
 **Count what there is.** Do not make groups of three because they sound complete ("fast, simple and secure"). List two
@@ -126,11 +126,11 @@ People and agents copy an example as it is, so an unsafe example is a security f
 `docs/security/rules.md`, and BLD-01 to BLD-14 for builds, packages and tests of examples. A page follows them like
 this:
 
-- The name of a file, such as `shop.header`, stands for a token. To explain the form, write `lob_...`.
+- The name of a file, such as `shop.header`, stands for a token. To explain the form, write `hnk_...`.
 - An address on the same computer is the literal one on which the server listens, `127.0.0.1`, and not a name for
   it. The literal address is required (DOC-10).
 - An example with `--without-tls`, `--no-end` or `--allow-network-disk` says in the same section why it is safe there.
-- An example that uses input from a person or a program sends it as a [parameter](lobsterquery.md#parameters), and never
+- An example that uses input from a person or a program sends it as a [parameter](honkquery.md#parameters), and never
   joins it to the text of a query.
 - Name the limit of a protection next to it. Each page that shows the encryption says that it is experimental.
 - When the safe way does not exist, leave the example out. Report the weakness to the owner, and not in a page.
@@ -144,12 +144,12 @@ Seven tests read the documents. They cover only these examples:
 | Test | What it checks |
 |---|---|
 | `the_queries_in_the_documents_work` | runs each query of the demo shop in a code block, and expects rows |
-| `the_guides_show_the_real_results` | builds the example shop from the tables in [Learn LobsterQuery](query-guide.md), and compares each result, error and hint there and in [Mistakes in queries](query-mistakes.md) |
+| `the_guides_show_the_real_results` | builds the example shop from the tables in [Learn HonkQuery](query-guide.md), and compares each result, error and hint there and in [Mistakes in queries](query-mistakes.md) |
 | `the_triggers_and_schedules_in_the_documents_work` | saves each rule in a code block in a temporary database |
 | `the_steps_and_the_recipe_in_the_guide_work` | reads the steps and the recipe in [Import and export](import.md) |
 | `the_requests_in_the_document_work` | sends the JSON requests in [The server](server.md) to a test server |
 | `the_requests_for_files_in_the_document_work` | sends the paths of the two file requests there to a test server |
-| `the_commands_in_the_documents_exist` | reads the options of each `lobster` command, and does not run it |
+| `the_commands_in_the_documents_exist` | reads the options of each `honk` command, and does not run it |
 
 They do not read the folders in `docs/`, such as `docs/sdk`. Only `the_guides_show_the_real_results` compares answers with the text of a page.
 
@@ -172,13 +172,13 @@ This shows the marks and starts nothing:
 python3 scripts/examples.py list
 ```
 
-This runs them with `target/debug/lobster`, which must exist:
+This runs them with `target/debug/honk`, which must exist:
 
 ```bash
 python3 scripts/examples.py run
 ```
 
-- The only program is `lobster`, with the commands and options in `COMMANDS` of the runner. It refuses everything else,
+- The only program is `honk`, with the commands and options in `COMMANDS` of the runner. It refuses everything else,
   also each character that means something to a shell. One bad mark stops all of them before the first one runs.
 - The runner starts the program itself, and not through a shell. `PATH` has only this program, `HOME` is a new empty
   folder, and the environment has only `PATH`, `HOME` and `TMPDIR`.
@@ -194,8 +194,8 @@ python3 scripts/examples.py run
 2. Delete the first sentence of each section. If nothing is lost, leave it out.
 3. Look for the words in the table above and for the rules in [Safe examples](#safe-examples).
 4. Run `scripts/docs.py build` and `scripts/docs.py check`, see [Documents for agents](agent-docs.md).
-5. Run the [six tests](#check-the-examples): `cargo test -p lobster-cli --bin lobster documents::` and
-   `cargo test -p lobster-import --test documents`.
+5. Run the [six tests](#check-the-examples): `cargo test -p honk-cli --bin honk documents::` and
+   `cargo test -p honk-import --test documents`.
 6. Check by hand what they do not cover.
 
 The signs do not prove who wrote a text. People use these words too. Judge the sentence and not its author.

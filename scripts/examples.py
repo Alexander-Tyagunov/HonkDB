@@ -1,7 +1,7 @@
 """Runs the examples of the documents that a person marked, and no others.
 
     python3 scripts/examples.py list    reads the marks and shows them. It starts no program
-    python3 scripts/examples.py run     runs the marked examples with target/debug/lobster
+    python3 scripts/examples.py run     runs the marked examples with target/debug/honk
 
 scripts/examples.json has one mark for each example: the page and the exact command. A changed example loses its mark.
 docs/writing-guide.md has the rules, BLD-09 to BLD-14.
@@ -28,11 +28,11 @@ import docs
 
 ROOT = docs.ROOT
 MARKS = ROOT / "scripts" / "examples.json"
-BUILT = ROOT / "target" / "debug" / "lobster"
+BUILT = ROOT / "target" / "debug" / "honk"
 SANDBOX = "/usr/bin/sandbox-exec"
 
 # The only program. An example cannot name another one.
-PROGRAM = "lobster"
+PROGRAM = "honk"
 # The only commands: what stands after the name, and the options with their values. A command that is not here is
 # refused, such as serve, mcp, token, purge, restore, upgrade, key and file.
 COMMANDS = {
@@ -68,7 +68,7 @@ PROFILE = """
 (deny appleevent-send)
 (deny process-fork)
 (deny process-exec*)
-(allow process-exec* (literal (string-append (param "ROOT") "/bin/lobster")))
+(allow process-exec* (literal (string-append (param "ROOT") "/bin/honk")))
 (deny process-info*)
 (allow process-info* (target self))
 (deny signal)
@@ -196,7 +196,7 @@ def can_block():
 @contextlib.contextmanager
 def folder(built):
     """A new private folder with the program, an empty home and an empty place to work. It goes away at the end."""
-    with tempfile.TemporaryDirectory(prefix="lobster-examples-") as name:
+    with tempfile.TemporaryDirectory(prefix="honk-examples-") as name:
         # The sandbox compares the real path, and /var is a link on macOS.
         root = Path(name).resolve()
         for part in ("bin", "home", "tmp", "work", "out"):

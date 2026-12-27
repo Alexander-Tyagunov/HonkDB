@@ -1,6 +1,6 @@
 # The server
 
-`lobster serve` gives one database to many programs and agents, over HTTP and MCP. To install it in a
+`honk serve` gives one database to many programs and agents, over HTTP and MCP. To install it in a
 cloud, start with [the install guide](deploy.md).
 
 ## Start
@@ -8,11 +8,11 @@ cloud, start with [the install guide](deploy.md).
 Make a database with the data of a shop, and start the server:
 
 ```bash
-lobster demo shop.lobster
+honk demo shop.honk
 ```
 
 ```bash
-lobster serve shop.lobster
+honk serve shop.honk
 ```
 
 The server listens on `127.0.0.1:7600`, so only programs on the same computer can use it. It also takes the same port
@@ -25,7 +25,7 @@ While the server runs, no other program can open the file. Stop it with `Ctrl+C`
 requests first.
 
 Run the server as an ordinary user that owns only the database folder. As `root`, it starts with a warning.
-Run each `lobster` command on its database as this user too, such as `token add` or `restore`. A file that `root`
+Run each `honk` command on its database as this user too, such as `token add` or `restore`. A file that `root`
 writes there belongs to `root`, and then the server cannot open it.
 
 ### A socket and no port
@@ -33,10 +33,10 @@ writes there belongs to `root`, and then the server cannot open it.
 On Linux and macOS, the server can use a Unix socket:
 
 ```bash
-lobster serve shop.lobster --socket ~/.lobster-run
+honk serve shop.honk --socket ~/.honk-run
 ```
 
-The socket is the file `lobster.sock` in this folder. The server then has a port only when you add `--listen` too.
+The socket is the file `honk.sock` in this folder. The server then has a port only when you add `--listen` too.
 
 A port does not tell a client which program answers. While your server does not run, another user of the same computer can take
 the port and wait for a token. Only programs of your own user can use the socket, and a client can check the user of the
@@ -45,32 +45,32 @@ server before it sends a token. Use the socket when other people have an account
 - The server makes the folder when it is not there. A folder that other users can open, that belongs to another user or that is a link is an error.
 - The server closes a connection of another user without an answer. This is also so for `root`.
 - After a crash, the next server removes the old socket. It never removes another kind of file, and never a socket on which a program answers.
-- The name for `Host` is `lobster.sock`. The API, the tokens and the limits are the same as with a port.
+- The name for `Host` is `honk.sock`. The API, the tokens and the limits are the same as with a port.
 - The path of the socket can have at most 103 bytes.
 - With `--socket` and `--listen` together, 64 connections are only for the socket, and 448 for the port.
 
 ## Tokens
 
-Each client sends a token: `Authorization: Bearer lob_...`
+Each client sends a token: `Authorization: Bearer hnk_...`
 
 Make a folder for tokens that only you can open:
 
 ```bash
-mkdir -p ~/.lobster && chmod 700 ~/.lobster
+mkdir -p ~/.honk && chmod 700 ~/.honk
 ```
 
 Write the token directly to a new file there. So it is not on the screen, not in the history of the shell and not in the
 arguments of a program, which other users of the computer can see:
 
 ```bash
-(umask 077 && set -C && f=~/.lobster/shop.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(lobster user add shop.lobster reader --role read)" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
+(umask 077 && set -C && f=~/.honk/shop.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(honk user add shop.honk reader --role read)" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
 ```
 
 The command says "This is the only time that you see this token:" and shows no token, because it is in the file. When the
 file exists already, the command prints nothing, stops with an error, makes no token and leaves the file as it is.
 
 ```bash
-curl -q --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/describe -H @"$HOME/.lobster/shop.header"
+curl -q --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/describe -H @"$HOME/.honk/shop.header"
 ```
 
 - `-q` must be the first option. Then `curl` does not read the file `.curlrc`, whose settings could write the token to
@@ -92,7 +92,7 @@ For a client that must not see everything, make a role of the database. The serv
 or use an `admin` token with [`ssh://HOST`](#use-it-from-your-computer-over-ssh) or with the operation `set_role`:
 
 ```bash
-lobster role shop.lobster sales 'read orders'
+honk role shop.honk sales 'read orders'
 ```
 
 Then use the name of the role when you make the token, for example `--role sales` and not `--role read`.
@@ -112,26 +112,26 @@ Then use the name of the role when you make the token, for example `--role sales
 - The client cannot save a record that the condition for `write` refuses. It cannot choose the `id` of a
   new record, change the schema or read the history.
 - Triggers and scheduled actions have the rights of the database, and not those of the client.
-- `lobster query shop.lobster 'orders' --role sales --user anna` shows what anna sees.
+- `honk query shop.honk 'orders' --role sales --user anna` shows what anna sees.
 - A changed role is valid for the next request. The app has the roles under Rules.
 - When the rule of a role does not work with the fields of the database, its clients get an error for each request, and the others work.
-  `lobster check` and the log at the start of the server name the role.
-- `lobster user add` looks for the role when it can open the file. It makes no token for a role that does not work, and it tells you when the role is not
+  `honk check` and the log at the start of the server name the role.
+- `honk user add` looks for the role when it can open the file. It makes no token for a role that does not work, and it tells you when the role is not
   there. While a server has the file open, or when the file is encrypted, it cannot look, and says so. The server refuses the token until the role exists and works.
 
 [SECURITY.md](../SECURITY.md#roles) lists what such a client can still learn.
 
-`lobster user add` shows the token one time. It stops after 90 days, or after `--days N`, or never
-with `--no-end`. `lobster user list` shows the names, and `lobster user remove` stops a token at
+`honk user add` shows the token one time. It stops after 90 days, or after `--days N`, or never
+with `--no-end`. `honk user list` shows the names, and `honk user remove` stops a token at
 its next request. These commands work while the server runs, and also when all tokens are lost.
 
-The tokens are in `shop.lobster.users` and not in the database. That file has only the SHA-256 of
+The tokens are in `shop.honk.users` and not in the database. That file has only the SHA-256 of
 each token. Backups do not have the tokens, so make new ones after a restore on another computer.
 
 ## An encrypted database
 
-`lobster serve shop.lobster --key-file lobster.key` opens an [encrypted database](encryption.md). The
-variable `LOBSTER_KEY_FILE` does the same. The key file belongs in the secret store of your cloud, and not
+`honk serve shop.honk --key-file honk.key` opens an [encrypted database](encryption.md). The
+variable `HONK_KEY_FILE` does the same. The key file belongs in the secret store of your cloud, and not
 on the disk of the database: [the install guide](deploy.md#8-encrypt-the-database) shows how. The backups of
 the server are encrypted with the same key. The token file is not encrypted.
 
@@ -150,7 +150,7 @@ the server are encrypted with the same key. The token file is not encrypted.
 | `POST /v1/recall` | read | `{"text": "refund"}`, see [the contract](api/README.md#memory) | notes of the [memory](memory.md) |
 | `POST /v1/write` | write | `{"changes": [...]}` | the new ids, after the data is on the disk |
 | `GET /v1/file?collection=bills&id=7&field=scan` | read | | the file, as a download |
-| `PUT /v1/file?collection=bills&id=7&field=scan` | write | the bytes of the file, at most 25 MiB, and the header `Lobster-File-Name` | the number of the change |
+| `PUT /v1/file?collection=bills&id=7&field=scan` | write | the bytes of the file, at most 25 MiB, and the header `Honk-File-Name` | the number of the change |
 | `POST /v1/history` | write | `{}`, or see [the history](#history-and-undo) | who changed what, when and why |
 | `POST /v1/backup` | admin | | the name of the file and its records |
 | `GET /metrics` | admin | | numbers for Prometheus |
@@ -159,7 +159,7 @@ the server are encrypted with the same key. The token file is not encrypted.
 | `GET /readyz` | | | `ok` when it can answer queries |
 
 ```bash
-curl -q --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/query -H @"$HOME/.lobster/shop.header" -d '{"query": "orders | where total > 100 | take 3"}'
+curl -q --noproxy 127.0.0.1 http://127.0.0.1:7600/v1/query -H @"$HOME/.honk/shop.header" -d '{"query": "orders | where total > 100 | take 3"}'
 ```
 
 ### Values in a query
@@ -171,7 +171,7 @@ Never join text from a person or another program to the text of a query. Write a
 {"query": "orders | where status = $status and total > $least | take 3", "params": {"status": "paid", "least": {"type": "decimal", "value": "99.50"}}}
 ```
 
-[LobsterQuery](lobsterquery.md#parameters) has the types and the rules.
+[HonkQuery](honkquery.md#parameters) has the types and the rules.
 
 ### Writes
 
@@ -209,7 +209,7 @@ numbers, checks and computed fields. [Fields and rules](fields.md) shows each of
 An error has a code for programs, a message, and often a hint:
 `{"error": {"code": "not_unique", "message": "...", "hint": "..."}}`. [The contract](api/README.md#errors) lists all
 codes. The message does not show the values of a request or a record. To get them in `detail`, send the header
-`Lobster-Error-Values: yes`.
+`Honk-Error-Values: yes`.
 
 | Status | Meaning |
 | --- | --- |
@@ -224,12 +224,12 @@ codes. The message does not show the values of a request or a record. To get the
 | 500 | The server cannot use its file. See the log |
 
 If the connection breaks before the answer, or an error comes from a proxy, the changes can be saved or not. An
-answer of this server has the header `Lobster-Api-Version`. Look at the data before you send a write again,
+answer of this server has the header `Honk-Api-Version`. Look at the data before you send a write again,
 or give each write a key: with the header `Idempotency-Key` and 22 to 64 random characters, the server saves the write only once. For one hour, the same
-request with the same key gets the first answer again, with the header `Lobster-Replayed: yes`.
-[The contract](api/README.md#the-key-for-a-safe-write) has the rules. **After the first write with a key, a LobsterDB version before 0.2.0 cannot open the
+request with the same key gets the first answer again, with the header `Honk-Replayed: yes`.
+[The contract](api/README.md#the-key-for-a-safe-write) has the rules. **After the first write with a key, a HonkDB version before 0.2.0 cannot open the
 database any more.** Make a backup before it when you perhaps need the older version.
-Each answer also has `Lobster-Request-Id`, and the log has the same `id`.
+Each answer also has `Honk-Request-Id`, and the log has the same `id`.
 
 ## Files
 
@@ -237,23 +237,23 @@ A record with a field of the type `file` must exist first. To send a file, a cli
 second token for it, which ends after one day:
 
 ```bash
-(umask 077 && set -C && f=~/.lobster/shop-write.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(lobster user add shop.lobster upload --role write --days 1)" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
+(umask 077 && set -C && f=~/.honk/shop-write.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(honk user add shop.honk upload --role write --days 1)" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
 ```
 
 Send the bytes, and get them back with the token that only reads:
 
 ```bash
-curl -q --noproxy 127.0.0.1 -T invoice.pdf "http://127.0.0.1:7600/v1/file?collection=bills&id=7&field=scan" -H "Lobster-File-Name: invoice.pdf" -H @"$HOME/.lobster/shop-write.header"
+curl -q --noproxy 127.0.0.1 -T invoice.pdf "http://127.0.0.1:7600/v1/file?collection=bills&id=7&field=scan" -H "Honk-File-Name: invoice.pdf" -H @"$HOME/.honk/shop-write.header"
 ```
 
 ```bash
-curl -q --noproxy 127.0.0.1 -o copy.pdf "http://127.0.0.1:7600/v1/file?collection=bills&id=7&field=scan" -H @"$HOME/.lobster/shop.header"
+curl -q --noproxy 127.0.0.1 -o copy.pdf "http://127.0.0.1:7600/v1/file?collection=bills&id=7&field=scan" -H @"$HOME/.honk/shop.header"
 ```
 
 When you are done, stop the second token and delete its file:
 
 ```bash
-lobster user remove shop.lobster upload && rm ~/.lobster/shop-write.header
+honk user remove shop.honk upload && rm ~/.honk/shop-write.header
 ```
 
 The name is in a header, because proxies write addresses into their logs. In it, a character that is not ASCII,
@@ -269,12 +269,12 @@ some file can compare its hash and find out that you have the same one. This is 
 An agent has the tool `read_file` for files up to 256 KiB, and for [pictures](mcp.md#pictures) up to 3,500,000 bytes. A
 long file comes in parts, and each part fits into an answer of 40,000 bytes, see
 [the tools of the MCP server](mcp.md#tools). Without a server, use
-`lobster file put DB bills 7 scan invoice.pdf` and `lobster file get DB bills 7 scan copy.pdf`.
+`honk file put DB bills 7 scan invoice.pdf` and `honk file get DB bills 7 scan copy.pdf`.
 
 ## History and undo
 
 A new database keeps its history for 90 days. For an earlier one, start it with
-`lobster history shop.lobster --keep 90`. Each request that writes is one change. Its answer has the
+`honk history shop.honk --keep 90`. Each request that writes is one change. Its answer has the
 number, and `reason` beside `changes` tells the others why:
 
 ```json
@@ -293,10 +293,10 @@ write as another one:
 | `{"change": 1841}` | the records of one change |
 
 A query can also show earlier data: `orders as of "2026-12-01" | agg sum(total)`. It needs the role `write`
-too. [LobsterQuery](lobsterquery.md#earlier-data) has the rules.
+too. [HonkQuery](honkquery.md#earlier-data) has the rules.
 
-`{"op": "run", "action": "update orders where id = 7 set status = \"paid\""}` in a write runs [an action](lobsterquery.md#change-records-by-hand)
-of LobsterQuery. It must be the only change of its request. It needs a token with the role `write` or `admin` and without a role of the
+`{"op": "run", "action": "update orders where id = 7 set status = \"paid\""}` in a write runs [an action](honkquery.md#change-records-by-hand)
+of HonkQuery. It must be the only change of its request. It needs a token with the role `write` or `admin` and without a role of the
 database. The answer has `ran` with the number of records. (Draft)
 
 `{"op": "undo", "change": 1841}` in a write gives all records of that change their earlier values.
@@ -305,24 +305,24 @@ when a later change touched one of the records. The schema always stays as it is
 [Change a collection](fields.md#change-a-collection).
 
 An undo can need more memory than the write that it takes back. When the server answers `write_too_large`, nothing was saved. Then
-stop the server and run `lobster undo shop.lobster 1841`, which does not have this limit. [Limits](limits.md#a-large-undo) has an example.
+stop the server and run `honk undo shop.honk 1841`, which does not have this limit. [Limits](limits.md#a-large-undo) has an example.
 
 Only a token with the role `admin`, or the owner of the file, can remove a part of the history:
 
 | Operation | Command | Effect |
 | --- | --- | --- |
-| `{"op": "purge", "collection": "users", "id": 7}` | `lobster purge shop.lobster users 7` | removes the record, and its earlier values from the history. The log still says that it changed. `lobster upgrade` must follow |
-| `{"op": "keep_history", "days": 30}` | `lobster history shop.lobster --keep 30` | removes older changes, a part with each write. Without `days`, or with `forever`, it keeps all |
-| `{"op": "remove_history"}` | `lobster history shop.lobster --keep none` | stops the history and removes all changes from it. `lobster upgrade` must follow |
+| `{"op": "purge", "collection": "users", "id": 7}` | `honk purge shop.honk users 7` | removes the record, and its earlier values from the history. The log still says that it changed. `honk upgrade` must follow |
+| `{"op": "keep_history", "days": 30}` | `honk history shop.honk --keep 30` | removes older changes, a part with each write. Without `days`, or with `forever`, it keeps all |
+| `{"op": "remove_history"}` | `honk history shop.honk --keep none` | stops the history and removes all changes from it. `honk upgrade` must follow |
 
 When a database of another version has a rule that this one refuses, the program does not open it and
 names the rule and the reason: too many levels, too many patterns, or a pattern that is too large or
-wrong for this version. `lobster repair shop.lobster` lists such rules, and with `--remove` it removes
+wrong for this version. `honk repair shop.honk` lists such rules, and with `--remove` it removes
 them and keeps the earlier file as `.before-repair`, which only its owner can read. No record changes.
 Then write the removed rules again: until then, no write is tested by a removed check, and a token with
 a removed role does not work.
 
-A purge does not change your backups, and parts of removed values can remain in the file until `lobster upgrade` writes
+A purge does not change your backups, and parts of removed values can remain in the file until `honk upgrade` writes
 a new one. The upgrade keeps the earlier file as `.before-upgrade`. These old files still have the data. Do not delete
 them until somebody has checked the new file, and it has a new backup without damage. But keep a damaged file, also one
 that is now `.before-restore`, while newer data can be only in it. Other records can also have a copy of the value, for
@@ -334,7 +334,7 @@ copies. Begin there at the words "The erased value can also be in other records"
 
 ## Try a pattern
 
-`POST /v1/pattern` explains a [pattern](lobsterquery.md#patterns) in plain words and tries it. It changes nothing.
+`POST /v1/pattern` explains a [pattern](honkquery.md#patterns) in plain words and tries it. It changes nothing.
 
 ```json
 {"pattern": "[A-Z]{2}-\\d+", "values": ["DE-1", "DE"], "column": {"collection": "orders", "field": "status"}}
@@ -346,11 +346,11 @@ copies. Begin there at the words "The erased value can also be in other records"
   and `examples` has the first 20 that do not fit. `condition` is the text for a check, when nothing breaks it.
 - A token with a role of the database gets only the records that it can see. Others can still break the rule.
 - One request tries at most 20 texts with 64 KiB together, and has the time and the memory of a query.
-- `lobster pattern '[A-Z]{2}-\d+' DE-1 --db shop.lobster --field orders.status` does the same without a server.
+- `honk pattern '[A-Z]{2}-\d+' DE-1 --db shop.honk --field orders.status` does the same without a server.
 
 ## Connect an agent
 
-**On one computer, use [`lobster mcp`](start.md#connect-an-agent) when no server has the file open.** The agent starts it
+**On one computer, use [`honk mcp`](start.md#connect-an-agent) when no server has the file open.** The agent starts it
 itself, so there is no port and no token. It only reads, unless you add `--allow-writes`, and `--role sales` limits it to a
 role of the database.
 
@@ -366,10 +366,10 @@ These steps are for Claude Code on the same computer as the server.
 **1. Make a role** with only the collections that the agent needs, see [Tokens](#tokens). This example uses the role
 `sales`. A token with `--role read` reads the complete database, so use it only for an agent that needs everything.
 
-**2. Write the token to a file** that only you can read, in the folder `~/.lobster` from [Tokens](#tokens):
+**2. Write the token to a file** that only you can read, in the folder `~/.honk` from [Tokens](#tokens):
 
 ```bash
-(umask 077 && set -C && f=~/.lobster/shop.json && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(lobster user add shop.lobster claude --role sales)" && printf '{"Authorization": "Bearer %s"}\n' "$token" > "$f")
+(umask 077 && set -C && f=~/.honk/shop.json && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(honk user add shop.honk claude --role sales)" && printf '{"Authorization": "Bearer %s"}\n' "$token" > "$f")
 ```
 
 **3. Exclude the server from your proxy**, if your computer uses one. Without this step, Claude Code sends the token
@@ -390,7 +390,7 @@ them there too, in both values:
 **4. Add the server** to your own configuration:
 
 ```bash
-claude mcp add-json shop --scope local '{"type":"http","url":"http://127.0.0.1:7600/mcp","headersHelper":"cat ~/.lobster/shop.json"}'
+claude mcp add-json shop --scope local '{"type":"http","url":"http://127.0.0.1:7600/mcp","headersHelper":"cat ~/.honk/shop.json"}'
 ```
 
 - Do not put the server in the `.mcp.json` of a project. Each person who can change that file can send your token to
@@ -398,7 +398,7 @@ claude mcp add-json shop --scope local '{"type":"http","url":"http://127.0.0.1:7
 - Read the `.mcp.json` of a project before you trust the project or approve its servers. A server there can run
   commands on your computer, and such a command can read your token.
 - An agent that can read your files can also read the token. So the role is the limit of what it can do.
-- The token stops after 90 days, or after `--days N`. To stop it at once, use `lobster user remove shop.lobster
+- The token stops after 90 days, or after `--days N`. To stop it at once, use `honk user remove shop.honk
   claude`, and then delete the file.
 - Use `http://` only for `127.0.0.1`. Another address needs [TLS](#open-it-to-other-computers).
 
@@ -413,7 +413,7 @@ on Linux, on Windows or with other agents.
 A server has its database file open, so no other command can open the file. Give the command the address of the server instead:
 
 ```bash
-lobster shell unix:$HOME/.lobster-run
+honk shell unix:$HOME/.honk-run
 ```
 
 | Address | For |
@@ -423,7 +423,7 @@ lobster shell unix:$HOME/.lobster-run
 | `http://127.0.0.1:7600` | a server without TLS |
 
 The command asks for a [token](#tokens), or reads it from the private file of `--token-file FILE`. The token decides what you can read and change.
-The addresses work with the commands of the next section, but not with `lobster web-view`. Without a port, it is 7600.
+The addresses work with the commands of the next section, but not with `honk web-view`. Without a port, it is 7600.
 
 - **At `http://`, nothing proves which program answers.** While your server is stopped, another user of the computer can take the port, and
   then gets your token. A socket and a certificate prevent this.
@@ -435,7 +435,7 @@ When the server runs on another computer and you can reach that computer with `s
 database file:
 
 ```bash
-lobster shell ssh://HOST
+honk shell ssh://HOST
 ```
 
 `HOST` is what you give to `ssh`: a name from `~/.ssh/config`, or an address such as `anna@db.example.com:2222`. This works
@@ -443,17 +443,17 @@ on macOS and Linux with these commands:
 
 | Command | Effect |
 | --- | --- |
-| `lobster shell ssh://HOST` | runs queries and changes interactively |
-| `lobster write ssh://HOST ACTION` | [changes records](commands.md#change-records) with one line of LobsterQuery |
-| `lobster query ssh://HOST QUERY` | runs one query and prints JSON |
-| `lobster describe ssh://HOST` | shows the collections, fields, links and indexes |
-| `lobster export ssh://HOST QUERY -o FILE` | writes a file on your computer |
-| `lobster history ssh://HOST` | shows who changed what. The token needs the role `write` |
-| `lobster web-view ssh://HOST` | opens [the web app](web.md#open-a-database-on-another-computer) in your browser |
-| `lobster import ssh://HOST FILE` | imports a file of your computer |
-| `lobster file put`, `file get` | saves a file in a record, or writes it to your computer |
-| `lobster undo`, `zone`, `field`, `collection`, `schema apply`, `memory` | do the same as with a file |
-| `lobster purge`, `history --keep` | remove data for ever. The token needs the role `admin` |
+| `honk shell ssh://HOST` | runs queries and changes interactively |
+| `honk write ssh://HOST ACTION` | [changes records](commands.md#change-records) with one line of HonkQuery |
+| `honk query ssh://HOST QUERY` | runs one query and prints JSON |
+| `honk describe ssh://HOST` | shows the collections, fields, links and indexes |
+| `honk export ssh://HOST QUERY -o FILE` | writes a file on your computer |
+| `honk history ssh://HOST` | shows who changed what. The token needs the role `write` |
+| `honk web-view ssh://HOST` | opens [the web app](web.md#open-a-database-on-another-computer) in your browser |
+| `honk import ssh://HOST FILE` | imports a file of your computer |
+| `honk file put`, `file get` | saves a file in a record, or writes it to your computer |
+| `honk undo`, `zone`, `field`, `collection`, `schema apply`, `memory` | do the same as with a file |
+| `honk purge`, `history --keep` | remove data for ever. The token needs the role `admin` |
 
 First `ssh` connects, and asks for a password when it needs one. Then the command asks for a [token](#tokens) of the
 server. The token decides what you can read and change. It is only in the memory of the command. The server needs no
@@ -467,7 +467,7 @@ open port and no other option, because the connection goes to `127.0.0.1` on its
 
 Some things to know:
 
-- LobsterDB starts the `ssh` of your system, so your keys, your agent and `~/.ssh/config` work as usual. It turns off a shared
+- HonkDB starts the `ssh` of your system, so your keys, your agent and `~/.ssh/config` work as usual. It turns off a shared
   connection (`ControlMaster`), the forwarding of your agent, and commands at the start of a connection. Other
   forwardings in `~/.ssh/config` stay on, and when one of them fails, the connection fails.
 - A new computer needs your answer to the question about its key. Without a terminal, `ssh` asks nothing: connect one
@@ -476,7 +476,7 @@ Some things to know:
   stopped, and then gets the token. `--server-cert` prevents this.
 - When the connection ends, the command ends too, and does not connect again.
 - A command sends a change one time. When the connection ends before the answer, or you stop the command, it says that nobody knows
-  if the change is saved. Look with `lobster history ssh://HOST` before you try again.
+  if the change is saved. Look with `honk history ssh://HOST` before you try again.
 - For daily work, use a token with the role `write`. Make an `admin` token only when you need it, for a short time: `--days 1`.
 - `purge`, `history --keep` and an action with `where true` ask first and name the computer. `schema apply` asks when its file has one of
   them, also in a trigger or a scheduled action. A script needs `--yes`.
@@ -499,13 +499,13 @@ start page or under **Add a database**. It asks for these values:
 | Field | Value |
 | --- | --- |
 | Computer | the `HOST` from above, such as `anna@db.example.com:2222` |
-| Port | the port of `lobster serve` on that computer, 7600 when you did not select another one |
+| Port | the port of `honk serve` on that computer, 7600 when you did not select another one |
 | Token | a [token](#tokens) with the role `read` or `write`, or a private file with it. The app refuses the role `admin` |
 | Certificate | the certificate of a server that uses TLS. No other server gets the token |
 
 You can read records, charts, plots, queries and the history, and export them to a file on your computer. With the role `write`, you
 can also add, change and delete records. For all other changes, such as an import, a new field, a file in a record or an undo, use
-`lobster web-view ssh://HOST`. Some things are different from a file:
+`honk web-view ssh://HOST`. Some things are different from a file:
 
 - The app asks no question of `ssh`. Your key must work without a password, or be in the agent of your system. Connect one time in
   a terminal first, so that your computer knows the key of the other one.
@@ -528,7 +528,7 @@ can also add, change and delete records. For all other changes, such as an impor
 Another address needs TLS, because a token on an open network is not a secret:
 
 ```bash
-lobster serve shop.lobster --listen 0.0.0.0:7600 --tls-cert fullchain.pem --tls-key privkey.pem
+honk serve shop.honk --listen 0.0.0.0:7600 --tls-cert fullchain.pem --tls-key privkey.pem
 ```
 
 The server accepts TLS 1.2 and 1.3, and looks for a new certificate every 5 s. When a proxy on the
@@ -542,7 +542,7 @@ with `--host`. The server refuses all others with the status 421 and the code `w
 its own name point to your computer. Then use the address, or start the server with the name:
 
 ```bash
-lobster serve shop.lobster --listen 0.0.0.0:7600 --host db.example.com --tls-cert fullchain.pem --tls-key privkey.pem
+honk serve shop.honk --listen 0.0.0.0:7600 --host db.example.com --tls-cert fullchain.pem --tls-key privkey.pem
 ```
 
 Repeat `--host` for more names. A proxy or a container can hide the address that a client used: then give this address
@@ -564,11 +564,11 @@ the server can read them.
 To restore, stop the server:
 
 ```bash
-lobster restore shop-20261223T055451Z.lobster shop.lobster --replace
+honk restore shop-20261223T055451Z.honk shop.honk --replace
 ```
 
 This checks the backup before it changes anything, and keeps the earlier database as
-`shop.lobster.before-restore`.
+`shop.honk.before-restore`.
 
 ## Docker for local development
 
@@ -578,24 +578,24 @@ see [Ubuntu and Debian](install.md#ubuntu-and-debian), and [Install in a cloud](
 There is no public image. This one has only the program, runs as user 65532 and keeps its data in `/data`:
 
 ```bash
-docker build --build-arg LOBSTER_COMMIT="$(git rev-parse HEAD)" -t lobsterdb .
+docker build --build-arg HONK_COMMIT="$(git rev-parse HEAD)" -t honkdb .
 ```
 
-The build cannot see the repository, so it gets the commit as an argument. `docker run --rm lobsterdb --version` shows it.
+The build cannot see the repository, so it gets the commit as an argument. `docker run --rm honkdb --version` shows it.
 Without the argument, it shows `unknown`.
 
 ```bash
-docker run --rm -v lobster:/data lobsterdb demo /data/main.lobster
+docker run --rm -v honk:/data honkdb demo /data/main.honk
 ```
 
 ```bash
-docker run -d --name lobster --read-only --cap-drop ALL --security-opt no-new-privileges --memory 1g --restart unless-stopped --stop-timeout 40 -p 127.0.0.1:7600:7600 -v lobster:/data lobsterdb serve /data/main.lobster --listen 0.0.0.0:7600 --without-tls
+docker run -d --name honk --read-only --cap-drop ALL --security-opt no-new-privileges --memory 1g --restart unless-stopped --stop-timeout 40 -p 127.0.0.1:7600:7600 -v honk:/data honkdb serve /data/main.honk --listen 0.0.0.0:7600 --without-tls
 ```
 
 Make a token in a file, as in [Tokens](#tokens):
 
 ```bash
-(umask 077 && set -C && f=~/.lobster/main.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(docker exec lobster lobster user add /data/main.lobster reader --role read)" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
+(umask 077 && set -C && f=~/.honk/main.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(docker exec honk honk user add /data/main.honk reader --role read)" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
 ```
 
 In a container, `127.0.0.1` is the container itself, so the server listens on all addresses there.
@@ -655,18 +655,18 @@ one for files, and then a client can still delay the others.
 The log on the standard error has one line of JSON for each request: the time, the route, the
 status, the milliseconds, the address of the client, the name of the token and the size. It has no
 token, no query and no value. After 20 lines for wrong tokens in a short time, one line has the number of the others. When nobody reads the log, lines are lost and the server continues:
-`lobster_log_lines_lost_total` counts them.
+`honk_log_lines_lost_total` counts them.
 
 These metrics need an alarm:
 
-- `lobster_disk_free_bytes`: below 128 MiB, or 5% of a small disk, the server refuses new data with the status 507. Reading
+- `honk_disk_free_bytes`: below 128 MiB, or 5% of a small disk, the server refuses new data with the status 507. Reading
   and deleting still work. A deleted record stays in the history, so this gives no space back. To get
   space, give the server a larger disk. You can also purge records, or keep the history for fewer days. For space
   alone, keep your older backups. Then stop the server and follow [After a purge or a deleted history](after-purge.md).
-  For its step `lobster upgrade`, the disk needs space for both files, until you delete the earlier one, `.before-upgrade`.
-- `lobster_last_backup_timestamp_seconds`: the time of the newest checked backup. It is missing until the first one, so set an alarm for that too.
-- `lobster_requests_total` with a status of 500 or more.
-- `lobster_oldest_snapshot_commits`: when it only grows, a long query keeps old pages in the file.
+  For its step `honk upgrade`, the disk needs space for both files, until you delete the earlier one, `.before-upgrade`.
+- `honk_last_backup_timestamp_seconds`: the time of the newest checked backup. It is missing until the first one, so set an alarm for that too.
+- `honk_requests_total` with a status of 500 or more.
+- `honk_oldest_snapshot_commits`: when it only grows, a long query keeps old pages in the file.
 
 If a sync of the disk fails, nobody knows what is on the disk. The server then stops with an error, and
 a new start continues from the last complete commit.

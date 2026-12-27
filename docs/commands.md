@@ -1,31 +1,31 @@
 # Commands
 
-Each command of `lobster`, with its options. `lobster help COMMAND` shows the same on your computer, and
-`lobster --version` shows the version and the commit of the source. In the examples, `shop.lobster` is the shop that
-`lobster demo shop.lobster` makes.
+Each command of `honk`, with its options. `honk help COMMAND` shows the same on your computer, and
+`honk --version` shows the version and the commit of the source. In the examples, `shop.honk` is the shop that
+`honk demo shop.honk` makes.
 
 Many commands also take the address of a server in the place of `DB`: `ssh://HOST` for [another computer](server.md#use-it-from-your-computer-over-ssh), and `unix:DIR` or `http://127.0.0.1:7600` for [this computer](server.md#use-it-on-the-same-computer).
 
-One program at a time can have a database open. While the app, `lobster mcp` or `lobster serve` has it, other commands
-stop with an error. Only the commands for [tokens and accounts](#serve-it) and `lobster web` also work while the server
+One program at a time can have a database open. While the app, `honk mcp` or `honk serve` has it, other commands
+stop with an error. Only the commands for [tokens and accounts](#serve-it) and `honk web` also work while the server
 runs.
 
 ## Make a database
 
 | Command | Effect |
 | --- | --- |
-| `lobster new DB` | makes an empty database |
-| `lobster demo DB` | makes a database with about 100,000 records of a shop |
+| `honk new DB` | makes an empty database |
+| `honk demo DB` | makes a database with about 100,000 records of a shop |
 
 ## Bring data in and out
 
 | Command | Effect |
 | --- | --- |
-| `lobster import DB FILE` | shows a recipe for the file, and changes nothing |
-| `lobster import DB FILE --yes` | imports with that recipe |
-| `lobster import DB FILE --recipe RECIPE` | imports with a recipe that you saved |
-| `lobster import DB FILE --into COLLECTION` | imports one table, and makes the collection when it does not exist |
-| `lobster export DB QUERY` | writes a collection or the result of a query |
+| `honk import DB FILE` | shows a recipe for the file, and changes nothing |
+| `honk import DB FILE --yes` | imports with that recipe |
+| `honk import DB FILE --recipe RECIPE` | imports with a recipe that you saved |
+| `honk import DB FILE --into COLLECTION` | imports one table, and makes the collection when it does not exist |
+| `honk export DB QUERY` | writes a collection or the result of a query |
 
 An import is one change: it saves all records or none. These options work with `--into`:
 
@@ -51,11 +51,11 @@ database.
 ## Change records
 
 ```bash
-lobster write shop.lobster 'update orders where id = 7 set status = "paid"'
+honk write shop.honk 'update orders where id = 7 set status = "paid"'
 ```
 
-The line is [an action](lobsterquery.md#change-records-by-hand): `insert`, `update` or `delete`. The command prints JSON. `ran` has the number
-of changed records, and `change` is the number for `lobster undo`. In `lobster shell`, type the same line. It is saved at once.
+The line is [an action](honkquery.md#change-records-by-hand): `insert`, `update` or `delete`. The command prints JSON. `ran` has the number
+of changed records, and `change` is the number for `honk undo`. In `honk shell`, type the same line. It is saved at once.
 
 | Option of `write` | Effect |
 | --- | --- |
@@ -65,19 +65,19 @@ of changed records, and `change` is the number for `lobster undo`. In `lobster s
 
 ## Use the shell
 
-`lobster shell DB` stays open and runs each line that you type. `DB` is a file or the address of a server:
+`honk shell DB` stays open and runs each line that you type. `DB` is a file or the address of a server:
 
 ```text
-lobster> .create tasks title: string, required, state: choice [new, done] = new, due: date
+honk> .create tasks title: string, required, state: choice [new, done] = new, due: date
 made the collection tasks with 3 fields
-lobster> insert tasks { title: "Call Ada" }
+honk> insert tasks { title: "Call Ada" }
 1 record changed. To take it back, write: .undo 3
-lobster> tasks | where state = "new"
+honk> tasks | where state = "new"
 ```
 
 | Line | Effect |
 | --- | --- |
-| a [query](lobsterquery.md) | shows at most 100 rows |
+| a [query](honkquery.md) | shows at most 100 rows |
 | `insert`, `update` or `delete` | [changes records](#change-records) and saves at once |
 | `.create NAME FIELD: TYPE, ...` | makes a collection |
 | `.add COLLECTION FIELD: TYPE, ...` | adds fields to a collection |
@@ -105,21 +105,21 @@ records and collections. The role of a database cannot use the lines that change
 
 | Command | Effect |
 | --- | --- |
-| `lobster describe DB` | shows the collections, fields, links and indexes |
-| `lobster query DB QUERY` | runs one [query](lobsterquery.md) and prints JSON |
-| `lobster shell DB` | runs [the lines that you type](#use-the-shell) |
-| `lobster pattern PATTERN [TEXT...]` | explains a [pattern](lobsterquery.md#patterns) in words, and tries it on the texts. It changes nothing |
+| `honk describe DB` | shows the collections, fields, links and indexes |
+| `honk query DB QUERY` | runs one [query](honkquery.md) and prints JSON |
+| `honk shell DB` | runs [the lines that you type](#use-the-shell) |
+| `honk pattern PATTERN [TEXT...]` | explains a [pattern](honkquery.md#patterns) in words, and tries it on the texts. It changes nothing |
 
 | Option of `query` | Effect |
 | --- | --- |
 | `--max-rows N` | returns at most N rows |
 | `--zone ZONE` | uses this time zone, such as `Europe/Berlin`, and not the one of the database |
-| `--params JSON` | gives the [values](lobsterquery.md#parameters) for the names with `$` |
+| `--params JSON` | gives the [values](honkquery.md#parameters) for the names with `$` |
 | `--role ROLE` | permits only what this role permits. Use it to try a role |
 | `--user NAME` | is the result of `me()` in the role. Without it, the name is `agent` |
 
 ```bash
-lobster query shop.lobster 'orders | where status = $status | agg count()' --params '{"status": "paid"}'
+honk query shop.honk 'orders | where status = $status | agg count()' --params '{"status": "paid"}'
 ```
 
 | Option of `pattern` | Effect |
@@ -129,7 +129,7 @@ lobster query shop.lobster 'orders | where status = $status | agg count()' --par
 | `--json` | prints JSON |
 
 ```bash
-lobster pattern '[^@ ]+@[^@ ]+' ada@example.com --db shop.lobster --field customers.email
+honk pattern '[^@ ]+@[^@ ]+' ada@example.com --db shop.honk --field customers.email
 ```
 
 Write `--` before a text that starts with `-`. The exit code is 1 when a text or a value does not fit.
@@ -140,12 +140,12 @@ Without a name, each command shows what exists. With a name and a rule, it sets 
 
 | Command | Effect |
 | --- | --- |
-| `lobster zone DB ZONE` | sets the time zone |
-| `lobster trigger DB COLLECTION NAME RULE` | writes something after a write, in the same change |
-| `lobster schedule DB NAME RULE` | does something at a time. Only `lobster serve` runs it. `--run` runs it now |
-| `lobster role DB NAME RULE` | permits only some collections and records |
+| `honk zone DB ZONE` | sets the time zone |
+| `honk trigger DB COLLECTION NAME RULE` | writes something after a write, in the same change |
+| `honk schedule DB NAME RULE` | does something at a time. Only `honk serve` runs it. `--run` runs it now |
+| `honk role DB NAME RULE` | permits only some collections and records |
 
-[LobsterQuery](lobsterquery.md) describes the rules of triggers and scheduled actions, and
+[HonkQuery](honkquery.md) describes the rules of triggers and scheduled actions, and
 [the server](server.md#tokens) those of roles.
 
 ## Memory
@@ -154,10 +154,10 @@ Without a name, each command shows what exists. With a name and a rule, it sets 
 
 | Command | Effect |
 | --- | --- |
-| `lobster memory remember DB TOPIC TEXT` | saves a note. The first one of the owner makes the collection `memories` |
-| `lobster memory recall DB WORDS` | finds notes. Without words, it shows the pinned and then the newest ones |
-| `lobster memory forget DB ID` | deletes a note. The history keeps it. With `--note-version N`, only when it still has this version |
-| `lobster memory create DB --name NAME` | makes the memory with another name |
+| `honk memory remember DB TOPIC TEXT` | saves a note. The first one of the owner makes the collection `memories` |
+| `honk memory recall DB WORDS` | finds notes. Without words, it shows the pinned and then the newest ones |
+| `honk memory forget DB ID` | deletes a note. The history keeps it. With `--note-version N`, only when it still has this version |
+| `honk memory create DB --name NAME` | makes the memory with another name |
 
 | Option | Effect |
 | --- | --- |
@@ -171,7 +171,7 @@ Without a name, each command shows what exists. With a name and a rule, it sets 
 
 | Command | Effect |
 | --- | --- |
-| `lobster field add DB COLLECTION NAME TYPE` | adds a [field](fields.md#change-a-collection) to a collection that exists |
+| `honk field add DB COLLECTION NAME TYPE` | adds a [field](fields.md#change-a-collection) to a collection that exists |
 
 | Option | Effect |
 | --- | --- |
@@ -181,15 +181,15 @@ Without a name, each command shows what exists. With a name and a rule, it sets 
 | `--roles-can-use` | does not ask when a role can use the collection, or works again with the new field. It is for scripts |
 
 ```bash
-lobster field add shop.lobster customers country string --fill DE --default DE --required
+honk field add shop.honk customers country string --fill DE --default DE --required
 ```
 
 ## Rename a field or a collection
 
 | Command | Effect |
 | --- | --- |
-| `lobster field rename DB COLLECTION FIELD TO` | gives a field [another name](fields.md#rename-a-field-or-a-collection) |
-| `lobster collection rename DB COLLECTION TO` | gives a collection another name |
+| `honk field rename DB COLLECTION FIELD TO` | gives a field [another name](fields.md#rename-a-field-or-a-collection) |
+| `honk collection rename DB COLLECTION TO` | gives a collection another name |
 
 The command tries the rename first. It shows the rules that change and what keeps the old name, and then asks. After the first rename in a file, older
 versions cannot open it, so make a backup before it.
@@ -200,14 +200,14 @@ versions cannot open it, so make a backup before it.
 | `--reuse-name` | permits a new name that something else had before. A program that still uses this name then gets the wrong data |
 
 ```text
-lobster field rename shop.lobster customers email mail
+honk field rename shop.honk customers email mail
 ```
 
 ## Large changes of the schema
 
 | Command | Effect |
 | --- | --- |
-| `lobster schema apply DB --file FILE` | makes the changes in a JSON file, for example a new index of a very large collection |
+| `honk schema apply DB --file FILE` | makes the changes in a JSON file, for example a new index of a very large collection |
 
 The file has the same form as the body of [`/v1/write`](api/README.md#writes):
 
@@ -222,28 +222,28 @@ first, because no other program can use the database until the command ends.
 
 | Command | Effect |
 | --- | --- |
-| `lobster history DB` | shows the last 50 changes. `--limit N` shows another number, at most 1000 |
-| `lobster history DB COLLECTION ID` | shows the changes of one record |
-| `lobster history DB --change N` | shows the records of one change |
-| `lobster history DB --keep DAYS` | keeps the history for this number of days, or `forever` |
-| `lobster undo DB CHANGE` | takes one change back, as a new change. It never removes a field, and says so when the change also changed the schema |
-| `lobster purge DB COLLECTION ID` | removes a record, and its earlier states from the history. `lobster upgrade` must follow |
+| `honk history DB` | shows the last 50 changes. `--limit N` shows another number, at most 1000 |
+| `honk history DB COLLECTION ID` | shows the changes of one record |
+| `honk history DB --change N` | shows the records of one change |
+| `honk history DB --keep DAYS` | keeps the history for this number of days, or `forever` |
+| `honk undo DB CHANGE` | takes one change back, as a new change. It never removes a field, and says so when the change also changed the schema |
+| `honk purge DB COLLECTION ID` | removes a record, and its earlier states from the history. `honk upgrade` must follow |
 
-`lobster undo` also takes back a change that is [too large for the server](limits.md#a-large-undo). Stop the server first.
+`honk undo` also takes back a change that is [too large for the server](limits.md#a-large-undo). Stop the server first.
 
 Nobody can undo a purge. `--keep none` stops the history and removes all of it, and nobody can undo that either. After each
-of them, parts of removed values can remain in the file until you run `lobster upgrade`. Then make a new backup and check it with
-`lobster check`, and then delete the older copies, including the `.before-upgrade` file and older backups. But keep a
+of them, parts of removed values can remain in the file until you run `honk upgrade`. Then make a new backup and check it with
+`honk check`, and then delete the older copies, including the `.before-upgrade` file and older backups. But keep a
 damaged file, also one that is now `.before-restore`, while newer data can be only in it: see [Erase data for ever](after-purge.md).
 
 ## Files in records
 
 ```bash
-lobster file put shop.lobster bills 7 scan invoice.pdf
+honk file put shop.honk bills 7 scan invoice.pdf
 ```
 
 ```bash
-lobster file get shop.lobster bills 7 scan copy.pdf
+honk file get shop.honk bills 7 scan copy.pdf
 ```
 
 The record must exist and have a field of the type `file`. The demo has none, so these two need a database of your own.
@@ -253,60 +253,60 @@ The record must exist and have a field of the type `file`. The demo has none, so
 
 | Command | Effect |
 | --- | --- |
-| `lobster check DB` | reads the complete file and reports damage |
-| `lobster backup DB TO` | copies the database to a new file, and checks the copy |
-| `lobster restore BACKUP DB` | checks a backup and makes a database from it. `--replace` keeps the old one as `DB.before-restore` |
-| `lobster upgrade DB` | writes the file again in the newest format, and as small as possible. The old one stays as `DB.before-upgrade`. `lobster compact DB` is the same command |
-| `lobster repair DB` | shows the rules of an earlier version that this one refuses, and changes nothing |
-| `lobster repair DB --remove` | removes these rules, and changes no record. The old file stays as `DB.before-repair` |
-| `lobster key new`, `lobster key set`, `lobster key remove` | see [Encryption](encryption.md), which is experimental |
+| `honk check DB` | reads the complete file and reports damage |
+| `honk backup DB TO` | copies the database to a new file, and checks the copy |
+| `honk restore BACKUP DB` | checks a backup and makes a database from it. `--replace` keeps the old one as `DB.before-restore` |
+| `honk upgrade DB` | writes the file again in the newest format, and as small as possible. The old one stays as `DB.before-upgrade`. `honk compact DB` is the same command |
+| `honk repair DB` | shows the rules of an earlier version that this one refuses, and changes nothing |
+| `honk repair DB --remove` | removes these rules, and changes no record. The old file stays as `DB.before-repair` |
+| `honk key new`, `honk key set`, `honk key remove` | see [Encryption](encryption.md), which is experimental |
 
 Use `repair` only when a database does not open because an expression has too many levels. The error then names the
 command. `repair` prints the complete text of each rule, so you can write it again in a simpler form.
 
 For an encrypted database, each command takes `--key-file FILE` or `--password-file FILE`. The variable
-`LOBSTER_KEY_FILE` can also name the key file. No option takes the password itself, because other programs could read
+`HONK_KEY_FILE` can also name the key file. No option takes the password itself, because other programs could read
 it.
 
 ## Read the documents
 
 | Command | Effect |
 | --- | --- |
-| `lobster docs` | lists the pages of the documents of this version |
-| `lobster docs ADDRESS` | prints a page, such as `limits`, or one section, such as `query-guide#follow-a-link` |
-| `lobster docs --search WORDS` | shows the sections with these words, and the address of each |
+| `honk docs` | lists the pages of the documents of this version |
+| `honk docs ADDRESS` | prints a page, such as `limits`, or one section, such as `query-guide#follow-a-link` |
+| `honk docs --search WORDS` | shows the sections with these words, and the address of each |
 
-They need no network and no database. An agent cites these addresses when it answers a question about LobsterDB, so
+They need no network and no database. An agent cites these addresses when it answers a question about HonkDB, so
 you can read the section and compare. `--json` prints what the agent gets.
 
 ## Serve it
 
 | Command | Effect |
 | --- | --- |
-| `lobster mcp DB` | serves the database to one agent on this computer. The agent can only read |
-| `lobster serve DB` | serves it to many clients, on `127.0.0.1:7600` |
-| `lobster user add DB NAME` | makes a token and prints it one time. It can only read, and ends after 90 days |
-| `lobster user list DB` | shows the names, roles and last days, and not the tokens |
-| `lobster user remove DB NAME` | stops a token at the next request |
-| `lobster user publish DB NAME` | permits this token to publish live views. `--off` takes the right away and stops its views |
-| `lobster web-view DB` | opens the Web view of a database, in the browser of this computer, without a server and an account. No other program can use the database until you stop it with Ctrl-C |
-| `lobster web-view ssh://HOST` | opens the database of a server on [another computer](web.md#open-a-database-on-another-computer) in the browser of this one |
-| `lobster web DB --socket DIR` | gives people a web page for a database that `lobster serve DB --socket DIR` has open. Only for browsers on this computer, on port 7700 |
-| `lobster web DB --server ADDRESS --server-cert FILE` | the same, for a server that uses TLS and not a socket |
-| `lobster web-account add DB NAME` | adds a person and asks for the password. The person can only read, and the account ends after 365 days |
-| `lobster web-account list DB` | shows the names |
-| `lobster web-account remove DB NAME` | removes the person and the token of this person |
-| `lobster frames start` | shows the published plots to the pages of a website on this computer |
-| `lobster frames publish NAME` | checks a prepared plot, shows it, asks, and publishes it. [Live frames](frames.md) has the other commands |
-| `lobster views serve --from DIR` | sends the finished pages of live views to readers, on `127.0.0.1:7720`. It has no way to the database |
-| `lobster views list DB` | shows the [live views](live-views.md) of a database |
-| `lobster views stop DB ID` | stops one. Its page is gone within some seconds, also while a server runs |
-| `lobster views remove DB ID` | stops one and forgets it |
+| `honk mcp DB` | serves the database to one agent on this computer. The agent can only read |
+| `honk serve DB` | serves it to many clients, on `127.0.0.1:7600` |
+| `honk user add DB NAME` | makes a token and prints it one time. It can only read, and ends after 90 days |
+| `honk user list DB` | shows the names, roles and last days, and not the tokens |
+| `honk user remove DB NAME` | stops a token at the next request |
+| `honk user publish DB NAME` | permits this token to publish live views. `--off` takes the right away and stops its views |
+| `honk web-view DB` | opens the Web view of a database, in the browser of this computer, without a server and an account. No other program can use the database until you stop it with Ctrl-C |
+| `honk web-view ssh://HOST` | opens the database of a server on [another computer](web.md#open-a-database-on-another-computer) in the browser of this one |
+| `honk web DB --socket DIR` | gives people a web page for a database that `honk serve DB --socket DIR` has open. Only for browsers on this computer, on port 7700 |
+| `honk web DB --server ADDRESS --server-cert FILE` | the same, for a server that uses TLS and not a socket |
+| `honk web-account add DB NAME` | adds a person and asks for the password. The person can only read, and the account ends after 365 days |
+| `honk web-account list DB` | shows the names |
+| `honk web-account remove DB NAME` | removes the person and the token of this person |
+| `honk frames start` | shows the published plots to the pages of a website on this computer |
+| `honk frames publish NAME` | checks a prepared plot, shows it, asks, and publishes it. [Live frames](frames.md) has the other commands |
+| `honk views serve --from DIR` | sends the finished pages of live views to readers, on `127.0.0.1:7720`. It has no way to the database |
+| `honk views list DB` | shows the [live views](live-views.md) of a database |
+| `honk views stop DB ID` | stops one. Its page is gone within some seconds, also while a server runs |
+| `honk views remove DB ID` | stops one and forgets it |
 
-With `--allow-writes`, the agent of `lobster mcp` can also add, change and delete records. `--role` and `--user` work as
+With `--allow-writes`, the agent of `honk mcp` can also add, change and delete records. `--role` and `--user` work as
 in `query`.
 
-`lobster web` works on macOS and Linux. `--listen 127.0.0.1:PORT` selects another port, and `--tls-cert` with `--tls-key`
+`honk web` works on macOS and Linux. `--listen 127.0.0.1:PORT` selects another port, and `--tls-cert` with `--tls-key`
 turns TLS on for the browser. Do not use it without `--tls-cert` on a computer that other people use. `web-account add`
 takes `--role`, `--days`, and `--from FILE` for a password in a file. [The web app](web.md) describes all of this.
 
@@ -316,6 +316,6 @@ describes `serve`. [Configuration](configuration.md) has its options and all oth
 ## Result
 
 The exit code is 0 when the command did its work, 1 after an error, and 2 when the command itself is wrong.
-`lobster pattern` also gives 1 when something does not fit. An answer
-goes to the standard output, and a message about an error to the standard error. `lobster query` is different: its
+`honk pattern` also gives 1 when something does not fit. An answer
+goes to the standard output, and a message about an error to the standard error. `honk query` is different: its
 error is JSON on the standard output, see [Errors](query-reference.md#errors).

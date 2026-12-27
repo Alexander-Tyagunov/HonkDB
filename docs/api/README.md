@@ -1,4 +1,4 @@
-# The HTTP API of `lobster serve`, version 1
+# The HTTP API of `honk serve`, version 1
 
 This text and [openapi.yaml](openapi.yaml) are the contract between the server and its clients: the SDKs,
 the web app, the MCP server and your own programs. If the server does something else, the server has a
@@ -33,8 +33,8 @@ MUST and MUST NOT are requirements.
   address, such as `http://127.0.0.1:7600`, and not a name for it. For another address, the server needs TLS
   1.2 or 1.3, or the option `--without-tls` for a proxy in front of it. A client MUST refuse `http://` for
   an address that is not a loopback address.
-- `lobster serve DB --socket DIR` listens on the Unix socket `DIR/lobster.sock`, and on a port only with `--listen`. The
-  API, the tokens and the limits are the same. The `Host` is `lobster.sock`, and no other one. (Draft)
+- `honk serve DB --socket DIR` listens on the Unix socket `DIR/honk.sock`, and on a port only with `--listen`. The
+  API, the tokens and the limits are the same. The `Host` is `honk.sock`, and no other one. (Draft)
   - The server closes a connection of another user without an answer.
   - Before a client sends a byte, it MUST check that `DIR` is a folder and not a link, that it belongs to the user of the client, and that
     other users cannot open it. After it connects, it MUST check that the program on the other side has the same user
@@ -51,9 +51,9 @@ MUST and MUST NOT are requirements.
   (`GET http://name/v1/info`) needs a permitted name too. The server does not repeat the name in the answer.
   Only `/healthz` and `/readyz` accept each host.
 - A request with an `Origin`, whatever its value, gets `403 forbidden`. No answer has a CORS header. A web page
-  must use a server of its own, such as `lobster web`.
+  must use a server of its own, such as `honk web`.
 - The order of the checks is: address (404), host (421), method (405), `Origin` (403), token (401 or 429), role
-  (403), rate (429), address parameters (400), `Lobster-Request-Check` (400), `Idempotency-Key` (400), the role of the database (403), body. A client whose
+  (403), rate (429), address parameters (400), `Honk-Request-Check` (400), `Idempotency-Key` (400), the role of the database (403), body. A client whose
   role is gone or does not work gets the same `403 not_allowed` for each body, also for one that is not JSON. Only a [saved write](#the-key-for-a-safe-write) with its key has another
   answer.
 
@@ -61,21 +61,21 @@ Each answer has these headers:
 
 | Header | Value |
 | --- | --- |
-| `Lobster-Request-Id` | 32 random hexadecimal digits. The log of the server has the same ones |
-| `Lobster-Api-Version` | `1` |
-| `Lobster-Request-Check` | the value of the request, only when the request has [this header](#an-answer-for-another-request) |
+| `Honk-Request-Id` | 32 random hexadecimal digits. The log of the server has the same ones |
+| `Honk-Api-Version` | `1` |
+| `Honk-Request-Check` | the value of the request, only when the request has [this header](#an-answer-for-another-request) |
 | `Cache-Control` | `no-store` |
 | `X-Content-Type-Options` | `nosniff` |
 
 **Two kinds of answers do not have them.** When the head of a request is not HTTP or is too large, the HTTP library answers
 before the API sees the request: `400`, `414` or `431` without a body and without these headers. And a proxy has its own errors.
-So an answer without `Lobster-Api-Version` does not come from the API, and this text does not describe it.
+So an answer without `Honk-Api-Version` does not come from the API, and this text does not describe it.
 After a write, such an answer does not tell if the write was saved. This is also so for an empty `400`, `414` or `431`. An SDK MUST report that the result is unknown.
 
 ### An answer for another request
 
 On a connection that a client uses again, a proxy or a server with a defect can send one answer too many. The client then takes
-it for the answer to its next request. `Lobster-Request-Check` finds this:
+it for the answer to its next request. `Honk-Request-Check` finds this:
 
 - The client sends a new random value with each request, also with each repeated one: exactly 32 of the characters `0-9` and `a-f`.
 - The server puts the same value in the same header of its answer. This is so for each status, and for backups, files and exports too.
@@ -85,20 +85,20 @@ it for the answer to its next request. `Lobster-Request-Check` finds this:
 - The server does not require the header, so a request from `curl` works without it, and nothing changes. An official SDK MUST send it
   with each request and MUST compare the answer. It MUST NOT use `request_check` of `/v1/info` to leave the check out, because
   a proxy with a defect can also change that answer. The member is only information.
-- An answer without `Lobster-Api-Version` does not have it either, because it does not come from the API.
+- An answer without `Honk-Api-Version` does not have it either, because it does not come from the API.
 
 A client that sent a value MUST compare it. When the value is missing or different, the client cannot know that the answer is for this
 request. A server from before the first release can also be the reason, and an error of an SDK can say so. The client closes the connection and does not use the answer. It can send a read again one time, on a new
 connection. For a write without an `Idempotency-Key`, it reports that the result is unknown.
 
 **A write with an `Idempotency-Key`** is the exception. An SDK can send it again on a new connection, with the same key, exactly the same bytes and a new
-value of `Lobster-Request-Check`, before the [time of the key](#the-key-for-a-safe-write) ends. It MUST NOT do this when `idempotency` in `/v1/info` is `null` or missing, which is so for
+value of `Honk-Request-Check`, before the [time of the key](#the-key-for-a-safe-write) ends. It MUST NOT do this when `idempotency` in `/v1/info` is `null` or missing, which is so for
 a database with the first file format. The answer to the repeated write then counts, when its value is right: a 200 means that the write is saved one time.
 `409 saved_answer_unavailable` also means that it is saved. Each other error [tells only about the second try](#the-key-for-a-safe-write), so the result stays unknown.
 
 ## Tokens
 
-- Each request, except `/healthz`, `/readyz` and `/v1/join`, needs exactly one `Authorization: Bearer lob_...`. Two of them
+- Each request, except `/healthz`, `/readyz` and `/v1/join`, needs exactly one `Authorization: Bearer hnk_...`. Two of them
   get 401. The server does not look for a token in an address, a cookie or another header.
 - A client MUST NOT write a token to a log, an error or an address, and MUST NOT send it to another host after a
   redirect. The server never sends a redirect.
@@ -119,7 +119,7 @@ a database with the first file format. The answer to the repeated write then cou
 - A token with a **role of the database** sees and changes only some collections and records. It uses the
   routes of `write`, and the engine refuses what the role does not permit. It cannot read the history or
   change the schema.
-- `lobster user add DB NAME --role write --can read,insert,update` permits only these operations. The names are
+- `honk user add DB NAME --role write --can read,insert,update` permits only these operations. The names are
   `read`, `insert`, `update`, `delete` and `schema`. Without `--can`, the role permits all of its operations.
   `PUT /v1/file` is an `update`. (Draft, and not built yet)
   - `schema` and `update` need `read`, because their answers and errors show data. The command refuses a token without it, and names what is missing.
@@ -134,7 +134,7 @@ a database with the first file format. The answer to the repeated write then cou
   choices, a type or the time zone that a condition of a role uses. It gets `403 not_allowed`. An `admin` can do it, and the dry run then has
   `roles_changed`, the names of the roles that can show something else afterwards. (Draft)
 - A role can stop working, for example in a damaged file. Each request with a token of this role then gets the same `403 not_allowed`, on each route
-  and also for a repeated write. The server reads no name and no record for it. Its log, `lobster check` and `/v1/describe` for an `admin` name the
+  and also for a repeated write. The server reads no name and no record for it. Its log, `honk check` and `/v1/describe` for an `admin` name the
   role and the reason. An `admin` corrects it with `set_roles`. The clients of the other roles work as before.
 - While a role does not work, only an `admin` can add or rename a collection or a field, or change a type, a list of choices, a computed field or the time zone. Another
   token gets the same `403 owner_only` for each name, also in a dry run. It can still write records, and add an index or a check. A change by an `admin`
@@ -146,7 +146,7 @@ a database with the first file format. The answer to the repeated write then cou
 This part is a draft. A person never sends a password of their own to the server. The computer of the person makes two keys, and joins with
 a **one-time password** from an admin:
 
-1. Make a token: `lob_` and 64 hexadecimal digits from 256 random bits. Make a new Ed25519 key too. The computer keeps both for itself.
+1. Make a token: `hnk_` and 64 hexadecimal digits from 256 random bits. Make a new Ed25519 key too. The computer keeps both for itself.
 2. Prove the server before you send the one-time password: with TLS and a certificate that you know, or with the user of the operating system
    behind a Unix socket. A client MUST NOT join over plain HTTP.
 3. Send `POST /v1/join` with the one-time password, a name for the computer, the SHA-256 of the token and the public Ed25519 key.
@@ -168,14 +168,14 @@ the one of an `admin`. An app cannot do it. The computer of a person signs the r
 2. Sign these lines with the Ed25519 key. Each line ends with one line feed, also the last one:
 
 ```text
-lobster-signature-1
+honk-signature-1
 INSTANCE
 VALUE
 POST /v1/users
 SHA-256 of the bytes of the body, as 64 hexadecimal digits
 ```
 
-3. Send the request with `Lobster-Signature: VALUE.SIGNATURE`. The signature has 128 hexadecimal digits.
+3. Send the request with `Honk-Signature: VALUE.SIGNATURE`. The signature has 128 hexadecimal digits.
 
 `INSTANCE` and `VALUE` come from the answer of `/v1/sign`. A client MUST refuse them when they have another character than a hexadecimal digit.
 A signature for another request, an old value and a second use get `403 wrong_signature`. Without a signature, `/v1/write` answers
@@ -189,7 +189,7 @@ person who is an `admin` without an end gets 400. A role of the database stays w
 These rules are for tokens with a role of the database, on each route, in MCP and in errors:
 
 - A record that the role hides and a record that does not exist give the same status, the same body and the same
-  headers, apart from `Lobster-Request-Id` and `Date`. The status is `404 record_not_found`.
+  headers, apart from `Honk-Request-Id` and `Date`. The status is `404 record_not_found`.
 - A collection or a field that the role hides gives the same answer as a name that does not exist:
   `400 unknown_name`. The hint names only what the role shows. This is also so for the type `link NAME` of a parameter.
 - A `403` names only what the role shows, or nothing.
@@ -224,7 +224,7 @@ An error is JSON, also for a file:
 | `message`, `hint` | for people and agents. The text can change. `hint` can be missing |
 | `start`, `end` | the place in the text of the query, in bytes of UTF-8. Only for errors in a query |
 | `position` | the number of the change in `changes`, or of the line in a load, starting with 1. Only when one change is the reason |
-| `detail` | the message with values. Only with the request header `Lobster-Error-Values: yes` |
+| `detail` | the message with values. Only with the request header `Honk-Error-Values: yes` |
 
 `message` and `hint` have no values of records. They can have names of collections, fields and choices, because
 these are in the schema, and names from the request. `detail` can have values, but only those that the client
@@ -385,13 +385,13 @@ A file is in a field of a record that exists.
 
 ```
 PUT /v1/file?collection=bills&id=7&field=scan
-Lobster-File-Name: M%C3%A4rz%202026.pdf
+Honk-File-Name: M%C3%A4rz%202026.pdf
 Content-Type: application/pdf
 ```
 
 - The address has `collection`, `id` and `field`, each exactly one time, and `expected` for a [comparison](#replace-only-the-file-that-you-read).
   Another part, also `name` or `type`, gets `400 invalid_request`: a proxy writes addresses to its log.
-- **`Lobster-File-Name`** is necessary, exactly one time. It has the name in UTF-8. Each byte that is not
+- **`Honk-File-Name`** is necessary, exactly one time. It has the name in UTF-8. Each byte that is not
   `A-Z a-z 0-9 - . _ ~` is written as `%` and two hexadecimal digits. The server also accepts the other visible ASCII
   characters except `%`. `+` is a plus and not a space.
 - These names get `400 invalid_request`: a wrong or cut `%` code, bytes that are not UTF-8, an empty name, a name of only dots and spaces, a name with
@@ -413,14 +413,14 @@ Content-Disposition: attachment; filename*=UTF-8''M%C3%A4rz%202026.pdf
 X-Content-Type-Options: nosniff
 Content-Security-Policy: default-src 'none'; sandbox
 Cache-Control: no-store
-Lobster-File-Sha256: 3fd30542fe3f61b14bd4a4b2dc0b6fb30fa6f63ebce52dd1778aaa8c4dc02cff
+Honk-File-Sha256: 3fd30542fe3f61b14bd4a4b2dc0b6fb30fa6f63ebce52dd1778aaa8c4dc02cff
 ```
 
 - `Content-Disposition` always has this form: only `filename*`, and all bytes except `A-Z a-z 0-9 - . _` are encoded. So the
   name cannot end the value or start another header.
 - The stored media type is in the record: `{"name", "type", "size", "sha256"}`. A client MUST NOT show a file as a page because of
   this type, and MUST NOT use the name as a path without its own check.
-- `Lobster-File-Sha256` is the SHA-256 of the content, as 64 of the characters `0-9` and `a-f`. The record has the same value in `sha256`.
+- `Honk-File-Sha256` is the SHA-256 of the content, as 64 of the characters `0-9` and `a-f`. The record has the same value in `sha256`.
 - There are no ranges. A field without a file gets `404 record_not_found`, like a hidden or missing record.
 
 ### Replace only the file that you read
@@ -430,11 +430,11 @@ file only when the old one is still there:
 
 ```
 PUT /v1/file?collection=bills&id=7&field=scan&expected=sha256
-Lobster-File-Name: scan.pdf
-Lobster-File-Expected: 3fd30542fe3f61b14bd4a4b2dc0b6fb30fa6f63ebce52dd1778aaa8c4dc02cff
+Honk-File-Name: scan.pdf
+Honk-File-Expected: 3fd30542fe3f61b14bd4a4b2dc0b6fb30fa6f63ebce52dd1778aaa8c4dc02cff
 ```
 
-| Address | Header `Lobster-File-Expected` | The server saves the file |
+| Address | Header `Honk-File-Expected` | The server saves the file |
 | --- | --- | --- |
 | without `expected` | none | always |
 | `expected=sha256` | the hash, exactly one time | when the field has a file with this hash |
@@ -596,7 +596,7 @@ The answer to an undo has the number of the records that it took back in `undone
 An undo can need more memory than the write did. Then it is `422 write_too_large`, and nothing is saved: see [Limits](../limits.md#a-large-undo).
 
 **Purge.** The answer to a request with `purge` or `remove_history` has `note`, a text for the person who erases data. It names the next steps in
-their order: run `lobster upgrade`, make a new backup and check it with `lobster check`, then delete all older copies, also `.before-upgrade`. But
+their order: run `honk upgrade`, make a new backup and check it with `honk check`, then delete all older copies, also `.before-upgrade`. But
 keep a damaged file, also one that is now `.before-restore`, while newer data can be only in it. A repeated answer has `note` too, and a dry run does not. An
 SDK MUST give it to the program, and MUST NOT compare its text.
 
@@ -631,7 +631,7 @@ operations work in `/v1/write` and in the tool `write` of the MCP server. `/v1/l
   has the names of these roles, in the dry run and in the answer. It is missing when there are none.
 - A request can have at most 100 renames. More are `422 too_many_renames`.
 - These texts are only in a dry run. `outside` says what keeps the old name. `older_versions` is there when this is the first rename in the file, or the
-  first removal of a computed field: older versions of LobsterDB cannot open the file afterwards. An `admin` who sends `reuse_names` also gets `reuse_risk`. An SDK MUST NOT compare the texts.
+  first removal of a computed field: older versions of HonkDB cannot open the file afterwards. An `admin` who sends `reuse_names` also gets `reuse_risk`. An SDK MUST NOT compare the texts.
 - The free `message` of a check keeps the old name.
 
 **Rights.** It needs the role `write`. When the rename changes a role, a trigger or a scheduled action, a token without `admin` gets `403 owner_only`, and
@@ -714,7 +714,7 @@ which can be in one list with others and in a dry run:
 
 ## When to send a request again
 
-This table is only for an answer that has the header `Lobster-Api-Version` **and** an error with a `code`:
+This table is only for an answer that has the header `Honk-Api-Version` **and** an error with a `code`:
 
 | Answer | Did this try save something? |
 | --- | --- |
@@ -757,7 +757,7 @@ write. It is `null` for a database that has the first file format.
   `409 saved_answer_unavailable`: the write is saved, and the client MUST NOT send it with a new key. When the role is there but does not work, the answer is
   `403 not_allowed` and says nothing about the key. After the role is gone, a new key, and a known key with another request, also get this `403` and not
   `key_reused`. A token with a role of the database gets `"0"` in place of the id of each new record that it cannot read now, because the
-  role changed, or because the record is another one or gone. The write is saved in each of these cases. A repeated answer has the header `Lobster-Replayed: yes`.
+  role changed, or because the record is another one or gone. The write is saved in each of these cases. A repeated answer has the header `Honk-Replayed: yes`.
 - `"0"` in `inserted_ids` means "no id": the answer does not tell it. An SDK MUST NOT give it to the program as an id. It gives "no id" at this position, for example
   `null`, and the other ids keep their positions. See [the id 0](#the-id-0).
 - A stored answer has no values of records: only `inserted_ids`, `change` and the counts. In place of `defaults`, a repeated answer has `"defaults_complete": false`. It
@@ -816,7 +816,7 @@ After `409 key_reused`, an SDK MUST NOT try again: two calls have the same key, 
 - Only an `admin` gets the member `roles`. A token with a role of the database gets `403 not_allowed`.
 
 `/v1/views` is a draft for the desktop app and the web app, and no SDK has it. `GET` lists the [live views](../live-views.md). `POST` has the member `act`:
-`preview`, `publish`, `stop` or `remove`. It needs an `admin` token, or one that the owner permitted with `lobster user publish`. A token with a role of the
+`preview`, `publish`, `stop` or `remove`. It needs an `admin` token, or one that the owner permitted with `honk user publish`. A token with a role of the
 database gets 403 for both. A server without `--views` gives an empty list, and `409 no_views` for a change.
 
 `POST /v1/load` writes many records in one transaction. The body is NDJSON (`application/x-ndjson`): one JSON value in each line. The first line
@@ -906,7 +906,7 @@ server at most two, or one with little memory. More of them wait for 10 s and ge
 `GET /v1/info` tells about the server and the token. `instance` is another one after each start of the server:
 
 ```json
-{"name": "lobsterdb", "version": "0.2.0", "commit": "3f0c1b7a9d5e2468ace013579bdf02468ace1357", "api": "1", "instance": "9f86d081884c7d659a2feaa0c55ad015",
+{"name": "honkdb", "version": "0.2.0", "commit": "3f0c1b7a9d5e2468ace013579bdf02468ace1357", "api": "1", "instance": "9f86d081884c7d659a2feaa0c55ad015",
  "token": {"name": "website", "role": "write", "database_role": null, "can": null, "last_day": "2027-03-24"},
  "idempotency": {"seconds": 3600}, "request_check": true, "load_create": true, "load_refs": true, "memory": true, "schema_changes": ["add_fields", "rename_field", "rename_collection"],
  "limits": {"request_bytes": 4194304, "mcp_request_bytes": 1048576, "response_bytes": 16777216, "write_work_bytes": 134217728, "file_bytes": 26214400, "load_bytes": 14680064,
@@ -931,11 +931,11 @@ These parts differ, because the reader of an answer is a model:
 
 | | `/mcp` | `/v1` |
 | --- | --- | --- |
-| Bytes of a message | 1 MiB. Files and large writes go to `/v1/file` and `/v1/write`. A line for `lobster mcp` has at most 16 MiB | see [the limits](#limits) |
-| Values in the JSON of a message | 50,000, also for `lobster mcp` | see [the limits](#limits) |
+| Bytes of a message | 1 MiB. Files and large writes go to `/v1/file` and `/v1/write`. A line for `honk mcp` has at most 16 MiB | see [the limits](#limits) |
+| Values in the JSON of a message | 50,000, also for `honk mcp` | see [the limits](#limits) |
 | Rows of a query | 100, and at most 1,000 with `max_rows` | see [the limits](#limits) |
 | Bytes of an answer | at most 40,000 | see [the limits](#limits) |
-| Calls of one token. For `lobster mcp`, which has no token, it is one running program | 10 in a second, and 60 at once | see [the limits](#limits) |
+| Calls of one token. For `honk mcp`, which has no token, it is one running program | 10 in a second, and 60 at once | see [the limits](#limits) |
 
 A call over this limit gets an answer with `isError`, and nothing runs. [The MCP server](../mcp.md) describes the tools.
 The [formats of values](#values) are the same.

@@ -45,17 +45,17 @@ code() {
 }
 
 speed() {
-    cargo test --release --locked -p lobster-import --test speed -- --ignored --nocapture
+    cargo test --release --locked -p honk-import --test speed -- --ignored --nocapture
     if test "$(uname)" = Darwin; then
-        cargo build --release --locked -p lobster-cli
-        scripts/check-sync.sh target/release/lobster
+        cargo build --release --locked -p honk-cli
+        scripts/check-sync.sh target/release/honk
     fi
 }
 
 fuzz() {
     # Random bytes never become a database, so this target starts with real files.
     mkdir -p fuzz/corpus/file
-    cp crates/lobster-core/tests/files/*.lobster fuzz/corpus/file/
+    cp crates/honk-core/tests/files/*.honk fuzz/corpus/file/
     for file in fuzz/fuzz_targets/*.rs; do
         target=$(basename "$file" .rs)
         cargo +nightly fuzz run "$target" -- "-max_total_time=${FUZZ_SECONDS:-60}" \
@@ -65,8 +65,8 @@ fuzz() {
 }
 
 site() {
-    cargo build --release --locked -p lobster-cli
-    python3 scripts/site.py check target/release/lobster
+    cargo build --release --locked -p honk-cli
+    python3 scripts/site.py check target/release/honk
 }
 
 # in_linux PREPARE SCRIPT [OPTION OF DOCKER...] gives the files of this folder, also the new ones, to a
@@ -105,16 +105,16 @@ windows() {
 
 large() {
     # The first container builds the program with all the memory, and the second one is small.
-    volume=lobster-large-$$
+    volume=honk-large-$$
     trap 'docker volume rm "$volume" >/dev/null' EXIT
-    in_linux 'chown 1000:1000 /data' 'cargo build --release --locked -p lobster-core --example large
+    in_linux 'chown 1000:1000 /data' 'cargo build --release --locked -p honk-core --example large
         cp target/release/examples/large /data/' -v "$volume:/data"
     docker run --rm --platform "$here" --memory 1g --memory-swap 1g -v "$volume:/data" "$rust" \
-        /data/large /data/large.lobster "${LARGE_GB:-10}"
+        /data/large /data/large.honk "${LARGE_GB:-10}"
 }
 
 image() {
-    name=lobster-check-$$
+    name=honk-check-$$
     clean() {
         docker rm -f "$name"
         docker volume rm "$name"
@@ -127,26 +127,26 @@ image() {
     # A changed file is not in the commit, so the image then has no commit.
     commit=
     if test -z "$(git status --porcelain)"; then commit=$(git rev-parse HEAD); fi
-    docker build -q --build-arg LOBSTER_COMMIT="$commit" -t "$name" .
+    docker build -q --build-arg HONK_COMMIT="$commit" -t "$name" .
     run --rm "$name" --version | grep -F "(${commit:-unknown})"
     if run --rm "$name"; then
         echo "it must not start on all addresses without TLS"
         exit 1
     fi
-    run --rm "$name" demo /data/main.lobster
+    run --rm "$name" demo /data/main.honk
     run -d --name "$name" -p 127.0.0.1::7600 "$name" \
-        serve /data/main.lobster --listen 0.0.0.0:7600 --without-tls
+        serve /data/main.honk --listen 0.0.0.0:7600 --without-tls
     address=$(docker port "$name" 7600/tcp)
     curl -q --noproxy '*' --fail --silent --retry 10 --retry-all-errors --retry-delay 1 \
         "http://$address/readyz"
     docker stop --timeout 40 "$name"
     test "$(docker inspect "$name" --format '{{.State.ExitCode}}')" = 0
-    run --rm "$name" check /data/main.lobster
+    run --rm "$name" check /data/main.honk
     # Docker on a Mac gives a folder of the Mac as a network disk, and the server must refuse it.
     if test "$(uname)" = Darwin; then
         folder=$(mktemp -d "$PWD/target/shared.XXXXXX")
-        docker run --rm -v "$folder:/data" "$name" new /data/main.lobster
-        answer=$(docker run --rm -v "$folder:/data" "$name" serve /data/main.lobster 2>&1 || true)
+        docker run --rm -v "$folder:/data" "$name" new /data/main.honk
+        answer=$(docker run --rm -v "$folder:/data" "$name" serve /data/main.honk 2>&1 || true)
         rm -r "$folder"
         echo "$answer"
         case $answer in *"where a lock or a sync may not work"*) ;; *) exit 1 ;; esac

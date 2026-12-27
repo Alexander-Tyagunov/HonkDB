@@ -1,18 +1,18 @@
 //! Sends each line as the changes of one request, to a new database. After it, there is no damage.
 #![no_main]
 
-use libfuzzer_sys::fuzz_target;
-use lobster_core::{
+use honk_core::{
     Access, Check, Computed, Database, Field, History, NoteRight, QueryOptions, Role, Schedule,
     Sight, Snapshot, Trigger, Type,
 };
+use libfuzzer_sys::fuzz_target;
 
-#[path = "../../crates/lobster-cli/src/changes.rs"]
+#[path = "../../crates/honk-cli/src/changes.rs"]
 mod changes;
 
-#[path = "../../crates/lobster-cli/src/history.rs"]
+#[path = "../../crates/honk-cli/src/history.rs"]
 mod history;
-#[path = "../../crates/lobster-cli/src/values.rs"]
+#[path = "../../crates/honk-cli/src/values.rs"]
 mod values;
 
 #[path = "../memory.rs"]
@@ -77,7 +77,8 @@ fuzz_target!(|bytes: &[u8]| {
             access: access(i),
             notes: if i % 4 < 2 { NoteRight::Write } else { NoteRight::None },
         };
-        let author = changes::Author { name, is_owner: true, can_set_rules: true, sight, stops: Vec::new() };
+        let author =
+            changes::Author { name, is_owner: true, can_set_rules: true, sight, stops: Vec::new() };
         if request.save(&db, author).is_err() {
             continue;
         }
@@ -252,7 +253,7 @@ fn rows(
     collection: &str,
     fields: &[Field],
     time: &str,
-) -> lobster_core::Result<String> {
+) -> honk_core::Result<String> {
     let fields: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
     let names = [&["id"], &fields[..]].concat().join(", ");
     let query = format!("{collection} {time} | select {names}");
