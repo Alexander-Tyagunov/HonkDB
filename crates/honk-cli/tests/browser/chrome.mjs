@@ -103,9 +103,9 @@ export function port(dir, views) {
 }
 
 /** Starts `honk web-view` as the desktop app does. `found` is what it tells about itself. */
-export function webView(dir, db) {
+export function webView(dir, ...dbs) {
   const find = ({ out }) => out.endsWith("\n") && JSON.parse(out);
-  return start(HONK, ["web-view", db, "--app"], find, { cwd: dir, stdio: ["pipe", "pipe", "pipe"] });
+  return start(HONK, ["web-view", ...dbs, "--app"], find, { cwd: dir, stdio: ["pipe", "pipe", "pipe"] });
 }
 
 /** Starts Chrome without a window. */

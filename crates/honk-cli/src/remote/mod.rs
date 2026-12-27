@@ -66,6 +66,28 @@ pub struct Place {
 }
 
 impl RemoteArgs {
+    #[cfg(unix)]
+    pub fn has_token(&self) -> bool {
+        self.token_file.is_some()
+    }
+
+    /// The same options for another start of this program.
+    #[cfg(unix)]
+    pub fn again(&self) -> Vec<std::ffi::OsString> {
+        let mut args = Vec::new();
+        for (name, file) in
+            [("--token-file", &self.token_file), ("--server-cert", &self.server_cert)]
+        {
+            if let Some(file) = file {
+                args.extend([name.into(), file.clone().into_os_string()]);
+            }
+        }
+        if let Some(port) = self.server_port {
+            args.extend(["--server-port".into(), port.to_string().into()]);
+        }
+        args
+    }
+
     /// `None` is a file on this computer.
     pub fn place(&self, db: &Path) -> Result<Option<Place>> {
         let Some(address) = Address::read(db)? else {

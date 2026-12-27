@@ -11,6 +11,7 @@ use anyhow::Result;
 use tokio::sync::watch;
 
 use super::clock::{Clock, Moment};
+use super::home::message::Given;
 use super::proofs::{Proofs, Signature};
 use super::secret::ServerToken;
 use crate::token::{hash, hex, random};
@@ -33,6 +34,8 @@ pub struct Session {
     pub name: String,
     /// The account when the person signed in.
     pub version: String,
+    /// The sign-in at the start page that this session comes from, see [`super::home`].
+    sign_in: Option<String>,
     /// What the token permitted when the person signed in.
     rights: String,
     /// The memory is empty when the last request with it ends.
@@ -70,9 +73,12 @@ pub struct Signed {
     pub name: String,
     pub version: String,
     pub rights: String,
+    pub sign_in: Option<String>,
     pub token: Arc<ServerToken>,
     /// The time since the sign-in.
     pub age: Duration,
+    /// The time since the last use, also at another database of the same sign-in.
+    pub idle: Duration,
     /// The last look at the token is too long ago.
     pub needs_look: bool,
     /// The password is too long ago for an export of all data.
@@ -119,7 +125,8 @@ impl Sessions {
         self.lock().0.clear();
     }
 
-    /// Starts a session with new secrets. The client cannot choose them.
+    /// Starts a session with new secrets. The client cannot choose them. With `given`, the session belongs to
+    /// a sign-in at the start page, and it is as old as this sign-in.
     pub fn start(
         &self,
         name: &str,
@@ -127,6 +134,7 @@ impl Sessions {
         rights: String,
         token: ServerToken,
         public: Vec<u8>,
+        given: Option<&Given>,
     ) -> Result<Issued> {
         let (mut all, now) = self.lock();
         let (proofs, proof) = Proofs::new(public, now)?;
@@ -140,16 +148,18 @@ impl Sessions {
                 all.remove(&id);
             }
         }
+        let start = given.map_or(now, |given| given.start);
         let session = Session {
             name: name.into(),
+            sign_in: given.map(|given| given.sign_in.clone()),
             version,
             rights,
             token: Arc::new(token),
             proofs,
-            start: now,
+            start,
             used: now,
             checked: now,
-            confirmed: now,
+            confirmed: start,
             alive: watch::Sender::new(()),
         };
         all.insert(hash(&issued.cookie), session);
@@ -236,6 +246,40 @@ impl Sessions {
         self.lock().0.retain(|_, session| session.name != name);
     }
 
+    /// Ends all sessions of a sign-in at the start page.
+    pub fn end_of(&self, sign_in: &str) {
+        self.lock().0.retain(|_, session| session.sign_in.as_deref() != Some(sign_in));
+    }
+
+    /// Somebody used a page with this sign-in at another database.
+    pub fn used_at(&self, sign_in: &str, at: Moment) {
+        let (mut all, now) = self.lock();
+        for session in all.values_mut().filter(|one| one.sign_in.as_deref() == Some(sign_in)) {
+            session.used = session.used.or_later(at, now);
+        }
+    }
+
+    /// The person permitted exports at the start page at the time `at`.
+    pub fn confirm_of(&self, sign_in: &str, at: Moment) {
+        let (mut all, now) = self.lock();
+        for session in all.values_mut().filter(|one| one.sign_in.as_deref() == Some(sign_in)) {
+            session.confirmed = session.confirmed.or_later(at, now);
+        }
+    }
+
+    /// The last use of each sign-in at the start page.
+    pub fn uses(&self) -> HashMap<String, Moment> {
+        let (all, now) = self.lock();
+        let mut uses = HashMap::<String, Moment>::new();
+        for session in all.values() {
+            if let Some(sign_in) = &session.sign_in {
+                let used = uses.entry(sign_in.clone()).or_insert(session.used);
+                *used = used.or_later(session.used, now);
+            }
+        }
+        uses
+    }
+
     /// Removes the sessions that are over, so that their tokens leave the memory.
     pub fn sweep(&self) {
         let (mut all, now) = self.lock();
@@ -254,8 +298,10 @@ impl Session {
             name: self.name.clone(),
             version: self.version.clone(),
             rights: self.rights.clone(),
+            sign_in: self.sign_in.clone(),
             token: Arc::clone(&self.token),
             age: self.start.elapsed(now).unwrap_or(LONGEST),
+            idle: self.used.elapsed(now).unwrap_or(IDLE),
             needs_look: !self.checked.is_within(look_again, now),
             needs_password: !self.confirmed.is_within(CONFIRMED, now),
             end: End(self.alive.subscribe()),
@@ -275,7 +321,7 @@ mod tests {
 
     fn begin(sessions: &Sessions, name: &str, public: Vec<u8>) -> Issued {
         let token = ServerToken::new(Zeroizing::new("hnk_1".into())).unwrap();
-        sessions.start(name, "1".into(), "write".into(), token, public).unwrap()
+        sessions.start(name, "1".into(), "write".into(), token, public, None).unwrap()
     }
 
     /// The page gets a new proof in time, so only the session can be over.

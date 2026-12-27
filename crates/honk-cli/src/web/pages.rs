@@ -18,16 +18,11 @@ macro_rules! page {
         page!($path, $kind, in "pages/", $file)
     };
     ($path:literal, $kind:literal, in $dir:literal, $file:literal) => {
-        Page {
-            path: $path,
-            kind: $kind,
-            content: include_bytes!(concat!($dir, $file)),
-            tag: OnceLock::new(),
-        }
+        Page::new($path, $kind, include_bytes!(concat!($dir, $file)))
     };
 }
 
-pub static PAGES: [Page; 54] = [
+pub static PAGES: [Page; 56] = [
     page!("/", "text/html; charset=utf-8", "index.html"),
     page!("/app.css", "text/css; charset=utf-8", "app.css"),
     page!("/app.js", "text/javascript; charset=utf-8", "app.js"),
@@ -45,6 +40,8 @@ pub static PAGES: [Page; 54] = [
     page!("/file.js", "text/javascript; charset=utf-8", "file.js"),
     page!("/place.js", "text/javascript; charset=utf-8", "place.js"),
     page!("/steps.js", "text/javascript; charset=utf-8", "steps.js"),
+    page!("/enter.js", "text/javascript; charset=utf-8", "enter.js"),
+    page!("/databases.js", "text/javascript; charset=utf-8", "databases.js"),
     page!("/collection.js", "text/javascript; charset=utf-8", "collection.js"),
     page!("/new-fields.js", "text/javascript; charset=utf-8", "new-fields.js"),
     page!("/rename.js", "text/javascript; charset=utf-8", "rename.js"),
@@ -86,6 +83,10 @@ pub static PAGES: [Page; 54] = [
 ];
 
 impl Page {
+    pub const fn new(path: &'static str, kind: &'static str, content: &'static [u8]) -> Self {
+        Self { path, kind, content, tag: OnceLock::new() }
+    }
+
     pub fn find(path: &str) -> Option<&'static Self> {
         PAGES.iter().find(|page| page.path == path)
     }
