@@ -44,10 +44,11 @@ text without a link. Empty this line when the repositories are public. Then corr
 
 The scripts are in `assets/mascot/goose/`. `goose.py` is the model, `export.py` makes `goose.bin` and `goose.json`,
 `flat.py` draws `img/icon.svg` as `app-icon-tiny.svg`, and `hero.py` renders the picture for `img/goose.webp`.
-They need Blender as a Python package, and nothing in the product uses them:
+They need Blender as a Python package, and nothing in the product uses them. With Python 3.13 and these versions,
+`export.py` makes exactly the files in `site/`:
 
 ```bash
-pip install bpy scipy pillow
+pip install bpy==5.3.1 scipy==1.18.1 pillow==13.0.0
 python3 assets/mascot/goose/export.py site
 ```
 
