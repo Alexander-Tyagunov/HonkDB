@@ -171,7 +171,6 @@ fn only_the_reader_can_reach_the_database_server() {
         ("results", include_str!("../results.rs")),
         ("trouble", include_str!("../trouble.rs")),
         ("watch", include_str!("../watch.rs")),
-        ("website", include_str!("../website.rs")),
     ];
     for (name, text) in files {
         for word in ["upstream", "Upstream", "Call::", "UnixStream", "TcpStream", "Database::"] {

@@ -9,6 +9,7 @@ use std::sync::Arc;
 use hyper::StatusCode;
 use lobster_core::{InputError, QueryResult, Zone};
 use lobster_plot::{Control, MAX_ROWS, Plot, Shape, Source};
+use lobster_views::Settings;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value as Json, json};
@@ -19,7 +20,7 @@ use super::files::Schema;
 use super::people::Work;
 use super::plot_data::{self, Ask, Failed, Known, Rows, Viewer};
 use super::plot_files::{Chart, FileKind, refused};
-use super::plot_form::{self as form, Of, Settings, Shown};
+use super::plot_form::{self as form, Of, Shown};
 use super::route::{Reply, Step};
 use super::upstream::Call;
 
@@ -132,7 +133,7 @@ impl App {
             }
             Job::Files(Whole { of, plot, file, state, is_new }) => {
                 let count = self.builds.export(&from.signed.name)?;
-                let plot = plot.plot(of.into())?;
+                let plot = plot.plot(of.into()).ok_or_else(not_valid)?;
                 let known = Arc::new(ask.known(&plot.source).await?);
                 let (_, shape) =
                     ask.shape(&plot, &known).await?.map_err(|error| refused(&error))?;
@@ -181,7 +182,8 @@ impl Asker<'_> {
 
     async fn draw(&self, job: Draw) -> Step<Drawing> {
         let source: Source = job.of.into();
-        let settings = job.plot.map(|plot| plot.plot(source.clone())).transpose()?;
+        let settings =
+            job.plot.map(|plot| plot.plot(source.clone()).ok_or_else(not_valid)).transpose()?;
         let known = Arc::new(self.known(&source).await?);
         let fields = known.fields();
         let columns = lobster_plot::columns(&fields);

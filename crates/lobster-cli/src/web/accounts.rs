@@ -20,6 +20,8 @@ use super::password::{self, Work};
 use super::secret::ServerToken;
 use crate::token::{self, Role, Stamp, hex, random};
 
+pub use lobster_views::files::{open_own, open_usual};
+
 const FORMAT: u32 = 1;
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -249,46 +251,6 @@ fn parse(path: &Path, file: Option<fs::File>) -> Result<AccountFile> {
     let mut text = Vec::new();
     file.read_to_end(&mut text).with_context(|| format!("cannot read {}", path.display()))?;
     serde_json::from_slice(&text).with_context(|| format!("{} has a wrong content", path.display()))
-}
-
-/// Opens a file, or returns `None` when there is none. It must be a usual file and not a link. The
-/// look is at the open file, so nobody can exchange it after the look.
-pub fn open_usual(path: &Path) -> Result<Option<fs::File>> {
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use rustix::fs::OFlags;
-        // A link is an error, and a pipe must not make this wait.
-        let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
-        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, flags.bits().cast_signed());
-    }
-    let file = match options.open(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        file => file.with_context(|| format!("cannot open {}", path.display()))?,
-    };
-    let data = file.metadata()?;
-    if !data.is_file() {
-        bail!("{} is not a usual file", path.display());
-    }
-    Ok(Some(file))
-}
-
-/// The same for a private file such as the accounts, which only this user can use.
-pub fn open_own(path: &Path) -> Result<Option<fs::File>> {
-    let Some(file) = open_usual(path)? else { return Ok(None) };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let data = file.metadata()?;
-        if data.uid() != rustix::process::geteuid().as_raw() {
-            bail!("{} belongs to another user", path.display());
-        }
-        if data.mode() & 0o077 != 0 {
-            bail!("other users can use {0}. Run: chmod 600 {0}", path.display());
-        }
-    }
-    Ok(Some(file))
 }
 
 /// The accounts of a web server that runs.

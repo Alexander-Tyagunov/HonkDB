@@ -8,12 +8,11 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+use lobster_views::{Id, Label, Shelf};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use super::port::Port;
-use super::shelf::{Label, Shelf};
-use crate::frames::store::Id;
 use crate::test_dir::TestDir;
 
 const PAGE: &str = "<p>north 10</p>";

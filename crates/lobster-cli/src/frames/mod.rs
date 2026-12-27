@@ -28,7 +28,6 @@ pub(crate) mod store;
 mod tests;
 pub(crate) mod trouble;
 mod watch;
-pub(crate) mod website;
 
 use std::path::PathBuf;
 use std::sync::Arc;

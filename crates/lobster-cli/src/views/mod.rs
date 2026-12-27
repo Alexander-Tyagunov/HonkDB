@@ -3,14 +3,13 @@
 //! Two programs with two users do the work, so a defect at the open port cannot reach the data:
 //!
 //! 1. `lobster serve --views DIR` has the database. It makes finished pages by a clock and puts them
-//!    on a [`shelf`].
+//!    on a [`Shelf`](lobster_views::Shelf).
 //! 2. `lobster views serve --from DIR` has the [`port`] for readers. It sends the pages, and knows
 //!    nothing else.
 //!
 //! Nothing listens until the owner starts the second program.
 
 mod port;
-mod shelf;
 mod stream;
 #[cfg(test)]
 mod tests;

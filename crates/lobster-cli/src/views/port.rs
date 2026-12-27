@@ -27,14 +27,13 @@ use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use lobster_plot::{empty_live_page, page_policy};
+use lobster_views::{Id, Label, Shelf};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 
-use super::shelf::{Label, Shelf};
 use super::stream::Stream;
-use crate::frames::store::Id;
 use crate::log;
 use crate::serve::limits::network;
 use crate::serve::tls::Tls;

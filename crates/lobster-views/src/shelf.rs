@@ -5,8 +5,8 @@
 //! the page. Both are one file, so a page never goes out under the rules of another one.
 
 use std::fs::{self, OpenOptions, Permissions};
-use std::io::{Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::io::{ErrorKind, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -15,9 +15,8 @@ use lobster_core::sync_parent;
 use lobster_plot::MAX_LIVE_PAGE;
 use serde::{Deserialize, Serialize};
 
-use crate::frames::store::{Id, remove_if_there};
-use crate::frames::website;
-use crate::web::accounts::open_usual;
+use crate::files::{open_usual, remove_if_there};
+use crate::{Id, website};
 
 const FORMAT: u32 = 1;
 const PAGE: &str = ".view";
@@ -42,7 +41,7 @@ pub struct Label {
 }
 
 impl Label {
-    #[cfg_attr(not(test), expect(dead_code, reason = "the server does not make pages yet"))]
+    /// The label of a page that is good until this second.
     pub fn new(website: Option<String>, until: u64) -> Self {
         Self { format: FORMAT, website, until }
     }
@@ -59,6 +58,7 @@ impl Label {
     }
 }
 
+/// The folder with the pages.
 pub struct Shelf {
     folder: PathBuf,
     /// The user of the database server.
@@ -66,7 +66,18 @@ pub struct Shelf {
 }
 
 impl Shelf {
-    /// Only its owner can change the folder.
+    /// Makes a folder for only this user when there is none, and opens it.
+    pub fn make(folder: &Path) -> Result<Self> {
+        match fs::DirBuilder::new().mode(0o700).create(folder) {
+            Err(error) if error.kind() != ErrorKind::AlreadyExists => {
+                return Err(error).with_context(|| format!("cannot make {}", folder.display()));
+            }
+            _ => {}
+        }
+        Self::open(folder)
+    }
+
+    /// Opens a folder that is there. Only its owner can change it.
     pub fn open(folder: &Path) -> Result<Self> {
         let folder = std::path::absolute(folder)?;
         let data = fs::symlink_metadata(&folder);
@@ -112,7 +123,6 @@ impl Shelf {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the server does not make pages yet"))]
 impl Shelf {
     /// The sign for [`Self::is_alive`].
     pub fn say_alive(&self) -> Result<()> {
@@ -140,6 +150,11 @@ impl Shelf {
         file.sync_all()?;
         fs::rename(new, path)?;
         Ok(sync_parent(path)?)
+    }
+
+    /// Removes one page.
+    pub fn remove(&self, id: &Id) -> Result<()> {
+        remove_if_there(&self.folder.join(format!("{id}{PAGE}"))).map(drop)
     }
 
     /// Removes the pages that `keep` does not want, and halves of pages from a crash.

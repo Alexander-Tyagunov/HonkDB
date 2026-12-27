@@ -2320,6 +2320,7 @@ dependencies = [
  "lobster-import",
  "lobster-plot",
  "lobster-store",
+ "lobster-views",
  "rcgen",
  "rmcp",
  "rustix 1.1.7",
@@ -2385,6 +2386,19 @@ dependencies = [
 [[package]]
 name = "lobster-store"
 version = "0.2.0"
+
+[[package]]
+name = "lobster-views"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "aws-lc-rs",
+ "lobster-core",
+ "lobster-plot",
+ "rustix 1.1.7",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "lock_api"
