@@ -1,11 +1,13 @@
-//! The mascot in a hat. The drawings are in `assets/mascot`.
+//! The goose. The pictures are in `assets/mascot`.
 
 use eframe::egui::{
     ColorImage, IconData, Id, Image, Response, TextureHandle, TextureOptions, Ui, vec2,
 };
 
-const RIDER: &[u8] = include_bytes!("../../../assets/mascot/night-rider-1024.png");
-const ICON: &[u8] = include_bytes!("../../../assets/mascot/icon-256.png");
+const GOOSE: &[u8] = include_bytes!("../../../assets/mascot/goose-1024.png");
+const ICON: &[u8] = include_bytes!("../../../assets/mascot/app-icon-256.png");
+/// The same face in a drawing for a small place, where the large one is not clear.
+const SMALL: &[u8] = include_bytes!("../../../assets/mascot/app-icon-64.png");
 
 /// The icon of the window and the dock.
 pub fn icon() -> Option<IconData> {
@@ -14,16 +16,16 @@ pub fn icon() -> Option<IconData> {
 
 /// Shows the mascot in a square with this side.
 pub fn show(ui: &mut Ui, side: f32) -> Option<Response> {
-    let texture = texture(ui, "mascot", RIDER)?;
+    let texture = texture(ui, "mascot", GOOSE)?;
     let image = Image::new(&texture).fit_to_exact_size(vec2(side, side));
-    Some(ui.add(image.alt_text("The HonkDB mascot, with a hat and a scarf")))
+    Some(ui.add(image.alt_text("The HonkDB goose, angry and with a blue scarf")))
 }
 
-/// Shows the icon of the app in a square with this side.
+/// Shows the icon of the app in a small square with this side.
 pub fn show_icon(ui: &mut Ui, side: f32) {
-    if let Some(texture) = texture(ui, "app icon", ICON) {
+    if let Some(texture) = texture(ui, "app icon", SMALL) {
         let image = Image::new(&texture).fit_to_exact_size(vec2(side, side));
-        ui.add(image.corner_radius(side * 0.23));
+        ui.add(image);
     }
 }
 
