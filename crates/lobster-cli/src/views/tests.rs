@@ -201,17 +201,37 @@ async fn all_readers_together_get_a_part_of_the_line() {
     assert!(start.elapsed() >= least, "{shown} pages in {:?}", start.elapsed());
 }
 
+/// As behind a proxy, all come from this computer.
 #[tokio::test]
-async fn answers_without_a_page_are_a_part_of_the_line_too() {
-    let stand = Stand::open("views-missing").await;
-    stand.shelf.write(&stand.id, &label(60), &"a".repeat(200 << 10)).unwrap();
-    let missing = async {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        stand.get("/x").await
-    };
-    // The two pages need more than a second of the line, and a request waits for one.
-    let (_, _, missing) = tokio::join!(stand.page(), stand.page(), missing);
-    assert!(missing.starts_with("HTTP/1.1 503"), "{missing}");
+async fn requests_with_wrong_names_leave_places_and_traffic_for_the_readers() {
+    let stand = Arc::new(Stand::open("views-missing").await);
+    let start = Instant::now();
+    let end = start + Duration::from_secs(3);
+    let mut strangers = tokio::task::JoinSet::new();
+    for _ in 0..320 {
+        let stand = Arc::clone(&stand);
+        strangers.spawn(async move {
+            let mut count = [0; 2];
+            while Instant::now() < end {
+                let answer = stand.get("/x").await;
+                count[0] += usize::from(answer.starts_with("HTTP/1.1 404"));
+                count[1] += usize::from(answer.starts_with("HTTP/1.1 503"));
+            }
+            count
+        });
+    }
+    let mut shown = 0;
+    for _ in 0..8 {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        shown += usize::from(stand.page().await.ends_with(PAGE));
+    }
+    let counts = strangers.join_all().await;
+    let [missing, busy] = [0, 1].map(|i| counts.iter().map(|count| count[i]).sum::<usize>());
+    assert!(shown >= 6, "{shown} of 8 pages");
+    // A quarter of 256 KiB in each second, two seconds of it at the start, and one more answer.
+    let bytes = (missing - 1) * lobster_plot::empty_live_page(60).unwrap().len();
+    let most = (start.elapsed().as_secs_f64() + 2.0) * f64::from(64 << 10);
+    assert!(busy > 0 && bytes as f64 <= most, "{missing} answers, {busy} times busy");
 }
 
 #[test]
