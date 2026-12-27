@@ -124,6 +124,23 @@ The links then start with `http://127.0.0.1:7720`.
 A proxy such as Caddy or nginx has the public address and the certificate, and sends the requests to `127.0.0.1:7720`. The firewall
 opens only the port of the proxy. A rule of the proxy can ask readers to sign in.
 
+**Give the proxy a limit for each reader.** The port sees one address for all of them, so without this limit one person with many connections can
+keep the others out. In nginx:
+
+```text
+limit_conn_zone $binary_remote_addr zone=views:10m;
+
+server {
+  location / {
+    limit_conn views 10;
+    proxy_pass http://127.0.0.1:7720;
+  }
+}
+```
+
+Caddy needs a module for such a limit. When another proxy or a load balancer is in front of nginx, `$binary_remote_addr` is its address, and
+the limit belongs there.
+
 ### The port itself, for a load balancer or a private network
 
 Use an address of the machine in its private network, and never the one of the internet:
