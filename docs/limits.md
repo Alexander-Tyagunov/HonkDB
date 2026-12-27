@@ -47,6 +47,6 @@ In a test with `--memory 256`, 300,000 records and three indexes, the undo of a 
 3,000 records did not.
 
 - To be able to undo each write in the server, send fewer records in one request, or give the server more memory.
-- To undo a larger one, stop the server and run `lobster undo DB CHANGE`. The command does not have this limit.
+- To undo a larger one, stop the server and run `honk undo DB CHANGE`. The command does not have this limit.
 - For a large request with a schema change, create the collection in its own request first. Or stop the server and run
-  `lobster schema apply DB --file FILE`.
+  `honk schema apply DB --file FILE`.

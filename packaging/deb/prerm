@@ -12,12 +12,12 @@ off() {
     esac
 }
 if test "$1" = remove && test -d /run/systemd/system; then
-    off lobsterdb-backup.timer /var/lib/lobsterdb-backup.enabled
+    off honkdb-backup.timer /var/lib/honkdb-backup.enabled
     # A backup that runs now ends here too.
-    systemctl stop lobsterdb-backup.service || true
-    off lobsterdb-views.socket /var/lib/lobsterdb-views.enabled
-    systemctl stop lobsterdb-views.service || true
-    off lobsterdb.service /var/lib/lobsterdb.enabled
+    systemctl stop honkdb-backup.service || true
+    off honkdb-views.socket /var/lib/honkdb-views.enabled
+    systemctl stop honkdb-views.service || true
+    off honkdb.service /var/lib/honkdb.enabled
     # With this service, the key goes out of the memory.
-    off lobsterdb-key.service /var/lib/lobsterdb-key.enabled
+    off honkdb-key.service /var/lib/honkdb-key.enabled
 fi

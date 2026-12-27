@@ -3,7 +3,7 @@
 use std::io;
 use std::sync::Mutex;
 
-use lobster_store::Storage;
+use honk_store::Storage;
 
 #[derive(Default)]
 pub struct Memory(Mutex<Vec<u8>>);

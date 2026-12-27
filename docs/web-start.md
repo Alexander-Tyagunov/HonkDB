@@ -13,17 +13,17 @@ details of each screen, the accounts and the limits.
 ## Open the example shop
 
 ```bash
-lobster demo shop.lobster
+honk demo shop.honk
 ```
 
 ```bash
-lobster web-view shop.lobster
+honk web-view shop.honk
 ```
 
 The second command opens the web app in your browser and signs you in. Your collections are at the left, with the number
 of records in each one. Press Ctrl-C in the terminal to stop.
 
-For your own data, open your own file, or start with an empty one from `lobster new my.lobster`. An empty database shows
+For your own data, open your own file, or start with an empty one from `honk new my.honk`. An empty database shows
 the buttons **Import a file** and **New collection**.
 
 ## Look at your records
@@ -79,7 +79,7 @@ totals, and show the largest sum first. A query never changes your data, so you 
 - The button **Edit as query** beside the filter opens it as a query, which is a good start.
 - **Export** writes all rows to a file, and **Plot** makes a plot of them.
 
-[Learn LobsterQuery](query-guide.md) goes on from here, with a result for each query.
+[Learn HonkQuery](query-guide.md) goes on from here, with a result for each query.
 
 ## See the numbers as charts
 
@@ -98,7 +98,7 @@ See [Cite a record or a query](mcp.md#cite-a-record-or-a-query).
 **Help** at the left has all documents of this version, also without the internet. It opens at the part for the screen on which you
 are. In an example, the button with the triangle runs the query on your data.
 
-Each section has an address, such as `query-guide#follow-a-link`. An agent that is connected to LobsterDB names this address when
-it answers a question about LobsterDB. To check the answer, paste the address into the search of **Help**, and the section opens. In a
-terminal, `lobster docs query-guide#follow-a-link` prints the same text. The button beside a heading copies its citation for
+Each section has an address, such as `query-guide#follow-a-link`. An agent that is connected to HonkDB names this address when
+it answers a question about HonkDB. To check the answer, paste the address into the search of **Help**, and the section opens. In a
+terminal, `honk docs query-guide#follow-a-link` prints the same text. The button beside a heading copies its citation for
 somebody else.

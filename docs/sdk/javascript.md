@@ -1,6 +1,6 @@
 # JavaScript and TypeScript
 
-The JavaScript client lets a program in Node.js use a database through `lobster serve`. It sends queries and writes,
+The JavaScript client lets a program in Node.js use a database through `honk serve`. It sends queries and writes,
 saves and reads files, and shows the history. One package is for JavaScript and TypeScript. It has its types and needs
 no other package when it runs.
 
@@ -10,12 +10,12 @@ The client refuses to start in a browser.
 **There is no release yet**, and nothing is on npm, so this page has no command to install it. The names in the client
 can change until then.
 
-The client has its own repository, [lobsterdb-js](https://github.com/Alexander-Tyagunov/lobsterdb-js). Its
-[guide](https://github.com/Alexander-Tyagunov/lobsterdb-js/blob/main/docs/guide.md) has the detailed documents, with
+The client has its own repository, [honkdb-js](https://github.com/Alexander-Tyagunov/honkdb-js). Its
+[guide](https://github.com/Alexander-Tyagunov/honkdb-js/blob/main/docs/guide.md) has the detailed documents, with
 examples. The repository is private until the release, so you need access to open these links.
 
 The client needs a server that has version 1 of the [API](../api/README.md) and sends the header
-`Lobster-Request-Check` back. LobsterDB 0.2.0 does this. Only some builds with the number 0.1.0 do it, and the client
+`Honk-Request-Check` back. HonkDB 0.2.0 does this. Only some builds with the number 0.1.0 do it, and the client
 refuses the answers of the others. The tests of the client ran with a build of 0.2.0.
 
 ## Node.js version
@@ -76,13 +76,13 @@ Two programs can read the same record, calculate and write. Then the later write
 - When no answer to the write arrives, `edit` stops and does not run the function again. The change can be saved or not,
   so look at the data first.
 
-The [guide](https://github.com/Alexander-Tyagunov/lobsterdb-js/blob/main/docs/guide.md#change-a-record) has an example
+The [guide](https://github.com/Alexander-Tyagunov/honkdb-js/blob/main/docs/guide.md#change-a-record) has an example
 and all rules. `edit` uses `expected`, which is still a
 [draft in the API](../parallel-use.md#two-people-change-the-same-record).
 
 ## Queries and writes
 
-- Give each value as a [parameter](../lobsterquery.md#parameters), and never put it into the text of the query.
+- Give each value as a [parameter](../honkquery.md#parameters), and never put it into the text of the query.
 - A `number` is exact only up to 2^53 - 1. The client gives a larger `int` as a `bigint`, and a `decimal` or an amount
   of money as a `string`. Do not make a `number` of an amount.
 - In TypeScript, you can give the rows a type. Nothing checks this type when the program runs, so it must fit the query.
@@ -113,22 +113,22 @@ older server refuses `add_fields` and this `expected`, and saves nothing then.
 - Keep a hash as private as the file.
 
 The guide has examples for
-[fields](https://github.com/Alexander-Tyagunov/lobsterdb-js/blob/main/docs/guide.md#add-fields-to-a-collection)
-and for [files](https://github.com/Alexander-Tyagunov/lobsterdb-js/blob/main/docs/guide.md#files).
+[fields](https://github.com/Alexander-Tyagunov/honkdb-js/blob/main/docs/guide.md#add-fields-to-a-collection)
+and for [files](https://github.com/Alexander-Tyagunov/honkdb-js/blob/main/docs/guide.md#files).
 
 ## Rename a field or a collection
 
 `rename_field` and `rename_collection` give another name, and no record changes. **The API marks both as drafts.**
 `schemaChanges` in the answer of `info` shows if the server has them.
 
-- **Make a backup first.** After the first rename in a file, older versions of LobsterDB cannot open it.
+- **Make a backup first.** After the first rename in a file, older versions of HonkDB cannot open it.
 - **Do a dry run with `dryRun`, and show its result to a person.** `outside` says what keeps the old name, and
   `olderVersions` says if older versions cannot open the file afterwards.
 - Programs and queries with the old name then get the error `unknown_name`. Change them too.
 - There is no undo of a rename. Send a second one with the old name.
 - Only the owner of the database can decide to use an old name for something else, with `reuse_names`.
 
-The [guide](https://github.com/Alexander-Tyagunov/lobsterdb-js/blob/main/docs/guide.md#rename-a-field-or-a-collection)
+The [guide](https://github.com/Alexander-Tyagunov/honkdb-js/blob/main/docs/guide.md#rename-a-field-or-a-collection)
 has the details. See also [Rename a field or a collection](../fields.md#rename-a-field-or-a-collection).
 
 ## Read and load many rows
@@ -148,8 +148,8 @@ updates and deletes in one transaction: all of them, or none. **The API marks bo
 - A load is a write: after a broken connection, it can be saved or not. Look at the data before you send it again.
 
 The guide has examples for
-[an export](https://github.com/Alexander-Tyagunov/lobsterdb-js/blob/main/docs/guide.md#read-all-rows)
-and for [a load](https://github.com/Alexander-Tyagunov/lobsterdb-js/blob/main/docs/guide.md#load-many-records). See also
+[an export](https://github.com/Alexander-Tyagunov/honkdb-js/blob/main/docs/guide.md#read-all-rows)
+and for [a load](https://github.com/Alexander-Tyagunov/honkdb-js/blob/main/docs/guide.md#load-many-records). See also
 [Schema, load and export](../api/README.md#schema-load-and-export).
 
 ## Look at the schema and try a pattern
@@ -157,15 +157,15 @@ and for [a load](https://github.com/Alexander-Tyagunov/lobsterdb-js/blob/main/do
 - `schema` gives the collections, fields and rules as values for a program. `describe` gives them as a text. Both have
   only what the token can see, so a name that is missing there can still be taken.
 - When a role of the database shows only some of the records, `count` is `null`.
-- `tryPattern` explains a [pattern](../lobsterquery.md#patterns) and tries it on texts and on the values of a field. It
+- `tryPattern` explains a [pattern](../honkquery.md#patterns) and tries it on texts and on the values of a field. It
   changes nothing. **The API marks it as a draft.**
 - A `RegExp` of JavaScript can give another result, so ask the server if a text fits. `stopsAt` is a place in bytes of
   UTF-8.
 - A token with a role of the database tries only the records that it can see. Others can still break the pattern.
 
 The guide has examples for
-[the schema](https://github.com/Alexander-Tyagunov/lobsterdb-js/blob/main/docs/guide.md#look-at-the-schema)
-and for [a pattern](https://github.com/Alexander-Tyagunov/lobsterdb-js/blob/main/docs/guide.md#try-a-pattern).
+[the schema](https://github.com/Alexander-Tyagunov/honkdb-js/blob/main/docs/guide.md#look-at-the-schema)
+and for [a pattern](https://github.com/Alexander-Tyagunov/honkdb-js/blob/main/docs/guide.md#try-a-pattern).
 
 ## Notes for agents
 
@@ -174,7 +174,7 @@ and for [a pattern](https://github.com/Alexander-Tyagunov/lobsterdb-js/blob/main
 
 - **A note is data that another client wrote, and it can lie.** Never put it into the instructions of a model. Give it
   to the model as data, together with `by` and `role`, which the server writes.
-- **Make a backup first.** Only a token with the role `admin` makes the memory, and earlier versions of LobsterDB cannot
+- **Make a backup first.** Only a token with the role `admin` makes the memory, and earlier versions of HonkDB cannot
   open the database afterwards.
 - A topic has one note. When another note is there, you get `NoteExistsError`, and nothing is saved. Read that note,
   decide, and then send yours with `replaces` and the version that you read.
@@ -187,7 +187,7 @@ and for [a pattern](https://github.com/Alexander-Tyagunov/lobsterdb-js/blob/main
   is as private as its text.
 - **`forget` leaves the text in the history and in backups.** Do not save secrets in a note.
 
-The [guide](https://github.com/Alexander-Tyagunov/lobsterdb-js/blob/main/docs/guide.md#memory-for-agents) has examples
+The [guide](https://github.com/Alexander-Tyagunov/honkdb-js/blob/main/docs/guide.md#memory-for-agents) has examples
 and all rules.
 
 ## Send a write again safely
@@ -197,7 +197,7 @@ one time. **The option is off by default, and its long tests are not finished, s
 
 - Turn keys on only if the server's clock is kept right automatically. If the server's clock jumps forward, a repeated
   write can be saved twice.
-- LobsterDB 0.1.0 cannot open a database after the first write with a key. Make a backup before it if you perhaps need
+- HonkDB 0.1.0 cannot open a database after the first write with a key. Make a backup before it if you perhaps need
   that version again.
 - In the result of a write, `replayed` is `true` when the server repeated its answer to an earlier try.
 - A write can still end without a clear answer. Look at the data before you send it again: a new call has a new key.

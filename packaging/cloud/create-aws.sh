@@ -1,5 +1,5 @@
 #!/bin/bash
-# Makes one machine with LobsterDB in AWS, from your computer:
+# Makes one machine with HonkDB in AWS, from your computer:
 #
 #   create-aws.sh NAME PACKAGE.deb --region REGION [--size small|medium|large] [--disk GB] [--zone ZONE] [--key FILE]
 #                 [--plan | --continue]
@@ -48,7 +48,7 @@ This makes in the region $region of your AWS account, and it costs money from th
   bucket    for the backups, with a name from AWS: not public, 30 days, and 7 more days for old versions
   role      which can only add files to this bucket
   network   of its own, which lets in only SSH through an endpoint of AWS, and your public key from $key.pub
-Whoever can read all buckets of the account can read the backups. Use an account only for LobsterDB, if you can.
+Whoever can read all buckets of the account can read the backups. Use an account only for HonkDB, if you can.
 X
 [[ -z $plan ]] || exit 0
 
@@ -64,7 +64,7 @@ files=$(mktemp -d)
 trap 'rm -r "$files"' EXIT
 # Prints "none", or the status of the stack and "ours" or "other".
 state() {
-    local tag="Stacks[0].[StackStatus, Tags[?Key=='lobsterdb-setup'] | [0].Value]" list
+    local tag="Stacks[0].[StackStatus, Tags[?Key=='honkdb-setup'] | [0].Value]" list
     if list=$(a cloudformation describe-stacks --stack-name "$name" --query "$tag" 2>"$files/state.log"); then
         if [[ $list == *[[:space:]]"$name" ]]; then echo "${list%%[[:space:]]*} ours"; else echo "${list%%[[:space:]]*} other"; fi
     elif grep -q "does not exist" "$files/state.log"; then
@@ -127,7 +127,7 @@ none)
         [[ $zone =~ ^"$region"[a-z]$ ]] || fail "$region has no machines of the type $machine"
     fi
     stack=$(a cloudformation create-stack --stack-name "$name" --template-body "file://$here/aws.yaml" \
-        --capabilities CAPABILITY_IAM --on-failure DELETE --tags "Key=lobsterdb-setup,Value=$name" \
+        --capabilities CAPABILITY_IAM --on-failure DELETE --tags "Key=honkdb-setup,Value=$name" \
         --parameters "ParameterKey=Image,ParameterValue=$image" "ParameterKey=RootDevice,ParameterValue=$root" \
         "ParameterKey=MachineType,ParameterValue=$machine" "ParameterKey=Zone,ParameterValue=$zone" \
         "ParameterKey=DiskSize,ParameterValue=$((10#$disk_size))" "ParameterKey=PublicKey,ParameterValue=$public" \
@@ -160,24 +160,24 @@ for try in $(seq 12); do
     if ((try == 12)); then cat "$files/ssh.log" >&2; echo "error: SSH does not answer. Look if the machine runs" >&2; stopped; fi
     sleep "${WAIT:-10}"
 done
-ssh "${at[@]}" "admin@$id" 'mkdir -p lobster-setup'
+ssh "${at[@]}" "admin@$id" 'mkdir -p honk-setup'
 cat >"$files/upload.conf" <<X
 export AWS_DEFAULT_REGION=$region
 upload() { aws s3 cp --only-show-errors "\$1" s3://$bucket/backups/; }
 X
 # A new machine can load its own updates at the same time, so apt must wait for them.
 echo 'DPkg::Lock::Timeout "300";' >"$files/apt.conf"
-scp "${at[@]}" "$package" "$here/setup-machine.sh" "$files/upload.conf" "$files/apt.conf" "admin@$id:lobster-setup/"
+scp "${at[@]}" "$package" "$here/setup-machine.sh" "$files/upload.conf" "$files/apt.conf" "admin@$id:honk-setup/"
 # The AWS CLI of Debian gets the security updates of Debian.
 ssh "${at[@]}" "admin@$id" "set -e
 cloud-init status --wait >/dev/null || true
-wait='env APT_CONFIG=lobster-setup/apt.conf DEBIAN_FRONTEND=noninteractive'
+wait='env APT_CONFIG=honk-setup/apt.conf DEBIAN_FRONTEND=noninteractive'
 sudo \$wait apt-get update -q
 sudo \$wait apt-get install -y -q awscli unattended-upgrades
-sudo env APT_CONFIG=\$PWD/lobster-setup/apt.conf bash lobster-setup/setup-machine.sh /dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${data/-/} lobster-setup/$(basename "$package") lobster-setup/upload.conf"
+sudo env APT_CONFIG=\$PWD/honk-setup/apt.conf bash honk-setup/setup-machine.sh /dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${data/-/} honk-setup/$(basename "$package") honk-setup/upload.conf"
 # The machine cannot look into the bucket, so your own account looks.
 list=$(a s3api list-objects-v2 --bucket "$bucket" --prefix backups/main- --max-items 1 --query 'Contents[].Key') || stopped
-if [[ $list != *main-*.lobster* ]]; then echo "error: there is no backup in the bucket $bucket" >&2; stopped; fi
+if [[ $list != *main-*.honk* ]]; then echo "error: there is no backup in the bucket $bucket" >&2; stopped; fi
 cat <<X
 The database $name runs, and its first backup is in the bucket $bucket.
 Log in:  ssh -i $(printf %q "$key") -o ProxyCommand='aws ec2-instance-connect open-tunnel --region $region --instance-id $id' admin@$id

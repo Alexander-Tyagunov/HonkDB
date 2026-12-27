@@ -60,17 +60,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: docker build -t lobsterdb .
+      - run: docker build -t honkdb .
       - name: Start it with a read-only root and no rights, and stop it
         run: |
-          options="--read-only --cap-drop ALL --security-opt no-new-privileges -v lobster:/data"
-          if docker run --rm $options lobsterdb; then
+          options="--read-only --cap-drop ALL --security-opt no-new-privileges -v honk:/data"
+          if docker run --rm $options honkdb; then
             echo "it must not start on all addresses without TLS"; exit 1
           fi
-          docker run --rm $options lobsterdb demo /data/main.lobster
-          docker run -d --name server $options -p 127.0.0.1:7600:7600 lobsterdb \
-            serve /data/main.lobster --listen 0.0.0.0:7600 --without-tls
+          docker run --rm $options honkdb demo /data/main.honk
+          docker run -d --name server $options -p 127.0.0.1:7600:7600 honkdb \
+            serve /data/main.honk --listen 0.0.0.0:7600 --without-tls
           curl --fail --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:7600/readyz
           docker stop --timeout 40 server
           test "$(docker inspect server --format '{{.State.ExitCode}}')" = 0
-          docker run --rm $options lobsterdb check /data/main.lobster
+          docker run --rm $options honkdb check /data/main.honk

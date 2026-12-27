@@ -1,6 +1,6 @@
 # Business features
 
-What a small business needs from a database, what LobsterDB has now, and what comes next. The sources
+What a small business needs from a database, what HonkDB has now, and what comes next. The sources
 are the official documents of PostgreSQL, SQLite, Gel, Airtable, Baserow, Notion, Stripe and the
 standards. Each link was read in December 2026. A line that no source confirms says **our choice**.
 
@@ -43,15 +43,15 @@ collection invoices
 | Required, unique, checks | `required`, `unique`, `unique (a, b)`, `check`; links must exist | | F |
 | Defaults and computed fields | `= value`, `= today()`, `= now()`, `= expression`, `:= expression` | an index on a computed field, and its use over a link | F |
 | Automatic numbers | `auto "INV-{year}-{0000}"`, no gaps, the year in the zone of the database | | F |
-| New fields in a collection that has records | `add_fields`, `lobster field add`, or a yes at an import; with a value for the earlier records | | |
-| Another name for a field or a collection | `lobster field rename`, `lobster collection rename`; links and saved rules keep their meaning. Older versions cannot open the file afterwards | | |
+| New fields in a collection that has records | `add_fields`, `honk field add`, or a yes at an import; with a value for the earlier records | | |
+| Another name for a field or a collection | `honk field rename`, `honk collection rename`; links and saved rules keep their meaning. Older versions cannot open the file afterwards | | |
 | Two people change one record | a write with `expected` saves nothing when the record changed | | |
-| A web page for people | `lobster web` with accounts, for browsers on the same computer | | |
+| A web page for people | `honk web` with accounts, for browsers on the same computer | | |
 | Files | `file`, stored in the database, at most 25 MB each; a preview of pictures in the web app | search in the content; a preview in the desktop app | F |
 | Trash and restore | an undo of the delete, for 90 days | | |
 | History and audit | who, when, why, before and after; undo; `purge`; `as of` | - | M3 |
 | Triggers | `on insert`, `on update`, `on delete` in the same transaction | | S |
-| Scheduled actions | `every day at 09:00` with a time zone, run by `lobster serve` | | S |
+| Scheduled actions | `every day at 09:00` with a time zone, run by `honk serve` | | S |
 | Webhooks | no | signed, repeated, safe against SSRF | S |
 | Roles and row rules | read, write, admin, and roles of the database with a `where` | | S |
 | Repeating dates | no | `repeat` rules, a part of RFC 5545 | S |
@@ -145,7 +145,7 @@ answer that a money column can give.
 - `required`: null is not permitted. `unique`: an index refuses a second equal value.
 - **Two nulls do not conflict** in a `unique` field. This is also the default of
   [PostgreSQL](https://www.postgresql.org/docs/current/ddl-constraints.html).
-- **A check must be true.** In PostgreSQL a check also passes when its result is null. LobsterQuery has
+- **A check must be true.** In PostgreSQL a check also passes when its result is null. HonkQuery has
   no third truth value, so `total >= 0` is false for null and the write fails.
 - `unique (customer, month)` for more than one field.
 - A new rule on existing data first reads all records. If some break the rule, nothing changes, and the
@@ -164,7 +164,7 @@ The EU asks for a sequential number, in one or more series, that identifies the 
 ([Directive 2006/112/EC, article 226](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32006L0112)).
 A PostgreSQL sequence cannot give numbers without gaps
 ([documentation](https://www.postgresql.org/docs/current/functions-sequence.html)), because it does not
-go back after a failure. LobsterDB has one writer, so the counter is a part of the same commit as the
+go back after a failure. HonkDB has one writer, so the counter is a part of the same commit as the
 record. A failed write leaves no gap.
 
 A record with an automatic number cannot be deleted. It stays with the status `void`. This is
@@ -188,8 +188,8 @@ A record with an automatic number cannot be deleted. It stays with the status `v
 ## Trash, history and audit (M3)
 
 ```
-lobster undo shop.lobster 1841
-lobster history shop.lobster orders 42
+honk undo shop.honk 1841
+honk history shop.honk orders 42
 orders as of "2026-12-01" | agg sum(total)
 ```
 
@@ -206,14 +206,14 @@ orders as of "2026-12-01" | agg sum(total)
 
 ## Triggers (S), done
 
-They are written in [LobsterQuery](lobsterquery.md#triggers).
+They are written in [HonkQuery](honkquery.md#triggers).
 
 ```
 on update when status = "paid" and old.status != "paid"
 do insert payments { order: id, amount: total, at: now() }
 ```
 
-- A trigger is LobsterQuery with a write, and not a script. It cannot use the network, files or a
+- A trigger is HonkQuery with a write, and not a script. It cannot use the network, files or a
   loop.
 - It runs **in the same transaction**. An error stops the complete write.
 - Triggers of one event run in the order of the schema. PostgreSQL uses the alphabet
@@ -225,7 +225,7 @@ do insert payments { order: id, amount: total, at: now() }
 
 ## Scheduled actions (S), done
 
-They are written in [LobsterQuery](lobsterquery.md#scheduled-actions).
+They are written in [HonkQuery](honkquery.md#scheduled-actions).
 
 ```
 every day at 09:00 "Europe/Berlin"

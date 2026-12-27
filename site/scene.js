@@ -1,7 +1,7 @@
-// Draws the demo shop: one dot for each order. The same dots are the lobster and the mountains, leave when a filter
+// Draws the demo shop: one dot for each order. The same dots are the mascot and the mountains, leave when a filter
 // drops them, and stand as columns for the revenue of each country. WebGL 2, without a library.
 
-import { JOINT, PART, SHAPE, lobster } from "./lobster.js";
+import { JOINT, PART, SHAPE, mascot } from "./mascot.js";
 
 const COLUMNS = 210, ROWS = 150; // 31,500 places on the floor
 const HEIGHT = 0.045; // the height of a dot for each unit of money
@@ -10,8 +10,8 @@ const WIDE = 3.7; // the radius of a column
 const GAP = 11; // from column to column
 const PAID = 1;
 const COUNTRIES = ["BR", "DE", "ES", "FR", "JP", "SE", "UK", "US"];
-const SIZE = 0.082; // the lobster, from units of its drawing
-const APART = 4.2; // from dot to dot in the lobster, in the same units
+const SIZE = 0.082; // the mascot, from units of its drawing
+const APART = 4.2; // from dot to dot in the mascot, in the same units
 
 // One view for each step: the place of the camera, and what it looks at.
 const VIEWS = [
@@ -50,7 +50,7 @@ void main() {
   vec3 color = mix(uDark, uLit, clamp(shade + near * .5, 0., 1.));
   float seen = up;
 
-  // The lobster falls apart into the orders that it is made of.
+  // The mascot falls apart into the orders that it is made of.
   if (aTint.w >= 0.) {
     vec3 at = (uParts[int(aTint.w) % 4] * vec4(aHero.xyz, 1.)).xyz;
     if (aTint.w == 3.) at.z += sin(uTime * 4. + at.x * .035) * (-84. - at.x) * .22 * uWave;
@@ -62,7 +62,7 @@ void main() {
     seen = mix(ease(uRise * 2.4 - chance * .7), up, fall);
   }
 
-  // Nothing shines through the lobster: a dot behind it goes away until the lobster has fallen apart.
+  // Nothing shines through the mascot: a dot behind it goes away until the mascot has fallen apart.
   if (aTint.w < 0. && place.z < 26. && uStep < 1.) {
     vec3 through = mix(uEye, place, (26. - uEye.z) / (place.z - uEye.z));
     vec2 at = (inverse(uModel) * vec4(through, 1.)).xy / ${SHAPE.toFixed(1)} + .5;
@@ -115,7 +115,7 @@ export async function makeScene(canvas, bytes) {
   });
   if (!gl) return null;
 
-  const { dots: body, shape } = lobster(APART);
+  const { dots: body, shape } = mascot(APART);
   const shop = await readShop(bytes, body);
   const dots = program(gl, VERTEX, FRAGMENT);
   const orders = vertices(gl, shop.dots, [4, 4, 4, 4]);
@@ -182,7 +182,7 @@ export async function makeScene(canvas, bytes) {
 function land(x, z) {
   const peak = (px, pz, wide, high) => high * Math.exp(-Math.sqrt((x - px) ** 2 + ((z - pz) * 1.25) ** 2) / wide);
   const rough = Math.abs(noise(x / 19 + 40, z / 19)) * 0.34 + Math.abs(noise(x / 8, z / 8 + 9)) * 0.13;
-  const near = Math.min(Math.max((z - 4) / 40, 0), 1); // low ground in front, so the lobster stands free
+  const near = Math.min(Math.max((z - 4) / 40, 0), 1); // low ground in front, so the mascot stands free
   return (
     peak(47, -34, 25, 1.55) + peak(-58, -38, 21, 1.3) + peak(4, -74, 24, 1) + peak(88, -8, 15, 0.75) +
     peak(-94, 4, 15, 0.8) - rough - near * 0.35
@@ -209,7 +209,7 @@ function noise(x, y) {
 /** Lets the browser answer a click or a scroll between two parts of the work. */
 const pause = () => new Promise((go) => setTimeout(go));
 
-/** Gives each order its place in the mountains, in the lobster and, when it is paid, in the column of its country. */
+/** Gives each order its place in the mountains, in the mascot and, when it is paid, in the column of its country. */
 async function readShop(bytes, body) {
   const count = bytes.length / 3, dots = new Float32Array(count * 16);
   const orders = Array.from({ length: count }, (_, i) => ({
@@ -236,7 +236,7 @@ async function readShop(bytes, body) {
     dots.set([x, y, z, Math.min(Math.max(light, 0.03) + y * 0.008, 1), 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, -1], i * 16);
   }
 
-  // The lobster takes orders from everywhere, so the mountains only get a little thinner.
+  // The mascot takes orders from everywhere, so the mountains only get a little thinner.
   const used = body.length / 7;
   for (let i = 0; i < used; i++) {
     const at = ((i * 7919) % count) * 16;

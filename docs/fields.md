@@ -1,7 +1,7 @@
 # Fields and rules
 
 A collection has fields, and a field can have rules. The database checks the rules for each write, whichever program
-sends it: the app, the command `lobster`, an agent or a client of the server.
+sends it: the app, the command `honk`, an agent or a client of the server.
 
 This page shows the operations of `POST /v1/write`. A client needs the role `write`, and for some operations the role
 `admin`. [The server](server.md#writes) shows how to send them. In the app, the same settings are under Rules.
@@ -53,8 +53,8 @@ not see in their own collection.
 In the desktop app, open the collection, and select **New field** in the menu with three dots. The app shows the same facts first, and saves nothing before you select **Add field**.
 
 A new field can also have the name that a role needs whose rule [does not work](#rename-a-field-or-a-collection). The role then works again, and its clients
-have their rights back. The owner gets the names of these roles and what they can read and write, and the request also needs `"roles_can_use": true`. `lobster field add`,
-`lobster import`, and **New field** and the import in the app ask the same question.
+have their rights back. The owner gets the names of these roles and what they can read and write, and the request also needs `"roles_can_use": true`. `honk field add`,
+`honk import`, and **New field** and the import in the app ask the same question.
 
 An `as of` time before the change shows null in the new field. An undo never removes a field:
 
@@ -77,7 +77,7 @@ the name `old` or `new`. A database that has such a name already still opens.
 ]}
 ```
 
-**Make a backup first.** After the first rename in a file, older versions of LobsterDB cannot open this file any more. The dry run says so.
+**Make a backup first.** After the first rename in a file, older versions of HonkDB cannot open this file any more. The dry run says so.
 
 `rename_field` works for stored and computed fields. A later change in the same request uses the new name. No record changes. The new name goes into
 the links, the groups of `unique_together` and all saved rules: defaults, checks, computed fields, triggers, scheduled actions and roles. If a rule
@@ -198,7 +198,7 @@ decimal field to this type:
 A check uses only the fields of its record, and not `today()`. It must be true, so `total >= 0` also refuses a null:
 write `total = null or total >= 0` to accept it. If records break a new check, nothing changes.
 
-To refuse a word anywhere in a text, use `contains`. In a [pattern](lobsterquery.md#patterns), write `[\s\S]*` and not
+To refuse a word anywhere in a text, use `contains`. In a [pattern](honkquery.md#patterns), write `[\s\S]*` and not
 `.*`, which stops at the end of a line: a line break in the text would get past the check.
 `contains` looks at upper and lower case. To ignore it, use `lower(note) contains "secret"`, or `(?i)` at the start
 of a pattern.
@@ -213,7 +213,7 @@ record. `set_computed` replaces all of them:
 ```
 
 A computed field that is not in the new list is gone, and the file keeps [its name](#names-that-were-used-before). **Make a backup before the first removal**:
-older versions of LobsterDB cannot open the file afterwards. The dry run says so. To give the field another name, use `rename_field`.
+older versions of HonkDB cannot open the file afterwards. The dry run says so. To give the field another name, use `rename_field`.
 
 **A new expression can give a name another meaning.** When the new list has the same name with another expression, the name stays in use, so the file keeps no old
 name and nothing refuses it. Programs that use the name get the new values without an error. When the meaning changes, use a new name.
@@ -233,14 +233,14 @@ computer. In the desktop app, select the name of the database at the top left, a
 Only a token with the role `admin` can save these three. Each operation replaces all that are there now. To change
 [one of them](#one-trigger-schedule-or-role), there are other operations.
 
-[Triggers](lobsterquery.md#triggers) are writes that follow a write. The answer has `triggers` with what they did:
+[Triggers](honkquery.md#triggers) are writes that follow a write. The answer has `triggers` with what they did:
 
 ```json
 {"op": "set_triggers", "collection": "orders", "triggers": [{"name": "pay", "rule": "on update when …"}]}
 ```
 
-[Schedules](lobsterquery.md#scheduled-actions) are writes at planned times. The log has a line for each run, and
-`/metrics` has `lobster_schedule_runs_total`:
+[Schedules](honkquery.md#scheduled-actions) are writes at planned times. The log has a line for each run, and
+`/metrics` has `honk_schedule_runs_total`:
 
 ```json
 {"op": "set_schedules", "schedules": [{"name": "late", "rule": "every day at 09:00 do …"}]}

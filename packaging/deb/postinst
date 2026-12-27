@@ -2,13 +2,13 @@
 # Makes the users, an empty database and the service. It never changes a database that exists. The backup and the
 # services for the key and for live views stay off until their owner switches them on.
 set -e
-data=/var/lib/lobsterdb
-backups=/var/lib/lobsterdb-backup
+data=/var/lib/honkdb
+backups=/var/lib/honkdb-backup
 # prerm makes this file when it removes a service that was enabled. The timer and the key have one of their own.
-mark=/var/lib/lobsterdb.enabled
-timer_mark=/var/lib/lobsterdb-backup.enabled
-key_mark=/var/lib/lobsterdb-key.enabled
-views_mark=/var/lib/lobsterdb-views.enabled
+mark=/var/lib/honkdb.enabled
+timer_mark=/var/lib/honkdb-backup.enabled
+key_mark=/var/lib/honkdb-key.enabled
+views_mark=/var/lib/honkdb-views.enabled
 
 case $1 in
 configure) if test -z "$2" || test -e "$mark"; then start=yes; else start=no; fi ;;
@@ -24,7 +24,7 @@ user() {
     uid=$(id -u "$1")
     # Debian gives the numbers from 1000 to people.
     if test "$uid" -eq 0 || test "$uid" -ge 1000; then
-        echo "The user $1 exists already and is not a system account, so LobsterDB cannot use it." >&2
+        echo "The user $1 exists already and is not a system account, so HonkDB cannot use it." >&2
         exit 1
     fi
 }
@@ -33,10 +33,10 @@ folder() {
     if ! test -e "$1" && ! test -L "$1"; then
         install -d -o "${2%:*}" -g "${2#*:}" -m "$3" "$1"
     fi
-    # systemd would give a folder of another user to lobsterdb without a question.
+    # systemd would give a folder of another user to honkdb without a question.
     if test -L "$1" || ! test -d "$1" || test "$(stat -c '%U:%G %a' "$1")" != "$2 $3"; then
         echo "$1 must be a folder of $2 with the mode $3, and not a link." >&2
-        echo "Look at what is in it, correct it, and run: sudo dpkg --configure lobsterdb" >&2
+        echo "Look at what is in it, correct it, and run: sudo dpkg --configure honkdb" >&2
         exit 1
     fi
 }
@@ -45,21 +45,21 @@ folder() {
 for path in "$data" "$backups"; do
     if findmnt --fstab --mountpoint "$path" >/dev/null 2>&1 && ! findmnt --mountpoint "$path" >/dev/null 2>&1; then
         echo "/etc/fstab has a disk for $path, but it is not mounted." >&2
-        echo "Mount it, and run: sudo dpkg --configure lobsterdb" >&2
+        echo "Mount it, and run: sudo dpkg --configure honkdb" >&2
         exit 1
     fi
 done
-user lobsterdb "$data"
+user honkdb "$data"
 # Each has a user of its own. So who takes over the server cannot look into the others, and they cannot open the database.
-user lobsterdb-backup /nonexistent
-user lobsterdb-key /nonexistent
-user lobsterdb-views /nonexistent
-folder "$data" lobsterdb:lobsterdb 700
+user honkdb-backup /nonexistent
+user honkdb-key /nonexistent
+user honkdb-views /nonexistent
+folder "$data" honkdb:honkdb 700
 folder "$backups" root:root 755
-folder "$backups/new" lobsterdb:lobsterdb-backup 2770
-folder "$backups/copies" lobsterdb-backup:lobsterdb-backup 700
-if ! test -e "$data/main.lobster"; then
-    (cd "$data" && runuser -u lobsterdb -- /usr/bin/lobster new "$data/main.lobster")
+folder "$backups/new" honkdb:honkdb-backup 2770
+folder "$backups/copies" honkdb-backup:honkdb-backup 700
+if ! test -e "$data/main.honk"; then
+    (cd "$data" && runuser -u honkdb -- /usr/bin/honk new "$data/main.honk")
 fi
 
 # A container has no systemd.
@@ -69,20 +69,20 @@ if ! test -d /run/systemd/system; then
 fi
 systemctl daemon-reload
 # The server cannot start without this folder.
-systemd-tmpfiles --create lobsterdb-views.conf
+systemd-tmpfiles --create honkdb-views.conf
 # An owner can have another ExecStart, and systemd starts a server that failed again after two seconds. So the server must
 # run each time that this looks.
 runs() {
     for look in 1 2 3 4 5; do
         sleep 1
-        systemctl is-active --quiet lobsterdb.service || return 1
+        systemctl is-active --quiet honkdb.service || return 1
     done
 }
 # begin start|restart
 begin() {
     # systemd refuses more than five starts in ten seconds, and also counts those of a server that failed until now.
-    systemctl reset-failed lobsterdb.service 2>/dev/null || true
-    systemctl "$1" lobsterdb.service && runs
+    systemctl reset-failed honkdb.service 2>/dev/null || true
+    systemctl "$1" honkdb.service && runs
 }
 # The owner of the system can forbid that packages start services: 0 and 104 are "yes", and 101 is "no".
 # permitted UNIT start|restart
@@ -96,57 +96,57 @@ warn() {
     echo "$1" >&2
     echo "If another program has port 7600, send no token to it." >&2
 }
-problem() { warn "$1 The reason: journalctl -u lobsterdb"; }
+problem() { warn "$1 The reason: journalctl -u honkdb"; }
 # An owner who masked, disabled or stopped a service keeps it so.
 masked() {
     case $(systemctl is-enabled "$1" 2>/dev/null || true) in masked*) ;; *) return 1 ;; esac
 }
 # The server needs the key when this is enabled, and then starts it.
-if test -e "$key_mark" && ! masked lobsterdb-key.service; then
-    systemctl enable lobsterdb-key.service
+if test -e "$key_mark" && ! masked honkdb-key.service; then
+    systemctl enable honkdb-key.service
 fi
-if masked lobsterdb.service; then start=masked; fi
+if masked honkdb.service; then start=masked; fi
 case $start in
 yes)
-    systemctl enable lobsterdb.service
-    if ! permitted lobsterdb.service start; then
-        warn "lobsterdb does not run, because /usr/sbin/policy-rc.d does not permit a start."
+    systemctl enable honkdb.service
+    if ! permitted honkdb.service start; then
+        warn "honkdb does not run, because /usr/sbin/policy-rc.d does not permit a start."
     elif ! begin start; then
-        problem "lobsterdb does not run yet."
+        problem "honkdb does not run yet."
     fi
     ;;
 no)
-    case $(systemctl is-active lobsterdb.service 2>/dev/null || true) in
+    case $(systemctl is-active honkdb.service 2>/dev/null || true) in
     # A server that fails again and again is "activating" between two starts.
     active | activating | reloading)
-        if ! permitted lobsterdb.service restart; then
-            warn "lobsterdb did not start again, because /usr/sbin/policy-rc.d does not permit it."
-            echo "The new version runs after: sudo systemctl restart lobsterdb" >&2
+        if ! permitted honkdb.service restart; then
+            warn "honkdb did not start again, because /usr/sbin/policy-rc.d does not permit it."
+            echo "The new version runs after: sudo systemctl restart honkdb" >&2
         elif ! begin restart; then
-            problem "lobsterdb does not run after the update."
+            problem "honkdb does not run after the update."
         fi
         ;;
-    failed) problem "lobsterdb failed before the update and is still stopped." ;;
+    failed) problem "honkdb failed before the update and is still stopped." ;;
     esac
     ;;
 esac
-if test -e "$timer_mark" && ! masked lobsterdb-backup.timer; then
-    systemctl enable lobsterdb-backup.timer
-    if ! permitted lobsterdb-backup.timer start; then
+if test -e "$timer_mark" && ! masked honkdb-backup.timer; then
+    systemctl enable honkdb-backup.timer
+    if ! permitted honkdb-backup.timer start; then
         echo "The backup each hour starts with the machine, and not now: /usr/sbin/policy-rc.d does not permit it." >&2
-    elif ! systemctl start lobsterdb-backup.timer; then
-        echo "The backup each hour does not run. The reason: systemctl status lobsterdb-backup.timer" >&2
+    elif ! systemctl start honkdb-backup.timer; then
+        echo "The backup each hour does not run. The reason: systemctl status honkdb-backup.timer" >&2
     fi
 fi
-if test -e "$views_mark" && ! masked lobsterdb-views.socket; then
-    systemctl enable lobsterdb-views.socket
-    if ! permitted lobsterdb-views.socket start; then
+if test -e "$views_mark" && ! masked honkdb-views.socket; then
+    systemctl enable honkdb-views.socket
+    if ! permitted honkdb-views.socket start; then
         echo "The port for live views opens with the machine, and not now: /usr/sbin/policy-rc.d does not permit it." >&2
-    elif ! systemctl start lobsterdb-views.socket; then
-        echo "The port for live views is not open. The reason: systemctl status lobsterdb-views.socket" >&2
+    elif ! systemctl start honkdb-views.socket; then
+        echo "The port for live views is not open. The reason: systemctl status honkdb-views.socket" >&2
     fi
-elif permitted lobsterdb-views.service restart; then
+elif permitted honkdb-views.service restart; then
     # After an update, an open port gets the new program.
-    systemctl try-restart lobsterdb-views.service || true
+    systemctl try-restart honkdb-views.service || true
 fi
 rm -f "$mark" "$timer_mark" "$key_mark" "$views_mark"

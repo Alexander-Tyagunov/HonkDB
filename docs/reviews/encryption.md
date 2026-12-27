@@ -19,5 +19,5 @@ way to stop the program with a changed file. It found these points:
 | 9 | Such backups stay in the bucket, and the script for the key accepted text after the key | Fixed: the guide and the script |
 | 10 | Two programs can write the same letter with an accent in different ways | In the documents. A fix needs another library |
 
-The tests are in `crates/lobster-core/tests/encryption.rs`, `crates/lobster-core/src/crypt/tests.rs` and
-`crates/lobster-cli/tests`.
+The tests are in `crates/honk-core/tests/encryption.rs`, `crates/honk-core/src/crypt/tests.rs` and
+`crates/honk-cli/tests`.

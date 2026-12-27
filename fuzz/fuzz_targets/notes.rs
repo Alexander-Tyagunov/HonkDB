@@ -7,10 +7,10 @@ mod test_dir;
 
 use std::sync::LazyLock;
 
-use libfuzzer_sys::fuzz_target;
-use lobster_core::{
+use honk_core::{
     Access, Database, Field, History, NewNote, QueryOptions, Recall, Role, Type, Value,
 };
+use libfuzzer_sys::fuzz_target;
 use test_dir::TestDir;
 
 #[path = "../memory.rs"]
@@ -41,7 +41,7 @@ fuzz_target!(|bytes: &[u8]| {
     }
     db.check().unwrap();
     // A program that has just started reads the file, and this one can have a copy in memory.
-    let path = DIR.join("copy.lobster");
+    let path = DIR.join("copy.honk");
     db.backup(&path).unwrap();
     let copy = Database::open(&path).unwrap();
     let question = String::from_utf8_lossy(bytes);
@@ -162,7 +162,7 @@ fn check(db: &Database, client: Client, question: &str) {
     assert_eq!(found, view.recall(&wanted).unwrap());
 }
 
-fn view(db: &Database, client: Client) -> lobster_core::Snapshot {
+fn view(db: &Database, client: Client) -> honk_core::Snapshot {
     db.read_as(access(client).as_ref()).unwrap()
 }
 

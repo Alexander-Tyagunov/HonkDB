@@ -1,12 +1,12 @@
 #!/bin/sh
 # Tests the port for live views in a new container with systemd, python3 and curl, where the package is installed and
-# lobsterdb runs. reach.py must be next to this file. It changes files of the system, so it refuses to run elsewhere.
+# honkdb runs. reach.py must be next to this file. It changes files of the system, so it refuses to run elsewhere.
 set -u
 systemd-detect-virt --quiet --container || { echo "run this only in a new container" >&2 && exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
 install -m 755 "$here/reach.py" /usr/local/bin/reach.py
-pages=/run/lobsterdb-views
-unit=lobsterdb-views
+pages=/run/honkdb-views
+unit=honkdb-views
 changes=/run/systemd/system/$unit.service.d
 id=0123456789abcdef0123456789abcdef
 wrong=0
@@ -18,24 +18,24 @@ as() { runuser -u "$1" -- sh -c "$2" 2>/dev/null; }
 
 t "the port is closed after the installation" "$(get healthz)" ""
 t "the units are off" "$(systemctl is-enabled $unit.socket)" disabled
-t "the rights of the folder" "$(stat -c '%U:%G %a' $pages)" "lobsterdb:lobsterdb-views 2750"
+t "the rights of the folder" "$(stat -c '%U:%G %a' $pages)" "honkdb:honkdb-views 2750"
 # The server takes away pages that it did not make, so it does not run while the test has its own.
 page() {
-    systemctl stop lobsterdb
-    as lobsterdb "umask 027; printf '{\"format\":1,\"website\":null,\"until\":99999999999}\n<p>page</p>' >$pages/$id.view; : >$pages/alive"
+    systemctl stop honkdb
+    as honkdb "umask 027; printf '{\"format\":1,\"website\":null,\"until\":99999999999}\n<p>page</p>' >$pages/$id.view; : >$pages/alive"
 }
 page
 systemctl enable --now $unit.socket 2>/dev/null
 t "a page" "$(get $id)" "<p>page</p>"
 t "no other file" "$(get alive | grep -c 'not available')" 1
 t "the user of the port cannot change a page" "$(as $unit "echo x >$pages/$id.view" && echo changed)" ""
-t "and cannot open the database" "$(as $unit "cat /var/lib/lobsterdb/main.lobster" | wc -c)" 0
+t "and cannot open the database" "$(as $unit "cat /var/lib/honkdb/main.honk" | wc -c)" 0
 t "the port is only on this computer" "$(ss -Hltn 'sport = 7720' 2>/dev/null | awk '{print $4}')" "127.0.0.1:7720"
 # A connection of a reader has the rules of the socket, and not the ones of the service.
 t "the socket refuses the address with the login of the machine" \
     "$(systemctl show $unit.socket -p IPAddressDeny | grep -c '169\.254\.0\.0/16')" 1
 
-systemctl start lobsterdb
+systemctl start honkdb
 
 # Ends its connection with a reset.
 reset() {

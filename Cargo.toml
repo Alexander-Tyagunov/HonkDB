@@ -1,22 +1,22 @@
 [workspace]
 resolver = "3"
-members = ["crates/lobster-store", "crates/lobster-core", "crates/lobster-import", "crates/lobster-plot", "crates/lobster-views", "crates/lobster-docs", "crates/lobster-cli", "crates/lobster-app"]
+members = ["crates/honk-store", "crates/honk-core", "crates/honk-import", "crates/honk-plot", "crates/honk-views", "crates/honk-docs", "crates/honk-cli", "crates/honk-app"]
 
 [workspace.package]
 version = "0.2.0"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
-repository = "https://github.com/Alexander-Tyagunov/LobsterDB"
+repository = "https://github.com/Alexander-Tyagunov/HonkDB"
 
 [workspace.dependencies]
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
-lobster-store = { path = "crates/lobster-store" }
-lobster-core = { path = "crates/lobster-core" }
-lobster-import = { path = "crates/lobster-import" }
-lobster-docs = { path = "crates/lobster-docs" }
-lobster-plot = { path = "crates/lobster-plot" }
-lobster-views = { path = "crates/lobster-views" }
+honk-store = { path = "crates/honk-store" }
+honk-core = { path = "crates/honk-core" }
+honk-import = { path = "crates/honk-import" }
+honk-docs = { path = "crates/honk-docs" }
+honk-plot = { path = "crates/honk-plot" }
+honk-views = { path = "crates/honk-views" }
 anyhow = "1"
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 bytemuck = "1"
@@ -91,10 +91,10 @@ incremental = false
 debug = false
 
 # The model tests do much work. Debug assertions stay on.
-[profile.dev.package.lobster-store]
+[profile.dev.package.honk-store]
 opt-level = 2
 
-[profile.dev.package.lobster-core]
+[profile.dev.package.honk-core]
 opt-level = 1
 
 # The key of a password needs seconds without this.

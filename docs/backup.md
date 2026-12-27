@@ -6,14 +6,14 @@ A disk can fail, and a person can delete the wrong thing. For the second one, th
 ## Make a copy
 
 ```bash
-lobster backup shop.lobster shop-copy.lobster
+honk backup shop.honk shop-copy.honk
 ```
 
 The command reads all of the copy again and checks it before it gives it its name. A file with this name is never
 replaced, so put the date in it:
 
 ```bash
-lobster backup shop.lobster shop-2026-12-23.lobster
+honk backup shop.honk shop-2026-12-23.honk
 ```
 
 Then move the copy to another disk or another place. **A copy on the same disk does not help when the disk is lost.**
@@ -35,20 +35,20 @@ A copy of 0.9 GB took 8 seconds on a Mac, and a restore took 5 seconds.
 ## Restore
 
 ```bash
-lobster restore shop-copy.lobster shop.lobster --replace
+honk restore shop-copy.honk shop.honk --replace
 ```
 
 The command checks the copy before it changes anything. The database of today stays as
-`shop.lobster.before-restore`. Delete it when all is well. Without `--replace`, the command makes only a new file.
+`shop.honk.before-restore`. Delete it when all is well. Without `--replace`, the command makes only a new file.
 
 **Try it one time before you need it**, with another name:
 
 ```bash
-lobster restore shop-copy.lobster try.lobster
+honk restore shop-copy.honk try.honk
 ```
 
 ```bash
-lobster query try.lobster 'orders | agg count()'
+honk query try.honk 'orders | agg count()'
 ```
 
 ## Before you use a newer version
@@ -57,7 +57,7 @@ lobster query try.lobster 'orders | agg count()'
 files of an older one. An older version refuses a file that uses something it does not know, and then only the copy
 from before helps. The copy does not have what you wrote after it.
 
-LobsterDB 0.1.0 cannot open a database any more after one of these in 0.2.0:
+HonkDB 0.1.0 cannot open a database any more after one of these in 0.2.0:
 
 - **A write with an `Idempotency-Key`.** A program can send such a key to the server, see
   [Parallel use](parallel-use.md#a-write-without-an-answer).
@@ -66,7 +66,7 @@ LobsterDB 0.1.0 cannot open a database any more after one of these in 0.2.0:
   without an exponent: `0.00000015`. An exponent in a query that you only run changes nothing in the file.
 
 **After the first rename of a field or a collection, or the first removal of a computed field,** 0.1.0 and also earlier builds of
-0.2.0 cannot open the database any more. The number is the same there, so compare the commit in `lobster --version`.
+0.2.0 cannot open the database any more. The number is the same there, so compare the commit in `honk --version`.
 
 [The change log](../CHANGELOG.md) has the changes of each version.
 
@@ -79,13 +79,13 @@ LobsterDB 0.1.0 cannot open a database any more after one of these in 0.2.0:
 
 ## When a file is damaged
 
-`lobster check shop.lobster` reads the complete file and says what is wrong. When it finds damage, use the last good
-copy, and check your disk. To save newer data, first try `lobster export shop.lobster orders --output orders.jsonl`
+`honk check shop.honk` reads the complete file and says what is wrong. When it finds damage, use the last good
+copy, and check your disk. To save newer data, first try `honk export shop.honk orders --output orders.jsonl`
 for each collection: a collection without damage can still be read.
 
 ### Erase a record when the file is damaged
 
-A damaged file can refuse `lobster purge`. Then nothing was purged. **Delete nothing yet**, because newer data can be
+A damaged file can refuse `honk purge`. Then nothing was purged. **Delete nothing yet**, because newer data can be
 only in the damaged file.
 
 - Restore the last good copy under a new name, and purge the record there. Then follow

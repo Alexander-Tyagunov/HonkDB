@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-MARK = "lobsterdb-setup-shop"
+MARK = "honkdb-setup-shop"
 ALL = {"networks", "firewall-rules", "service-accounts", "buckets", "disks", "instances"}
 FALSE_GCLOUD = r"""#!/bin/bash
 printf '%s\n' "$*" >>"$STATE/calls"
@@ -26,7 +26,7 @@ for ((i = 0; i < $#; i++)); do
     esac
 done
 case "$*" in
-*' storage ls '*) test -n "$NO_BACKUP" || echo gs://b/main-20260101T000000Z.lobster; exit 0 ;;
+*' storage ls '*) test -n "$NO_BACKUP" || echo gs://b/main-20260101T000000Z.honk; exit 0 ;;
 *--command=true)
     tries=$(($(cat "$STATE/tries") + 1))
     echo "$tries" >"$STATE/tries"
@@ -60,7 +60,7 @@ class Cloud:
         for name, text in {"gcloud": FALSE_GCLOUD, "id": "#!/bin/sh\necho 1000\n"}.items():
             (programs / name).write_text(text)
             (programs / name).chmod(0o755)
-        self.package = self.folder / "lobsterdb_1.0.0_arm64.deb"
+        self.package = self.folder / "honkdb_1.0.0_arm64.deb"
         self.package.touch()
         for name, text in {"things": "", "calls": "", "tries": "0", "number": "0"}.items():
             (self.folder / name).write_text(text)
@@ -115,7 +115,7 @@ class CreateGcp(unittest.TestCase):
         cloud = self.cloud()
         bad = cloud.folder / "x_$(id)_arm64.deb"
         bad.touch()
-        intel = cloud.folder / "lobsterdb_1.0.0_amd64.deb"
+        intel = cloud.folder / "honkdb_1.0.0_amd64.deb"
         intel.touch()
         for package, options in [(bad, []), (intel, []), (cloud.folder / "none_arm64.deb", []), (None, ["--disk", "5"]),
                                  (None, ["--size", "huge"]), (None, ["--zone", "a;b"]), (None, ["--zone"]), (None, ["--other"])]:

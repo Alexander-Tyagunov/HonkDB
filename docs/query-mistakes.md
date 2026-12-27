@@ -7,19 +7,19 @@ queries that give no error and a wrong answer, so read that one too. The data is
 ## How to read an error
 
 An error names the wrong word, and often has a hint with the correct one. The web app shows both below the editor. When
-the hint is a name, the button **Use** puts it into the query. `lobster query` and an agent get the place in the text too:
+the hint is a name, the button **Use** puts it into the query. `honk query` and an agent get the place in the text too:
 `start` and `end` count the bytes.
 
 ## Queries with an error
 
-### SQL instead of LobsterQuery
+### SQL instead of HonkQuery
 
 ```wrong
 SELECT * FROM orders WHERE total > 100
 ```
 
 ```text
-this is SQL, not LobsterQuery
+this is SQL, not HonkQuery
 start with a collection: orders | where total > 100 | take 10
 ```
 
@@ -471,6 +471,6 @@ the member `truncated`. Do not count or add up the rows that you see. Let `agg` 
 
 ## When a query is slow
 
-The line below the editor says how many records the query read, and which index it used. `lobster query` and the MCP
-server have the same in `stats`. [Speed](lobsterquery.md#speed) says which conditions use an index, and
+The line below the editor says how many records the query read, and which index it used. `honk query` and the MCP
+server have the same in `stats`. [Speed](honkquery.md#speed) says which conditions use an index, and
 [Fields and rules](fields.md) how to make one.

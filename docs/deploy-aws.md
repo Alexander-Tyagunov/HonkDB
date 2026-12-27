@@ -1,6 +1,6 @@
 # AWS: the machine, the disk and the backups
 
-One command makes a machine for LobsterDB with its disk, network and backups: [One command](#one-command). You can also do
+One command makes a machine for HonkDB with its disk, network and backups: [One command](#one-command). You can also do
 [the same steps by hand](#the-same-steps-by-hand). In both cases, the server runs directly on the machine, as a service. All of this costs money from
 the first hour, see [Cost](#cost).
 
@@ -11,8 +11,8 @@ with its task ([ECS](https://docs.aws.amazon.com/AmazonECS/latest/developerguide
 is a network disk, which the server refuses.
 
 You need the [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) 2.12 or later, signed in, and an SSH key of the
-kind ed25519 or RSA. **Use an account only for LobsterDB, if you can.** Whoever can read all buckets of the account can read the backups. Without
-[a key](#encrypt-the-database), the backups are not encrypted by LobsterDB.
+kind ed25519 or RSA. **Use an account only for HonkDB, if you can.** Whoever can read all buckets of the account can read the backups. Without
+[a key](#encrypt-the-database), the backups are not encrypted by HonkDB.
 
 ## One command
 
@@ -20,14 +20,14 @@ First [build the package](deploy.md#1-build-the-package-and-copy-it) with `ONLY=
 what it would make. With more than one build in `target`, write the full path of the package. This makes nothing:
 
 ```bash
-packaging/cloud/create-aws.sh shop target/release-*/lobsterdb_*_arm64.deb --region us-east-1 --size medium --plan
+packaging/cloud/create-aws.sh shop target/release-*/honkdb_*_arm64.deb --region us-east-1 --size medium --plan
 ```
 
 `shop` is the name of the database. Run the command again without `--plan`. It shows the same and the number of your account, and starts only after
 you write the name of the database:
 
 ```bash
-packaging/cloud/create-aws.sh shop target/release-*/lobsterdb_*_arm64.deb --region us-east-1 --size medium
+packaging/cloud/create-aws.sh shop target/release-*/honkdb_*_arm64.deb --region us-east-1 --size medium
 ```
 
 | Option | Without it | Values |
@@ -86,7 +86,7 @@ If you gave the machine an Elastic IP, release it first. If you encrypted the da
 [above](#connect-to-it). AWS keeps the secret for 30 more days. The stack does not know these parts, and can fail to remove its own because of them:
 
 ```bash
-aws iam delete-role-policy --role-name $ROLE --policy-name key && aws secretsmanager delete-secret --secret-id lobster-key
+aws iam delete-role-policy --role-name $ROLE --policy-name key && aws secretsmanager delete-secret --secret-id honk-key
 ```
 
 Write down the ids of the machine and of its data disk, and the name of the bucket. When the stack is gone, it does not show them any more:
@@ -127,7 +127,7 @@ of S3. The check of the signature ran there too.
 Do all steps in one terminal, because they use these names. Bucket names are unique in all of AWS, so choose your own:
 
 ```bash
-export AWS_REGION=us-east-1 BUCKET=my-lobster-backups-4711 ROLE=lobster
+export AWS_REGION=us-east-1 BUCKET=my-honk-backups-4711 ROLE=honk
 ```
 
 The firewall needs the IPv4 address of your internet connection. This asks for it, and accepts only one IPv4 address:
@@ -195,19 +195,19 @@ Save as `upload.json`, with the name of your bucket:
 ```json
 {"Version": "2012-10-17", "Statement": [{"Effect": "Allow",
   "Action": ["s3:PutObject", "s3:AbortMultipartUpload"],
-  "Resource": "arn:aws:s3:::my-lobster-backups-4711/backups/*"}]}
+  "Resource": "arn:aws:s3:::my-honk-backups-4711/backups/*"}]}
 ```
 
 ```bash
-aws iam create-role --role-name lobster --assume-role-policy-document file://trust.json
+aws iam create-role --role-name honk --assume-role-policy-document file://trust.json
 ```
 
 ```bash
-aws iam put-role-policy --role-name lobster --policy-name upload --policy-document file://upload.json
+aws iam put-role-policy --role-name honk --policy-name upload --policy-document file://upload.json
 ```
 
 ```bash
-aws iam create-instance-profile --instance-profile-name lobster && aws iam add-role-to-instance-profile --role-name lobster --instance-profile-name lobster && aws iam wait instance-profile-exists --instance-profile-name lobster
+aws iam create-instance-profile --instance-profile-name honk && aws iam add-role-to-instance-profile --role-name honk --instance-profile-name honk && aws iam wait instance-profile-exists --instance-profile-name honk
 ```
 
 ## 3. The firewall and the SSH key
@@ -217,7 +217,7 @@ A new security group has no inbound rules
 for your address:
 
 ```bash
-SG=$(aws ec2 create-security-group --group-name lobster --description "LobsterDB" --query GroupId --output text)
+SG=$(aws ec2 create-security-group --group-name honk --description "HonkDB" --query GroupId --output text)
 ```
 
 ```bash
@@ -225,7 +225,7 @@ aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 22
 ```
 
 ```bash
-aws ec2 import-key-pair --key-name lobster --public-key-material fileb://$HOME/.ssh/id_ed25519.pub
+aws ec2 import-key-pair --key-name honk --public-key-material fileb://$HOME/.ssh/id_ed25519.pub
 ```
 
 ## 4. The machine
@@ -256,7 +256,7 @@ machine goes away: without `DeleteOnTermination=false`, a disk from this command
 ([metadata](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-IMDS-new-instances.html)).
 
 ```bash
-VM=$(aws ec2 run-instances --image-id $AMI --instance-type t4g.small --key-name lobster --security-group-ids $SG --associate-public-ip-address --iam-instance-profile Name=lobster --metadata-options "HttpEndpoint=enabled,HttpTokens=required,HttpPutResponseHopLimit=1" --block-device-mappings "DeviceName=${ROOT:?},Ebs={Encrypted=true}" "DeviceName=/dev/sdf,Ebs={VolumeSize=20,VolumeType=gp3,Encrypted=true,DeleteOnTermination=false}" --query 'Instances[0].InstanceId' --output text)
+VM=$(aws ec2 run-instances --image-id $AMI --instance-type t4g.small --key-name honk --security-group-ids $SG --associate-public-ip-address --iam-instance-profile Name=honk --metadata-options "HttpEndpoint=enabled,HttpTokens=required,HttpPutResponseHopLimit=1" --block-device-mappings "DeviceName=${ROOT:?},Ebs={Encrypted=true}" "DeviceName=/dev/sdf,Ebs={VolumeSize=20,VolumeType=gp3,Encrypted=true,DeleteOnTermination=false}" --query 'Instances[0].InstanceId' --output text)
 ```
 
 If the answer is `Invalid IAM Instance Profile`, wait some seconds and try again: the new role is not
@@ -312,17 +312,17 @@ It is usually `/dev/nvme1n1`. **`mkfs` deletes all data on a disk, so look twice
 ([source](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-using-volumes.html)):
 
 ```bash
-sudo mkfs.ext4 /dev/nvme1n1 && sudo mkdir -p /srv/lobster
+sudo mkfs.ext4 /dev/nvme1n1 && sudo mkdir -p /srv/honk
 ```
 
 ```bash
-echo "UUID=$(sudo blkid -s UUID -o value /dev/nvme1n1) /srv/lobster ext4 defaults,nofail 0 2" | sudo tee -a /etc/fstab && sudo systemctl daemon-reload && sudo mount -a
+echo "UUID=$(sudo blkid -s UUID -o value /dev/nvme1n1) /srv/honk ext4 defaults,nofail 0 2" | sudo tee -a /etc/fstab && sudo systemctl daemon-reload && sudo mount -a
 ```
 
 Now do steps 1 to 3 of [deploy.md](deploy.md).
 
 **A limit of this guide:** each program on the machine can use the role of the machine. So someone who takes over such a program can add backups, and
-read the key of step 8. The package closes the address of the role for the server of LobsterDB.
+read the key of step 8. The package closes the address of the role for the server of HonkDB.
 Run no other programs on this machine.
 
 ## 6. The upload
@@ -355,11 +355,11 @@ sudo bash install.sh --system
 
 It does not update itself. To update it, get the script again, check it in the same way and run it.
 
-Write `/etc/lobsterdb/backup.conf` as root, for example with `sudo nano`, and with the name of your bucket and your region:
+Write `/etc/honkdb/backup.conf` as root, for example with `sudo nano`, and with the name of your bucket and your region:
 
 ```sh
 export AWS_DEFAULT_REGION=us-east-1
-upload() { aws s3 cp --only-show-errors "$1" s3://my-lobster-backups-4711/backups/; }
+upload() { aws s3 cp --only-show-errors "$1" s3://my-honk-backups-4711/backups/; }
 ```
 
 Continue with step 4 of [deploy.md](deploy.md). To restore, copy a backup with your own account, not with
@@ -395,7 +395,7 @@ Only for step 8 of [deploy.md](deploy.md#8-encrypt-the-database). For a machine 
 [price](https://aws.amazon.com/secrets-manager/pricing/):
 
 ```bash
-KEY=$(aws secretsmanager create-secret --name lobster-key --secret-string file://lobster.key --query ARN --output text)
+KEY=$(aws secretsmanager create-secret --name honk-key --secret-string file://honk.key --query ARN --output text)
 ```
 
 The role of the machine can read only this secret
@@ -405,12 +405,12 @@ The role of the machine can read only this secret
 aws iam put-role-policy --role-name $ROLE --policy-name key --policy-document "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"secretsmanager:GetSecretValue\",\"Resource\":\"$KEY\"}]}"
 ```
 
-On the machine, write `/etc/lobsterdb/key.conf` as root, with your region
+On the machine, write `/etc/honkdb/key.conf` as root, with your region
 ([get the value](https://docs.aws.amazon.com/secretsmanager/latest/userguide/retrieving-secrets_cli.html)). The
 AWS CLI is from step 6, or the one command installed it:
 
 ```sh
-load() { aws secretsmanager get-secret-value --region us-east-1 --secret-id lobster-key --query SecretString --output text; }
+load() { aws secretsmanager get-secret-value --region us-east-1 --secret-id honk-key --query SecretString --output text; }
 ```
 
 ## A larger disk
@@ -462,18 +462,18 @@ aws ec2 delete-volume --volume-id vol-...
 ```
 
 ```bash
-aws ec2 delete-security-group --group-id $SG && aws ec2 delete-key-pair --key-name lobster
+aws ec2 delete-security-group --group-id $SG && aws ec2 delete-key-pair --key-name honk
 ```
 
 **A copy of an encrypted database opens only with its key.** So before you delete the secret, look for the key in your password manager.
 If you encrypted the database, first delete the policy and the secret. AWS keeps the secret for 30 more days:
 
 ```bash
-aws iam delete-role-policy --role-name lobster --policy-name key && aws secretsmanager delete-secret --secret-id lobster-key
+aws iam delete-role-policy --role-name honk --policy-name key && aws secretsmanager delete-secret --secret-id honk-key
 ```
 
 ```bash
-aws iam remove-role-from-instance-profile --instance-profile-name lobster --role-name lobster && aws iam delete-instance-profile --instance-profile-name lobster && aws iam delete-role-policy --role-name lobster --policy-name upload && aws iam delete-role --role-name lobster
+aws iam remove-role-from-instance-profile --instance-profile-name honk --role-name honk && aws iam delete-instance-profile --instance-profile-name honk && aws iam delete-role-policy --role-name honk --policy-name upload && aws iam delete-role --role-name honk
 ```
 
 A bucket with versions must lose all versions first

@@ -18,8 +18,8 @@ computer, see [Releases](releases.md#make-a-release).
 shasum -a 256 --ignore-missing -c SHA256SUMS
 ```
 
-2. Open `lobsterdb-VERSION-COMMIT-macos-arm64.dmg`.
-3. Drag **LobsterDB** to **Applications**.
+2. Open `honkdb-VERSION-COMMIT-macos-arm64.dmg`.
+3. Drag **HonkDB** to **Applications**.
 4. Start it from there.
 
 If the checksum is wrong, do not open the file. A right checksum shows only that the file did not change after somebody
@@ -27,13 +27,13 @@ wrote `SHA256SUMS`. The [signature of the release](releases.md#check-a-download)
 
 The app opens a database file itself, so it needs no server and no password. It opens no network port.
 
-The command `lobster` is inside the app. To use it in a terminal:
+The command `honk` is inside the app. To use it in a terminal:
 
 ```bash
-sudo ln -s /Applications/LobsterDB.app/Contents/MacOS/lobster /usr/local/bin/lobster
+sudo ln -s /Applications/HonkDB.app/Contents/MacOS/honk /usr/local/bin/honk
 ```
 
-Only this one command needs `sudo`. **Never start `lobster` itself with `sudo` on the Mac.** Each program that you run
+Only this one command needs `sudo`. **Never start `honk` itself with `sudo` on the Mac.** Each program that you run
 can replace the app in Applications, and `sudo` would then start the replacement with all rights.
 
 For a database on another computer, the app starts the `ssh` of your system, see [In the desktop app](server.md#in-the-desktop-app).
@@ -54,9 +54,9 @@ For a database on another computer, the app starts the `ssh` of your system, see
   on another computer for its token.
 - A database with an edit that is not saved does not close. The app shows you the edit.
 - The list has only the paths of the files, and the address, the port and the certificate of the other computers. It has no password and no
-  token. It is in `~/Library/Application Support/LobsterDB` on a Mac, in `~/.config/LobsterDB` on Linux, and in `%APPDATA%\LobsterDB` on Windows.
+  token. It is in `~/Library/Application Support/HonkDB` on a Mac, in `~/.config/HonkDB` on Linux, and in `%APPDATA%\HonkDB` on Windows.
 
-**One program at a time can open a database.** Close the file in the app before you start `lobster serve` with it, and
+**One program at a time can open a database.** Close the file in the app before you start `honk serve` with it, and
 stop the server before you open the file in the app. When the file is in use, the app says so and changes nothing.
 
 **Apple has not checked this app, and the app does not show who made it.** It has no certificate of an Apple
@@ -78,14 +78,14 @@ then opens the database again. [Start it from the desktop app](web.md#start-it-f
 is not always open: after some changes, the older version cannot open a file any more. See
 [Before you use a newer version](backup.md#before-you-use-a-newer-version).
 
-1. Close the app with Command-Q. Stop `lobster web-view`, `lobster serve` and `lobster web` with Control-C, if they run.
+1. Close the app with Command-Q. Stop `honk web-view`, `honk serve` and `honk web` with Control-C, if they run.
 2. Copy each database that you need, while no program uses it.
 3. Compare the checksum of the new disk image as above, and open it.
-4. Drag **LobsterDB** to **Applications**, and select **Replace**.
+4. Drag **HonkDB** to **Applications**, and select **Replace**.
 5. Look at the commit. Two builds can have the same version, and the commit shows which one you have:
 
 ```bash
-/Applications/LobsterDB.app/Contents/MacOS/lobster --version
+/Applications/HonkDB.app/Contents/MacOS/honk --version
 ```
 
 A link in `/usr/local/bin` stays correct. To go back, install the older disk image in the same way, and use the copy of a
@@ -97,7 +97,7 @@ We tested this package in containers with Ubuntu, and on Google Cloud with Debia
 version, on ARM (`arm64`) or on Intel and AMD (`amd64`):
 
 ```bash
-sudo apt install ./lobsterdb_VERSION_arm64.deb
+sudo apt install ./honkdb_VERSION_arm64.deb
 ```
 
 As with PostgreSQL, the installation makes a user of the system, a first database and a service that starts with the
@@ -105,24 +105,24 @@ machine:
 
 | What | Where |
 | --- | --- |
-| Command | `/usr/bin/lobster` |
-| Service | `lobsterdb`, as the user `lobsterdb`, which has no login |
-| [Backup](#back-up-each-hour) and [key](deploy.md#8-encrypt-the-database) | `lobsterdb-backup` and `lobsterdb-key`, each with a user of its own. Both are off until you write their settings |
-| Database | `/var/lib/lobsterdb/main.lobster`. Only the user `lobsterdb` can open the folder |
-| Settings | `/etc/lobsterdb`, which is empty. Only root can open it |
+| Command | `/usr/bin/honk` |
+| Service | `honkdb`, as the user `honkdb`, which has no login |
+| [Backup](#back-up-each-hour) and [key](deploy.md#8-encrypt-the-database) | `honkdb-backup` and `honkdb-key`, each with a user of its own. Both are off until you write their settings |
+| Database | `/var/lib/honkdb/main.honk`. Only the user `honkdb` can open the folder |
+| Settings | `/etc/honkdb`, which is empty. Only root can open it |
 | Address | `127.0.0.1:7600`, so no other computer can connect |
 
-The installation stops and says why when `/var/lib/lobsterdb` belongs to another user, when `/etc/fstab` has a disk for it that is not mounted, or when a
+The installation stops and says why when `/var/lib/honkdb` belongs to another user, when `/etc/fstab` has a disk for it that is not mounted, or when a
 normal account has the name of one of the three users.
 
 A new installation has no token, so nobody can read or change data over the port yet. This makes one and shows it one
 time. [Tokens](server.md#tokens) shows how to write it to a file and not to the screen:
 
 ```bash
-sudo -u lobsterdb lobster token add /var/lib/lobsterdb/main.lobster laptop --role read
+sudo -u honkdb honk token add /var/lib/honkdb/main.honk laptop --role read
 ```
 
-From your own computer, `lobster web-view ssh://HOST` opens the database in your browser, and `lobster shell ssh://HOST` asks
+From your own computer, `honk web-view ssh://HOST` opens the database in your browser, and `honk shell ssh://HOST` asks
 queries, see [Use it from your computer over SSH](server.md#use-it-from-your-computer-over-ssh). A program needs a tunnel:
 
 ```bash
@@ -130,111 +130,111 @@ ssh -N -L 7600:127.0.0.1:7600 HOST
 ```
 
 For another address, first read [Open it to other computers](server.md#open-it-to-other-computers). Then write the
-[options](configuration.md) as root into `/etc/lobsterdb/server.conf`, and start the server again with `sudo systemctl restart lobsterdb`:
+[options](configuration.md) as root into `/etc/honkdb/server.conf`, and start the server again with `sudo systemctl restart honkdb`:
 
 ```sh
-LOBSTERDB_OPTIONS=--memory 1024 --rate 500
+HONKDB_OPTIONS=--memory 1024 --rate 500
 ```
 
 The server cannot connect to the addresses where a machine in a cloud gets its login. One of them, `168.63.129.16`, also sends the health checks of a
 load balancer in Azure, so these do not reach the server. If you need them, add `IPAddressAllow=168.63.129.16` under `[Service]` with
-`sudo systemctl edit lobsterdb`.
+`sudo systemctl edit honkdb`.
 
 | Task | Command |
 | --- | --- |
-| See the state | `systemctl status lobsterdb` |
-| Read the log | `journalctl -u lobsterdb` |
-| Stop it, to use a command that opens the file | `sudo systemctl stop lobsterdb` |
+| See the state | `systemctl status honkdb` |
+| Read the log | `journalctl -u honkdb` |
+| Stop it, to use a command that opens the file | `sudo systemctl stop honkdb` |
 
 **If the installation says that the server does not run, another program can have port 7600. Send no token to this port
-before `systemctl status lobsterdb` shows that the server runs.**
+before `systemctl status honkdb` shows that the server runs.**
 
 The file `/usr/sbin/policy-rc.d` can forbid that packages start services. Then the installation does not start the
 server, and an update leaves the old version running. Both say so. Start the server yourself with
-`sudo systemctl restart lobsterdb`.
+`sudo systemctl restart honkdb`.
 
 The package does not start [the web app](web.md).
 
-A newer package starts the service again and keeps the data. `sudo apt remove lobsterdb` and `sudo apt purge lobsterdb`
-keep `/var/lib/lobsterdb`, `/var/lib/lobsterdb-backup` and `/etc/lobsterdb` too. Delete these folders yourself when you do not need them. Keep the users:
+A newer package starts the service again and keeps the data. `sudo apt remove honkdb` and `sudo apt purge honkdb`
+keep `/var/lib/honkdb`, `/var/lib/honkdb-backup` and `/etc/honkdb` too. Delete these folders yourself when you do not need them. Keep the users:
 a new user could get the number of an old one, and with it the files.
 
 ### Commands on the database of the service
 
-**Run each `lobster` command on this database as the user `lobsterdb`: `sudo -u lobsterdb lobster ...`, and never
-`sudo lobster ...`.** A file that `root` writes belongs to `root`, and the server cannot open it:
+**Run each `honk` command on this database as the user `honkdb`: `sudo -u honkdb honk ...`, and never
+`sudo honk ...`.** A file that `root` writes belongs to `root`, and the server cannot open it:
 
 - After `token add`, the server refuses every token with 401.
 - After `restore --replace`, the server cannot open the database.
 
 If this happened, give the files back. The server then reads the tokens again by itself. After a restore, also run
-`sudo systemctl restart lobsterdb`:
+`sudo systemctl restart honkdb`:
 
 ```bash
-sudo sh -c 'chown -h lobsterdb:lobsterdb /var/lib/lobsterdb/main.lobster*'
+sudo sh -c 'chown -h honkdb:honkdb /var/lib/honkdb/main.honk*'
 ```
 
-To restore a backup, stop the service and give the backup to `lobsterdb`:
+To restore a backup, stop the service and give the backup to `honkdb`:
 
 ```bash
-sudo systemctl stop lobsterdb
-```
-
-```bash
-sudo install -o lobsterdb -g lobsterdb -m 600 BACKUP.lobster /var/lib/lobsterdb/restore.lobster
+sudo systemctl stop honkdb
 ```
 
 ```bash
-sudo -u lobsterdb lobster restore /var/lib/lobsterdb/restore.lobster /var/lib/lobsterdb/main.lobster --replace
+sudo install -o honkdb -g honkdb -m 600 BACKUP.honk /var/lib/honkdb/restore.honk
 ```
 
 ```bash
-sudo systemctl start lobsterdb
+sudo -u honkdb honk restore /var/lib/honkdb/restore.honk /var/lib/honkdb/main.honk --replace
 ```
 
-The earlier database is now `main.lobster.before-restore`. When all is well, delete it and `restore.lobster`,
+```bash
+sudo systemctl start honkdb
+```
+
+The earlier database is now `main.honk.before-restore`. When all is well, delete it and `restore.honk`,
 because the next restore stops when the first one is still there. See [Restore](backup.md#restore).
 
 ### Back up each hour
 
-The package has a service for this, `lobsterdb-backup`, with a timer. Both are off until you give them two settings. Each hour, the service asks the
-server for a checked backup, copies it to the storage of your cloud and keeps the three newest copies in `/var/lib/lobsterdb-backup/copies`. The disk
+The package has a service for this, `honkdb-backup`, with a timer. Both are off until you give them two settings. Each hour, the service asks the
+server for a checked backup, copies it to the storage of your cloud and keeps the three newest copies in `/var/lib/honkdb-backup/copies`. The disk
 needs five times the size of the database.
 
 Make the token in a file that only root can read. `--no-end` is for this one token, because a backup that stops after 90 days without
 a word is the larger danger. Only the role `admin` can make a backup, and it can also remove the history. So this file must stay with root:
 
 ```bash
-(cd / && token="$(sudo -u lobsterdb lobster token add /var/lib/lobsterdb/main.lobster backup --role admin --no-end)" && printf 'Authorization: Bearer %s\n' "$token" | sudo sh -c 'umask 077 && cat >/etc/lobsterdb/backup.header')
+(cd / && token="$(sudo -u honkdb honk token add /var/lib/honkdb/main.honk backup --role admin --no-end)" && printf 'Authorization: Bearer %s\n' "$token" | sudo sh -c 'umask 077 && cat >/etc/honkdb/backup.header')
 ```
 
-Write `/etc/lobsterdb/backup.conf` as root, for example with `sudo nano`. It has a shell function that copies the file `$1` to the storage. This is
+Write `/etc/honkdb/backup.conf` as root, for example with `sudo nano`. It has a shell function that copies the file `$1` to the storage. This is
 the one for Google Cloud, with the name of your bucket:
 
 ```sh
 export CLOUDSDK_STORAGE_PARALLEL_COMPOSITE_UPLOAD_ENABLED=False
-upload() { gcloud storage cp --quiet "$1" gs://my-lobster-backups-4711; }
+upload() { gcloud storage cp --quiet "$1" gs://my-honk-backups-4711; }
 ```
 
 The guides for [AWS](deploy-aws.md#6-the-upload) and [Azure](deploy-azure.md#5-the-upload) have the file for their tools. The home folder of the
 service is `/tmp`, which belongs to this service alone and is empty at each start. Do not use a tool from a snap: it does not start with the limits of
 the service.
 
-Try it. It must say `uploaded main-….lobster`. Look for the file in the storage, and then start the timer:
+Try it. It must say `uploaded main-….honk`. Look for the file in the storage, and then start the timer:
 
 ```bash
-sudo systemctl start lobsterdb-backup; sudo journalctl -u lobsterdb-backup -n 5 --no-pager
+sudo systemctl start honkdb-backup; sudo journalctl -u honkdb-backup -n 5 --no-pager
 ```
 
 ```bash
-sudo systemctl enable --now lobsterdb-backup.timer
+sudo systemctl enable --now honkdb-backup.timer
 ```
 
-For another time than each hour, use `sudo systemctl edit lobsterdb-backup.timer`. If the server uses TLS, the backup
+For another time than each hour, use `sudo systemctl edit honkdb-backup.timer`. If the server uses TLS, the backup
 needs [its name, and its certificate when it is your own](#a-backup-from-a-server-with-tls).
 [Commands on the database of the service](#commands-on-the-database-of-the-service) shows how to restore.
 
-**The backup runs as a user of its own, `lobsterdb-backup`.** So somebody who takes over the server cannot read its token, its login for the cloud or
+**The backup runs as a user of its own, `honkdb-backup`.** So somebody who takes over the server cannot read its token, its login for the cloud or
 the finished copies, and the backup cannot open the database. These limits stay:
 
 - **The copies on this machine do not protect you from a server that somebody took over.** The server made these files and can still change them,
@@ -245,40 +245,40 @@ the finished copies, and the backup cannot open the database. These limits stay:
 
 ### A backup from a server with TLS
 
-The backup must reach the server by the name in its certificate. For a certificate of your own with the name `lobster.internal`, give this name to
+The backup must reach the server by the name in its certificate. For a certificate of your own with the name `honk.internal`, give this name to
 the machine itself:
 
 ```bash
-echo "127.0.0.1 lobster.internal" | sudo tee -a /etc/hosts
+echo "127.0.0.1 honk.internal" | sudo tee -a /etc/hosts
 ```
 
 The service of the backup cannot open the folder of the certificate, because the private key is there. So give it a copy of the certificate, and
 make this copy again when you change the certificate:
 
 ```bash
-sudo install -o root -g root -m 644 /srv/lobster/tls/fullchain.pem /etc/lobsterdb-server.pem
+sudo install -o root -g root -m 644 /srv/honk/tls/fullchain.pem /etc/honkdb-server.pem
 ```
 
 **Never put this certificate in `/etc/ssl/certs`.** It can sign other certificates. After the next update of that folder, programs
 on the machine would trust it for every website, and the server has its private key.
 
-In `/etc/lobsterdb/backup.conf`, add these two lines:
+In `/etc/honkdb/backup.conf`, add these two lines:
 
 ```sh
-LOBSTER_URL=https://lobster.internal:7600
-export CURL_CA_BUNDLE=/etc/lobsterdb-server.pem
+HONK_URL=https://honk.internal:7600
+export CURL_CA_BUNDLE=/etc/honkdb-server.pem
 ```
 
 `gcloud` uses the variable `CURL_CA_BUNDLE` too, trusts only your certificate then, and uploads nothing. So for Google Cloud, replace the line
 `upload` with this one, with the name of your bucket:
 
 ```sh
-upload() { env -u CURL_CA_BUNDLE gcloud storage cp --quiet "$1" gs://my-lobster-backups-4711; }
+upload() { env -u CURL_CA_BUNDLE gcloud storage cp --quiet "$1" gs://my-honk-backups-4711; }
 ```
 
 The command `az` for Azure can use this variable too, which we did not test. If its upload fails, write `env -u CURL_CA_BUNDLE` before each `az`.
 
-Then start the backup one time as above. It must say `uploaded main-….lobster`.
+Then start the backup one time as above. It must say `uploaded main-….honk`.
 
 ### Before you install it again
 
@@ -300,19 +300,19 @@ Did you switch the server off because somebody else got a token? Then remove tha
 commands show the names of the tokens, and stop the one with the name `laptop`:
 
 ```bash
-sudo -u lobsterdb lobster token list /var/lib/lobsterdb/main.lobster
+sudo -u honkdb honk token list /var/lib/honkdb/main.honk
 ```
 
 ```bash
-sudo -u lobsterdb lobster token remove /var/lib/lobsterdb/main.lobster laptop
+sudo -u honkdb honk token remove /var/lib/honkdb/main.honk laptop
 ```
 
 If you removed the package already, or are not sure which token it was, mask the service before you install it again.
 Then the server cannot start:
 
 ```bash
-sudo systemctl mask lobsterdb
+sudo systemctl mask honkdb
 ```
 
-Remove the token, and then permit the service again with `sudo systemctl unmask lobsterdb` and
-`sudo systemctl enable --now lobsterdb`.
+Remove the token, and then permit the service again with `sudo systemctl unmask honkdb` and
+`sudo systemctl enable --now honkdb`.

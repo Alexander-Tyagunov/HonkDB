@@ -1,8 +1,8 @@
 //! Runs any pattern on any text. The parts of the input have a line end between them.
 #![no_main]
 
+use honk_core::{Fit, Pattern};
 use libfuzzer_sys::fuzz_target;
-use lobster_core::{Fit, Pattern};
 
 fuzz_target!(|input: &str| {
     let (text, value) = input.split_once('\n').unwrap_or((input, ""));
