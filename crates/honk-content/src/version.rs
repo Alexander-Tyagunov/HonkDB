@@ -7,9 +7,10 @@ use honk_core::{Result, Snapshot, Value, Writer};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
+use crate::cost::Cost;
 use crate::definition::{BlockType, wrong};
 use crate::draft::name_of;
-use crate::render::{Document, MAX_BLOCKS, MAX_PAGE, Picture, PublicBlock, too_large, too_many};
+use crate::render::{Document, Look, Picture, PublicBlock};
 use crate::store::{
     FACTS, PUBLISHED, SITE, SITE_ID, Source, VERSIONS, damaged, json_of, missing, number_of,
     text_of,
@@ -41,12 +42,20 @@ pub struct Body {
     pub blocks: Vec<PublicBlock>,
 }
 
+/// The same, to write it.
+#[derive(Serialize)]
+pub(crate) struct BodyText<'a> {
+    pub types: &'a BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub media: &'a BTreeMap<u64, Picture>,
+    pub blocks: &'a [PublicBlock],
+}
+
 /// What a check of a version needs to know about a document, without its content.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Facts {
-    pub blocks: usize,
-    /// The bytes of its HTML without the documents that it shows.
-    pub bytes: usize,
+    /// The cost of its page without the documents that it shows.
+    pub cost: Cost,
     /// The documents that its page shows, each as often as it does.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shows: Vec<u64>,
@@ -64,13 +73,25 @@ pub(crate) struct Facts {
 }
 
 impl Facts {
-    pub(crate) fn of(document: &Document, types: &BTreeMap<String, String>) -> Result<Self> {
+    pub(crate) fn of(
+        document: &Document,
+        types: &BTreeMap<String, String>,
+        look: &Look<'_>,
+    ) -> Result<Self> {
         let root = &document.root().definition;
         let has_template = root.template.is_some();
+        let values = document.values();
+        let mut cost = Cost { blocks: document.blocks().len(), values, ..Cost::default() };
+        cost.check()?;
+        let mut shows = Vec::new();
+        if has_template {
+            let page = document.alone(look)?;
+            (cost.bytes, cost.visits, shows) = (page.bytes, page.visits, page.shows);
+            cost.check()?;
+        }
         Ok(Self {
-            blocks: document.blocks().len(),
-            bytes: if has_template { document.own_size()? } else { 0 },
-            shows: if has_template { document.uses() } else { Vec::new() },
+            cost,
+            shows,
             names: document.names(),
             is_part: has_template && root.head.is_none(),
             types: types.clone(),
@@ -163,7 +184,7 @@ pub(crate) fn body(from: &mut impl Source, sha256: &str) -> Result<Body> {
 
 /// The published types, each read one time.
 #[derive(Debug, Default)]
-pub struct PublicTypes(HashMap<String, Arc<BlockType>>);
+pub(crate) struct PublicTypes(HashMap<String, Arc<BlockType>>);
 
 impl PublicTypes {
     fn get(&mut self, from: &mut impl Source, name: &str, sha256: &str) -> Result<Arc<BlockType>> {
@@ -177,22 +198,20 @@ impl PublicTypes {
     }
 
     /// Reads a published document for a page.
-    pub fn document(&mut self, snapshot: &Snapshot, sha256: &str) -> Result<(Body, Document)> {
-        let mut from = snapshot;
-        let body = body(&mut from, sha256)?;
+    pub(crate) fn document(&mut self, from: &mut impl Source, sha256: &str) -> Result<Document> {
+        let body = body(from, sha256)?;
         let mut types = BTreeMap::new();
         for (name, sha256) in &body.types {
-            types.insert(name.clone(), self.get(&mut from, name, sha256)?);
+            types.insert(name.clone(), self.get(from, name, sha256)?);
         }
-        let document = Document::new(types, body.blocks.clone(), body.media.clone())?;
-        Ok((body, document))
+        Ok(Document::new(types, body.blocks, body.media)?)
     }
 
     /// Reads a document and all that its page shows. The publish made sure that they are not too large.
-    pub fn with_shown(
+    pub(crate) fn with_shown(
         &mut self,
-        snapshot: &Snapshot,
-        entries: &[Entry],
+        from: &mut impl Source,
+        entries: &HashMap<u64, &Entry>,
         id: u64,
     ) -> Result<BTreeMap<u64, Arc<Document>>> {
         let (mut documents, mut next) = (BTreeMap::new(), vec![id]);
@@ -200,11 +219,10 @@ impl PublicTypes {
             if documents.contains_key(&id) {
                 continue;
             }
-            let entry = entries.iter().find(|entry| entry.id == id);
-            let entry = entry.ok_or_else(|| damaged("a document of a version is missing"))?;
-            let (_, document) = self.document(snapshot, &entry.sha256)?;
-            next.extend(document.uses());
-            documents.insert(id, Arc::new(document));
+            let entry =
+                entries.get(&id).ok_or_else(|| damaged("a document of a version is missing"))?;
+            next.extend(facts(from, &entry.sha256)?.shows);
+            documents.insert(id, Arc::new(self.document(from, &entry.sha256)?));
         }
         Ok(documents)
     }
@@ -213,8 +231,8 @@ impl PublicTypes {
 /// Checks the documents of a version together.
 ///
 /// The documents that a page shows make a graph, and its page can be much larger than all documents: 20
-/// documents that each show the next one two times make a million copies. The size of a page is its own
-/// size and the sizes of all that it shows. This counts each document one time, when all that it shows
+/// documents that each show the next one two times make a million copies. The cost of a page is its own
+/// cost and the costs of all that it shows. This counts each document one time, when all that it shows
 /// are done, so the time is linear in the documents and in `shows`.
 pub(crate) fn check_version(
     writer: &mut Writer<'_>,
@@ -234,6 +252,7 @@ pub(crate) fn check_version(
     }
     let mut all: HashMap<u64, (&str, Facts)> = HashMap::with_capacity(entries.len());
     for entry in entries {
+        writer.look()?;
         let facts = match made.get(&entry.sha256) {
             Some(made) => made.clone(),
             None => facts(writer, &entry.sha256)?,
@@ -253,13 +272,13 @@ pub(crate) fn check_version(
             return Err(wrong(error).context(path).hint(hint).into());
         }
     }
-    sizes(&all)
+    costs(&all)
 }
 
-/// Checks the size of each page, and that no documents show each other in a circle.
-pub(crate) fn sizes(all: &HashMap<u64, (&str, Facts)>) -> Result<()> {
+/// Checks the cost of each page, and that no documents show each other in a circle.
+pub(crate) fn costs(all: &HashMap<u64, (&str, Facts)>) -> Result<()> {
     // `None` for a document whose parts are not done, so a second visit is a circle.
-    let mut done: HashMap<u64, Option<(usize, usize)>> = HashMap::with_capacity(all.len());
+    let mut done: HashMap<u64, Option<Cost>> = HashMap::with_capacity(all.len());
     for start in all.keys() {
         let mut stack = vec![(*start, 0)];
         while let Some((id, next)) = stack.pop() {
@@ -280,19 +299,12 @@ pub(crate) fn sizes(all: &HashMap<u64, (&str, Facts)>) -> Result<()> {
                 }
                 continue;
             }
-            let (mut blocks, mut bytes) = (facts.blocks, facts.bytes);
+            let mut cost = facts.cost;
             for shown in &facts.shows {
-                let (more, larger) = done.get(shown).copied().flatten().unwrap_or_default();
-                // Each number is at most the limit here, so this never becomes too large.
-                (blocks, bytes) = (blocks + more, bytes + larger);
-                if blocks > MAX_BLOCKS {
-                    return Err(too_many().context(path).into());
-                }
-                if bytes > MAX_PAGE {
-                    return Err(too_large().context(path).into());
-                }
+                let more = done.get(shown).copied().flatten().unwrap_or_default();
+                cost = cost.plus(more).map_err(|error| error.context(path))?;
             }
-            done.insert(id, Some((blocks, bytes)));
+            done.insert(id, Some(cost));
         }
     }
     Ok(())

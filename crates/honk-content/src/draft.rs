@@ -5,6 +5,7 @@
 //! 2. Each block is in a slot of its parent, and the slot accepts it.
 //! 3. No two blocks in a slot have the same rank.
 //! 4. The values fit the type.
+//! 5. The `size` of a document is the memory for the values of its blocks, and at most [`MAX_VALUES`].
 //!
 //! Why 1 holds: an insert adds leaves, a delete removes complete subtrees, and a move of `b` into `p`
 //! makes a circle exactly when `b` is on the way from `p` to the root. `Batch::place` walks this way.
@@ -19,6 +20,7 @@ use std::collections::{HashMap, HashSet};
 use honk_core::{ErrorCode, InputError, Result, Value, Writer};
 use serde_json::{Map, Value as Json, json};
 
+use crate::cost::{MAX_BLOCKS, MAX_VALUES, memory_of, too_many_values};
 use crate::definition::{BlockType, Kind, Setting, find, wrong};
 use crate::operation::{
     AddBlocks, AddDocument, DeleteBlock, DeleteDocument, MoveBlock, MoveDocument, NewBlock,
@@ -26,7 +28,6 @@ use crate::operation::{
 };
 use crate::path::check_path;
 use crate::place::{GAP, Place, check_root, check_slot, delete_all, height, subtree, too_deep};
-use crate::render::MAX_BLOCKS;
 use crate::store::{
     BLOCKS, Block, DOCUMENTS, Draft, FILES, MAX_LEVELS, Source, StoredType, Types, field, text_of,
 };
@@ -40,6 +41,12 @@ pub struct Batch {
     revisions: HashMap<u64, (u64, u64)>,
     /// The number of blocks of each document that got new ones in this request.
     counts: HashMap<u64, usize>,
+    /// The size of each document that got other values in this request.
+    sizes: HashMap<u64, usize>,
+    /// The new blocks with a name.
+    pub(crate) names: HashMap<String, u64>,
+    /// The ones of the operation that runs now.
+    pub(crate) last_names: Map<String, Json>,
     /// The name of the client, for the versions.
     pub(crate) by: String,
     /// Nothing is saved, so a publish needs no SHA-256.
@@ -80,27 +87,57 @@ impl Batch {
     }
 
     /// The new revision of a document. The first change of this request adds one.
+    ///
+    /// It also saves the new size, so [`Batch::resize`] comes before it.
     pub(crate) fn touch(&mut self, writer: &mut Writer<'_>, document: u64) -> Result<u64> {
-        if let Some((_, revision)) = self.revisions.get(&document) {
-            return Ok(*revision);
-        }
         let draft = Draft::find(writer, document)?;
         let draft = draft.ok_or_else(|| crate::store::damaged("a document is missing"))?;
-        let revision = draft.revision + 1;
-        let values = [(1, Value::Int(revision.cast_signed()))];
-        writer.write_content(DOCUMENTS, |w| w.update(DOCUMENTS, document, &values))?;
-        self.revisions.insert(document, (draft.revision, revision));
+        let size = self.sizes.get(&document).copied().unwrap_or(draft.size);
+        let revision = match self.revisions.get(&document) {
+            Some((_, revision)) => *revision,
+            None => draft.revision + 1,
+        };
+        if (revision, size) != (draft.revision, draft.size) {
+            let size = i64::try_from(size).unwrap_or(i64::MAX);
+            let values = [(1, Value::Int(revision.cast_signed())), (2, Value::Int(size))];
+            writer.write_content(DOCUMENTS, |w| w.update(DOCUMENTS, document, &values))?;
+        }
+        self.revisions.entry(document).or_insert((draft.revision, revision));
         Ok(revision)
+    }
+
+    /// Counts new values of a document in place of old ones. Only a larger document can be too large, so
+    /// it can always become smaller. [`Batch::touch`] must follow.
+    pub(crate) fn resize(
+        &mut self,
+        writer: &mut Writer<'_>,
+        document: u64,
+        (old, new): (usize, usize),
+    ) -> Result<()> {
+        let before = match self.sizes.get(&document) {
+            Some(size) => *size,
+            None => Draft::find(writer, document)?.map_or(0, |draft| draft.size),
+        };
+        let size = (before + new).saturating_sub(old);
+        if new > old && size > MAX_VALUES {
+            return Err(too_many_values("document").into());
+        }
+        self.sizes.insert(document, size);
+        Ok(())
     }
 
     /// Fails when a block changed after the client read it. A change of the same request is no reason,
     /// because the client knows it.
-    pub(crate) fn check_seen(&self, block: &Block, seen: u64) -> Result<()> {
+    pub(crate) fn check_seen(&self, block: &Block, seen: Option<u64>) -> Result<()> {
         let now = self.revisions.get(&block.document).map(|(_, now)| *now);
         let is_own = now == Some(block.revision);
-        if block.revision <= seen || is_own {
+        if is_own || seen.is_some_and(|seen| block.revision <= seen) {
             return Ok(());
         }
+        let Some(seen) = seen else {
+            let hint = "read the block, and send the revision of its document in seen";
+            return Err(wrong(format!("block {} needs seen", block.id)).hint(hint).into());
+        };
         let error = format!("block {} changed after revision {seen}", block.id);
         Err(changed(&error).into())
     }
@@ -132,12 +169,14 @@ impl Batch {
         if height(&new.block) > MAX_LEVELS {
             return Err(too_deep().into());
         }
-        let values = [Value::Str(new.path.as_str().into()), Value::Int(1)];
+        let values = [Value::Str(new.path.as_str().into()), Value::Int(1), Value::Int(0)];
         let id = writer.write_content(DOCUMENTS, |w| w.insert(DOCUMENTS, None, &values))?;
         self.is_new(id, 1);
         let mut added = Vec::new();
         self.insert(writer, id, None, &new.block, 1, &mut added)?;
-        Ok(json!({ "document": id, "path": new.path, "revision": 1, "blocks": added }))
+        self.touch(writer, id)?;
+        let answer = json!({ "document": id, "path": new.path, "revision": 1, "blocks": added });
+        Ok(self.with_names(answer))
     }
 
     fn check_free(&self, writer: &mut Writer<'_>, path: &str) -> Result<()> {
@@ -167,6 +206,7 @@ impl Batch {
         let draft = Draft::get(writer, old.document)?;
         self.check_draft(&draft, old.seen)?;
         let blocks = draft.blocks(writer)?;
+        self.sizes.insert(draft.id, 0);
         // The document stays without its path, so its revision never starts again.
         let revision = self.touch(writer, draft.id)?;
         writer.write_content(DOCUMENTS, |w| w.update(DOCUMENTS, draft.id, &[(0, Value::Null)]))?;
@@ -192,7 +232,9 @@ impl Batch {
             let place = Place { rank, ..place.clone() };
             self.insert(writer, document, Some(&place), block, revision, &mut added)?;
         }
-        Ok(json!({ "document": document, "revision": revision, "blocks": added }))
+        self.touch(writer, document)?;
+        let answer = json!({ "document": document, "revision": revision, "blocks": added });
+        Ok(self.with_names(answer))
     }
 
     /// Adds a block with the ones in it. The levels here come from the request, and the parser of JSON
@@ -217,6 +259,7 @@ impl Batch {
             return Err(wrong(error).hint("divide it into several documents").into());
         }
         let settings = self.check_values(writer, &kind.block, &new.settings)?;
+        self.resize(writer, document, (0, memory_of(&settings)))?;
         let mut words = String::new();
         values::words(&kind.block.definition.settings, &settings, &mut words);
         let parent = place.map(|place| place.parent.id);
@@ -232,6 +275,9 @@ impl Batch {
         ];
         let id = writer.write_content(BLOCKS, |w| w.insert(BLOCKS, None, &values))?;
         added.push(id);
+        if let Some(name) = &new.name {
+            self.name(name, id)?;
+        }
         if new.slots.is_empty() {
             return Ok(id);
         }
@@ -284,7 +330,7 @@ impl Batch {
         setting: &Setting,
         id: u64,
     ) -> Result<std::result::Result<(), InputError>> {
-        if setting.kind == Kind::Media {
+        if matches!(setting.kind, Kind::Media | Kind::File) {
             writer.check_read(FILES)?;
             let is_there = writer.record(FILES, id)?.is_some();
             let error = || crate::store::missing(format!("{FILES} has no record {id}"));
@@ -307,18 +353,12 @@ impl Batch {
 
     /// The type of a document.
     pub(crate) fn root(&mut self, from: &mut impl Source, draft: &Draft) -> Result<StoredType> {
-        // The first block is the oldest one, except after a restore. So this reads one block mostly.
-        for id in from.ids(BLOCKS, "document", &Value::Int(draft.id.cast_signed()))? {
-            let block = Block::get(from, id)?;
-            if block.parent.is_none() {
-                return self.types.get(from, block.kind);
-            }
-        }
-        Err(crate::store::damaged(&format!("document {} has no blocks", draft.id)).into())
+        let first = draft.first(from)?;
+        self.types.get(from, first.kind)
     }
 
     fn set_block(&mut self, writer: &mut Writer<'_>, change: &SetBlock) -> Result<Json> {
-        let block = Block::get(writer, change.block)?;
+        let block = Block::get(writer, self.id_of(&change.block)?)?;
         self.check_seen(&block, change.seen)?;
         let kind = self.types.get(writer, block.kind)?;
         let settings = &kind.block.definition.settings;
@@ -346,6 +386,7 @@ impl Batch {
             let draft = Draft::get(writer, block.document)?;
             return Ok(json!({ "block": block.id, "revision": draft.revision, "changed": false }));
         }
+        self.resize(writer, block.document, (memory_of(&block.settings), memory_of(&new)))?;
         let revision = self.touch(writer, block.document)?;
         let changes = values_of(settings, &new, revision)?;
         writer.write_content(BLOCKS, |w| w.update(BLOCKS, block.id, &changes))?;
@@ -353,7 +394,7 @@ impl Batch {
     }
 
     fn move_block(&mut self, writer: &mut Writer<'_>, change: &MoveBlock) -> Result<Json> {
-        let block = Block::get(writer, change.block)?;
+        let block = Block::get(writer, self.id_of(&change.block)?)?;
         self.check_seen(&block, change.seen)?;
         if block.parent.is_none() {
             let error = "the first block of a document cannot move";
@@ -376,7 +417,7 @@ impl Batch {
     }
 
     fn delete_block(&mut self, writer: &mut Writer<'_>, old: &DeleteBlock) -> Result<Json> {
-        let block = Block::get(writer, old.block)?;
+        let block = Block::get(writer, self.id_of(&old.block)?)?;
         if block.parent.is_none() {
             let error = "the first block of a document cannot go away alone";
             return Err(wrong(error).hint("delete the document with delete_document").into());
@@ -384,6 +425,8 @@ impl Batch {
         let (blocks, _) = subtree(writer, &block)?;
         // Somebody can have written into the block, and this text would go away unread.
         blocks.iter().try_for_each(|block| self.check_seen(block, old.seen))?;
+        let size = blocks.iter().map(|block| memory_of(&block.settings)).sum();
+        self.resize(writer, block.document, (size, 0))?;
         let revision = self.touch(writer, block.document)?;
         delete_all(writer, &blocks)?;
         self.counts.remove(&block.document);

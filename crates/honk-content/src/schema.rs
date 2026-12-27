@@ -39,9 +39,13 @@ fn value(setting: &Setting) -> Json {
         Kind::Choice => json!({ "enum": setting.choices }),
         Kind::Date => json!({ "type": "string", "format": "date" }),
         Kind::Url => json!({ "type": "string", "format": "uri-reference" }),
-        Kind::Color => json!({ "type": "string", "pattern": "^#" }),
+        Kind::Color if setting.names.is_empty() => json!({ "type": "string", "pattern": "^#" }),
+        Kind::Color => {
+            json!({ "type": "string", "pattern": format!("^#|^({})$", setting.names.join("|")) })
+        }
         Kind::Length => json!({ "type": "string" }),
         Kind::Media => id("the id of a record in content_media"),
+        Kind::File => id("the id of a record in content_media, not of a picture or a font"),
         Kind::Document => id("the id of a document"),
         Kind::List => json!({ "type": "array", "items": object(&setting.items) }),
         Kind::Data => json!({}),

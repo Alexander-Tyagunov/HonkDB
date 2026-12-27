@@ -82,6 +82,10 @@ pub struct Setting {
     /// The values of a choice.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<String>,
+    /// For a color: the names of the colors of the website, such as `coral`. The value is one of them, or
+    /// a color with its numbers. A template writes the name as `var(--coral)`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
     /// The settings of each item of a list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<Setting>,
@@ -112,8 +116,10 @@ pub enum Kind {
     Color,
     /// A length such as `1.5rem`.
     Length,
-    /// The id of a picture of the site.
+    /// The id of a picture or a font of the site.
     Media,
+    /// The id of any other file, for the own code of the website.
+    File,
     /// The id of another document of the site.
     Document,
     /// A list of groups of settings.
@@ -136,6 +142,7 @@ impl Kind {
             Self::Color => "color",
             Self::Length => "length",
             Self::Media => "media",
+            Self::File => "file",
             Self::Document => "document",
             Self::List => "list",
             Self::Data => "data",
@@ -340,6 +347,7 @@ impl Setting {
         only(self.min.is_some(), "min", &[Kind::Number])?;
         only(self.max.is_some(), "max", &[Kind::Number, Kind::Text, Kind::List])?;
         only(!self.choices.is_empty(), "choices", &[Kind::Choice])?;
+        only(!self.names.is_empty(), "names", &[Kind::Color])?;
         only(!self.items.is_empty(), "items", &[Kind::List])?;
         only(!self.accepts.is_empty(), "accepts", &[Kind::Document])?;
         if self.kind != Kind::Number && self.max.is_some() && self.most().is_none() {
@@ -366,6 +374,21 @@ impl Setting {
                     }
                 }
             }
+            Kind::Color => {
+                if self.names.len() > MAX_CHOICES {
+                    return Err(wrong(format!("a color has at most {MAX_CHOICES} names")));
+                }
+                check_different("name", self.names.iter())?;
+                // The name becomes the one of a variable in the style of a page.
+                let is_good = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-';
+                for name in &self.names {
+                    let has_letter = name.starts_with(|c: char| c.is_ascii_lowercase());
+                    if !has_letter || name.len() > MAX_NAME || !name.bytes().all(is_good) {
+                        let error = format!("'{}' is not a valid name for a color", cut(name));
+                        return Err(wrong(error).hint("use a-z, 0-9 and -, and a letter first"));
+                    }
+                }
+            }
             Kind::List => {
                 if self.items.is_empty() {
                     return Err(wrong("a list needs 'items', the settings of each item"));
@@ -381,7 +404,7 @@ impl Setting {
             _ => {}
         }
         if let Some(default) = &self.default {
-            if matches!(self.kind, Kind::Media | Kind::Document) {
+            if matches!(self.kind, Kind::Media | Kind::File | Kind::Document) {
                 return Err(wrong(format!("a {name} setting cannot have a default")));
             }
             values::check_value(self, default, &mut |_, _| Ok(()))

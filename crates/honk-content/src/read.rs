@@ -4,6 +4,7 @@
 //! An answer about a draft has the `revision` of its document. The client sends it back as `seen`.
 
 use std::collections::HashMap;
+use std::time::Instant;
 
 use honk_core::{InputError, QueryOptions, Result, Snapshot, Value, cut};
 use serde::Deserialize;
@@ -11,12 +12,15 @@ use serde_json::{Map, Value as Json, json};
 
 use crate::changes;
 use crate::definition::wrong;
+use crate::drafts::{draft, drafts};
 use crate::find::find;
 use crate::preview::preview;
 use crate::public_read::{find_version, line_of, pages, versions};
 use crate::render::PublicBlock;
 use crate::schema::schema;
-use crate::store::{Block, DOCUMENTS, Draft, Source, TYPES, Types, missing};
+use crate::store::{
+    Block, DOCUMENTS, Draft, Source, TYPES, Types, View, damaged, missing, text_of,
+};
 use crate::version::{body, live};
 
 /// The most lines of a list.
@@ -58,6 +62,21 @@ pub enum Ask {
     Draft {
         /// The id of the document.
         document: u64,
+        /// An earlier revision, from the history.
+        #[serde(default)]
+        revision: Option<u64>,
+    },
+    /// Many drafts with all blocks, in the order of their paths. An answer has as many as fit into it.
+    Drafts {
+        /// Only paths that start with this.
+        #[serde(default)]
+        prefix: String,
+        /// Only paths after this one, for the next part of a long list.
+        #[serde(default)]
+        after: Option<String>,
+        /// Only the first block of each, for example to show a list with all titles.
+        #[serde(default)]
+        first: bool,
     },
     /// The HTML of a draft.
     Preview {
@@ -135,20 +154,32 @@ pub fn answer(snapshot: &Snapshot, ask: &Ask, room: usize, options: &QueryOption
     if !snapshot.catalog().has_content() {
         return Err(InputError::new("the database has no website content").into());
     }
-    let mut from = snapshot;
-    let from = &mut from;
+    // All queries and reads of the answer have one limit for the time.
+    let started = options.started.or_else(|| Some(Instant::now()));
+    let options = &QueryOptions { started, ..options.clone() };
+    let from = &mut View::new(snapshot, options);
     let mut types = Types::default();
     let out = match ask {
         Ask::Documents { prefix, after } => {
-            documents(snapshot, prefix, after.as_deref(), room, options)
+            let listed = listed(snapshot, prefix, after.as_deref(), options)?;
+            let lines = listed.iter().map(|draft| {
+                json!({ "document": draft.id, "path": draft.path, "revision": draft.revision })
+            });
+            let mut out = json!({});
+            fill(&mut out, "documents", lines.collect(), room, "after", "path");
+            Ok(out)
         }
         Ask::Outline { document, path, block } => {
             outline(&mut types, from, (*document, path.as_deref(), *block))
         }
         Ask::Block { block } => one_block(&mut types, from, *block),
-        Ask::Draft { document } => draft(&mut types, from, *document),
+        Ask::Draft { document, revision } => draft(&mut types, from, *document, *revision),
+        Ask::Drafts { prefix, after, first } => {
+            let listed = listed(snapshot, prefix, after.as_deref(), options)?;
+            drafts(&mut types, from, listed, *first, room)
+        }
         Ask::Preview { document } => preview(&mut types, from, *document),
-        Ask::Find { .. } => find(&mut types, snapshot, ask, options),
+        Ask::Find { .. } => find(&mut types, from, ask),
         Ask::Changes { document, version } => {
             let (old, version) = match find_version(from, *version) {
                 Ok(found) => {
@@ -184,7 +215,7 @@ pub fn answer(snapshot: &Snapshot, ask: &Ask, room: usize, options: &QueryOption
             let found = find_version(from, *version)?;
             let only = path.as_deref().map(|path| (path, true));
             pages(
-                snapshot,
+                from,
                 &found,
                 only.or(after.as_deref().map(|p| (p, false))),
                 origin.as_deref(),
@@ -222,27 +253,28 @@ fn fill(out: &mut Json, name: &str, lines: Vec<Json>, room: usize, cursor: &str,
     out[name] = list.into();
 }
 
-fn documents(
+/// The documents with these paths.
+fn listed(
     snapshot: &Snapshot,
     prefix: &str,
     after: Option<&str>,
-    room: usize,
     options: &QueryOptions,
-) -> Result<Json> {
+) -> Result<Vec<Draft>> {
     let text = format!(
         "{DOCUMENTS} | where path != null and path starts_with $prefix and path > $after \
-         | sort path | select id, path, revision"
+         | sort path | select id, path, revision, size"
     );
     let mut options = options.clone();
     options.params.set("prefix", Value::Str(prefix.to_owned().into()));
     options.params.set("after", Value::Str(after.unwrap_or_default().to_owned().into()));
     let found = snapshot.query(&text, &options)?;
-    let lines = found.rows.iter().map(|row| {
-        json!({ "document": number(&row[0]), "path": row[1].to_string(), "revision": number(&row[2]) })
-    });
-    let mut out = json!({});
-    fill(&mut out, "documents", lines.collect(), room, "after", "path");
-    Ok(out)
+    let draft = |row: &Vec<Value<'_>>| {
+        let size = usize::try_from(number(&row[3])?).ok()?;
+        let (id, revision) = (number(&row[0])?, number(&row[2])?);
+        Some(Draft { id, path: text_of(&row[1]), revision, size })
+    };
+    let listed: Option<Vec<_>> = found.rows.iter().map(draft).collect();
+    Ok(listed.ok_or_else(|| damaged("the list of the documents"))?)
 }
 
 pub(crate) fn number(value: &Value<'_>) -> Option<u64> {
@@ -396,22 +428,6 @@ fn one_block(types: &mut Types, from: &mut impl Source, id: u64) -> Result<Json>
         out["following"] = beside.get(at + 1).map(|next| next.id).into();
     }
     Ok(out)
-}
-
-fn draft(types: &mut Types, from: &mut impl Source, id: u64) -> Result<Json> {
-    let found = Draft::get(from, id)?;
-    let mut blocks = Vec::new();
-    for block in found.blocks(from)? {
-        let kind = types.get(from, block.kind)?.block;
-        blocks.push(PublicBlock {
-            id: block.id,
-            kind: kind.name.clone(),
-            parent: block.parent,
-            slot: block.slot,
-            settings: crate::draft::known(&kind.definition.settings, &block.settings),
-        });
-    }
-    Ok(json!({ "document": id, "path": found.path, "revision": found.revision, "blocks": blocks }))
 }
 
 /// The blocks of a draft as a publish would show them.

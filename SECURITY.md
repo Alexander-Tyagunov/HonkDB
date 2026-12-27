@@ -40,8 +40,13 @@ export. The app has no browser engine, does not use the network and never execut
 - A value of a block is always text. The program escapes all of them, and the elements and attributes are a fixed list without `script`, `style`, `iframe`, `svg` and forms. So no value can make an element,
   an attribute or a script. `crates/honk-content/tests/render.rs` makes pages with hostile values and reads them with a strict parser of its own.
 - A link has `https`, `http`, `mailto` or `tel`, or is a path, and never a user name before the host. A picture on a page is always a file of the site. A choice or a number can be a part of a class, and a text cannot.
-- Before a page is made, the program computes its size with all shared documents: at most 10,000 blocks. The HTML has at most 4 MiB.
-- Pictures go out without the data of the camera, such as the place of a photo. Private settings never go out.
+- A small request can ask for a very large page: a default counts for each block, and a template goes through each item of a list. So before a page is made, the program adds the costs of all documents on it: at most
+  10,000 blocks, 4 MiB of HTML, 2,000,000 steps of work and 16 MiB of values in memory. The values of a draft have the same limit at each write. The loops also stop when the time of the request is over or the client is gone.
+  `crates/honk-content/tests/limits.rs` sends such requests.
+- Pictures go out without the data of the camera, such as the place of a photo, and without a small picture for a preview, which can show what somebody cut away. Private settings never go out. HonkDB does not look into the pixels: a program can hide data there.
+- Another file goes out as it is, and always with the ending `bin`, so a host gives it out as `application/octet-stream`. No name, type or setting can choose another ending, so an uploaded page does not run on the address of the site. It goes out only from
+  a setting of the type `file`, and the dry run of a publish names each new one. A file that starts as a picture or a film is refused there, also a damaged one, because it can have the data of a camera. The host must send `nosniff`, and a page with
+  its own scripts needs another host name, see [Other files](docs/website.md#other-files).
 - **Who can write types decides how each page looks, and can name script files of the site in `head`.** Give this right as carefully as the right to publish.
 - `honk content publish` opens each file from the folder around it and follows no link there. A name has only `a-z`, `0-9`, `-` and a known ending, also when a server or the list in the folder sends another one. The command changes and removes only files
   from its own list. The complete site has at most 1,000 MB without `--max-size`. A server that somebody took over can still send false pages.

@@ -1,4 +1,11 @@
-//! Makes a file ready for the public site: a picture without the data of its camera, or a font.
+//! Makes a file ready for the public site: a picture without the data of its camera, a font, or any
+//! other file, which goes out as it is.
+//!
+//! What a file is depends only on its bytes. So the same content always gives the same public file, and
+//! a photo cannot go out as another file with all its data.
+//!
+//! **Another file always has the ending `bin`.** A host gives the ending of a file to browsers as its
+//! type. With `html` or `svg`, a page that somebody uploaded would run as a part of the website.
 //!
 //! A photo often has the place and the time where it was made, and some have a short film behind the
 //! picture. This module writes a new file with only the parts that a browser needs. It decodes no
@@ -8,6 +15,7 @@
 
 use honk_core::Result;
 
+use crate::avif::clean;
 use crate::definition::wrong;
 use crate::image::{Image, Kind, Refusal};
 
@@ -15,6 +23,10 @@ const PNG_START: usize = 8;
 /// The most pixels of a side, and of the picture.
 const MAX_SIDE: u32 = 16_384;
 const MAX_PIXELS: u64 = 100_000_000;
+/// The ending of a file that is no picture and no font.
+pub(crate) const OTHER: &str = "bin";
+/// The most bytes of such a file. An upload to the server has the same limit.
+const MAX_OTHER: usize = 25 << 20;
 /// The tag of the EXIF data that says how to turn the picture.
 const ORIENTATION: u16 = 0x0112;
 
@@ -23,27 +35,36 @@ const ORIENTATION: u16 = 0x0112;
 pub(crate) struct Public {
     pub ending: &'static str,
     pub media_type: &'static str,
-    /// 0 for a font.
+    /// 0 for a file that is no picture.
     pub width: u32,
     pub height: u32,
     pub content: Vec<u8>,
 }
 
-/// Reads a picture or a font, and makes the file for the site.
+/// Reads a file, and makes the one for the site.
 pub(crate) fn read_file(bytes: &[u8]) -> Result<Public> {
     if bytes.starts_with(b"wOF2") {
         return Ok(font(bytes).ok_or_else(|| wrong("the font is damaged"))?);
     }
+    if is_avif(bytes) {
+        let damaged = || {
+            wrong("the picture is damaged, or has parts that the site does not take")
+                .hint("save it again as one picture, without a gain map and without a crop")
+        };
+        let (content, width, height) = clean(bytes).ok_or_else(damaged)?;
+        check_size(width, height)?;
+        return Ok(Public { ending: "avif", media_type: "image/avif", width, height, content });
+    }
+    if !is_picture(bytes) {
+        return other(bytes);
+    }
     let image = Image::read(bytes).map_err(|refusal| match refusal {
-        Refusal::NoPicture => wrong("the site takes only PNG, JPEG, WebP and WOFF2")
-            .hint("change the file to one of them"),
+        Refusal::NoPicture => wrong("the site does not take this kind of picture or film")
+            .hint("change a picture to PNG, JPEG, WebP or AVIF"),
         Refusal::Damaged => wrong("the picture is damaged"),
         Refusal::Animated => wrong("the picture has several frames").hint("use one with one frame"),
     })?;
-    if !image.fits(MAX_SIDE, MAX_PIXELS) {
-        let error = format!("the picture is larger than {MAX_SIDE} pixels, or than 100 megapixels");
-        return Err(wrong(error).hint("make it smaller").into());
-    }
+    check_size(image.width, image.height)?;
     let (mut width, mut height) = (image.width, image.height);
     let damaged = || wrong("the picture is damaged");
     let (ending, content) = match image.kind {
@@ -62,6 +83,78 @@ pub(crate) fn read_file(bytes: &[u8]) -> Result<Public> {
         }
     };
     Ok(Public { ending, media_type: image.kind.media_type(), width, height, content })
+}
+
+fn check_size(width: u32, height: u32) -> Result<()> {
+    if width <= MAX_SIDE && height <= MAX_SIDE && u64::from(width) * u64::from(height) <= MAX_PIXELS
+    {
+        return Ok(());
+    }
+    let error = format!("the picture is larger than {MAX_SIDE} pixels, or than 100 megapixels");
+    Err(wrong(error).hint("make it smaller").into())
+}
+
+/// The formats in the first box of a file, when it starts as the pictures of new telephones do.
+fn brands(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let length = bytes.first_chunk().map_or(0, |length| u32::from_be_bytes(*length));
+    let is_there = bytes.get(4..8) == Some(b"ftyp");
+    let end = usize::try_from(length).unwrap_or(0).min(bytes.len()).min(256);
+    let list = bytes.get(8..end).filter(|_| is_there).unwrap_or_default();
+    list.as_chunks::<4>().0.iter().map(<[u8; 4]>::as_slice)
+}
+
+fn is_avif(bytes: &[u8]) -> bool {
+    brands(bytes).any(|brand| matches!(brand, b"avif" | b"avis"))
+}
+
+/// Returns `true` for the start of a picture or a film, also when the site does not take it or it is
+/// damaged. Such a file can have the data of a camera, so it never goes out as it is: otherwise a small
+/// damage would be the way around the cleaning.
+fn is_picture(bytes: &[u8]) -> bool {
+    /// PNG, JPEG, GIF, TIFF and the raw files of cameras, JPEG XL, WebP and AVI, Photoshop, and Matroska films.
+    const STARTS: [&[u8]; 17] = [
+        b"\x89PNG",
+        b"\xFF\xD8",
+        b"GIF8",
+        b"II*\0",
+        b"MM\0*",
+        b"II+\0",
+        b"MM\0+",
+        b"IIU\0",
+        b"IIRO",
+        b"MMOR",
+        b"FUJIFILM",
+        b"FOVb",
+        b"\xFF\x0A",
+        b"RIFF",
+        b"8BPS",
+        b"\x1A\x45\xDF\xA3",
+        b"OggS",
+    ];
+    /// The first box of a film, HEIF, AVIF, JPEG XL and JPEG 2000. Its length is before the name.
+    const BOXES: [&[u8]; 7] = [b"ftyp", b"moov", b"mdat", b"wide", b"skip", b"JXL ", b"jP  "];
+    // "BM" alone could be the start of a normal text.
+    let is_bmp = bytes.starts_with(b"BM") && bytes.get(6..10) == Some(&[0; 4]);
+    is_bmp
+        || STARTS.iter().any(|start| bytes.starts_with(start))
+        || bytes.get(4..8).is_some_and(|name| BOXES.contains(&name))
+}
+
+/// A file that the site gives out exactly as somebody uploaded it.
+fn other(bytes: &[u8]) -> Result<Public> {
+    if bytes.is_empty() {
+        return Err(wrong("the file is empty").into());
+    }
+    if bytes.len() > MAX_OTHER {
+        return Err(wrong(format!("the file has more than {} MB", MAX_OTHER >> 20)).into());
+    }
+    Ok(Public {
+        ending: OTHER,
+        media_type: "application/octet-stream",
+        width: 0,
+        height: 0,
+        content: bytes.to_vec(),
+    })
 }
 
 fn font(bytes: &[u8]) -> Option<Public> {
@@ -123,9 +216,21 @@ fn jpeg(bytes: &[u8]) -> Option<(Vec<u8>, u16)> {
             // The pixels and the tables.
             0xC0..=0xC2 | 0xC4 | 0xDA | 0xDB | 0xDD => true,
             // How to read the pixels, and the colors.
-            0xE0 => body.starts_with(b"JFIF\0"),
+            0xE0 if body.starts_with(b"JFIF\0") => {
+                // A small picture can follow, which shows also what somebody cut away later. So only the
+                // version and the shape of a pixel stay.
+                out.extend_from_slice(b"\xFF\xE0\0\x10");
+                out.extend_from_slice(body.get(..12)?);
+                out.extend_from_slice(&[0, 0]);
+                false
+            }
             0xE2 => body.starts_with(b"ICC_PROFILE\0"),
-            0xEE => body.starts_with(b"Adobe"),
+            0xEE if body.starts_with(b"Adobe") => {
+                // The last one of these bytes says how to read the colors.
+                out.extend_from_slice(b"\xFF\xEE\0\x0E");
+                out.extend_from_slice(body.get(..12)?);
+                false
+            }
             0xE1 if body.starts_with(b"Exif\0\0") && !has_turn => {
                 has_turn = true;
                 turn = orientation(&body[6..]).unwrap_or(1);
@@ -134,7 +239,7 @@ fn jpeg(bytes: &[u8]) -> Option<(Vec<u8>, u16)> {
                 }
                 false
             }
-            0xE1..=0xEF | 0xFE => false,
+            0xE0..=0xEF | 0xFE => false,
             _ => return None,
         };
         if is_kept {
@@ -272,13 +377,17 @@ mod tests {
                 b"http://ns.adobe.com/xap/1.0/\0GPS 52.5200 13.4050",
             ));
             parts.extend(samples::jpeg_segment(0xFE, SECRET));
-            parts.extend(samples::jpeg_segment(0xE0, b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0"));
+            let small = [&b"JFIF\0\x01\x01\0\0\x01\0\x01\x02\x01"[..], b"GPSGPS"].concat();
+            parts.extend(samples::jpeg_segment(0xE0, &small));
+            parts.extend(samples::jpeg_segment(0xEE, b"Adobe\0\x64\0\0\0\0\x01GPS"));
             let mut jpeg = samples::jpeg(40, 30, &parts);
             jpeg.truncate(jpeg.len() - b"pixels\xFF\xD9".len());
             jpeg.extend(b"\x12\xFF\0\x34\xFF\xD0\x56\xFF\xD9");
             jpeg.extend(SECRET);
             let public = read_file(&jpeg).unwrap();
-            assert!(!has(&public.content, b"GPS") && has(&public.content, b"JFIF"));
+            assert!(!has(&public.content, b"GPS"));
+            assert!(has(&public.content, b"\0\x10JFIF\0\x01\x01\0\0\x01\0\x01\0\0\xFF"));
+            assert!(has(&public.content, b"\0\x0EAdobe\0\x64\0\0\0\0\x01\xFF"));
             assert!(public.content.ends_with(b"\x12\xFF\0\x34\xFF\xD0\x56\xFF\xD9"));
             assert_eq!((public.width, public.height), if turn > 4 { (30, 40) } else { (40, 30) });
             assert_eq!(has(&public.content, b"Exif"), turn != 1);
@@ -293,13 +402,42 @@ mod tests {
         assert_eq!(read_file(&font).unwrap().ending, "woff2");
         assert!(read_file(&font[..15]).is_err());
         for bytes in [
-            b"<svg onload=x>".to_vec(),
             samples::gif(4, 3, 1),
             samples::png(20_000, 1, &[]),
+            b"\x89PNG".to_vec(),
+            b"II*\0a photo".to_vec(),
+            b"\0\0\0\x18ftypheic\0\0\0\0mif1heic".to_vec(),
+            b"\0\0\0\x18ftypmif1\0\0\0\0mif1avif".to_vec(),
+            b"\0\0\0\x18ftypisom\0\0\0\0isommp42".to_vec(),
+            b"RIFF\x04\0\0\0WAVE".to_vec(),
+            b"BM\x46\0\0\0\0\0\0\0\x36\0\0\0".to_vec(),
+            b"\x1A\x45\xDF\xA3webm".to_vec(),
+            // A picture with a small damage.
+            samples::jpeg(40, 30, &[])[..20].to_vec(),
             Vec::new(),
+            vec![b'a'; MAX_OTHER + 1],
         ] {
             assert!(read_file(&bytes).is_err());
         }
+    }
+
+    /// Nothing in the file can choose another ending.
+    #[test]
+    fn a_file_that_is_no_picture_goes_out_as_it_is_and_never_as_a_page() {
+        for bytes in [
+            &b"<!doctype html><script>x</script>"[..],
+            b"<svg xmlns='http://www.w3.org/2000/svg' onload='x'/>",
+            b"glTF\x02\0\0\0",
+            b"BMI,Name\n21,Ada\n",
+            b"%PDF-1.7",
+            b"\0",
+        ] {
+            let public = read_file(bytes).unwrap();
+            assert_eq!((public.ending, public.media_type), ("bin", "application/octet-stream"));
+            assert_eq!(public.content, bytes);
+        }
+        let avif = read_file(include_bytes!("../tests/pictures/camera.avif")).unwrap();
+        assert_eq!((avif.ending, avif.width, avif.height), ("avif", 30, 40));
     }
 
     /// Bytes from an attacker give an error or a picture that reads the same again, and no panic.

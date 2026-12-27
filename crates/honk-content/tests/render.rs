@@ -50,7 +50,7 @@ fn a_hostile_value_makes_no_element_and_no_attribute() {
         let made = page(main.clone(), footer.clone());
         let same = page(harmless(&main), harmless(&footer));
         assert_eq!(read(&made.html).0, read(&same.html).0, "{}", made.html);
-        let most = limit(&main, &TYPES) + limit(&footer, &TYPES);
+        let most = (limit(&main, &TYPES) + limit(&footer, &TYPES)) as usize;
         assert!(made.visits <= most, "{} of {most}", made.visits);
         closest = closest.max(made.visits as f64 / most as f64);
         let links = made.html.split(" href=\"").skip(1);
@@ -182,10 +182,11 @@ fn many_uses_of_a_document_stop_at_the_limit() {
     };
     let documents: BTreeMap<_, _> =
         (0..=20).map(|i| (i, document((i < 20).then_some(i + 1)))).collect();
-    assert_eq!(documents[&0].uses(), [1, 1]);
+
     let site = Site { documents: &documents, paths: &BTreeMap::new(), origin: None };
     let error = site.part(0).unwrap_err().to_string();
     assert!(error.contains(&MAX_BLOCKS.to_string()), "{error}");
+    assert_eq!(site.part(19).unwrap().shows, [20, 20]);
     assert_eq!(site.part(8).unwrap().html.len(), (1 << 13) - 1);
 }
 

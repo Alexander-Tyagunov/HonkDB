@@ -99,6 +99,18 @@ No operation counts places or sends a complete page. A block has an id for as lo
 **`seen` stops lost work.** Each document has a `revision`, which grows by 1 with each request that changes it. Send the revision that you read as `seen`. When
 somebody changed the same block after it, nothing is saved, and the error is `record_changed`. Two people can change different blocks of one page at the same time.
 
+**A new block can have a name for the rest of its request.** Its id is not known yet, so `as` gives it a name, and later operations use this name in place of an id. With a type `box` that has a slot `main`, this adds a box and moves two blocks into it:
+
+```json
+[
+  {"op": "add_blocks", "at": {"into": 1, "slot": "main"}, "blocks": [{"type": "box", "as": "new"}]},
+  {"op": "move_block", "block": 2, "seen": 2, "at": {"into": "new", "slot": "main"}},
+  {"op": "move_block", "block": 3, "seen": 2, "at": {"into": "new", "slot": "main"}}
+]
+```
+
+The answer has the id in `names`. A block that the same request added or changed needs no `seen`.
+
 All operations of one request are one transaction: if one fails, nothing is saved. With `--dry-run`, or `dry_run` in a request, you see the result and nothing is saved.
 Each change is in the [history](server.md#history-and-undo) with its author and reason. `honk undo` refuses a change of the content: use `restore_document`, or `go_back`.
 
@@ -137,6 +149,7 @@ A publish is refused when a page links to a document, or shows a document, that 
 | `index.html`, `blog/first.html` | A page. Only a type with `head` makes one |
 | `index.json`, `blog/first.json` | The same document as data, for a website that draws the blocks itself. The characters `<`, `>` and `&` are codes, so the JSON can stand in a script of a page |
 | `media/SHA256.png` | A picture or a font. The name changes with the content, so a browser can keep it for ever |
+| `media/SHA256.bin` | Any other file, see [Other files](#other-files) |
 | `content.list.json` | The version, the pages and all files with their SHA-256. It is written last |
 
 - A second run writes only files that are different, and removes files of deleted pages. It never changes or removes a file that it did not write. When such a file has the name of a page, the command stops.
@@ -156,8 +169,10 @@ The command does not upload the folder. Use the program of your host for this.
 | `number`, `bool`, `date` | `12.5`, `true`, `"2026-12-27"`. A number can have `min` and `max` |
 | `choice` | One of `choices` |
 | `url` | An address with `https`, `http`, `mailto` or `tel`, a path such as `/about`, or a place such as `#prices` |
-| `color`, `length` | `"#1a2b3c"`, `"1.5rem"` |
-| `media` | The id of a record in `content_media` |
+| `color` | `"#1a2b3c"`, with 3, 4, 6 or 8 digits. With `names`, for example `["coral", "teal"]`, the value can also be one of these names, and a template writes it as `var(--coral)` |
+| `length` | `"1.5rem"` |
+| `media` | The id of a record in `content_media` with a picture or a font |
+| `file` | The id of a record in `content_media` with any other file |
 | `document` | The id of another document, for a link or to show it. `accepts` has the types that it can have |
 | `list` | A list of groups with the settings in `items`. At most `max` items, or 1,000. Lists can be in lists, 4 levels deep |
 | `data` | Any JSON for your own code. A template cannot use it |
@@ -184,6 +199,8 @@ its blocks itself, for example with its own components, makes types without `hea
 | `{"slot": "main"}` | The blocks in a slot |
 | `{"document": "footer"}` | Another document, for example one footer for all pages |
 
+A `file` setting gives its address in the `href` of an `a`, and in a `data-` attribute for your script.
+
 A value is always a text and never HTML, so no content can add an element or a script. `script`, `style`, `iframe`, `svg` and forms are not possible in a template. Use your own files in `head`, in `styles` and `scripts`, for
 what the page needs.
 
@@ -191,7 +208,30 @@ what the page needs.
 
 A picture is a record of `content_media` with `name`, `file` and `alt`. Add it as any other record with a [file](tasks.md), and use its id in a setting.
 
-A publish makes a new file without the data of the camera, for example the place where a photo was made. The file in `content_media` keeps them. PNG, JPEG, WebP and WOFF2 are permitted. GIF, SVG and pictures with several frames are refused.
+A publish makes a new file without the data of the camera, for example the place where a photo was made. A small picture for a preview inside of it goes away too, because it can show what somebody cut away. The file in `content_media` keeps all of this. PNG, JPEG, WebP, AVIF and WOFF2 are permitted. GIF, SVG and pictures with several frames are refused.
+An AVIF picture with a gain map or a crop is refused too.
+
+### Other files
+
+A setting of the type `file` takes all that is no picture and no font, for example a 3D shape or a page with a plot. Such a file goes out exactly as it is, with at most 25 MB. HonkDB does not look into it, so the dry run of a
+publish lists each new one in `files_as_uploaded`. Look at them before you publish. All that starts as a picture or a film is refused here, also when it is damaged or has a format that the site does not take,
+because it can have the data of a camera.
+
+**The file always gets the ending `.bin`.** With `.html` or `.svg`, a file that somebody uploaded would run as a part of your website, with all its rights. So your script reads the file and shows it.
+
+**Your host must send the header `X-Content-Type-Options: nosniff` for all files.** Without it, a browser can run a `.bin` as a script. Use the setting `file` only on a site with this header.
+
+A page with a plot that has no script of its own can stand in a frame without rights:
+
+```js
+const frame = document.createElement("iframe");
+frame.sandbox = ""; // No rights at all.
+frame.srcdoc = await (await fetch("/media/SHA256.bin")).text();
+```
+
+**A page with its own scripts needs another host name**, such as `plots.example.com`, with nothing else on it: no pages, no cookies and no sign-in. A small program there gives out the file as `text/html`, and your page shows it in a
+frame with `src` and `sandbox="allow-scripts"`. Never add `allow-same-origin`. In a frame with `srcdoc`, the `Content-Security-Policy` of your website is also the one of the frame, so a good policy stops these scripts. Do not add
+`'unsafe-inline'` to it for a plot: this takes the protection away from all your pages.
 
 ## Read the content
 
@@ -202,7 +242,8 @@ A publish makes a new file without the data of the camera, for example the place
 | `documents` | `prefix`, `after` | The drafts with their ids, paths and revisions |
 | `outline` | one of `document`, `path`, `block` | One line for each block. When there are more than 200, the deepest ones are only counted |
 | `block` | `block` | One block with its values and type, the blocks around it and in it |
-| `draft` | `document` | All blocks of a draft with their values |
+| `draft` | `document`, `revision` | All blocks of a draft with their values. With `revision`, the draft as it was then |
+| `drafts` | `prefix`, `after`, `first` | The same for many drafts, in the order of their paths. With `"first": true`, only the first block of each, for example for a list with all titles |
 | `preview` | `document` | The HTML of a draft. Show it in a frame with `sandbox`, because an editor can write a link to any address |
 | `find` | `words`, `type`, `document`, `after` | Up to 20 blocks that have all words |
 | `changes` | `document`, `version` | What is different between a draft and a version |
@@ -211,7 +252,22 @@ A publish makes a new file without the data of the camera, for example the place
 | `version` | `version`, `after` | The documents of a version |
 | `pages` | `path`, `after`, `version`, `origin` | Published documents as JSON, and as HTML |
 
+An earlier `revision` comes from the [history](server.md#history-and-undo). So the database must keep one, and a revision that is older than the history, or that somebody removed from it, is gone.
+
 `changes`, `version` and `pages` use the version that visitors see when there is no `version`.
+
+### From a program
+
+A program on a server needs no command. These requests do all of it, for example in a Worker of your host. Keep the token there: a browser must never have it.
+
+| Task | Request |
+|---|---|
+| Change, try and publish | `POST /v1/write` with `{"changes": [...]}`, and with `"dry_run": true` to try |
+| Upload a file | An `insert` into `content_media` with `POST /v1/write`, then `PUT /v1/file?collection=content_media&id=7&field=file` with the bytes |
+| Read drafts and pages | `POST /v1/content` |
+| Get a published file | `files` in the answer of `pages` has `collection`, `id` and `field` for `GET /v1/file`. With only a SHA-256, ask `content_public_media \| where sha256 = $sha \| select id` first |
+
+[The server](server.md#requests) has the details of these requests.
 
 ## Agents
 
@@ -244,8 +300,11 @@ Only the operations change the eight collections. `insert`, `update`, `delete`, 
 | Blocks of a document | 10,000, also together with the documents that it shows |
 | Levels of blocks | 64 |
 | HTML of a page | 4 MiB |
+| Work for a page | 2,000,000 steps. A step is a node of a template, one time for each item and block that it goes through |
+| Values of a document, and of a page with its defaults | 16 MiB in memory. A text needs about its length, and a small group in a list about 600 bytes |
 | Documents of a version | 100,000 |
-| Values of one block | 256 KiB as JSON |
+| Values of one block | 1 MiB as JSON. A text of 200,000 characters always fits, when its setting has this `max` |
+| Another file | 25 MiB |
 | Definition of a type | 64 KiB, with 200 settings, 20 slots and 2,000 nodes in the template |
 | Path | 200 characters in 8 parts, with `a-z`, `0-9` and `-` |
 | Picture | 16,384 pixels on a side, and 100 megapixels |
@@ -264,5 +323,8 @@ These times are medians on Linux, in the process of the program, with history. T
 | Find a word that only a few blocks have | 30 ms | 2.8 s |
 | Publish one page, with its dry run | 16 ms | 1.3 s |
 
-A search reads the texts of all blocks until it has 20. A publish looks at the list of all documents, because a link must lead to a page that exists. `honk content publish` wrote the 40,000 pages of the large
+A search reads the texts of all blocks until it has 20. An earlier revision of a draft takes 17 ms on the small site and 1.9 s on the large one, because it reads the earlier state of all blocks. With `drafts`, the
+first blocks of 500 pages take about 4 ms.
+
+Each read through the server and each request that writes has a limit for its time and its memory. A publish looks at the list of all documents, because a link must lead to a page that exists. `honk content publish` wrote the 40,000 pages of the large
 site with their JSON to a new folder in 42 s with 232 MB of memory, and a second run without changes took 31 s.

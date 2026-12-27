@@ -6,8 +6,9 @@ use serde_json::{Map, Value as Json};
 use crate::definition::{Kind, Setting, wrong};
 use crate::{atoms, rich};
 
-/// The most bytes of all values of one block, as JSON.
-pub const MAX_SETTINGS: usize = 256 << 10;
+/// The most bytes of all values of one block, as JSON. A text of 200,000 characters always fits: each one
+/// has at most 4 bytes, and the ones that JSON writes in a longer way have 2.
+pub const MAX_SETTINGS: usize = 1 << 20;
 /// The most characters of a text, when its setting has no `max`.
 const MAX_TEXT: usize = 10_000;
 /// The most items of a list, when its setting has no `max`. No setting can have more items.
@@ -103,9 +104,15 @@ pub(crate) fn check_value(
         },
         Kind::Date => atom(atoms::date, "write it as 2026-12-27"),
         Kind::Url => atom(atoms::url, "use https://, mailto:, tel:, or a path such as /about"),
+        Kind::Color if setting.names.iter().any(|name| Some(name.as_str()) == value.as_str()) => {
+            Ok(value.clone())
+        }
+        Kind::Color if !setting.names.is_empty() => {
+            atom(atoms::color, &format!("write it as #1a2b3c, or use {}", setting.names.join(", ")))
+        }
         Kind::Color => atom(atoms::color, "write it as #1a2b3c"),
         Kind::Length => atom(atoms::length, "write it as 1.5rem, 20px or 50%"),
-        Kind::Media | Kind::Document => {
+        Kind::Media | Kind::File | Kind::Document => {
             let Some(id) = value.as_u64().filter(|id| *id > 0) else {
                 return refuse(&format!("write the id of the {}", setting.kind.name()));
             };
@@ -183,7 +190,7 @@ pub(crate) fn references(
     for setting in settings {
         let Some(value) = values.get(&setting.name) else { continue };
         match setting.kind {
-            Kind::Media | Kind::Document => {
+            Kind::Media | Kind::File | Kind::Document => {
                 if let Some(id) = value.as_u64() {
                     visit(setting.kind, id);
                 }

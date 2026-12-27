@@ -4,14 +4,15 @@ use std::collections::{HashMap, HashSet};
 
 use honk_core::{Result, Snapshot, sha256_text};
 
+use crate::cost::{MAX_BLOCKS, memory_of};
 use crate::path::check_path;
 use crate::place::{check_root, check_slot};
-use crate::render::MAX_BLOCKS;
+use crate::render::Document;
 use crate::store::{
     BLOCKS, DOCUMENTS, Draft, MAX_LEVELS, PUBLIC_FILES, PUBLISHED, Source, TYPES, Types, VERSIONS,
     damaged, text_of,
 };
-use crate::version::{Body, Facts, PublicTypes, Version, facts, live};
+use crate::version::{Facts, PublicTypes, Version, facts, live};
 
 /// What the check found.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -56,11 +57,12 @@ pub fn check(snapshot: &Snapshot) -> Result<Report> {
         let version = Version::get(from, id)?;
         for entry in &version.documents {
             if done.insert(entry.sha256.clone()) {
-                let (body, document) = public.document(snapshot, &entry.sha256)?;
-                if facts(from, &entry.sha256)? != Facts::of(&document, &body.types)? {
+                let document = public.document(from, &entry.sha256)?;
+                let known = facts(from, &entry.sha256)?;
+                if known != Facts::of(&document, &known.types, &|| Ok(()))? {
                     return Err(damaged("the facts of a published document").into());
                 }
-                check_files(from, &body)?;
+                check_files(from, &document)?;
             }
         }
     }
@@ -85,6 +87,9 @@ fn check_tree(types: &mut Types, from: &mut impl Source, draft: &Draft) -> Resul
     let blocks = draft.blocks(from)?;
     if blocks.len() > MAX_BLOCKS {
         return Err(damaged("a document has too many blocks").into());
+    }
+    if blocks.iter().map(|block| memory_of(&block.settings)).sum::<usize>() != draft.size {
+        return Err(damaged(&format!("the size of document {}", draft.id)).into());
     }
     let mut known: HashMap<u64, (usize, u64)> = HashMap::with_capacity(blocks.len());
     let mut slots: HashMap<(u64, String), (usize, i64)> = HashMap::new();
@@ -125,8 +130,8 @@ fn check_tree(types: &mut Types, from: &mut impl Source, draft: &Draft) -> Resul
     Ok(blocks.len())
 }
 
-fn check_files(from: &mut impl Source, body: &Body) -> Result<()> {
-    for picture in body.media.values() {
+fn check_files(from: &mut impl Source, document: &Document) -> Result<()> {
+    for picture in document.media().values() {
         let sha256 = honk_core::Value::Str(picture.sha256.as_str().into());
         if from.ids(PUBLIC_FILES, "sha256", &sha256)?.is_empty() {
             return Err(damaged("a published picture is missing").into());

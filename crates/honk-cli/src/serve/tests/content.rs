@@ -167,6 +167,56 @@ async fn a_role_gives_each_client_only_its_part() {
     server.stop().await;
 }
 
+/// All that an editor in a browser needs, with only requests: an upload, a new block with a name, a
+/// dry run, a publish, and the published file by its SHA-256.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_does_all_of_it_with_requests() {
+    let server = site().await;
+    let shape = json!([{ "op": "set_type", "name": "shape", "definition": {
+        "slots": [{ "name": "in" }], "settings": [{ "name": "model", "type": "file" }],
+        "template": [{ "slot": "in" }] } }]);
+    assert_eq!(write(&server, Role::Admin, shape).await.0, 200);
+    let file =
+        json!([{ "op": "insert", "collection": "content_media", "record": { "name": "a" } }]);
+    assert_eq!(write(&server, Role::Write, file).await.0, 200);
+    let place = "/v1/file?collection=content_media&id=1&field=file";
+    let (status, error) = server.send(Role::Write, "PUT", place, "solid cube").await;
+    assert_eq!(status, 200, "{error}");
+    let changes = json!([
+        { "op": "add_blocks", "at": { "into": 1, "slot": "main" },
+            "blocks": [{ "type": "shape", "as": "a", "settings": { "model": 1 } }] },
+        { "op": "move_block", "block": 2, "seen": 1, "at": { "into": "a", "slot": "in" } }]);
+    let (status, done) = write(&server, Role::Write, changes).await;
+    assert_eq!((status, &done["content"][0]["names"]), (200, &json!({ "a": 3 })), "{done}");
+
+    let mut publish = json!({ "op": "publish", "documents": [1], "expected": null });
+    let body = json!({ "changes": [publish], "dry_run": true }).to_string();
+    let (_, dry) = server.send(Role::Admin, "POST", "/v1/write", &body).await;
+    let dry: Json = serde_json::from_str(&dry).unwrap();
+    let files = &dry["content"][0]["changes"][0]["files_as_uploaded"];
+    assert_eq!(files, &json!([{ "media": 1, "bytes": 10 }]), "{dry}");
+    publish["sha256"] = dry["content"][0]["sha256"].clone();
+    assert_eq!(write(&server, Role::Admin, json!([publish])).await.0, 200);
+
+    let (_, pages) = read(&server, Role::Read, json!({ "ask": "pages" })).await;
+    let sha256 = &pages["pages"][0]["media"]["1"]["sha256"];
+    let query = "content_public_media | where sha256 = $sha | select id";
+    let body = json!({ "query": query, "params": { "sha": sha256 } }).to_string();
+    let (_, found) = server.send(Role::Read, "POST", "/v1/query", &body).await;
+    let found: Json = serde_json::from_str(&found).unwrap();
+    let id = found["rows"][0][0].as_str().unwrap();
+    let place = format!("/v1/file?collection=content_public_media&id={id}&field=file");
+    assert_eq!(server.send(Role::Read, "GET", &place, "").await, (200, "solid cube".to_owned()));
+
+    let (_, first) = read(&server, Role::Read, json!({ "ask": "drafts", "first": true })).await;
+    assert_eq!(first["documents"][0]["blocks"].as_array().unwrap().len(), 1, "{first}");
+    // This database has no history.
+    let earlier = json!({ "ask": "draft", "document": 1, "revision": 1 });
+    let (status, earlier) = read(&server, Role::Read, earlier).await;
+    assert!(status >= 400 && earlier.to_string().contains("history"), "{status} {earlier}");
+    server.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_has_two_tools_for_the_website_and_cannot_erase() {
     let server = Server::start().await;

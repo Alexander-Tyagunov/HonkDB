@@ -7,21 +7,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::slice;
 use std::sync::Arc;
 
-use honk_core::{InputError, cut};
+use honk_core::{InputError, Result, cut};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
 use crate::atoms::{escape, url};
+use crate::cost::{Cost, MAX_PAGE, MAX_VISITS, memory_of};
 use crate::definition::{BlockType, Kind, Setting, wrong};
 use crate::path::{MAX_PATH, MEDIA, address};
 use crate::rich;
 use crate::template::{Attribute, EMPTY_TAGS, Element, Name, Node, Part};
 use crate::values::references;
 
-/// The most bytes of one page.
-pub const MAX_PAGE: usize = 4 << 20;
-/// The most blocks of a page, with the ones of the documents that it uses.
-pub const MAX_BLOCKS: usize = 10_000;
+/// Fails when nobody waits for the page any more, or when its time is over.
+pub(crate) type Look<'a> = dyn Fn() -> Result<()> + 'a;
+/// The steps between two looks at the clock.
+const STEPS: usize = 4096;
 
 /// A picture as a page uses it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +43,10 @@ impl Picture {
     /// The place of the file on the site.
     pub fn file(&self) -> String {
         format!("{MEDIA}/{}.{}", self.sha256, self.ending)
+    }
+
+    pub(crate) fn memory(&self) -> usize {
+        300 + self.alt.len()
     }
 }
 
@@ -81,7 +86,7 @@ impl Document {
         types: BTreeMap<String, Arc<BlockType>>,
         blocks: Vec<PublicBlock>,
         media: BTreeMap<u64, Picture>,
-    ) -> Result<Self, InputError> {
+    ) -> std::result::Result<Self, InputError> {
         let damaged = || wrong("a published document is damaged");
         let mut places = BTreeMap::new();
         let mut children = vec![Vec::new(); blocks.len()];
@@ -118,24 +123,30 @@ impl Document {
         &self.media
     }
 
+    /// The memory for its values and its pictures.
+    pub(crate) fn values(&self) -> usize {
+        let blocks = self.blocks.iter().map(|block| memory_of(&block.settings));
+        blocks.sum::<usize>() + self.media.values().map(Picture::memory).sum::<usize>()
+    }
+
     fn kind(&self, block: usize) -> &BlockType {
         // `new` made sure of the key.
         &self.types[&self.blocks[block].kind]
     }
 
-    /// The most bytes of its HTML, without the documents that it shows. The path of another document can
-    /// change later, so this counts the longest one for each link.
-    pub(crate) fn own_size(&self) -> Result<usize, InputError> {
+    /// The page of this document alone, for its cost and for the documents that it shows. The path of
+    /// another document can change later, so this counts the longest one for each link.
+    pub(crate) fn alone(&self, look: &Look<'_>) -> Result<Page> {
         // The address of the site stands in the head two times.
         const MAX_ORIGIN: usize = 2 * 300;
         let paths = self.names().into_iter().map(|id| (id, "x".repeat(MAX_PATH))).collect();
         let site = Site { documents: &BTreeMap::new(), paths: &paths, origin: None };
-        let mut html = String::new();
         if self.root().definition.head.is_some() {
-            return Ok(site.page_of(0, self, false)?.html.len() + MAX_ORIGIN + 2 * MAX_PATH);
+            let mut page = site.page_of(0, self, false, look)?;
+            page.bytes += MAX_ORIGIN + 2 * MAX_PATH;
+            return Ok(page);
         }
-        site.write(self, &mut html, false)?;
-        Ok(html.len())
+        site.write(self, String::new(), false, look)
     }
 
     /// All documents in the values.
@@ -149,44 +160,6 @@ impl Document {
             });
         }
         names
-    }
-
-    /// The documents that this one shows, each as often as it does. The work is the one of a page, but
-    /// without the documents themselves.
-    pub fn uses(&self) -> Vec<u64> {
-        let mut found = Vec::new();
-        for (i, block) in self.blocks.iter().enumerate() {
-            let kind = self.kind(i);
-            if let Some(template) = &kind.template {
-                let scope = Scope { document: self, block: i, item: None };
-                find_uses(&template.nodes, scope, &mut found);
-            }
-            debug_assert_eq!(block.kind, kind.name);
-        }
-        found
-    }
-}
-
-/// The levels here are the ones of a template, which has a limit.
-fn find_uses(nodes: &[Node], scope: Scope<'_>, found: &mut Vec<u64>) {
-    for node in nodes {
-        match node {
-            Node::Document(name) => {
-                let id = scope.find(name).and_then(|(_, value)| value.as_u64());
-                found.extend(id);
-            }
-            Node::Element(element) => find_uses(&element.children, scope, found),
-            Node::If { name, is, then, otherwise } => {
-                let side = if scope.holds(name, is.as_ref()) { then } else { otherwise };
-                find_uses(side, scope, found);
-            }
-            Node::Each { name, children } => {
-                for item in scope.items(name) {
-                    find_uses(children, Scope { item: Some(item), ..scope }, found);
-                }
-            }
-            Node::Text(_) | Node::Value(_) | Node::Slot(_) | Node::EachBlock { .. } => {}
-        }
     }
 }
 
@@ -224,11 +197,12 @@ impl<'a> Scope<'a> {
         }
     }
 
-    fn items(&self, name: &Name) -> impl DoubleEndedIterator<Item = Item<'a>> + use<'a> {
-        let found = self.find(name);
-        let list = found.and_then(|(_, value)| value.as_array()).map_or(&[][..], Vec::as_slice);
-        let settings = found.map_or(&[][..], |(setting, _)| setting.items.as_slice());
-        list.iter().filter_map(Json::as_object).map(move |item| (settings, item))
+    /// The settings of a list, and its items.
+    fn list(&self, name: &Name) -> (&'a [Setting], &'a [Json]) {
+        match self.find(name) {
+            Some((setting, Json::Array(list))) => (&setting.items, list),
+            _ => (&[], &[]),
+        }
     }
 
     fn in_slot(&self, slot: &'a str) -> impl DoubleEndedIterator<Item = usize> + use<'a> {
@@ -261,19 +235,33 @@ pub struct Site<'a> {
 pub struct Page {
     /// The complete page.
     pub html: String,
-    /// The nodes of templates that it visited.
-    pub visits: u64,
+    /// The steps: nodes of templates, and items and blocks that it went through.
+    pub visits: usize,
+    /// The bytes of the HTML, or more when it depends on the paths of others.
+    pub(crate) bytes: usize,
+    /// The documents that it shows, each as often as it does.
+    pub shows: Vec<u64>,
 }
 
 impl Site<'_> {
     /// Makes the page of a document with a head.
-    pub fn page(&self, id: u64) -> Result<Page, InputError> {
-        self.page_of(id, self.document(id)?, true)
+    pub fn page(&self, id: u64) -> Result<Page> {
+        self.page_with(id, &|| Ok(()))
     }
 
-    fn page_of(&self, id: u64, document: &Document, is_complete: bool) -> Result<Page, InputError> {
+    pub(crate) fn page_with(&self, id: u64, look: &Look<'_>) -> Result<Page> {
+        self.page_of(id, self.document(id)?, true, look)
+    }
+
+    fn page_of(
+        &self,
+        id: u64,
+        document: &Document,
+        is_complete: bool,
+        look: &Look<'_>,
+    ) -> Result<Page> {
         let Some(head) = &document.root().definition.head else {
-            return Err(wrong("a document without a head is no page"));
+            return Err(wrong("a document without a head is no page").into());
         };
         let scope = Scope { document, block: 0, item: None };
         let text = |name: &String| {
@@ -318,37 +306,43 @@ impl Site<'_> {
             tag("<script src=\"", file, "\" defer></script>\n");
         }
         out.push_str("</head>\n<body>\n");
-        let visits = self.write(document, &mut out, is_complete)?;
-        out.push_str("\n</body>\n</html>\n");
-        Ok(Page { html: out, visits })
+        let mut page = self.write(document, out, is_complete, look)?;
+        page.html.push_str("\n</body>\n</html>\n");
+        page.bytes = page.html.len();
+        Ok(page)
     }
 
     /// Makes only the part of a document, without a head.
-    pub fn part(&self, id: u64) -> Result<Page, InputError> {
-        let mut html = String::new();
-        let visits = self.write(self.document(id)?, &mut html, true)?;
-        Ok(Page { html, visits })
+    pub fn part(&self, id: u64) -> Result<Page> {
+        self.part_with(id, &|| Ok(()))
     }
 
-    fn document(&self, id: u64) -> Result<&Document, InputError> {
+    pub(crate) fn part_with(&self, id: u64, look: &Look<'_>) -> Result<Page> {
+        self.write(self.document(id)?, String::new(), true, look)
+    }
+
+    fn document(&self, id: u64) -> std::result::Result<&Document, InputError> {
         let document = self.documents.get(&id).map(Arc::as_ref);
         document.ok_or_else(|| wrong(format!("document {id} is not in this version")))
     }
 
-    /// Without `is_complete`, it leaves out the other documents.
+    /// Adds the HTML of the blocks to `html`. Without `is_complete`, it leaves out the other documents.
+    ///
+    /// All loops here count their steps, also the ones that write nothing. One step reads at most one
+    /// value for each part of an attribute, and adds at most [`MAX_PAGE`] bytes and one value.
     fn write(
         &self,
         document: &Document,
-        out: &mut String,
+        html: String,
         is_complete: bool,
-    ) -> Result<u64, InputError> {
-        let (mut visits, mut blocks) = (0_u64, 0_usize);
+        look: &Look<'_>,
+    ) -> Result<Page> {
+        let (mut page, mut next_look) = (Page { html, visits: 0, bytes: 0, shows: Vec::new() }, 0);
+        let mut blocks = 0;
         let mut stack = Vec::new();
-        let mut enter = |document, block, stack: &mut Vec<_>| -> Result<(), InputError> {
+        let mut enter = |document, block, stack: &mut Vec<_>| -> Result<()> {
             blocks += 1;
-            if blocks > MAX_BLOCKS {
-                return Err(too_many());
-            }
+            Cost { blocks, ..Cost::default() }.check()?;
             stack.push(start(document, block)?);
             Ok(())
         };
@@ -357,20 +351,26 @@ impl Site<'_> {
             let scope = frame.scope;
             let Some(node) = frame.nodes.next() else {
                 if let Some(tag) = frame.end {
-                    *out += &format!("</{tag}>");
+                    page.html += &format!("</{tag}>");
                 }
                 stack.pop();
                 continue;
             };
-            visits += 1;
-            if out.len() > MAX_PAGE {
-                return Err(too_large());
+            page.visits += steps(node, scope);
+            if page.visits > MAX_VISITS || page.html.len() > MAX_PAGE {
+                let bytes = page.html.len();
+                Cost { bytes, visits: page.visits, ..Cost::default() }.check()?;
             }
+            if page.visits >= next_look {
+                look()?;
+                next_look = page.visits + STEPS;
+            }
+            let out = &mut page.html;
             match node {
                 Node::Text(text) => escape(text, out),
                 Node::Value(name) => self.value(scope, name, out),
                 Node::Element(element) => {
-                    self.open(element, scope, out);
+                    self.open(element, scope, out)?;
                     if !EMPTY_TAGS.contains(&element.tag) {
                         let nodes = element.children.iter();
                         stack.push(Frame { nodes, scope, end: Some(element.tag) });
@@ -381,7 +381,9 @@ impl Site<'_> {
                     stack.push(Frame { nodes: side.iter(), scope, end: None });
                 }
                 Node::Each { name, children } => {
-                    for item in scope.items(name).rev() {
+                    let (settings, list) = scope.list(name);
+                    for item in list.iter().filter_map(Json::as_object).rev() {
+                        let item = (settings, item);
                         let scope = Scope { item: Some(item), ..scope };
                         stack.push(Frame { nodes: children.iter(), scope, end: None });
                     }
@@ -401,13 +403,18 @@ impl Site<'_> {
                 }
                 Node::Document(name) => {
                     let id = scope.find(name).and_then(|(_, value)| value.as_u64());
-                    if let Some(id) = id.filter(|_| is_complete) {
+                    let Some(id) = id else { continue };
+                    // Each of them has a block, so the list has the same limit.
+                    Cost { blocks: page.shows.len() + 1, ..Cost::default() }.check()?;
+                    page.shows.push(id);
+                    if is_complete {
                         enter(self.document(id)?, 0, &mut stack)?;
                     }
                 }
             }
         }
-        Ok(visits)
+        page.bytes = page.html.len();
+        Ok(page)
     }
 
     fn address(&self, id: u64) -> Option<String> {
@@ -423,7 +430,7 @@ impl Site<'_> {
         }
     }
 
-    fn open(&self, element: &Element, scope: Scope<'_>, out: &mut String) {
+    fn open(&self, element: &Element, scope: Scope<'_>, out: &mut String) -> Result<()> {
         out.push('<');
         out.push_str(element.tag);
         if element.tag == "button" {
@@ -433,6 +440,12 @@ impl Site<'_> {
         if element.anchor {
             *out += &format!(" id=\"b{}\"", scope.document.blocks[scope.block].id);
         }
+        // An element can have many attributes, and each of them a long value.
+        let mut bytes = out.len();
+        let mut check = |more: usize| {
+            bytes += more;
+            Cost { bytes, ..Cost::default() }.check()
+        };
         let mut write = |name: &str, value: &str| {
             *out += &format!(" {name}=\"");
             escape(value, out);
@@ -444,6 +457,7 @@ impl Site<'_> {
                     let mut text = String::new();
                     let mut is_empty = true;
                     for part in parts {
+                        let before = text.len();
                         let found = match part {
                             Part::Text(fixed) => {
                                 text.push_str(fixed);
@@ -451,6 +465,7 @@ impl Site<'_> {
                             }
                             Part::Value(value) => plain_text(scope.find(value), &mut text),
                         };
+                        check(text.len() - before)?;
                         is_empty &= !found;
                     }
                     // A picture without a text gets an empty one, so a screen reader is silent.
@@ -462,9 +477,14 @@ impl Site<'_> {
                     let link = scope.find(value).and_then(|(setting, value)| match setting.kind {
                         Kind::Url => value.as_str().and_then(url),
                         Kind::Document => self.address(value.as_u64()?),
+                        Kind::File => {
+                            let file = scope.document.media.get(&value.as_u64()?)?;
+                            Some(format!("/{}", file.file()))
+                        }
                         _ => None,
                     });
                     if let Some(link) = link {
+                        check(link.len())?;
                         write(name, &link);
                     }
                 }
@@ -480,6 +500,7 @@ impl Site<'_> {
                     write("height", &picture.height.to_string());
                     let has_alt = element.attributes.iter().any(|(name, _)| name == "alt");
                     if !has_alt {
+                        check(picture.alt.len())?;
                         write("alt", &picture.alt);
                     }
                 }
@@ -489,6 +510,9 @@ impl Site<'_> {
         for (name, value) in &element.style {
             let Some((setting, value)) = scope.find(value) else { continue };
             let value = match (setting.kind, value) {
+                (Kind::Color, Json::String(name)) if setting.names.contains(name) => {
+                    Some(format!("var(--{name})"))
+                }
                 (Kind::Color, Json::String(text)) => crate::atoms::color(text),
                 (Kind::Length, Json::String(text)) => crate::atoms::length(text),
                 (Kind::Number, Json::Number(number)) => Some(number.to_string()),
@@ -506,10 +530,24 @@ impl Site<'_> {
             // A browser drops the first line end in a pre, so the text keeps its own.
             out.push('\n');
         }
+        Ok(())
     }
 }
 
-fn start(document: &Document, block: usize) -> Result<Frame<'_>, InputError> {
+/// The steps for a node, without the ones for the nodes in it. The sum for a block is at most
+/// `T * (1 + items + children)`, see [`crate::template`]: an element counts its attributes and their
+/// parts as T does, and a loop counts what it goes through.
+fn steps(node: &Node, scope: Scope<'_>) -> usize {
+    1 + match node {
+        Node::Element(element) => element.steps,
+        Node::Each { name, .. } => scope.list(name).1.len(),
+        // It looks at the blocks of all slots.
+        Node::EachBlock { .. } | Node::Slot(_) => scope.document.children[scope.block].len(),
+        _ => 0,
+    }
+}
+
+fn start(document: &Document, block: usize) -> std::result::Result<Frame<'_>, InputError> {
     let kind = document.kind(block);
     let Some(template) = &kind.template else {
         let error = format!("the type '{}' has no template", cut(&kind.name));
@@ -517,16 +555,6 @@ fn start(document: &Document, block: usize) -> Result<Frame<'_>, InputError> {
     };
     let scope = Scope { document, block, item: None };
     Ok(Frame { nodes: template.nodes.iter(), scope, end: None })
-}
-
-pub(crate) fn too_large() -> InputError {
-    let error = format!("the page has more than {} MB", MAX_PAGE >> 20);
-    wrong(error).hint("divide it into several pages")
-}
-
-pub(crate) fn too_many() -> InputError {
-    let error = format!("a page has at most {MAX_BLOCKS} blocks, with the documents that it uses");
-    wrong(error).hint("divide it into several pages")
 }
 
 fn plain(found: Option<(&Setting, &Json)>, out: &mut String) {

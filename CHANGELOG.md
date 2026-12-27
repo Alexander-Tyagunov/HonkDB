@@ -22,7 +22,7 @@ New for websites:
 - [Website content](docs/website.md): a database can have the pages, blocks, pictures and versions of a website. The website defines its own types of blocks. A
   draft changes in small steps, and a publish makes a version that never changes. **After `honk content create`, an earlier version of HonkDB cannot open the
   file.** This is a draft.
-- `honk content publish` writes the published site to a folder: HTML, JSON, pictures without the data of the camera, and fonts.
+- `honk content publish` writes the published site to a folder: HTML, JSON, pictures without the data of the camera, fonts, and other files, which always have the ending `.bin`.
 - `/v1/write` has 14 new operations, and `POST /v1/content` reads. An agent has the tools `content` and `edit_content` when there is website content.
 - `honk check` also looks at the trees of blocks and at all versions.
 

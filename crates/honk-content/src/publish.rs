@@ -15,10 +15,8 @@ use crate::changes;
 use crate::definition::wrong;
 use crate::draft::{Batch, check_ids, to_text};
 use crate::operation::{GoBack, Publish};
-use crate::public::{Made, Ready, in_place, make};
-use crate::store::{
-    Draft, FACTS, PUBLIC_FILES, PUBLISHED, SITE, SITE_ID, Source, VERSIONS, missing,
-};
+use crate::public::{Made, Ready, in_place, make, text_of_body};
+use crate::store::{Draft, FACTS, PUBLIC_FILES, PUBLISHED, SITE, SITE_ID, VERSIONS, missing};
 use crate::values;
 use crate::version::{Entry, Version, body, check_version, facts, id_of, live};
 
@@ -49,9 +47,11 @@ impl Batch {
         };
         let mut entries: Vec<Entry> =
             before.iter().filter(|entry| !listed.contains(&entry.id)).cloned().collect();
+        let live_ones: HashMap<u64, &Entry> =
+            before.iter().map(|entry| (entry.id, entry)).collect();
         let (mut made, mut shown) = (HashMap::new(), Vec::new());
         for id in &change.documents {
-            let old = before.iter().find(|entry| entry.id == *id);
+            let old = live_ones.get(id).copied();
             let draft = Draft::find(writer, *id)?;
             let path = draft.as_ref().and_then(|draft| draft.path.clone());
             let (Some(draft), Some(path)) = (draft, path) else {
@@ -61,8 +61,10 @@ impl Batch {
             };
             let new =
                 make(&mut self.types, writer, &draft).map_err(|error| in_place(error, &path))?;
-            shown.push(match old {
-                None => json!({ "document": id, "path": path, "change": "new", "blocks": new.facts.blocks }),
+            let mut line = match old {
+                None => {
+                    json!({ "document": id, "path": path, "change": "new", "blocks": new.facts.cost.blocks })
+                }
                 Some(old) if old.sha256 == new.sha256 && old.path == path => {
                     json!({ "document": id, "path": path, "change": "same" })
                 }
@@ -73,23 +75,31 @@ impl Batch {
                     }
                     if old.sha256 != new.sha256 {
                         let old = body(writer, &old.sha256)?;
-                        line["blocks"] = changes::between(&old.blocks, &new.body.blocks);
-                        if old.types != new.body.types {
-                            let names = new.body.types.iter();
-                            let names = names.filter(|(name, sha)| old.types.get(*name) != Some(sha));
-                            line["types"] = names.map(|(name, _)| Json::from(name.as_str())).collect();
+                        line["blocks"] = changes::between(&old.blocks, new.document.blocks());
+                        if old.types != new.facts.types {
+                            let names = new.facts.types.iter();
+                            let names =
+                                names.filter(|(name, sha)| old.types.get(*name) != Some(sha));
+                            line["types"] =
+                                names.map(|(name, _)| Json::from(name.as_str())).collect();
                         }
                     }
                     line
                 }
-            });
+            };
+            let others = new.others(old.map(|old| old.sha256.as_str()), writer)?;
+            if !others.is_empty() {
+                line["files_as_uploaded"] = others.into();
+            }
+            shown.push(line);
             entries.push(Entry { id: *id, path, sha256: new.sha256.clone() });
-            made.insert(new.sha256.clone(), new);
+            // One request can have many documents, so only the facts stay in the memory. After an error
+            // later, nothing of the transaction is saved.
+            self.save(writer, &new)?;
+            made.insert(new.sha256, new.facts);
         }
         entries.sort_by(|a, b| a.path.cmp(&b.path));
-        let new_facts =
-            made.iter().map(|(sha256, new)| (sha256.clone(), new.facts.clone())).collect();
-        check_version(writer, &entries, &new_facts)?;
+        check_version(writer, &entries, &made)?;
         let list = to_text(&entries)?;
         let sha256 = sha256_text(list.as_bytes());
         if change.sha256.as_ref().is_some_and(|expected| *expected != sha256) {
@@ -98,9 +108,6 @@ impl Batch {
             return Err(InputError::new(error).code(ErrorCode::RecordChanged).hint(hint).into());
         }
         let count = entries.len();
-        for new in made.into_values() {
-            self.save(writer, &new)?;
-        }
         let values = [
             label.map_or(Value::Null, |label| Value::Str(label.into())),
             Value::Timestamp(Timestamp::now()),
@@ -150,29 +157,18 @@ impl Batch {
         Ok(old)
     }
 
-    /// Saves a document with its types and files. What is there already stays.
+    /// Saves a document with its types. Its files are there already. What is there already stays.
     fn save(&mut self, writer: &mut Writer<'_>, new: &Made) -> Result<()> {
-        for (name, sha256) in &new.body.types {
+        for (name, sha256) in &new.facts.types {
             if id_of(writer, PUBLISHED, sha256)?.is_none() {
                 let stored = self.types.named(writer, name)?;
                 let text = to_text(&stored.block.definition)?;
                 insert(writer, PUBLISHED, sha256, text)?;
             }
         }
-        for Ready { picture, source, file } in &new.files {
-            let sha256 = Value::Str(picture.sha256.as_str().into());
-            if writer.ids(PUBLIC_FILES, "sha256", &sha256)?.is_empty() {
-                let ending = Value::Str(picture.ending.as_str().into());
-                let size = |size: u32| Value::Int(size.into());
-                let source = Value::Str(source.as_str().into());
-                let file = Value::File(Box::new(file.clone()));
-                let (width, height) = (size(picture.width), size(picture.height));
-                let values = [sha256, source, file, ending, width, height];
-                writer.write_content(PUBLIC_FILES, |w| w.insert(PUBLIC_FILES, None, &values))?;
-            }
-        }
         if id_of(writer, PUBLISHED, &new.sha256)?.is_none() {
-            insert(writer, PUBLISHED, &new.sha256, new.text.clone())?;
+            let text = text_of_body(&new.facts.types, &new.document)?;
+            insert(writer, PUBLISHED, &new.sha256, text)?;
             insert(writer, FACTS, &new.sha256, to_text(&new.facts)?)?;
         }
         Ok(())
@@ -187,6 +183,25 @@ impl Batch {
         set_live(writer, version.id)?;
         Ok(json!({ "version": version.id, "sha256": version.sha256 }))
     }
+}
+
+/// Saves a file for the site. What is there already stays.
+pub(crate) fn save_file(writer: &mut Writer<'_>, new: &Ready) -> Result<()> {
+    let Ready { picture, source, file } = new;
+    if id_of(writer, PUBLIC_FILES, &picture.sha256)?.is_some() {
+        return Ok(());
+    }
+    let text = |text: &str| Value::Str(text.to_owned().into());
+    let size = |size: u32| Value::Int(size.into());
+    let values = [
+        text(&picture.sha256),
+        text(source),
+        Value::File(Box::new(file.clone())),
+        text(&picture.ending),
+        size(picture.width),
+        size(picture.height),
+    ];
+    writer.write_content(PUBLIC_FILES, |w| w.insert(PUBLIC_FILES, None, &values)).map(drop)
 }
 
 fn set_live(writer: &mut Writer<'_>, version: u64) -> Result<()> {

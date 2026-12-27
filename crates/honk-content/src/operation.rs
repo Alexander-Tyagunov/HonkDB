@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
 
+use crate::name::BlockId;
 use crate::store::{BLOCKS, DOCUMENTS, FACTS, FILES, PUBLIC_FILES, PUBLISHED, TYPES, VERSIONS};
 
 /// Makes or changes a type.
@@ -38,6 +39,9 @@ pub struct NewBlock {
     /// The name of its type.
     #[serde(rename = "type")]
     pub kind: String,
+    /// A name for the other operations of the request, which do not know the id.
+    #[serde(default, rename = "as")]
+    pub name: Option<String>,
     /// Its values.
     #[serde(default)]
     pub settings: Map<String, Json>,
@@ -84,16 +88,16 @@ pub struct DeleteDocument {
 pub struct At {
     /// The id of the block around it. The new place is the end of the slot.
     #[serde(default)]
-    pub into: Option<u64>,
+    pub into: Option<BlockId>,
     /// The slot, only with `into`.
     #[serde(default)]
     pub slot: Option<String>,
     /// The id of the block that comes next.
     #[serde(default)]
-    pub before: Option<u64>,
+    pub before: Option<BlockId>,
     /// The id of the block that is there already.
     #[serde(default)]
-    pub after: Option<u64>,
+    pub after: Option<BlockId>,
 }
 
 /// Adds blocks to a document.
@@ -110,10 +114,11 @@ pub struct AddBlocks {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SetBlock {
-    /// The id of the block.
-    pub block: u64,
-    /// The revision that the client read.
-    pub seen: u64,
+    /// The block.
+    pub block: BlockId,
+    /// The revision that the client read. A block that this request added or changed needs none.
+    #[serde(default)]
+    pub seen: Option<u64>,
     /// The new values. A null removes one, and a value that is not here stays.
     pub settings: Map<String, Json>,
 }
@@ -122,10 +127,11 @@ pub struct SetBlock {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MoveBlock {
-    /// The id of the block.
-    pub block: u64,
-    /// The revision that the client read.
-    pub seen: u64,
+    /// The block.
+    pub block: BlockId,
+    /// The revision that the client read. A block that this request added or changed needs none.
+    #[serde(default)]
+    pub seen: Option<u64>,
     /// The new place.
     pub at: At,
 }
@@ -134,10 +140,11 @@ pub struct MoveBlock {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeleteBlock {
-    /// The id of the block.
-    pub block: u64,
-    /// The revision that the client read.
-    pub seen: u64,
+    /// The block.
+    pub block: BlockId,
+    /// The revision that the client read. A block that this request added or changed needs none.
+    #[serde(default)]
+    pub seen: Option<u64>,
 }
 
 /// Makes the draft of a document the same as in a version of the site.

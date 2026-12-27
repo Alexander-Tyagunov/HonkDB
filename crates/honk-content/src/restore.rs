@@ -6,6 +6,7 @@ use std::sync::Arc;
 use honk_core::{ErrorCode, InputError, Result, Value, Writer};
 use serde_json::{Map, Value as Json, json};
 
+use crate::cost::memory_of;
 use crate::definition::BlockType;
 use crate::draft::{Batch, known, values_of};
 use crate::operation::{EraseVersion, RestoreDocument};
@@ -110,6 +111,8 @@ impl Batch {
             old.iter().map(|block| (block.id, block.settings.clone())).collect();
         // All old blocks go away first, and come back with the same id. So no step has a wrong tree.
         delete_all(writer, &old)?;
+        let size = old.iter().map(|block| memory_of(&block.settings)).sum();
+        self.resize(writer, draft.id, (size, 0))?;
         let mut kinds: HashMap<u64, Arc<BlockType>> = HashMap::new();
         let mut counts: HashMap<(u64, String), usize> = HashMap::new();
         for block in &body.blocks {
@@ -123,6 +126,7 @@ impl Batch {
                 values.extend(kept.map(|value| (setting.name.clone(), value.clone())));
             }
             let values = values::check(settings, &values, &mut |_, _| Ok(())).map_err(context)?;
+            self.resize(writer, draft.id, (0, memory_of(&values)))?;
             let slot = block.slot.clone();
             let mut rank = 0;
             match (block.parent, &slot) {
@@ -150,6 +154,7 @@ impl Batch {
             writer.write_content(BLOCKS, |w| w.insert(BLOCKS, Some(block.id), &record))?;
             kinds.insert(block.id, stored.block);
         }
+        self.touch(writer, draft.id)?;
         self.forget_count(draft.id);
         Ok(json!({ "document": draft.id, "revision": revision, "blocks": body.blocks.len() }))
     }

@@ -123,6 +123,8 @@ impl Writer<'_> {
     /// client, see [`Writer::check_content_right`].
     pub fn content_record(&self, collection: &str, id: u64) -> Result<Option<Values>> {
         let c = self.catalog.position(collection)?;
+        // The size of the record is counted below. Many reads must stop at a limit too.
+        self.change.work.step(0)?;
         if self.exists(c, id)? { self.load(c, id).map(Some) } else { Ok(None) }
     }
 

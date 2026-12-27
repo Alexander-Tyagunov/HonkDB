@@ -1,15 +1,18 @@
 //! The collections of the content, and how its records become values of this crate.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use honk_core::{
-    Database, ErrorCode, Field, File, InputError, Protection, Result, Snapshot, Type, Value,
-    Values, Writer, cut,
+    Database, ErrorCode, Field, File, InputError, Protection, QueryOptions, Result, Snapshot, Type,
+    Value, Values, Writer, cut,
 };
 use serde_json::{Map, Value as Json};
 
 use crate::definition::BlockType;
+use crate::public::Ready;
+use crate::publish::save_file;
 
 /// The types of the website.
 pub const TYPES: &str = "content_types";
@@ -60,7 +63,7 @@ fn collections() -> [(&'static str, Vec<Field>); 9] {
     let site = vec![link("live", VERSIONS)];
     [
         (TYPES, vec![unique("name"), text("sha256"), json("definition")]),
-        (DOCUMENTS, vec![unique("path"), int("revision")]),
+        (DOCUMENTS, vec![unique("path"), int("revision"), int("size")]),
         (
             BLOCKS,
             vec![
@@ -139,6 +142,12 @@ pub(crate) trait Source {
     /// The ids of all records.
     fn all(&mut self, collection: &str) -> Result<Vec<u64>>;
     fn file(&mut self, file: &File) -> Result<Vec<u8>>;
+    /// Fails when nobody waits for the answer any more, or when its time is over. A long loop calls it.
+    fn look(&self) -> Result<()>;
+    /// Saves a new file for the site, when this is a transaction.
+    fn keep(&mut self, _file: &Ready) -> Result<()> {
+        Ok(())
+    }
 }
 
 impl Source for Writer<'_> {
@@ -161,8 +170,68 @@ impl Source for Writer<'_> {
     fn file(&mut self, file: &File) -> Result<Vec<u8>> {
         self.content_file(file)
     }
+
+    fn look(&self) -> Result<()> {
+        self.check_work()?;
+        self.check_stop()
+    }
+
+    fn keep(&mut self, file: &Ready) -> Result<()> {
+        save_file(self, file)
+    }
 }
 
+/// The last commit, for one answer with a limit for its time.
+pub(crate) struct View<'a> {
+    pub snapshot: &'a Snapshot,
+    /// With the start of its time.
+    pub options: &'a QueryOptions,
+    reads: Cell<u32>,
+}
+
+impl<'a> View<'a> {
+    pub(crate) fn new(snapshot: &'a Snapshot, options: &'a QueryOptions) -> Self {
+        Self { snapshot, options, reads: Cell::new(0) }
+    }
+
+    /// A look at the clock costs more than a small record, so most reads skip it.
+    fn step(&self) -> Result<()> {
+        self.reads.set(self.reads.get().wrapping_add(1));
+        if self.reads.get().is_multiple_of(64) { self.look() } else { Ok(()) }
+    }
+}
+
+impl Source for View<'_> {
+    fn check_read(&self, collection: &str) -> Result<()> {
+        self.snapshot.check_read(collection)
+    }
+
+    fn record(&mut self, collection: &str, id: u64) -> Result<Option<Values>> {
+        self.step()?;
+        self.snapshot.content_record(collection, id)
+    }
+
+    fn ids(&mut self, collection: &str, field: &str, value: &Value<'_>) -> Result<Vec<u64>> {
+        self.step()?;
+        self.snapshot.content_ids(collection, field, value)
+    }
+
+    fn all(&mut self, collection: &str) -> Result<Vec<u64>> {
+        self.look()?;
+        self.snapshot.all_content_ids(collection)
+    }
+
+    fn file(&mut self, file: &File) -> Result<Vec<u8>> {
+        self.look()?;
+        self.snapshot.content(file)
+    }
+
+    fn look(&self) -> Result<()> {
+        self.options.look()
+    }
+}
+
+/// For a program that reads its own database, such as the check. It has no limit for the time.
 impl Source for &Snapshot {
     // Each read of a snapshot looks at the right itself.
     fn check_read(&self, collection: &str) -> Result<()> {
@@ -184,6 +253,10 @@ impl Source for &Snapshot {
 
     fn file(&mut self, file: &File) -> Result<Vec<u8>> {
         self.content(file)
+    }
+
+    fn look(&self) -> Result<()> {
+        Ok(())
     }
 }
 
@@ -351,6 +424,9 @@ pub(crate) struct Draft {
     /// `None` after a delete.
     pub path: Option<String>,
     pub revision: u64,
+    /// The memory for the values of all its blocks, see [`crate::cost`]. Each change of a block changes
+    /// it too, so the limit does not need a look at the other blocks.
+    pub size: usize,
 }
 
 impl Draft {
@@ -366,7 +442,9 @@ impl Draft {
         let Some(values) = from.record(DOCUMENTS, id)? else { return Ok(None) };
         let revision = values.get(1).and_then(number_of);
         let revision = revision.ok_or_else(|| damaged(&format!("document {id}")))?;
-        Ok(Some(Self { id, path: values.first().and_then(text_of), revision }))
+        let size = values.get(2).and_then(number_of).and_then(|size| usize::try_from(size).ok());
+        let size = size.ok_or_else(|| damaged(&format!("document {id}")))?;
+        Ok(Some(Self { id, path: values.first().and_then(text_of), revision, size }))
     }
 
     pub(crate) fn at(from: &mut impl Source, path: &str) -> Result<Option<Self>> {
@@ -377,30 +455,52 @@ impl Draft {
     /// All blocks: each parent before its children, and the children in their order.
     pub(crate) fn blocks(&self, from: &mut impl Source) -> Result<Vec<Block>> {
         let ids = from.ids(BLOCKS, "document", &Value::Int(self.id.cast_signed()))?;
-        let count = ids.len();
-        let mut children: HashMap<Option<u64>, Vec<Block>> = HashMap::new();
+        let mut blocks = Vec::with_capacity(ids.len());
         for id in ids {
-            let block = Block::get(from, id)?;
-            children.entry(block.parent).or_default().push(block);
+            blocks.push(Block::get(from, id)?);
         }
-        for list in children.values_mut() {
-            // The largest first, because the stack below gives back the last one.
-            list.sort_by(|a, b| (&b.slot, b.rank, b.id).cmp(&(&a.slot, a.rank, a.id)));
-        }
-        let mut stack = children.remove(&None).unwrap_or_default();
-        if stack.len() != 1 {
-            return Err(damaged(&format!("document {} needs one first block", self.id)).into());
-        }
-        let mut blocks = Vec::with_capacity(count);
-        while let Some(block) = stack.pop() {
-            stack.extend(children.remove(&Some(block.id)).unwrap_or_default());
-            blocks.push(block);
-        }
-        if blocks.len() != count {
-            return Err(
-                damaged(&format!("a block of document {} is not in its tree", self.id)).into()
-            );
-        }
-        Ok(blocks)
+        Ok(in_order(self.id, blocks)?)
     }
+
+    /// The first block of the document.
+    pub(crate) fn first(&self, from: &mut impl Source) -> Result<Block> {
+        // It is the oldest one, except after a restore. So this reads one block mostly.
+        for id in from.ids(BLOCKS, "document", &Value::Int(self.id.cast_signed()))? {
+            let block = Block::get(from, id)?;
+            if block.parent.is_none() {
+                return Ok(block);
+            }
+        }
+        Err(damaged(&format!("document {} has no blocks", self.id)).into())
+    }
+}
+
+/// The blocks of a document as a tree: each parent before its children, and the children in their
+/// order.
+pub(crate) fn in_order(
+    document: u64,
+    blocks: Vec<Block>,
+) -> std::result::Result<Vec<Block>, InputError> {
+    let count = blocks.len();
+    let mut children: HashMap<Option<u64>, Vec<Block>> = HashMap::new();
+    for block in blocks {
+        children.entry(block.parent).or_default().push(block);
+    }
+    for list in children.values_mut() {
+        // The largest first, because the stack below gives back the last one.
+        list.sort_by(|a, b| (&b.slot, b.rank, b.id).cmp(&(&a.slot, a.rank, a.id)));
+    }
+    let mut stack = children.remove(&None).unwrap_or_default();
+    if stack.len() != 1 {
+        return Err(damaged(&format!("document {document} needs one first block")));
+    }
+    let mut blocks = Vec::with_capacity(count);
+    while let Some(block) = stack.pop() {
+        stack.extend(children.remove(&Some(block.id)).unwrap_or_default());
+        blocks.push(block);
+    }
+    if blocks.len() != count {
+        return Err(damaged(&format!("a block of document {document} is not in its tree")));
+    }
+    Ok(blocks)
 }

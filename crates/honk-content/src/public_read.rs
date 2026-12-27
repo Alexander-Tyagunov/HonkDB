@@ -1,8 +1,9 @@
 //! Reads of what is published: the versions and their pages.
 
-use honk_core::{Result, Snapshot, cut};
+use honk_core::{Result, cut};
 use serde_json::{Map, Value as Json, json};
 
+use crate::cost::Room;
 use crate::definition::wrong;
 use crate::path::address;
 use crate::render::Site;
@@ -50,7 +51,7 @@ pub(crate) fn versions(from: &mut impl Source, before: Option<u64>) -> Result<Js
 
 /// `place` is a path, and whether it is the only one. Otherwise the pages come after it.
 pub(crate) fn pages(
-    snapshot: &Snapshot,
+    from: &mut impl Source,
     version: &Version,
     place: Option<(&str, bool)>,
     origin: Option<&str>,
@@ -59,7 +60,6 @@ pub(crate) fn pages(
     if let Some(origin) = origin {
         check_origin(origin)?;
     }
-    let mut from = snapshot;
     let paths = version.documents.iter().map(|entry| (entry.id, entry.path.clone())).collect();
     let entries: Vec<&Entry> = match place {
         Some((path, true)) => {
@@ -73,16 +73,17 @@ pub(crate) fn pages(
     };
     let mut types = PublicTypes::default();
     let mut out = json!({ "version": version.id, "sha256": version.sha256, "count": version.documents.len() });
-    let mut left = room.saturating_sub(out.to_string().len() + 500);
+    let all = version.documents.iter().map(|entry| (entry.id, entry)).collect();
+    let mut room = Room::new(room.saturating_sub(out.to_string().len()));
     let mut list: Vec<Json> = Vec::new();
     for entry in &entries {
-        let documents = types.with_shown(snapshot, &version.documents, entry.id)?;
+        let documents = types.with_shown(from, &all, entry.id)?;
         let main = &documents[&entry.id];
         let site = Site { documents: &documents, paths: &paths, origin };
         let mut media = Map::new();
         // Also the pictures of the documents that the page shows.
         for picture in documents.values().flat_map(|document| document.media().values()) {
-            let id = id_of(&mut from, PUBLIC_FILES, &picture.sha256)?;
+            let id = id_of(from, PUBLIC_FILES, &picture.sha256)?;
             media.insert(
                 picture.file(),
                 json!({ "collection": PUBLIC_FILES, "id": id, "field": "file" }),
@@ -93,18 +94,12 @@ pub(crate) fn pages(
             "sha256": entry.sha256, "blocks": main.blocks(), "media": main.media(), "files": media,
         });
         if main.root().definition.head.is_some() {
-            page["html"] = site.page(entry.id)?.html.into();
+            page["html"] = site.page_with(entry.id, &|| from.look())?.html.into();
         }
-        let size = page.to_string().len() + 1;
-        if size > left {
-            if let Some(last) = list.last() {
-                out["next"] = json!({ "after": last["path"] });
-                break;
-            }
-            // The error of the caller says how large it is.
-            left = size;
+        if room.take(&page).is_break() {
+            out["next"] = list.last().map(|last| json!({ "after": last["path"] })).into();
+            break;
         }
-        left -= size;
         list.push(page);
     }
     out["pages"] = list.into();

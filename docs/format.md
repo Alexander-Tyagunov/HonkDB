@@ -330,11 +330,11 @@ the rules of the tree.
 | Collection | `content` | Fields |
 |---|---|---|
 | `content_types` | `records` | `name`, `sha256` and `definition` as JSON |
-| `content_documents` | `records` | `path`, or null for a deleted one, and `revision` |
+| `content_documents` | `records` | `path`, or null for a deleted one, `revision`, and `size`: the memory for the values of its blocks |
 | `content_blocks` | `records` | `document`, `parent`, `slot`, `rank`, `type`, `revision`, `settings` as JSON, and `text` with the words of the settings |
 | `content_media` | `schema` | `name`, `file`, `alt` |
 | `content_published` | `records` | `sha256` and `body`: a definition, or a document with its blocks and the SHA-256 of each type that it uses |
-| `content_facts` | `records` | `sha256` of a document and `facts`: the counts, links and pictures that a publish checks |
+| `content_facts` | `records` | `sha256` of a document and `facts`: the costs, links and pictures that a publish checks |
 | `content_public_media` | `records` | `sha256` and `source`, `file`, `ending`, `width`, `height` |
 | `content_versions` | `records` | `label`, `created`, `by`, `sha256`, and `documents`: the id, path and SHA-256 of each document |
 | `content_site` | `records` | one record with the version that visitors see |
@@ -343,6 +343,11 @@ These rules hold for each document, and `honk check` looks at all of them: the f
 most 64 levels and 10,000 blocks. The parent's type has the slot, and the slot accepts the type of the child. Two blocks of one slot have different ranks. The values fit the type.
 A rank is a signed integer. A new one is in the middle of its neighbors, and 2^32 after the last one at the end of a slot. When there is no free number between two neighbors, all blocks of the slot get
 new ranks.
+
+`size` is the sum over all blocks of `m(settings)`, and at most 16 MiB. For a value, `m` is 100, and to this a text adds its bytes, a list the `m` of its items, and an object 300 and, for each name, 100, the bytes of the name
+and the `m` of its value. For `settings`, the first 100 do not count.
+
+`ending` is `png`, `jpg`, `webp`, `avif`, `woff2`, or `bin` for each other file. The start of its bytes decides it, and not its name.
 
 The SHA-256 of a version is the one of its list of documents, which has the SHA-256 of each document. The body of a document has the ones of its types and pictures. So two versions with the same SHA-256 have the same content,
 as long as nobody finds two texts with the same SHA-256.

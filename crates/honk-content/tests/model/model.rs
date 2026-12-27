@@ -46,6 +46,10 @@ pub struct Model {
     pub versions: BTreeMap<u64, BTreeMap<u64, Public>>,
     pub live: Option<u64>,
     pub now: u64,
+    /// The blocks that this request gave a name.
+    pub names: BTreeMap<String, u64>,
+    /// All drafts since the start, by the document and the revision.
+    pub before: BTreeMap<(u64, u64), Flat>,
 }
 
 pub fn settings_of(definition: &Json) -> &[Json] {
@@ -201,6 +205,11 @@ impl Model {
         let settings = json["settings"].as_object().cloned().unwrap_or_default();
         self.values(&kind, &settings, true)?;
         let id = ids.next().unwrap_or(0);
+        if let Some(name) = json["as"].as_str()
+            && self.names.insert(name.to_owned(), id).is_some()
+        {
+            return Err("name");
+        }
         let mut slots = BTreeMap::new();
         for (name, list) in json["slots"].as_object().into_iter().flatten() {
             let mut out: Vec<Node> = Vec::new();
@@ -238,6 +247,24 @@ impl Model {
 
     /// `read` is the time when the client read, and `start` the time of its first own change.
     pub fn run(&mut self, op: &Json, read: u64, start: u64, answer: Option<&Json>) -> Try<()> {
+        // The same request with ids and not with names. Without `seen`, the client read nothing.
+        let mut op = op.clone();
+        let read = if op.get("block").is_some_and(|b| !b.is_object()) && op.get("seen").is_none() {
+            0
+        } else {
+            read
+        };
+        for place in ["/block", "/at/into", "/at/before", "/at/after"] {
+            if let Some(value) = op.pointer_mut(place)
+                && let Some(name) = value.as_str()
+            {
+                *value = (*self.names.get(name).ok_or("name")?).into();
+            }
+        }
+        self.run_with_ids(&op, read, start, answer)
+    }
+
+    fn run_with_ids(&mut self, op: &Json, read: u64, start: u64, answer: Option<&Json>) -> Try<()> {
         let seen =
             |changed: u64| if changed <= read || changed >= start { Ok(()) } else { Err("seen") };
         let ids: Vec<u64> = answer

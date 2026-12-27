@@ -422,7 +422,7 @@ fn a_damaged_tree_gives_an_error() {
     let mut writer = db.write().unwrap();
     writer
         .write_content(DOCUMENTS, |w| {
-            w.insert(DOCUMENTS, None, &[Value::Str("c".into()), Value::Int(1)])
+            w.insert(DOCUMENTS, None, &[Value::Str("c".into()), Value::Int(1), Value::Int(0)])
         })
         .unwrap();
     writer.commit().unwrap();

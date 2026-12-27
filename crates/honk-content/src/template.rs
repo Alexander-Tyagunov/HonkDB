@@ -21,7 +21,8 @@
 //! `each_block` is not inside an `each`. Each node then has one innermost loop, and it is visited at
 //! most one time for each item (or block) of this loop, because an item has only one item around it.
 //! With T nodes in the template, a block costs at most `T * (1 + items + children)` visits, where
-//! `items` counts the items of all levels.
+//! `items` counts the items of all levels. T is at most [`MAX_NODES`], so this can still be large, and
+//! a page has its own limit, see [`crate::cost`].
 
 use std::collections::HashMap;
 
@@ -154,13 +155,15 @@ pub(crate) struct Element {
     /// The names of CSS variables, and their values.
     pub style: Vec<(String, Name)>,
     pub children: Vec<Node>,
+    /// The attributes, their parts and the variables: the share of T without the node itself.
+    pub steps: usize,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) enum Attribute {
     /// Texts and values, one after the other.
     Parts(Vec<Part>),
-    /// The address of a link, from a url or a document setting.
+    /// An address, from a url, a document or a file setting.
     Link(Name),
     /// The address and the size of a picture, from a media setting.
     Picture(Name),
@@ -433,6 +436,7 @@ impl<'a> Reader<'a> {
         item: Item<'a>,
         level: usize,
     ) -> Result<Element, InputError> {
+        let before = self.count;
         const PARTS: [&str; 6] = ["tag", "class", "attributes", "style", "anchor", "children"];
         let parts = Parts::new(object, &PARTS)?;
         let name = parts.text("tag")?;
@@ -483,11 +487,16 @@ impl<'a> Reader<'a> {
         if anchor && !matches!(item, Item::None) {
             return Err(context(wrong("an anchor inside an each would be there more than once")));
         }
+        let steps = self.count - before;
         let children = self.inner(object, "children", item, level)?;
         if EMPTY_TAGS.contains(&tag) && !children.is_empty() {
             return Err(wrong(format!("<{tag}> has no content")));
         }
-        Ok(Element { tag, anchor, attributes, style, children })
+        Ok(Element { tag, anchor, attributes, style, children, steps })
+    }
+
+    fn is_file(&mut self, name: &str, item: Item<'a>) -> bool {
+        self.name(name, item, &[Kind::File]).is_ok()
     }
 
     fn attribute(
@@ -510,7 +519,7 @@ impl<'a> Reader<'a> {
         match name {
             "href" if tag == "a" => match (setting, value.as_str().and_then(atoms::url)) {
                 (Some(setting), _) => {
-                    let kinds = [Kind::Url, Kind::Document];
+                    let kinds = [Kind::Url, Kind::Document, Kind::File];
                     Ok(Attribute::Link(self.name(setting, item, &kinds)?.0))
                 }
                 (None, Some(url)) => Ok(fixed(&url)),
@@ -531,6 +540,11 @@ impl<'a> Reader<'a> {
                 self.parts(value, item, &[Kind::Date])
             }
             "title" => self.parts(value, item, &PLAIN),
+            // The address of a file, for a script of the website.
+            _ if is_word("data-") && setting.is_some_and(|name| self.is_file(name, item)) => {
+                let name = setting.unwrap_or_default();
+                Ok(Attribute::Link(self.name(name, item, &[Kind::File])?.0))
+            }
             _ if is_word("aria-") || is_word("data-") => self.parts(value, item, &PLAIN),
             _ => match FIXED.iter().find(|(known, _)| *known == name) {
                 Some((_, tags)) if tags.is_empty() || tags.contains(&tag) => {

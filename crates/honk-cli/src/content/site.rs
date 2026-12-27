@@ -140,7 +140,7 @@ impl Site {
         check_name(name)?;
         let sha256 = sha256(content);
         ensure!(
-            !name.starts_with(MEDIA) || is_media(name, &sha256),
+            !in_media(name) || is_media(name, &sha256),
             "the server sent another file for {name}"
         );
         self.list(name, content.len(), sha256.clone())?;
@@ -216,7 +216,7 @@ impl Site {
         self.replace_list(&self.new, &json!({ "files": all.values().collect::<Vec<_>>() }))?;
         // The pages come after the pictures that they show.
         let (media, pages): (Vec<_>, Vec<_>) =
-            self.staged.iter().partition(|(name, _)| name.starts_with(MEDIA));
+            self.staged.iter().partition(|(name, _)| in_media(name));
         for (name, number) in media.into_iter().chain(pages) {
             let (folder, last) = split(name);
             let folder = match folder {
@@ -285,10 +285,16 @@ fn sha256(content: &[u8]) -> String {
     hex(digest::digest(&digest::SHA256, content).as_ref())
 }
 
+/// A page can have a name such as `media-kit.html`.
+fn in_media(name: &str) -> bool {
+    name.strip_prefix(MEDIA).is_some_and(|rest| rest.starts_with('/'))
+}
+
 fn is_media(name: &str, sha256: &str) -> bool {
     let rest = name.strip_prefix(MEDIA).and_then(|rest| rest.strip_prefix('/'));
-    rest.and_then(|rest| rest.strip_prefix(sha256))
-        .is_some_and(|ending| [".png", ".jpg", ".webp", ".woff2"].contains(&ending))
+    rest.and_then(|rest| rest.strip_prefix(sha256)).is_some_and(|ending| {
+        [".png", ".jpg", ".webp", ".avif", ".woff2", ".bin"].contains(&ending)
+    })
 }
 
 /// Refuses a name that this command does not make, for example `../a` or `.htaccess`.

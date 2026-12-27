@@ -1024,27 +1024,27 @@ components:
             blocks: { type: array, items: { $ref: "#/components/schemas/NewBlock" } }
         - type: object
           additionalProperties: false
-          required: [op, block, seen, settings]
+          required: [op, block, settings]
           properties:
             op: { const: set_block }
-            block: { type: integer, description: The id of a block }
-            seen: { $ref: "#/components/schemas/Revision" }
+            block: { $ref: "#/components/schemas/BlockId" }
+            seen: { $ref: "#/components/schemas/Revision", description: Not needed for a block that the same request added or changed }
             settings: { type: object, description: Only the values that change. A null removes one }
         - type: object
           additionalProperties: false
-          required: [op, block, seen, at]
+          required: [op, block, at]
           properties:
             op: { const: move_block }
-            block: { type: integer, description: The id of a block }
-            seen: { $ref: "#/components/schemas/Revision" }
+            block: { $ref: "#/components/schemas/BlockId" }
+            seen: { $ref: "#/components/schemas/Revision", description: Not needed for a block that the same request added or changed }
             at: { $ref: "#/components/schemas/BlockPlace" }
         - type: object
           additionalProperties: false
-          required: [op, block, seen]
+          required: [op, block]
           properties:
             op: { const: delete_block }
-            block: { type: integer, description: The id of a block }
-            seen: { $ref: "#/components/schemas/Revision" }
+            block: { $ref: "#/components/schemas/BlockId" }
+            seen: { $ref: "#/components/schemas/Revision", description: Not needed for a block that the same request added or changed }
         - type: object
           additionalProperties: false
           required: [op, document, version]
@@ -1081,6 +1081,10 @@ components:
         is record_changed.
       x-state: draft
       type: integer
+    BlockId:
+      description: The id of a block, or the name that a new block got in the same request with as
+      x-state: draft
+      type: [integer, string]
     NewBlock:
       x-state: draft
       type: object
@@ -1088,6 +1092,7 @@ components:
       required: [type]
       properties:
         type: { type: string, description: The name of its type }
+        as: { type: [string, "null"], description: A name for the later operations of the same request. The answer has the ids in names }
         settings: { type: object }
         slots:
           description: For the name of a slot, the blocks in it
@@ -1099,17 +1104,17 @@ components:
       type: object
       additionalProperties: false
       properties:
-        into: { type: [integer, "null"] }
+        into: { oneOf: [{ $ref: "#/components/schemas/BlockId" }, { type: "null" }] }
         slot: { type: [string, "null"] }
-        before: { type: [integer, "null"] }
-        after: { type: [integer, "null"] }
+        before: { oneOf: [{ $ref: "#/components/schemas/BlockId" }, { type: "null" }] }
+        after: { oneOf: [{ $ref: "#/components/schemas/BlockId" }, { type: "null" }] }
     ContentRequest:
       description: docs/website.md has the members for each ask. The server refuses unknown ones.
       x-state: draft
       type: object
       required: [ask]
       properties:
-        ask: { enum: [documents, outline, block, draft, preview, find, changes, types, versions, version, pages] }
+        ask: { enum: [documents, outline, block, draft, drafts, preview, find, changes, types, versions, version, pages] }
     ContentAnswer:
       description: >-
         docs/website.md has the members for each ask. An answer about a draft has its revision. With next, there is more, and its

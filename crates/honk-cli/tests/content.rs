@@ -277,7 +277,7 @@ fn the_guide_shows_what_the_command_does() {
         .skip(1)
         .map(|rest| serde_json::from_str(rest.split("\n```").next().unwrap()).unwrap())
         .collect();
-    let [types, page, change] = &examples[..] else { panic!("{}", examples.len()) };
+    let [types, page, change, into_box] = &examples[..] else { panic!("{}", examples.len()) };
     write(&dir, types, false);
     write(&dir, page, false);
     let outline = || {
@@ -290,14 +290,39 @@ fn the_guide_shows_what_the_command_does() {
     assert_eq!(outline(), shown.split("\n```").next().unwrap());
     write(&dir, change, false);
     assert!(outline().ends_with("3 main: hero \"Open from 7\""), "{}", outline());
+    let new_type = json!({ "op": "set_type", "name": "box", "definition": {
+        "slots": [{ "name": "main" }], "settings": [{ "name": "plot", "type": "file" }],
+        "template": [{ "tag": "div", "attributes": { "data-plot": { "value": "plot" } },
+            "children": [{ "slot": "main" }] }] } });
+    write(&dir, &json!([new_type]), false);
+    let done = write(&dir, into_box, false);
+    let new = &done["content"][0]["names"]["new"];
+    let boxed =
+        format!("  {new} main: box\n    2 main: hero \"Fresh bread every day\"\n    3 main:");
+    assert!(outline().contains(&boxed), "{}", outline());
+
+    // A page that somebody uploaded goes to the folder without its ending.
+    let plot = "<script>alert(1)</script>";
+    fs::write(dir.join("plot.html"), plot).unwrap();
+    let file =
+        json!({ "op": "insert", "collection": "content_media", "record": { "name": "plot" } });
+    write(&dir, &json!([file]), false);
+    run(&dir, &["file", "put", "a.honk", "content_media", "1", "file", "plot.html"]);
+    let set = json!({ "op": "set_block", "block": new, "seen": 3, "settings": { "plot": 1 } });
+    write(&dir, &json!([set]), false);
     publish(&dir, &[1], None);
     run(
         &dir,
         &["content", "publish", "a.honk", "--to", "public", "--origin", "https://example.com"],
     );
+    let all = files(&dir.join("public"));
+    let (name, content) = all.iter().find(|(name, _)| name.starts_with("media/")).unwrap();
+    assert!(name.ends_with(".bin") && content == plot.as_bytes(), "{name}");
     let html = fs::read_to_string(dir.join("public/index.html")).unwrap();
     assert!(
-        html.contains("<h1>Fresh bread every day</h1>") && !html.contains("Read more"),
+        html.contains(&format!("<div data-plot=\"/{name}\">"))
+            && html.contains("<h1>Fresh bread every day</h1>")
+            && !html.contains("Read more"),
         "{html}"
     );
 

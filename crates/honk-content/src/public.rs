@@ -1,29 +1,55 @@
 //! Makes the public content of a draft.
 
-use std::collections::BTreeMap;
 use std::collections::btree_map::Entry as Place;
+use std::collections::{BTreeMap, HashMap};
 
 use honk_core::{File, InputError, Result, Value, sha256_text};
+use serde_json::{Value as Json, json};
 
+use crate::cost::{MAX_VALUES, memory_of, too_many_values};
 use crate::definition::{Kind, public, wrong};
 use crate::draft::{known, name_of, to_text};
-use crate::file::read_file;
+use crate::file::{OTHER, read_file};
 use crate::render::{Document, Picture, PublicBlock};
 use crate::store::{Draft, FILES, PUBLIC_FILES, Source, Types, damaged, missing, number_of};
 use crate::values;
-use crate::version::{Body, Facts};
+use crate::version::{BodyText, Facts, facts};
 
 /// A document that a publish made from a draft.
 pub(crate) struct Made {
-    pub text: String,
     pub sha256: String,
     pub facts: Facts,
-    pub body: Body,
-    pub files: Vec<Ready>,
     pub document: Document,
+    /// The bytes of the files that go out as somebody uploaded them, by their SHA-256.
+    others: HashMap<String, u64>,
 }
 
-/// A picture or a font without its private data.
+impl Made {
+    /// The files that go out as somebody uploaded them, except for the ones that the published document
+    /// has already. HonkDB did not look into them, so a person should know about them.
+    pub(crate) fn others(&self, old: Option<&str>, from: &mut impl Source) -> Result<Vec<Json>> {
+        if self.others.is_empty() {
+            return Ok(Vec::new());
+        }
+        let old = old.map(|old| facts(from, old)).transpose()?.unwrap_or_default();
+        let media = self.document.media().iter();
+        let new = media.filter(|(_, file)| !old.media.contains(&file.sha256));
+        let line = |(id, file): (&u64, &Picture)| {
+            self.others.get(&file.sha256).map(|bytes| json!({ "media": id, "bytes": bytes }))
+        };
+        Ok(new.filter_map(line).collect())
+    }
+}
+
+/// The text of a published document.
+pub(crate) fn text_of_body(
+    types: &BTreeMap<String, String>,
+    document: &Document,
+) -> Result<String> {
+    to_text(&BodyText { types, media: document.media(), blocks: document.blocks() })
+}
+
+/// A file for the site. A picture has no private data any more.
 #[derive(Clone)]
 pub(crate) struct Ready {
     pub picture: Picture,
@@ -33,11 +59,13 @@ pub(crate) struct Ready {
 }
 
 /// Makes the public content of a draft. It checks all blocks again, because a type can be another
-/// one since the write, and a picture can be gone.
+/// one since the write, and a picture can be gone. Each new file goes to [`Source::keep`] at once, so only
+/// one of them is in the memory.
 pub(crate) fn make(types: &mut Types, from: &mut impl Source, draft: &Draft) -> Result<Made> {
     let blocks = draft.blocks(from)?;
     let (mut kinds, mut names) = (BTreeMap::new(), BTreeMap::new());
-    let (mut media, mut files) = (BTreeMap::new(), Vec::new());
+    let (mut media, mut others) = (BTreeMap::new(), HashMap::new());
+    let mut size = 0;
     let mut out = Vec::with_capacity(blocks.len());
     for block in blocks {
         let stored = types.get(from, block.kind)?;
@@ -46,19 +74,38 @@ pub(crate) fn make(types: &mut Types, from: &mut impl Source, draft: &Draft) -> 
         let checked = known(settings, &block.settings);
         values::check(settings, &checked, &mut |_, _| Ok(())).map_err(context)?;
         let settings_out = public(settings, &checked);
+        // A default counts for each block, and only the text of the type is short.
+        size += memory_of(&settings_out);
         let mut pictures = Vec::new();
         values::references(settings, &settings_out, &mut |kind, id| {
-            if kind == Kind::Media {
-                pictures.push(id);
+            if matches!(kind, Kind::Media | Kind::File) {
+                pictures.push((kind, id));
             }
         });
-        for id in pictures {
+        for (kind, id) in pictures {
             if let Place::Vacant(place) = media.entry(id) {
                 let ready = picture(from, id)
                     .map_err(|error| in_place(error, &format!("block {}", block.id)))?;
-                place.insert(ready.picture.clone());
-                files.push(ready);
+                from.keep(&ready)?;
+                if ready.picture.ending == OTHER {
+                    others.insert(ready.picture.sha256.clone(), ready.file.size());
+                }
+                size += ready.picture.memory();
+                place.insert(ready.picture);
             }
+            let is_other = media.get(&id).is_some_and(|picture| picture.ending == OTHER);
+            if is_other != (kind == Kind::File) {
+                let error = format!("{FILES} {id} does not fit a {} setting", kind.name());
+                let hint = "a media setting takes PNG, JPEG, WebP, AVIF and WOFF2, and a file setting \
+                            takes all that is no picture and no font";
+                return Err(wrong(error)
+                    .hint(hint)
+                    .context(format_args!("block {}", block.id))
+                    .into());
+            }
+        }
+        if size > MAX_VALUES {
+            return Err(too_many_values("page").into());
         }
         names.insert(stored.block.name.clone(), stored.sha256.clone());
         out.push(PublicBlock {
@@ -70,11 +117,10 @@ pub(crate) fn make(types: &mut Types, from: &mut impl Source, draft: &Draft) -> 
         });
         kinds.insert(stored.block.name.clone(), stored.block);
     }
-    let body = Body { types: names, media, blocks: out };
-    let document = Document::new(kinds, body.blocks.clone(), body.media.clone())?;
-    let facts = Facts::of(&document, &body.types)?;
-    let text = to_text(&body)?;
-    Ok(Made { sha256: sha256_text(text.as_bytes()), text, facts, body, files, document })
+    let document = Document::new(kinds, out, media)?;
+    let facts = Facts::of(&document, &names, &|| from.look())?;
+    let sha256 = sha256_text(text_of_body(&names, &document)?.as_bytes());
+    Ok(Made { sha256, facts, document, others })
 }
 
 /// Reads and checks a file for the site.

@@ -53,8 +53,12 @@ struct Test {
 }
 
 fn ask(db: &Database, ask: Json) -> Result<Json> {
+    ask_in(db, ask, 1 << 24)
+}
+
+fn ask_in(db: &Database, ask: Json, room: usize) -> Result<Json> {
     let ask: Ask = serde_json::from_value(ask).unwrap();
-    answer(&db.read()?, &ask, 1 << 24, &QueryOptions::default())
+    answer(&db.read()?, &ask, room, &QueryOptions::default())
 }
 
 fn flat(blocks: &Json) -> Flat {
@@ -91,7 +95,7 @@ fn png(n: u64) -> Vec<u8> {
 
 impl Test {
     fn new(dir: &TestDir, seed: u64) -> Self {
-        let db = Database::create(dir.join("a.honk")).unwrap();
+        let db = Database::create_with_history(dir.join("a.honk")).unwrap();
         create_in(&db).unwrap();
         let types = first_types();
         let mut writer = db.write().unwrap();
@@ -108,6 +112,8 @@ impl Test {
             versions: BTreeMap::new(),
             live: None,
             now: 1,
+            names: BTreeMap::new(),
+            before: BTreeMap::new(),
         };
         Self { db, model, random: Random(seed), clients: vec![Client::default(); 3] }
     }
@@ -161,6 +167,9 @@ impl Test {
         // A document inside another one is an error, which the test needs only sometimes.
         let kind = if kind == "page" && self.random.below(8) > 0 { "text" } else { kind };
         let mut out = json!({ "type": kind, "settings": self.settings(kind) });
+        if self.random.below(4) == 0 {
+            out["as"] = self.name();
+        }
         if kind == "columns" && levels > 0 {
             for slot in ["left", "right"] {
                 let count = self.random.below(3);
@@ -170,8 +179,21 @@ impl Test {
         out
     }
 
+    fn name(&mut self) -> Json {
+        ["a", "b", "c", "d", "e"][self.random.below(5)].into()
+    }
+
     fn at(&mut self) -> Json {
         let blocks = self.blocks();
+        if self.random.below(5) == 0 {
+            return match self.random.below(4) {
+                0 => json!({ "before": self.name() }),
+                1 => json!({ "after": self.name() }),
+                _ => {
+                    json!({ "into": self.name(), "slot": (["left", "right"][self.random.below(2)]) })
+                }
+            };
+        }
         let ids: Vec<u64> = blocks.iter().map(|block| block.id).collect();
         match self.random.below(4) {
             0 => json!({ "before": self.random.one(&ids) }),
@@ -191,6 +213,18 @@ impl Test {
     }
 
     fn operation(&mut self, client: &Client) -> Json {
+        let mut operation = self.operation_with_ids(client);
+        if operation["block"].is_u64() && self.random.below(4) == 0 {
+            operation["block"] = self.name();
+        }
+        let is_of_block = operation["block"].is_u64() || operation["block"].is_string();
+        if is_of_block && self.random.below(6) == 0 {
+            operation.as_object_mut().unwrap().remove("seen");
+        }
+        operation
+    }
+
+    fn operation_with_ids(&mut self, client: &Client) -> Json {
         let docs = self.docs();
         let ids: Vec<u64> = self.blocks().iter().map(|block| block.id).collect();
         let path = ["index", "a", "a/b", "c", "d", "e", "f"][self.random.below(7)];
@@ -250,6 +284,7 @@ impl Test {
     fn request(&mut self, client: &Client, operations: Vec<Json>) -> bool {
         let mut model = self.model.clone();
         model.docs.values_mut().for_each(|doc| doc.before = doc.changed);
+        model.names.clear();
         let start = model.now + 1;
         let mut writer = self.db.write().unwrap();
         let mut batch = Batch::new("test", false);
@@ -265,6 +300,7 @@ impl Test {
         }
         writer.commit().unwrap();
         self.model = model;
+        self.keep();
         true
     }
 
@@ -301,6 +337,59 @@ impl Test {
             assert_eq!(line["change"], expected, "{line}");
         }
         true
+    }
+
+    /// Keeps the drafts of this moment, for the reads of earlier revisions.
+    fn keep(&mut self) {
+        let list = ask(&self.db, json!({ "ask": "documents" })).unwrap();
+        for line in list["documents"].as_array().unwrap() {
+            let key = (line["document"].as_u64().unwrap(), line["revision"].as_u64().unwrap());
+            let mut blocks = Vec::new();
+            let root = self.model.docs[&key.0].root.as_ref().unwrap();
+            root.flat(None, &self.model.types, false, &mut blocks);
+            // A new type hides old values, so only the first state of a revision counts.
+            self.model.before.entry(key).or_insert(blocks);
+        }
+    }
+
+    fn compare_earlier(&mut self) {
+        let all: Vec<_> = self.model.before.keys().copied().collect();
+        for _ in 0..all.len().min(5) {
+            let (id, revision) = all[self.random.below(all.len())];
+            let ask_it = json!({ "ask": "draft", "document": id, "revision": revision });
+            let read = ask(&self.db, ask_it).unwrap();
+            let is_now = self.model.docs[&id].path.is_some()
+                && ask(&self.db, json!({ "ask": "draft", "document": id })).unwrap()["revision"]
+                    == revision;
+            assert_eq!(read["revision"], revision);
+            if !is_now {
+                let expected = &self.model.before[&(id, revision)];
+                assert_eq!(flat(&read["blocks"]), *expected, "document {id}, revision {revision}");
+            }
+        }
+    }
+
+    /// Reads all drafts, in parts when the room is small.
+    fn compare_drafts(&mut self) {
+        let mut found = Vec::new();
+        let room = [3_000, 1 << 20][self.random.below(2)];
+        let mut question = json!({ "ask": "drafts" });
+        loop {
+            let Ok(part) = ask_in(&self.db, question.clone(), room) else { return };
+            found.extend(part["documents"].as_array().unwrap().clone());
+            match part.get("next") {
+                Some(next) => question["after"] = next["after"].clone(),
+                None => break,
+            }
+        }
+        let list = ask(&self.db, json!({ "ask": "documents" })).unwrap();
+        let ids = list["documents"].as_array().unwrap().iter().map(|line| &line["document"]);
+        let one = |id: &Json| ask(&self.db, json!({ "ask": "draft", "document": id })).unwrap();
+        assert_eq!(found, ids.map(one).collect::<Vec<_>>());
+        let first = ask(&self.db, json!({ "ask": "drafts", "first": true })).unwrap();
+        for (short, all) in first["documents"].as_array().unwrap().iter().zip(&found) {
+            assert_eq!(short["blocks"], json!([all["blocks"][0]]));
+        }
     }
 
     fn compare(&self) {
@@ -423,6 +512,8 @@ impl Test {
             }
             if step % 50 == 0 {
                 self.compare_versions();
+                self.compare_earlier();
+                self.compare_drafts();
             }
         }
         self.compare();

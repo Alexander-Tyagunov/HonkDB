@@ -4,10 +4,10 @@ use std::sync::Arc;
 
 use honk_core::{InputError, Result, Value, Writer, cut};
 
+use crate::cost::MAX_BLOCKS;
 use crate::definition::{BlockType, wrong};
 use crate::draft::Batch;
 use crate::operation::{At, NewBlock};
-use crate::render::MAX_BLOCKS;
 use crate::store::{BLOCKS, Block, MAX_LEVELS, damaged, field};
 
 /// The distance between two ranks at first. A new place is the middle of two, so at least 32 blocks fit
@@ -34,7 +34,7 @@ impl Batch {
         moved: Option<&Block>,
         levels: usize,
     ) -> Result<(Place, Vec<i64>)> {
-        let (sibling, is_after) = match (at.into, at.before, at.after) {
+        let (sibling, is_after) = match (&at.into, &at.before, &at.after) {
             (Some(_), None, None) if at.slot.is_some() => (None, true),
             (None, Some(before), None) if at.slot.is_none() => (Some(before), false),
             (None, None, Some(after)) if at.slot.is_none() => (Some(after), true),
@@ -43,10 +43,12 @@ impl Batch {
                 return Err(wrong("the place is not clear").hint(hint).into());
             }
         };
+        let sibling = sibling.map(|id| self.id_of(id)).transpose()?;
         let sibling = sibling.map(|id| Block::get(writer, id)).transpose()?;
+        let into = at.into.as_ref().map(|id| self.id_of(id)).transpose()?;
         let (parent, slot) = match (&sibling, &at.slot) {
             (Some(Block { parent: Some(parent), slot: Some(slot), .. }), _) => (*parent, slot),
-            (None, Some(slot)) => (at.into.unwrap_or_default(), slot),
+            (None, Some(slot)) => (into.unwrap_or_default(), slot),
             _ => {
                 let error = "nothing can be beside the first block of a document";
                 return Err(wrong(error).hint("use into and slot").into());
