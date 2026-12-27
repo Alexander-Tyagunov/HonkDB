@@ -3,12 +3,11 @@
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use anyhow::ensure;
+use anyhow::{Result, bail};
 use lobster_core::{Computed, Database, Field, Type, Value, Writer};
 use lobster_plot::settings::KINDS;
 use lobster_plot::{Bars, Kind, Measure, Order, Plot, Source};
@@ -18,13 +17,14 @@ use crate::{
     Draft, Id, Listed, Maker, Options, Preview, Publish, Running, Settings, Shelf, State, Views,
 };
 
+type Look = fn() -> Result<bool>;
+
 /// A shop with 7 orders in Rome, 6 in Oslo, 4 in Kiel and 2 in Bonn.
 struct Shop {
     db: Database,
     maker: Arc<Maker>,
-    has_token: Arc<AtomicBool>,
-    /// Nobody can read the tokens.
-    is_broken: Arc<AtomicBool>,
+    /// Says if the token can publish.
+    token: Arc<Mutex<Look>>,
     dir: TestDir,
     _running: Running,
 }
@@ -59,21 +59,24 @@ impl Shop {
         for (city, count) in [("Rome", 7), ("Oslo", 6), ("Bonn", 2), ("Kiel", 4)] {
             add(&db, city, count);
         }
-        let has_token = Arc::new(AtomicBool::new(true));
-        let is_broken = Arc::new(AtomicBool::new(false));
-        let (can, broken) = (Arc::clone(&has_token), Arc::clone(&is_broken));
+        let token: Arc<Mutex<Look>> = Arc::new(Mutex::new(|| Ok(true)));
+        let own = Arc::clone(&token);
         let options = Options {
             memory: 64 << 20,
             can_publish: Box::new(move |name| {
-                ensure!(!broken.load(Ordering::Relaxed), "the file of the tokens is damaged");
-                Ok(name == "site" && can.load(Ordering::Relaxed))
+                let look = *own.lock().unwrap();
+                Ok(look()? && name == "site")
             }),
             log: Box::new(|_| {}),
         };
         let shelf = Shelf::make(&dir.join("pages")).unwrap();
         let maker = Arc::new(Maker::new(db.clone(), Views::of(&path), shelf, options).unwrap());
         let running = maker.start().unwrap();
-        Self { db, maker, has_token, is_broken, dir, _running: running }
+        Self { db, maker, token, dir, _running: running }
+    }
+
+    fn set_token(&self, look: Look) {
+        *self.token.lock().unwrap() = look;
     }
 
     fn publish(&self, draft: &Draft) -> Id {
@@ -228,10 +231,10 @@ fn a_page_is_gone_as_soon_as_its_owner_stops_it() {
 fn a_view_ends_with_its_token() {
     let shop = Shop::new("views-token");
     let id = shop.publish(&draft(Measure::Count));
-    shop.has_token.store(false, Ordering::Relaxed);
+    shop.set_token(|| Ok(false));
     let own = shop.wait(|own| own.state == State::Stopped);
     assert!(own.message.unwrap().contains("token"));
-    shop.has_token.store(true, Ordering::Relaxed);
+    shop.set_token(|| Ok(true));
     sleep(Duration::from_millis(100));
     assert!(shop.page(&id).is_none(), "another token with this name does not bring it back");
 }
@@ -240,16 +243,19 @@ fn a_view_ends_with_its_token() {
 fn no_page_is_there_while_nobody_can_read_the_tokens() {
     let shop = Shop::new("views-broken");
     let id = shop.publish(&draft(Measure::Count));
-    shop.is_broken.store(true, Ordering::Relaxed);
-    shop.wait(|own| own.state == State::Waiting && shop.page(&own.id).is_none());
-    let end = Instant::now() + Duration::from_millis(500);
-    while Instant::now() < end {
-        assert!(shop.page(&id).is_none(), "a reading put the page back");
-        sleep(Duration::from_millis(1));
+    let faults: [Look; 2] = [|| bail!("the file is damaged"), || panic!("a defect of the program")];
+    for fault in faults {
+        shop.set_token(fault);
+        shop.wait(|own| own.state == State::Waiting && shop.page(&own.id).is_none());
+        let end = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < end {
+            assert!(shop.page(&id).is_none(), "a reading put the page back");
+            sleep(Duration::from_millis(1));
+        }
+        shop.set_token(|| Ok(true));
+        shop.wait(|own| own.state == State::Shown);
+        assert!(shop.page(&id).is_some());
     }
-    shop.is_broken.store(false, Ordering::Relaxed);
-    shop.wait(|own| own.state == State::Shown);
-    assert!(shop.page(&id).is_some());
 }
 
 #[test]
