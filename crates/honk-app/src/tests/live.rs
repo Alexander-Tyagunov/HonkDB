@@ -55,7 +55,8 @@ fn read(link: &str) -> String {
 #[test]
 fn a_file_shows_a_live_view_until_its_owner_stops_it() {
     let mut shop = Shop::new("live");
-    shop.ui.state_mut().programs = Programs { honk: program(), browser: |_| Ok(()) };
+    shop.ui.state_mut().programs =
+        Programs { honk: program(), browser: |_| Ok(()), ..Programs::default() };
     assert!(!shop.dir.join("shop.honk.pages").exists(), "nothing starts by itself");
     shop.publish();
     shop.until("Title that readers see");

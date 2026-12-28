@@ -390,6 +390,11 @@ impl Private {
         Ok(Self { db, path: path.into(), limits })
     }
 
+    /// The open database, for its owner.
+    pub fn database(&self) -> Database {
+        self.db.clone()
+    }
+
     /// Runs until `stop`. The socket is in the folder `dir`, and the users are beside the path `users`.
     pub fn run(
         self,

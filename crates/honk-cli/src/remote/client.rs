@@ -26,7 +26,7 @@ use super::address::Address;
 use super::lines::Lines;
 use super::tunnel::{Questions, Tunnel};
 use crate::frames::store::token_text;
-use crate::ring::file::{self, Opener};
+use crate::ring::file::{self, Entry, Opener};
 use crate::ring::keys::{ConfirmKey, Keys, ToSign};
 use crate::serve::stop_signal;
 use crate::users::people::Joining;
@@ -71,24 +71,13 @@ impl Access {
     }
 
     fn open_asking(place: Place, secret: Secret) -> Result<Self> {
-        let ring = file::place()?;
-        let entry = match place.token_file {
-            None => file::find(&ring, &place.id()?, place.login.as_deref())?,
-            Some(_) => None,
-        };
-        let Some(entry) = entry else {
+        let Some(entry) = joined(&place)? else {
             return Self::open_with(place, Questions::Terminal, |place| ask(place, secret));
         };
-        let certificate = entry.of.certificate()?;
-        if let Some(file) = &place.server_cert {
-            ensure!(
-                Some(identity::certificate(file)?) == certificate,
-                "the key ring has another certificate for this server. When the server has a new one: \
-                 honk login certificate"
-            );
-        }
+        let certificate = certificate_of(&entry, &place)?;
         let (tunnel, server) = connect(&place, certificate, Questions::Terminal)?;
-        let opener = open_ring_asking(&ring, place.signs, "Or use --token-file FILE", secret)?;
+        let opener =
+            open_ring_asking(&file::place()?, place.signs, "Or use --token-file FILE", secret)?;
         let signer = place.signs.then(|| entry.confirm_key(&opener)).transpose()?;
         let token = ServerToken::new(entry.token(&opener)?).context("a key is damaged")?;
         Ok(Self { tunnel, server, token, address: place.address, signer, login: entry.of.name })
@@ -100,6 +89,17 @@ impl Access {
         let token = ServerToken::new(keys.token.clone()).context("a key is damaged")?;
         let signer = Some(keys.confirm.clone());
         Ok(Self { tunnel, server, token, address: place.address, signer, login: None })
+    }
+
+    /// For a token of the key ring that another program opened.
+    pub fn with_token(
+        link: (Option<Tunnel>, Server),
+        place: Place,
+        token: Zeroizing<String>,
+    ) -> Result<Self> {
+        let (tunnel, server) = link;
+        let token = ServerToken::new(token).context("a key is damaged")?;
+        Ok(Self { tunnel, server, token, address: place.address, signer: None, login: place.login })
     }
 
     pub fn open_with(
@@ -129,6 +129,27 @@ impl Access {
         let token = ServerToken::new(text).context("this is not a token of honk serve")?;
         Ok(Self { tunnel, server, token, address: place.address, signer: None, login: None })
     }
+}
+
+/// The user of the key ring for a server. `None` when this computer did not join it, or with a token file.
+pub fn joined(place: &Place) -> Result<Option<Entry>> {
+    match place.token_file {
+        None => file::find(&file::place()?, &place.id()?, place.login.as_deref()),
+        Some(_) => Ok(None),
+    }
+}
+
+/// The certificate in the key ring. Another one in the command is an error.
+pub fn certificate_of(entry: &Entry, place: &Place) -> Result<Option<CertificateDer<'static>>> {
+    let certificate = entry.of.certificate()?;
+    if let Some(file) = &place.server_cert {
+        ensure!(
+            Some(identity::certificate(file)?) == certificate,
+            "the key ring has another certificate for this server. When the server has a new one: \
+             honk login certificate"
+        );
+    }
+    Ok(certificate)
 }
 
 /// Finds the way to a server. For `ssh://`, the connection is there after this.
@@ -227,6 +248,17 @@ pub type Answered = std::result::Result<String, Refused>;
 
 impl Client {
     pub fn new(access: Access) -> Result<Self> {
+        let upstream = Upstream::new(access.server.clone());
+        Self::with(access, upstream)
+    }
+
+    /// The server gives no more than the role `write`, also to an admin.
+    pub fn for_pages(access: Access) -> Result<Self> {
+        let upstream = Upstream::for_pages(access.server.clone());
+        Self::with(access, upstream)
+    }
+
+    fn with(access: Access, upstream: Upstream) -> Result<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .enable_all()
@@ -258,7 +290,6 @@ impl Client {
             }
             std::process::exit(1);
         });
-        let upstream = Upstream::new(access.server.clone());
         let memory = Memory::new(MEMORY);
         Ok(Self { access, upstream, memory, runtime, unfinished, is_waiting, unknown })
     }

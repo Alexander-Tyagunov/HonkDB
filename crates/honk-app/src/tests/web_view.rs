@@ -18,7 +18,7 @@ fn no_browser(_: &Path) -> io::Result<()> {
 fn shop(name: &str, browser: fn(&Path) -> io::Result<()>) -> Shop {
     let mut shop = Shop::new(name);
     let honk = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/web-view.sh");
-    shop.ui.state_mut().programs = Programs { honk, browser };
+    shop.ui.state_mut().programs = Programs { honk, browser, ..Programs::default() };
     shop
 }
 

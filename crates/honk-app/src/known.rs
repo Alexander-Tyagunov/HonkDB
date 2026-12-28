@@ -30,7 +30,9 @@ impl Known {
     pub fn is_same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::File(a), Self::File(b)) => a == b || real(a) == real(b),
-            (Self::Cloud(a), Self::Cloud(b)) => a.host == b.host && a.port == b.port,
+            (Self::Cloud(a), Self::Cloud(b)) => {
+                a.host == b.host && a.port == b.port && a.login == b.login
+            }
             _ => false,
         }
     }
@@ -124,7 +126,7 @@ fn read(path: &Path) -> Result<Content, String> {
     let content: Content = serde_json::from_str(&text).map_err(|error| error.to_string())?;
     let is_good = |known: &Known| match known {
         Known::File(path) => path.is_absolute(),
-        Known::Cloud(place) => is_address(&place.host) && place.port > 0,
+        Known::Cloud(place) => (place.is_here() || is_address(&place.host)) && place.port > 0,
     };
     if content.databases.len() > MOST || !content.databases.iter().all(is_good) {
         return Err("it has a place that is not possible".into());

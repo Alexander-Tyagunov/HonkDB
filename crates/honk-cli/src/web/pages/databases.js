@@ -2,7 +2,7 @@
 // is only a way to go there. It never has data of another database.
 
 import { button, make, showError, unsaved } from "./ui.js";
-import { ADDRESS, call } from "./session.js";
+import { ADDRESS, call, findHome } from "./session.js";
 
 const TITLE = "HonkDB";
 
@@ -12,13 +12,16 @@ export function databaseList(leave, signal) {
   const list = make("ul", {});
   const problem = make("p", { className: "stopped", hidden: true });
   problem.setAttribute("role", "alert");
+  const users = button({ text: "Users", id: "users", title: "Opens the start page, where you change the users of this database." },
+    () => leave(goUsers));
   const element = make("section", { className: "databases", hidden: true },
-    make("h2", { id: "databases-title", textContent: "Databases" }), list, problem);
+    make("h2", { id: "databases-title", textContent: "Databases" }), list, users, problem);
   element.setAttribute("aria-labelledby", "databases-title");
   signal.addEventListener("abort", () => (document.title = TITLE));
 
   function draw({ here, databases }) {
-    element.hidden = databases.length < 2;
+    // A web app without a start page has no list.
+    element.hidden = !databases.length;
     if (element.hidden) return;
     document.title = `${databases[here].name} - ${TITLE}`;
     list.replaceChildren(...databases.map(({ name, address }, at) => {
@@ -29,6 +32,19 @@ export function databaseList(leave, signal) {
       if (!address) entry.append(make("span", { className: "count", textContent: "stopped" }));
       return make("li", {}, entry);
     }));
+  }
+
+  /** Only the start page can change users, so this page never has the right for it. */
+  async function goUsers() {
+    showError(problem, null);
+    try {
+      const { home, here } = await findHome();
+      if (signal.aborted) return;
+      unsaved.clear();
+      location.assign(`${home}#users=${here}`);
+    } catch (error) {
+      if (!signal.aborted) showError(problem, error);
+    }
   }
 
   const ask = () => call("/api/databases", {}, signal);

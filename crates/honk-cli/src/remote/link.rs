@@ -6,7 +6,8 @@
 //!
 //! 1. This program says its version at once. Only an app with the same version goes on.
 //! 2. It says `{"wants":"token"}` when the connection stands, and gets `{"token":"…"}`. With
-//!    `--token-file`, it reads the token itself.
+//!    `--token-file`, it reads the token itself. With `--login`, the token comes from [`crate::ring::for_app`], and
+//!    the entry of the key ring has the certificate. The server then gives an admin no more than the role `write`.
 //! 3. It says `{"ready":…}` with the answer to the call `info`. Then the app sends requests such as
 //!    `{"n":1,"call":"query","bytes":20}`, and each one gets an answer with its number. Up to
 //!    [`AT_ONE_TIME`] requests can be on their way.
@@ -40,9 +41,9 @@ use tokio::task::AbortHandle;
 use zeroize::Zeroizing;
 
 use super::RemoteArgs;
-use super::client::{Access, Client};
+use super::client::{self, Access, Client};
 use super::lines::Lines;
-use super::tunnel::Questions;
+use super::tunnel::{Questions, Tunnel};
 use crate::files::Place;
 use crate::names;
 use crate::values;
@@ -144,7 +145,14 @@ pub fn run(args: &Args) -> Result<ExitCode> {
     Ok(if is_good { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
-fn is_pipe(file: impl AsFd) -> bool {
+/// Waits for the end of `ssh`. `None` when there is none.
+async fn end(tunnel: Option<&mut Tunnel>) -> Option<anyhow::Error> {
+    let tunnel = tunnel?;
+    tunnel.end().await;
+    Some(tunnel.lost())
+}
+
+pub fn is_pipe(file: impl AsFd) -> bool {
     fstat(file).is_ok_and(|data| FileType::from_raw_mode(data.st_mode) == FileType::Fifo)
 }
 
@@ -154,7 +162,11 @@ fn connect(args: &Args, frames: &mpsc::Sender<Frame>) -> Result<()> {
     };
     say(json!({ "version": env!("CARGO_PKG_VERSION") }))?;
     let place = args.remote.place(&args.host)?.context("this is not an address for ssh")?;
-    place.needs_ssh()?;
+    // Without --login, the person gives a token, also when the key ring has this server.
+    let entry = if place.login.is_some() { client::joined(&place)? } else { None };
+    if entry.is_none() {
+        place.needs_ssh()?;
+    }
     let (token, first) = mpsc::channel();
     let (requests, tasks) = channel(AT_ONE_TIME);
     // From the start, because the app can go away while `ssh` still connects.
@@ -176,19 +188,25 @@ fn connect(args: &Args, frames: &mpsc::Sender<Frame>) -> Result<()> {
         // The guard sees the end of this process. It ends `ssh` and removes the folder.
         std::process::exit(i32::from(result.is_err()));
     });
-    let access = Access::open_with(place, Questions::Never, |_| {
+    let ask = || {
         say(json!({ "wants": "token" }))?;
         first.recv().context("the app sent no token")
-    })?;
-    let mut client = Client::new(access)?;
+    };
+    let is_joined = entry.is_some();
+    let mut client = if let Some(entry) = entry {
+        let certificate = client::certificate_of(&entry, &place)?;
+        let link = client::connect(&place, certificate, Questions::Never)?;
+        Client::for_pages(Access::with_token(link, place, ask()?)?)?
+    } else {
+        Client::new(Access::open_with(place, Questions::Never, |_| ask())?)?
+    };
     let info = client.check_role("The desktop app")?;
-    let Access { tunnel, server, token, .. } = client.into_access();
-    let mut tunnel = tunnel.context("there is no connection of ssh")?;
+    let Access { mut tunnel, server, token, .. } = client.into_access();
     say(json!({ "ready": info }))?;
     let runtime =
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let link = Arc::new(Link {
-        upstream: Upstream::new(server),
+        upstream: if is_joined { Upstream::for_pages(server) } else { Upstream::new(server) },
         token,
         memory: Memory::new(MEMORY),
         frames: frames.clone(),
@@ -196,7 +214,8 @@ fn connect(args: &Args, frames: &mpsc::Sender<Frame>) -> Result<()> {
     let result = runtime.block_on(async {
         tokio::select! {
             result = serve(link, tasks) => result,
-            () = tunnel.end() => Err(tunnel.lost()),
+            // A server on this computer has no `ssh` that can end.
+            Some(error) = end(tunnel.as_mut()) => Err(error),
         }
     });
     // The requests that wait for an answer do not get one.
@@ -213,17 +232,23 @@ fn read_token(input: &mut impl Read) -> Result<Zeroizing<String>> {
     struct Token<'l> {
         token: &'l str,
     }
-    // It has its full size from the start, because one that grows leaves copies.
-    let mut line = Zeroizing::new(vec![0; MOST_FIRST_LINE]);
+    let line = line(input, MOST_FIRST_LINE)?;
+    let token = serde_json::from_slice::<Token>(&line);
+    let token = token.ok().context("this is not a token")?;
+    Ok(Zeroizing::new(token.token.to_owned()))
+}
+
+/// One line with a secret. It has its full size from the start, because one that grows leaves copies.
+pub fn line(input: &mut impl Read, most: usize) -> Result<Zeroizing<Vec<u8>>> {
+    let mut line = Zeroizing::new(vec![0; most]);
     let mut size = 0;
     while !line[..size].ends_with(b"\n") {
-        let next = line.get_mut(size..=size).context("the first line is too long")?;
+        let next = line.get_mut(size..=size).context("the line is too long")?;
         input.read_exact(next)?;
         size += 1;
     }
-    let token = serde_json::from_slice::<Token>(&line[..size]);
-    let token = token.ok().context("this is not a token")?;
-    Ok(Zeroizing::new(token.token.to_owned()))
+    line.truncate(size);
+    Ok(line)
 }
 
 /// The next request, or `None` at the end.

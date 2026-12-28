@@ -77,6 +77,19 @@ prints a new one, and the old one stops.
 
 For an app that only reads and one that writes, make two users. An app can be an admin only with a last day.
 
+## Use the browser
+
+[The Web view](web.md#people-and-apps-in-the-web-view) has the same list under **Users**, for a file on your computer and for each server that you joined as
+an admin. There you can add and change people and apps, and make a role for only some collections. The admins stay with the command.
+
+```bash
+honk web-view shop.honk ssh://HOST
+```
+
+You type the password of your key ring one time on the start page, and it opens all your servers. A change of the users of a server asks for it again.
+
+[The desktop app](server.md#in-the-desktop-app) opens your servers with the same password. It has no list of the users.
+
 ## Rights
 
 | Role | Can |

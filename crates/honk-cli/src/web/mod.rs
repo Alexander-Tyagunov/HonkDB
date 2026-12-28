@@ -77,9 +77,12 @@ use upstream::Upstream;
 #[cfg(unix)]
 use {
     databases::Shown,
-    home::{Home, Side, link::Link},
+    home::{Home, Side, Way, link::Link},
 };
 
+/// How long the process of a database can work after its start page is gone.
+#[cfg(unix)]
+const END_TIME: Duration = Duration::from_secs(15);
 /// The time between two looks at the certificate files and at old sessions.
 const LOOK_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5000 });
 /// For requests and answers that are in the memory at one time. The files of records have a part of the
@@ -162,7 +165,7 @@ fn make_app(
     let label = hex(&random::<16>()?);
     let site = Site::new(ports.port(), (!is_tls).then_some(&label));
     let files = Files::new(std::env::current_exe()?);
-    let (upstream, memory) = (Upstream::new(server), Memory::new(memory));
+    let (upstream, memory) = (Upstream::for_pages(server), Memory::new(memory));
     Ok(App::new(site, accounts, upstream, memory, files, Clock::default()))
 }
 
@@ -187,9 +190,9 @@ pub async fn run_here(
     let ports = Ports::open(0)?;
     let memory = (MEMORY / usize::from(among.max(1))).max(MEMORY / 2);
     let mut app = make_app(&ports, false, accounts, server, memory)?;
-    let link = led.map(|Led { name, password, input, out }| {
+    let link = led.map(|Led { name, password, input, out, roles }| {
         let (sessions, databases) = (Arc::clone(&app.sessions), Arc::clone(&app.databases));
-        (Arc::new(Link::new(name, password, out, sessions, databases)), input)
+        (Arc::new(Link::new(name, password, out, sessions, databases, roles)), input)
     });
     app.link = link.as_ref().map(|(link, _)| Arc::clone(link));
     show(app.site.address())?;
@@ -201,6 +204,10 @@ pub async fn run_here(
                 log::error(&format!("the start page sent something wrong: {error:#}"));
             }
             drop(ended);
+            // The start page can be gone after a crash. Then nobody else ends a process that hangs, and it
+            // would keep the database.
+            thread::sleep(END_TIME);
+            std::process::exit(1);
         });
         let _ = is_ended.await;
     };
@@ -217,12 +224,14 @@ pub async fn run_here(
 #[cfg(unix)]
 pub struct Led {
     /// The one account of the database, and its password.
-    pub name: &'static str,
+    pub name: String,
     pub password: Zeroizing<String>,
     /// What the start page says.
     pub input: Box<dyn BufRead + Send>,
     /// The lines for the start page.
     pub out: SyncSender<String>,
+    /// For a file on this computer.
+    pub roles: Option<Arc<dyn home::link::Roles>>,
 }
 
 /// The start page of several databases, on a port that the system selects.
@@ -235,7 +244,7 @@ pub struct StartPage {
 
 #[cfg(unix)]
 impl StartPage {
-    pub fn open(name: &str, password: &str, shown: Vec<Shown>) -> Result<(Self, Vec<Side>)> {
+    pub fn open(name: &str, password: &str, shown: Vec<(Shown, Way)>) -> Result<(Self, Vec<Side>)> {
         let ports = Ports::open(0)?;
         let site = Site::new(ports.port(), Some(&hex(&random::<16>()?)));
         let address = site.address();

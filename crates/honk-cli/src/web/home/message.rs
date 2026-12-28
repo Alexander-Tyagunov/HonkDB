@@ -3,15 +3,19 @@
 //! The pipe tells who asks: the message of a database has no name of it, so it cannot ask for another one.
 //! A line in another form ends the process of the database.
 
-use anyhow::{Context, Result, bail};
+use std::fmt;
+use std::result::Result;
+
+use anyhow::{Context, bail};
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
+use zeroize::Zeroizing;
 
 use crate::web::clock::Moment;
 use crate::web::databases::{List, MOST_LINE, is_address};
 
-/// The most bytes of a message from a database.
-pub const MOST_UP: usize = 4 << 10;
+/// The most bytes of a message from a database. Only the rules of the roles can be long.
+pub const MOST_UP: usize = 1 << 20;
 
 /// From the start page to a database.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -43,6 +47,16 @@ pub enum Down {
         sign_in: String,
         at: Moment,
     },
+    /// Which roles does the database have?
+    Roles {
+        ask: u64,
+    },
+    /// The person made a new role at the start page.
+    AddRole {
+        ask: u64,
+        name: String,
+        rule: String,
+    },
 }
 
 /// From a database to the start page.
@@ -71,6 +85,36 @@ pub enum Up {
     Ended {
         sign_in: String,
     },
+    /// The answer to [`Down::Roles`].
+    Roles {
+        ask: u64,
+        found: Result<Found, String>,
+    },
+    /// The answer to [`Down::AddRole`], with the reason when there is no new role.
+    RoleAdded {
+        ask: u64,
+        done: Result<(), String>,
+    },
+}
+
+/// What a person can give a user in this database.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Found {
+    pub roles: Vec<FoundRole>,
+    /// The names of all collections but the memory.
+    pub collections: Vec<String>,
+    /// The name of the collection with the notes of agents.
+    pub memory: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FoundRole {
+    pub name: String,
+    pub rule: String,
+    /// Its rule does not work now, so its users can do nothing.
+    pub is_broken: bool,
 }
 
 /// The permission for a session at one database.
@@ -80,10 +124,36 @@ pub struct Given {
     pub sign_in: String,
     /// The time of the sign-in at the start page. The session ends as if it started then.
     pub start: Moment,
+    /// The token for the server of this database, when it is from the key ring of the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<Hidden>,
+}
+
+/// A token on its way. It never shows itself, and its memory is empty after its end.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(from = "String")]
+pub struct Hidden(pub Zeroizing<String>);
+
+impl From<String> for Hidden {
+    fn from(text: String) -> Self {
+        Self(Zeroizing::new(text))
+    }
+}
+
+impl Serialize for Hidden {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(&self.0)
+    }
+}
+
+impl fmt::Debug for Hidden {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Hidden")
+    }
 }
 
 impl Down {
-    pub fn read(line: &[u8]) -> Result<Self> {
+    pub fn read(line: &[u8]) -> anyhow::Result<Self> {
         let message = read(line, MOST_LINE)?;
         match &message {
             Self::Home(address) if !is_address(address) => bail!("an address is not possible"),
@@ -99,7 +169,7 @@ impl Down {
 }
 
 impl Up {
-    pub fn read(line: &[u8]) -> Result<Self> {
+    pub fn read(line: &[u8]) -> anyhow::Result<Self> {
         let message = read(line, MOST_UP)?;
         match &message {
             Self::Take { code, secret, .. } if !is_secret(code) || !is_secret(secret) => {
@@ -114,11 +184,15 @@ impl Up {
     }
 }
 
-pub fn line(message: &impl Serialize) -> Result<String> {
-    Ok(format!("{}\n", serde_json::to_string(message)?))
+/// A line can have a token, and one that grows would leave copies. A longer one never has a token.
+pub fn line(message: &impl Serialize) -> anyhow::Result<Zeroizing<String>> {
+    let mut line = Zeroizing::new(Vec::with_capacity(1024));
+    serde_json::to_writer(&mut *line, message)?;
+    line.push(b'\n');
+    Ok(Zeroizing::new(std::str::from_utf8(&line)?.to_owned()))
 }
 
-fn read<T: DeserializeOwned>(line: &[u8], most: usize) -> Result<T> {
+fn read<T: DeserializeOwned>(line: &[u8], most: usize) -> anyhow::Result<T> {
     if line.len() > most || !line.ends_with(b"\n") {
         bail!("the line is too long or has no end");
     }
@@ -131,7 +205,7 @@ pub fn is_secret(text: &str) -> bool {
     is_hex(text, 64)
 }
 
-fn check_id(text: &str) -> Result<()> {
+fn check_id(text: &str) -> anyhow::Result<()> {
     if is_hex(text, 32) { Ok(()) } else { bail!("a sign-in is not possible") }
 }
 
@@ -157,7 +231,8 @@ mod tests {
             here: 0,
             databases: vec![Shown { name: "shop".into(), address: Some(address.clone()) }],
         };
-        let given = Some(Given { sign_in: sign_in.clone(), start: at });
+        let given =
+            Some(Given { sign_in: sign_in.clone(), start: at, token: Some(ID.to_owned().into()) });
         for down in [
             Down::Home(address),
             Down::List(list),
@@ -167,8 +242,10 @@ mod tests {
             Down::End { sign_in: sign_in.clone() },
             Down::Used { sign_in: sign_in.clone(), at },
             Down::Confirmed { sign_in: sign_in.clone(), at },
+            Down::Roles { ask: 1 },
+            Down::AddRole { ask: 1, name: "a".into(), rule: "read shop".into() },
         ] {
-            let text = line(&down).unwrap();
+            let text = line(&down).unwrap().to_string();
             assert_eq!(Down::read(text.as_bytes()).unwrap(), down);
             assert!(Up::read(text.as_bytes()).is_err() || text.starts_with("{\"used\""), "{text}");
         }
@@ -179,15 +256,19 @@ mod tests {
             Up::Ping { ask: 1 },
             Up::Used { sign_in: sign_in.clone(), at },
             Up::Ended { sign_in },
+            Up::Roles { ask: 1, found: Ok(Found { memory: Some(ID.into()), ..Found::default() }) },
+            Up::RoleAdded { ask: 1, done: Err(ID.into()) },
         ] {
-            let text = line(&up).unwrap();
+            let text = line(&up).unwrap().to_string();
             assert_eq!(Up::read(text.as_bytes()).unwrap(), up);
             for bad in [
                 text.trim_end().to_owned(),
                 text.repeat(2),
                 text.replacen("\":{", "\":{\"database\":1,", 1),
-                text.replace(ID, &ID.replace('a', "A")).replace("ping", "Ping"),
-                text.replace(ID, "").replace("ping", "pong"),
+                text.replace(ID, &ID.replace('a', "A"))
+                    .replace("ping", "Ping")
+                    .replace("role", "Role"),
+                text.replace(ID, "").replace("ping", "pong").replace("role", "rule"),
                 format!("{}{text}", " ".repeat(MOST_UP)),
             ] {
                 assert!(Up::read(bad.as_bytes()).is_err(), "{bad}");

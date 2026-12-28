@@ -314,7 +314,7 @@ you can read the section and compare. `--json` prints what the agent gets.
 | `honk login password` | changes the password of the key ring, and makes new keys |
 | `honk web-view DB` | opens the Web view of a database, in the browser of this computer, without a server and an account. No other program can use the database until you stop it with Ctrl-C |
 | `honk web-view DB DB ...` | opens [several databases](web.md#open-several-databases), each in its own page, with one sign-in for all |
-| `honk web-view ssh://HOST` | opens the database of a server on [another computer](web.md#open-a-database-on-another-computer) in the browser of this one |
+| `honk web-view ssh://HOST` | opens the database of a server on [another computer](web.md#open-a-database-on-another-computer) in the browser of this one. After `honk login add`, the browser asks for the password of your key ring and not for a token. `unix:DIR` and `https://127.0.0.1:7600` work then too |
 | `honk web DB --socket DIR` | gives people a web page for a database that `honk serve DB --socket DIR` has open. Only for browsers on this computer, on port 7700 |
 | `honk web DB --server ADDRESS --server-cert FILE` | the same, for a server that uses TLS and not a socket |
 | `honk web-account add DB NAME` | adds a person and asks for the password. The person can only read, and the account ends after 365 days |

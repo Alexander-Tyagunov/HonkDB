@@ -7,6 +7,7 @@ use super::*;
 use crate::start::Start;
 use crate::task::tests::set_fault;
 use crate::task::{CHANGE_FAULT, FILE_FAULT};
+use crate::web_view::Programs;
 
 impl Shop {
     fn fault(&mut self, is_on: bool) {
@@ -127,7 +128,7 @@ fn the_start_page_says_a_fault() {
             set_fault(ui.ctx(), true);
             *start = Start::of_file(ui, path.clone());
         }
-        assert!(start.show(ui, Path::new("")).is_none());
+        assert!(start.show(ui, &Programs::default()).is_none());
     };
     let mut ui =
         Harness::builder().with_size(vec2(1280.0, 820.0)).build_ui_state(show, Start::default());

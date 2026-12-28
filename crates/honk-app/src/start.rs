@@ -18,6 +18,7 @@ use crate::task::{Task, finished};
 use crate::theme::{fade, icons, medium, palette, title};
 use crate::ui::{HOVER, Look, button, focus_ring, heading, problem};
 use crate::unlock::{Answer, Unlock};
+use crate::web_view::Programs;
 
 type Opening = Result<(honk_core::Database, PathBuf), Failure>;
 
@@ -128,8 +129,8 @@ impl Start {
         None
     }
 
-    /// `honk` is the program that connects to a database on another computer.
-    pub fn show(&mut self, ui: &mut Ui, honk: &Path) -> Option<Done> {
+    /// `programs` has the program that connects to a database on another computer.
+    pub fn show(&mut self, ui: &mut Ui, programs: &Programs) -> Option<Done> {
         let mut done = self.poll();
         let window = ui.available_rect_before_wrap();
         ui.painter().rect_filled(window, 0.0, palette(ui).base);
@@ -145,7 +146,7 @@ impl Start {
         let half = Rect::from_min_max(start, pos2(group.right(), window.bottom()));
         ui.scope_builder(UiBuilder::new().max_rect(half), |ui| {
             if let Some(connect) = &mut self.connect {
-                match connect.show(ui, honk) {
+                match connect.show(ui, programs) {
                     Some(connect::Answer::Open(cloud)) => {
                         done = Some(Done::Open(Database::Cloud(cloud), PathBuf::new()));
                     }
@@ -217,7 +218,7 @@ impl Start {
                     Choice::Connect,
                     icon::CLOUD,
                     "Connect to a cloud database",
-                    "Over SSH, to a computer with honk serve",
+                    "With your key ring, or over SSH with a token",
                 ),
             ] {
                 // The program that connects needs macOS or Linux.

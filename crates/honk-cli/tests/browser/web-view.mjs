@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 
 import { chrome, end, PASSWORD, shop, sleep, webView } from "./chrome.mjs";
 import { until } from "./parts/covers.mjs";
+import { childrenOf, isAlive } from "./parts/programs.mjs";
 
 let data;
 let browser;
@@ -56,7 +57,10 @@ test("the start page signs the person in, and leaves no password in the address"
   await follow(page, program.found);
   await isWebView(page);
   const seen = await page.run(() => [location.href, history.length, document.documentElement.outerHTML]);
-  assert.equal(seen[0], link);
+  // The start page signs in, and the page of the database has its own address.
+  const address = seen[0];
+  assert.match(address, /^http:\/\/[0-9a-f]{32}\.localhost:\d+\/$/);
+  assert.notEqual(address, link);
   assert.equal(await page.run(() => history.state), null);
   const kept = await page.run(async () => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie]));
   assert.ok(!kept.includes(password) && !page.console.join().includes(password));
@@ -85,7 +89,7 @@ test("the start page signs the person in, and leaves no password in the address"
   // The start page again: in the same browser, the session goes on.
   await page.goto(pathToFileURL(start).href);
   await isWebView(page);
-  assert.equal(await page.run(() => location.href), link);
+  assert.equal(await page.run(() => location.href), address);
 
   // The other program is gone, so its end of the pipe closes.
   const gone = new Promise((done) => program.child.once("exit", (code) => done(code)));
@@ -106,12 +110,30 @@ test("a link in a tab with the sign-in form signs in, and a wrong password shows
   assert.equal(await page.run(() => location.href), link);
   await page.run((password) => void (location.hash = `web-view=${password}`), password);
   await isWebView(page);
-  assert.equal(await page.run(() => location.href), link);
+  const address = await page.run(() => location.href);
+  assert.ok(address !== link && !address.includes("#"), "the page of the database");
   // A session that runs stays.
   await page.run(() => void (location.hash = "web-view=other"));
   await sleep(300);
-  assert.equal(await page.run(() => location.href), link);
+  assert.equal(await page.run(() => location.href), address);
   await isWebView(page);
+});
+
+test("one database has the start page for its users too", async () => {
+  const program = await open();
+  const page = await browser.open("about:blank", await browser.newContext());
+  await follow(page, program.found);
+  await isWebView(page);
+  const address = await page.run(() => location.href);
+  await page.wait("#users");
+  await page.click("#users");
+  await until(async () => (await page.text("h1").catch(() => "")) === "Users of shop", "the users");
+  // From there, the list has a way back to the database, and does not leave the start page by itself.
+  await page.click("#back");
+  await page.wait(".home-list");
+  await page.click(".home-list li:nth-child(1) button");
+  await isWebView(page);
+  assert.equal(await page.run(() => location.href), address);
 });
 
 test("each way to stop it removes the folder and frees the database", async () => {
@@ -174,9 +196,13 @@ test("a crash during writes and an upload frees the database, and keeps it whole
     window.reading = call("/api/import", file).catch(() => {});
   });
   await until(() => page.run(() => window.saved > 5), "some writes");
+  // The process of the database sees that the command is gone, and ends within 15 seconds.
+  const children = childrenOf(program.child);
+  assert.equal(children.length, 1);
   const gone = new Promise((done) => program.child.once("exit", done));
   program.child.kill("SIGKILL");
   await gone;
+  await until(() => !children.some(isAlive), "the end of the process of the database", 800);
   const { length } = JSON.parse(data.run(["query", "shop.honk", "customers | where name starts_with \"Crash \""]).toString()).rows;
   assert.ok(length >= 6, `${length}`);
   assert.match(data.run(["check", "shop.honk"]).toString(), /no damage/);
