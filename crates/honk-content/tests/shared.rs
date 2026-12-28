@@ -133,6 +133,40 @@ fn a_definition_with_a_wrong_group_is_refused() {
     wrong(json!([deep(5)]), "at most 4 lists and groups");
 }
 
+/// Such a file would have no use in the list and need no right, so a type could make it public.
+#[test]
+fn a_default_names_no_file_and_no_document() {
+    let link = json!([{ "type": "p", "text": [{ "text": "a", "document": 1 }] }]);
+    for (kind, value) in
+        [("media", json!(1)), ("file", json!(1)), ("document", json!(1)), ("rich", link.clone())]
+    {
+        let item = json!({ "name": "x", "type": kind });
+        let group = json!({ "name": "g", "type": "group", "items": [item] });
+        let refuse = |mut setting: Json, default: Json| {
+            let settings = |setting: &Json| json!({ "settings": [setting] });
+            BlockType::new("a", &settings(&setting)).unwrap();
+            setting["default"] = default;
+            let error = BlockType::new("a", &settings(&setting)).unwrap_err().to_string();
+            assert!(error.contains("default"), "{error}");
+        };
+        refuse(item.clone(), value.clone());
+        refuse(group.clone(), json!({ "x": value }));
+        refuse(json!({ "name": "l", "type": "list", "items": [item] }), json!([{ "x": value }]));
+        refuse(
+            json!({ "name": "l", "type": "list", "items": [group] }),
+            json!([{ "g": { "x": value } }]),
+        );
+    }
+    let shared = json!({ "op": "set_settings", "name": "a", "settings": [
+        { "name": "g", "type": "group", "items": [{ "name": "x", "type": "file" }], "default": { "x": 1 } }] });
+    let (_dir, db) = new("shared-default");
+    refuse(&db, shared, "a default cannot have a file or a document");
+    // A link to another site is no reference.
+    let text = json!([{ "type": "p", "text": [{ "text": "a", "url": "/a" }] }]);
+    let good = json!({ "settings": [{ "name": "t", "type": "rich", "default": text }] });
+    BlockType::new("a", &good).unwrap();
+}
+
 fn space(most: u64) -> Json {
     json!([{ "name": "top", "type": "number", "default": 1, "max": most },
         { "name": "bottom", "type": "number", "default": 2 }])

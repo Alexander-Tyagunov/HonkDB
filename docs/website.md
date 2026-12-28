@@ -214,7 +214,7 @@ The command does not upload the folder. Use the program of your host for this.
 | `group` | One object with the settings in `items`, for example a button with a label and an address |
 | `data` | Any JSON for your own code. A template cannot use it |
 
-Each setting can have `help`, `required`, `default` and `private`. A **private** setting is a note for editors and never goes out.
+Each setting can have `help`, `required`, `default` and `private`. A default cannot have a file or a document, also not in a list, a group or a link of a `rich` text: give these to each block. A **private** setting is a note for editors and never goes out.
 The names of types, settings, slots and colors have `a-z`, `0-9` and `_`, and start with a letter. A color can have `-` too.
 Lists and groups can be in each other, 4 levels deep. A `set_block` replaces a complete list and a complete group. A group without a value stays empty, also when its settings have a default. With `"default": {}`, the group
 is always there with these defaults.
