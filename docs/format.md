@@ -80,19 +80,23 @@ the released programs wrote. Two parts of the format are strict today, so a chan
 website content as a fixed number of values. With a longer list alone, a new version refuses each older file. So:
 
 1. Keep the list of each released version, and add the new one. A new field stands at the end and is not required. A file must have exactly one of these lists.
-2. Read a missing value as null. A record that ends early already has null in the remaining fields, so no old record changes.
+2. Read a missing value as null. A record that ends early already has null in the remaining fields, so no old record changes. When the new field is about rights, null
+   must mean the least rights. With another meaning, old records open to more people, and a person who makes a file can leave the value out on purpose.
 3. An open changes nothing. The first write that needs the new field adds it to the schema in the same commit, and sets a new required feature, such as `memory_2`. An older
-   program then names this feature, and does not call the file damaged. Without such a write, the older program can still open the file.
+   program then names this feature, and does not call the file damaged. Without such a write, the older program can still open the file. The list of fields and the feature
+   must agree: refuse a file with the new list and without the feature, and the reverse. With only one of them, a person who makes a file can choose the weaker rule.
 4. Never change the type, the place or the meaning of a field that a release had. Use a new field.
 
 **A stricter rule for the types of blocks.** A type is checked when somebody saves it, and also at each read of a draft or a version. With a stricter check in
 both places, a new version cannot read a site that an older one saved. So:
 
-1. Split the check. A **read** accepts each definition that a released version could save. Only `set_type` and `set_settings` use the new rule.
+1. Split the check. A **read** accepts each definition that a released version could save, and nothing more: it keeps the rules and limits of that version, because a file from
+   another person can say that it is old. Only `set_type` and `set_settings` use the new rule.
 2. A saved type that breaks the new rule continues to work: its drafts can change, and its versions stay. `set_type` tells what to correct when somebody saves it again.
 3. `honk check` lists such types as a note, and not as damage.
 4. Never write a published version again. Its SHA-256 belongs to its bytes.
 5. When the rule stops an attack, the read must be safe too: the page leaves out the unsafe part, and the rest stays readable. The change log then says what is missing.
+   Test this with a file made for the attack, for each way out: a page, the folder of the site, the server and an export.
 
 The same is true for the limits, such as 10,000 blocks: a lower one is only for new writes.
 
