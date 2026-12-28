@@ -454,7 +454,12 @@ impl Setting {
             if matches!(self.kind, Kind::Media | Kind::File | Kind::Document) {
                 return Err(wrong(format!("a {name} setting cannot have a default")));
             }
-            values::check_value(self, default, &mut |_, _| Ok(()))
+            // Only a block can name a file or a document: the list of uses and the rights come from there.
+            let mut refuse = |_: &Setting, _: u64| {
+                Err(wrong("a default cannot have a file or a document")
+                    .hint("give it to each block"))
+            };
+            values::check_value(self, default, &mut refuse)
                 .map_err(|error| error.context("default"))?;
         }
         Ok(())
