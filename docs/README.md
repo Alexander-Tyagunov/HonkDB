@@ -50,7 +50,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 - [Problems](problems.md): the messages of the program, their reasons and what to do.
 - [Encryption](encryption.md): encrypt the file, which is experimental, and what this does not protect.
 - [Security](../SECURITY.md): what the program protects, against what, and what stays your task.
-- [Releases](releases.md): check the signature of a download.
+- [Releases](releases.md): check a download.
 
 ## For contributors
 

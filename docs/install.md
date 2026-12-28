@@ -1,7 +1,7 @@
 # Install
 
-[honkdb.com/download](https://honkdb.com/download) has the files for a Mac and for Linux, with their checksums. `scripts/release.sh build` makes
-the same files on your own computer, see [Releases](releases.md#make-a-release).
+[honkdb.com/download](https://honkdb.com/download) has the files for a Mac, for Linux and for Windows, with their checksums. `scripts/release.sh build`
+makes the files on your own computer, see [Releases](releases.md#make-a-release).
 
 | You want | Use |
 | --- | --- |
@@ -23,7 +23,7 @@ shasum -a 256 --ignore-missing -c SHA256SUMS
 4. Start it from there.
 
 If the checksum is wrong, do not open the file. A right checksum shows only that the file did not change after somebody
-wrote `SHA256SUMS`. The [signature of the release](releases.md#check-a-download) shows who wrote it.
+wrote `SHA256SUMS`. It does not show who wrote it, see [Check a download](releases.md#check-a-download).
 
 The app opens a database file itself, so it needs no server and no password. It opens no network port.
 
@@ -60,8 +60,8 @@ For a database on another computer, the app starts the `ssh` of your system, see
 stop the server before you open the file in the app. When the file is in use, the app says so and changes nothing.
 
 **Apple has not checked this app, and the app does not show who made it.** It has no certificate of an Apple
-developer. So macOS can block it on a Mac that did not build the disk image. Continue only when the checksum and the
-signature of the release are right. Then select **Open Anyway** in System Settings, under Privacy & Security. Do not
+developer. So macOS can block it on a Mac that did not build the disk image. Continue only when the checksum is
+right. Then select **Open Anyway** in System Settings, under Privacy & Security. Do not
 turn off Gatekeeper.
 
 To remove it, delete the app and the link in `/usr/local/bin`. Your databases stay where you saved them.
@@ -90,6 +90,30 @@ is not always open: after some changes, the older version cannot open a file any
 
 A link in `/usr/local/bin` stays correct. To go back, install the older disk image in the same way, and use the copy of a
 database that the older version refuses.
+
+## Windows
+
+**This is new, and few people have used it.** The file has only the command `honk`. The desktop app, the web app, live views and
+`honk login` are for macOS and Linux. It is for Windows on Intel and AMD (`x86_64`).
+
+1. Compare the checksum in PowerShell with the line of the file in `SHA256SUMS`:
+
+```text
+Get-FileHash honkdb-VERSION-windows-x86_64.zip
+```
+
+2. Unpack the file into a folder of your own, and open a terminal there.
+3. Make a database with example data, and ask it:
+
+```text
+.\honk.exe demo shop.honk
+.\honk.exe shell shop.honk
+```
+
+Windows can warn you at the first start, because the program has no signature of its author. Continue only when the checksum is right.
+
+There is no service for Windows, so use `honk serve` there only to try it.
+The program does not look at the rights of a file there, so keep each database in a folder that only you can open.
 
 ## Ubuntu and Debian
 

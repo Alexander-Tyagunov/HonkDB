@@ -41,6 +41,9 @@ fn draw(name: &str, sales: &[Sale<'_>], later: &[Sale<'_>], plot: &Plot) -> Resu
     write(later);
     let answer = run(&query(plot, &fields, first.as_ref()).unwrap());
     let shape = shape(plot, &fields, first.as_ref(), &answer).map_err(|error| error.message);
+    // Windows keeps the folder while the file is open.
+    drop(snapshot);
+    drop(db);
     std::fs::remove_dir_all(&dir).unwrap();
     shape
 }
