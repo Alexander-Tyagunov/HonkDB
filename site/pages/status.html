@@ -1,0 +1,21 @@
+<h1>Status</h1>
+<p class="lead">The newest public version of each part of HonkDB, and the result of its automatic tests.</p>
+@IF RELEASE@
+<div class="wide-table" tabindex="0" role="region" aria-label="Status"><table>
+<thead><tr><th>Part</th><th>Now</th><th>Source</th></tr></thead>
+<tbody>
+<tr><td>HonkDB</td><td><span data-live="release">@VERSION@</span></td><td><a href="https://github.com/Alexander-Tyagunov/HonkDB/releases/latest" rel="noopener noreferrer">Release on GitHub</a></td></tr>
+<tr><td>Automatic tests</td><td><span data-live="tests">see GitHub</span></td><td><a href="https://github.com/Alexander-Tyagunov/HonkDB/actions/workflows/ci.yml?query=branch%3Amain" rel="noopener noreferrer">Runs on GitHub</a></td></tr>
+@END@
+@IF DOCKER@
+<tr><td><a href="docs/docker.html">Docker image</a></td><td><span data-live="docker">@VERSION@</span></td><td><a href="https://github.com/Alexander-Tyagunov/HonkDB/pkgs/container/honkdb" rel="noopener noreferrer">GitHub packages</a></td></tr>
+@END@
+@IF RELEASE@
+@STATUS PACKAGES@
+</tbody></table></div>
+<p><span data-live="checked">These are the versions from the day of this page. The newest ones did not load.</span></p>
+<p>honkdb.com asks GitHub and the package registries every 15 minutes, and keeps the last answer when one of them does not reply. Your browser asks only honkdb.com. The tests run on Linux, macOS and Windows.</p>
+@END@
+@IF NO RELEASE@
+<p>There is no release yet.</p>
+@END@

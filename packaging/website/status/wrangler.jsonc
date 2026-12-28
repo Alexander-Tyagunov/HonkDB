@@ -1,0 +1,14 @@
+{
+  // https://honkdb.com/status.json: see worker.js. The website itself has no code, and this Worker runs only for this one address.
+  "name": "honkdb-status",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "honkdb.com/status.json", "zone_name": "honkdb.com" }],
+  "triggers": { "crons": ["*/15 * * * *"] },
+  // Wrangler makes the store at the first upload.
+  "kv_namespaces": [{ "binding": "STATUS" }],
+  // No logs, so nothing about a visitor stays.
+  "observability": { "enabled": false }
+}

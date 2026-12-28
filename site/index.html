@@ -38,6 +38,7 @@
         <h1>A database in one file</h1>
         <p>Keep your customers, orders and bills together, and ask questions about them. You can use HonkDB as an app, from the command line, or through an AI agent. There is no server to set up.</p>
         <p class="actions"><a class="press" href="download.html">Download</a> <a href="#orders">See how a question works</a></p>
+        <p class="now"><a href="status.html">Version <span data-live="release">0.4.0</span><span data-live="passing"></span></a></p>
       </div>
       <picture class="photo">
         <source srcset="img/step-0-dark.webp" media="(prefers-color-scheme: dark)">
@@ -227,7 +228,7 @@ await db.close();</code></pre>
         </details>
         <details name="language">
           <summary>Go</summary>
-          <p class="get"><code>go get github.com/Alexander-Tyagunov/honkdb-go@v0.1.0</code></p>
+          <p class="get"><code>go get github.com/Alexander-Tyagunov/honkdb-go@v<span data-live="go">0.1.0</span></code></p>
           <pre class="command"><code tabindex="0">db, err := honkdb.New("http://127.0.0.1:7600", os.Getenv("HONK_TOKEN"))
 if err != nil {
 	log.Fatal(err)
@@ -251,7 +252,7 @@ for _, row := range result.Rows {
         </details>
         <details name="language">
           <summary>Java</summary>
-          <p class="get"><code>com.honkdb:honkdb:0.1.0</code></p>
+          <p class="get"><code>com.honkdb:honkdb:<span data-live="java">0.1.0</span></code></p>
           <pre class="command"><code tabindex="0">try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {
     Result result = db.query("products | where price &gt; $least | sort -price | select name, price",
             Map.of("least", new BigDecimal("5.00")));
@@ -384,6 +385,7 @@ for record in result.records()? {
     <nav aria-label="Get it"><p>Get it</p><ul>
       <li><a href="download.html">Download</a></li>
       <li><a href="docs/changes.html">Changes</a></li>
+      <li><a href="status.html">Status</a></li>
       <li><a href="https://github.com/Alexander-Tyagunov/HonkDB">Source code</a></li></ul></nav>
     <nav aria-label="For agents"><p>For agents</p><ul>
       <li><a href="llms.txt">llms.txt</a></li>

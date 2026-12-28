@@ -83,8 +83,14 @@ def day(text):
     return f"{date.day} {date:%B %Y}"
 
 
+def live(text, found):
+    """The same text as HTML, where live.js can put a newer version. Most commands do not name the version."""
+    place = f'<span data-live="{found["language"]}">{found["version"]}</span>'
+    return html.escape(text).replace(found["version"], place)
+
+
 def code(text):
-    return f'<pre class="code" tabindex="0"><code>{html.escape(text)}</code></pre>'
+    return f'<pre class="code" tabindex="0"><code>{text}</code></pre>'
 
 
 def link(address, text, kind=""):
@@ -124,9 +130,9 @@ def install(release, language):
     name, repository, place, _, _ = CLIENTS[language]
     source = link(f"{CODE}/{repository}", repository)
     if found := package(release, language):
-        about = f"Version {found['version']}, {link(found['url'], f'the package on {place}')}, and the source code, {source}."
+        about = f"{live('Version ' + found['version'], found)}, {link(found['url'], f'the package on {place}')}, and the source code, {source}."
         parts = [(re.sub("`(.*?)`", r"<code>\1</code>", tool), text) for tool, text in commands(found)]
-        return "".join((f"<p>{tool}</p>" if tool else "") + code(text) for tool, text in parts) + f'<p class="as-text">{about}</p>'
+        return "".join((f"<p>{tool}</p>" if tool else "") + code(live(text, found)) for tool, text in parts) + f'<p class="as-text">{about}</p>'
     return f"<p>No package manager has the client for {name} yet. Its repository, {source}, shows how to build it.</p>"
 
 
@@ -151,6 +157,12 @@ def fill(text, release):
     text = re.sub(r"@IF ([A-Z ]+)@\n(.*?)@END@\n", lambda m: m[2] if has[m[1]] else "", text, flags=re.S)
     values = {f"@PACKAGE {language.upper()}@": install_cell(release, language) for language in CLIENTS}
     if release:
+        rows = [
+            f'<tr><td><a href="sdk/{p["language"]}.html">{CLIENTS[p["language"]][0]} client</a></td><td>{live(p["version"], p)}</td>'
+            f'<td>{link(p["url"], CLIENTS[p["language"]][2])}</td></tr>\n'
+            for p in release["packages"]
+        ]
+        values["@STATUS PACKAGES@\n"] = "".join(rows)
         deb = next((file for file in release["files"] if file["kind"] == "deb" and file["chip"] == "x86_64"), None)
         values |= {f"@FILES {name.upper()}@": cards(release, name) for name in systems}
         values |= {"@VERSION@": release["version"], "@DATE@": day(release["date"]), "@SUMS@": release["sums"], "@NOTES@": release["notes"]}
@@ -167,4 +179,4 @@ def install_cell(release, language):
     found = package(release, language)
     if not found:
         return "from its source code"
-    return f"<code>{html.escape(found['install'])}</code> {link(found['url'], CLIENTS[language][2])}"
+    return f"<code>{live(found['install'], found)}</code> {link(found['url'], CLIENTS[language][2])}"
