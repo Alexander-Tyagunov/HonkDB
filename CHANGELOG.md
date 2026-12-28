@@ -40,7 +40,8 @@ New for websites:
 New for the server:
 
 - A server on a computer with one or two processors has three places for queries, so one user cannot make the others wait. Each query there can use less memory.
-- On Windows, the server reads the file of the users for each request, so a right that somebody took away always ends at once. There is still no file for Windows.
+- On Windows, the server reads the file of the users for each request, so a right that somebody took away always ends at once.
+- There is a file for [Windows](docs/install.md#windows), with only the command `honk`. Only automatic tests have used it there.
 - Each `tar` can unpack the archives that a Mac built.
 
 ## Not released: 0.3.0
