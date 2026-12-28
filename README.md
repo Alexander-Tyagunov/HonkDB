@@ -143,6 +143,9 @@ says what is proven about the search and what we only measured.
   [Live views](https://honkdb.com/docs/live-views).
 - **Website content** keeps the pages, pictures and versions of a website, and writes the site to a folder. The form of
   this part can still change. See [Website content](https://honkdb.com/docs/website).
+- **With Docker**, one container serves a database while you develop on your computer. There is no default password, and
+  the guide shows how to make a token. For real use, install the Linux package as a service. See
+  [Docker for local development](https://honkdb.com/docs/docker).
 - **In a cloud**, there are guides for [Google Cloud](https://honkdb.com/docs/deploy-gcp),
   [AWS](https://honkdb.com/docs/deploy-aws) and [Azure](https://honkdb.com/docs/deploy-azure).
   [The table below](#state-of-the-project) says which ones were tried.
@@ -217,10 +220,11 @@ says what to do then. Try it with a copy of your data first.
 
 | Part | State |
 | --- | --- |
-| macOS on Apple silicon | all tests ran on a real Mac |
-| Linux on ARM and x86-64 | all tests ran in containers, x86-64 in emulation |
-| Windows | **not tested** |
-| Google Cloud | tried with sample data in December 2026 |
+| macOS on Apple silicon | the app and the command of 0.3.0 start and work. All code and browser tests of a version shortly before 0.3.0 passed on a real Mac, with Chrome |
+| Linux on x86-64 | all tests of 0.3.0 ran in a cloud, in containers and a virtual machine |
+| Linux on ARM | the programs of 0.3.0 work in containers with Ubuntu 22.04 and Debian 12. **Not all tests ran there with this version** |
+| Windows | **no download yet**, because the automatic tests found faults there |
+| Google Cloud | 0.2.0 and the update to 0.3.0 tried in December 2026, with sample data on one ARM machine with Debian 12. **Not tried open to the internet** |
 | AWS and Azure | the guides are there, and **nobody has tried them in an account** |
 | Encryption of the file | **experimental**. No cryptographer has reviewed it |
 | Memory and website content | drafts, their form can change |
