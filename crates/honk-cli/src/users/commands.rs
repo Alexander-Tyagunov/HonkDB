@@ -45,7 +45,8 @@ pub enum Command {
         /// read, write, admin or backup for the complete database, or a role from `honk role`
         #[arg(long, default_value = "read")]
         role: String,
-        /// Can it use the notes of agents? For a role from `honk role`, its rule decides
+        /// Can it use the notes of agents? For a role from `honk role`, its rule decides, and an admin
+        /// always can
         #[arg(long, value_enum, default_value_t)]
         knowledge: Knowledge,
         #[command(flatten)]
@@ -68,7 +69,7 @@ pub enum Command {
         /// read, write, admin or backup for the complete database, or a role from `honk role`
         #[arg(long)]
         role: Option<String>,
-        /// Can it use the notes of agents?
+        /// Can it use the notes of agents? An admin always can
         #[arg(long, value_enum)]
         knowledge: Option<Knowledge>,
         #[command(flatten)]
@@ -275,6 +276,12 @@ pub fn run(command: Command) -> Result<()> {
         (_, _, Some(user)) => writeln!(out, "{}", line(user))?,
         _ => writeln!(out, "removed {}", order.name())?,
     }
+    let gives = matches!(order, Order::Add { .. } | Order::Change { .. });
+    if let Some(user) = done.user.as_ref().filter(|user| gives && is_admin(user))
+        && user.knowledge != Knowledge::Add
+    {
+        eprintln!("'{}' is an admin, who can always use and add the notes of agents", user.name);
+    }
     #[cfg(unix)]
     if let Place::File(db) = &place {
         say_stop(db, &order, done.user.as_ref())?;
@@ -282,11 +289,16 @@ pub fn run(command: Command) -> Result<()> {
     Ok(())
 }
 
+fn is_admin(user: &Shown) -> bool {
+    user.role == Some(super::Role::Admin)
+}
+
 /// One user in the list, with a line for each computer.
 fn line(user: &Shown) -> String {
     let end = user.last_day.as_ref().map_or("no end".into(), |last| format!("until {last}"));
     let role = user.role.map(super::Role::name).or_else(|| user.database_role.clone());
     let knowledge = match user.knowledge {
+        _ if is_admin(user) => "  can use and add notes",
         Knowledge::None => "",
         Knowledge::Use => "  can use notes",
         Knowledge::Add => "  can use and add notes",
