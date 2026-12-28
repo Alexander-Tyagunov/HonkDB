@@ -1,6 +1,6 @@
 # Install
 
-[honkdb.com/download](https://honkdb.com/download) has the files for a Mac and for Linux, with their checksums. `scripts/release.sh build`
+[honkdb.com/download](https://honkdb.com/download) has the files for a Mac, for Linux and for Windows, with their checksums. `scripts/release.sh build`
 makes the files on your own computer, see [Releases](releases.md#make-a-release).
 
 | You want | Use |
@@ -93,8 +93,27 @@ database that the older version refuses.
 
 ## Windows
 
-**There is no file for Windows yet.** On December 28, 2026, 1,093 automatic tests of the command passed there with 0.3.0, and 10 failed. 0.4.0 corrects the faults, but the tests have not run there again. The desktop app is not tested on
-Windows. Until all tests pass there, use a Mac or Linux, or [a server on Linux](deploy.md) from any computer.
+**This is new. Only automatic tests used it on Windows, and no person has used it on a PC yet.** All 1,115 tests that run there passed with 0.4.0 on December 28, 2026. The file has only the command `honk`. The desktop app, the web app, live views and
+`honk login` are for macOS and Linux. It is for Windows on Intel and AMD (`x86_64`).
+
+1. Compare the checksum in PowerShell with the line of the file in `SHA256SUMS`:
+
+```text
+Get-FileHash honkdb-VERSION-windows-x86_64.zip
+```
+
+2. Unpack the file into a folder of your own, and open a terminal there.
+3. Make a database with example data, and ask it:
+
+```text
+.\honk.exe demo shop.honk
+.\honk.exe shell shop.honk
+```
+
+Windows can warn you at the first start, because the program has no signature of its author. Continue only when the checksum is right.
+
+There is no service for Windows, so use `honk serve` there only to try it, with sample data.
+The program does not look at the rights of a file there, so keep each database in a folder that only you can open.
 
 ## Ubuntu and Debian
 

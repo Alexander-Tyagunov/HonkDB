@@ -10,6 +10,7 @@ A release has these files:
 | `honkdb-VERSION-COMMIT-macos-arm64.dmg` | the same app and command, with the start of the commit in the name, to [install](install.md#mac-with-an-apple-processor) |
 | `honkdb_VERSION_arm64.deb`, `honkdb_VERSION_amd64.deb` | the command and a service, for [Ubuntu and Debian](install.md#ubuntu-and-debian) |
 | `honkdb-VERSION-linux-arm64.tar.gz`, `…-linux-amd64.tar.gz` | the command `honk`, for Linux with glibc 2.34 or later. Tried on Debian 12, Ubuntu 22.04 and Amazon Linux 2023 |
+| `honkdb-VERSION-windows-x86_64.zip` | the command `honk`, for [Windows](install.md#windows) on Intel and AMD |
 | `honkdb-VERSION-parts.cdx.json` | all libraries in the programs, with their versions, licenses and checksums (CycloneDX) |
 | `BUILD.txt` | the commit, the compilers and the checksum of each program |
 | `SHA256SUMS` | the checksum of each file above |
@@ -29,7 +30,7 @@ the releases have no signature yet. So compare the checksum also with the one on
 
 For Linux you can find out more: build the same commit yourself with `scripts/release.sh build`. The program then has the same checksum as in `BUILD.txt`.
 
-macOS also asks if you trust the program, because it has no signature of Apple.
+macOS also asks if you trust the program, because it has no signature of Apple. Windows can warn you for the same reason.
 
 ## Make a release
 
@@ -40,7 +41,7 @@ Nothing here publishes a file. It needs a Mac with an Apple processor, Docker, a
 3. Run `scripts/check-all.sh all`, and the fuzzing with `FUZZ_SECONDS=600`.
 4. Run `scripts/release.sh build`. The files are in `target/release-VERSION`. On several computers, `ONLY=linux-amd64` or another part makes some of the
    files. The workflow **Release files** on GitHub does the same. Then
-   `scripts/release.sh join FOLDER...` makes one release from the folders. There is [no file for Windows](install.md#windows) yet: it goes into a release only when the job `windows-tests` passed on the same commit.
+   `scripts/release.sh join FOLDER...` makes one release from the folders. The file for [Windows](install.md#windows) goes into a release only when the job `windows-tests` passed on the same commit.
 5. When there is a key, run `scripts/release.sh sign KEY`, and then `scripts/release.sh verify target/release-VERSION release-signers`.
 6. After the release is public, write its commit and the checksums of the two archives for Linux into `packaging/docker/release.sha256`, and its version into
    `packaging/docker/compose.yaml` and [the guide for Docker](docker.md). Then the workflow **Docker image** can make the image from these files.
