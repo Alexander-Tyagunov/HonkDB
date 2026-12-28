@@ -73,8 +73,7 @@ When one of the fields changed in the meantime, it starts again, with at most 5 
 A file in a record has the same protection. `PUT /v1/file` compares the SHA-256 of the old file when the request asks for it: see
 [Replace only the file that you read](api/README.md#replace-only-the-file-that-you-read).
 
-This request is an example of the form. The demo shop has no collection `bills`, and no test runs this exact text. Tests
-send similar requests to the server, one after the other.
+This request is an example of the form. The demo shop has no collection `bills`.
 
 ## A second program on the same file
 

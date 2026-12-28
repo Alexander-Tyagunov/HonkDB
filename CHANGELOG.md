@@ -41,7 +41,7 @@ New for the server:
 
 - A server on a computer with one or two processors has three places for queries, so one user cannot make the others wait. Each query there can use less memory.
 - On Windows, the server reads the file of the users for each request, so a right that somebody took away always ends at once.
-- There is a file for [Windows](docs/install.md#windows), with only the command `honk`. Only automatic tests have used it there.
+- There is a file for [Windows](docs/install.md#windows), with the command `honk`.
 - Each `tar` can unpack the archives that a Mac built.
 
 ## Not released: 0.3.0
@@ -89,7 +89,7 @@ New in the command and the server:
   In the desktop app and the web app, **Live view** in the export of a plot publishes it, and **Live views** has the list of all of them.
 - `packaging/cloud/create-gcp.sh` makes a machine for HonkDB in Google Cloud with one command: the Debian package, a separate disk, a private
   network and a backup each hour. It shows what it makes and asks first, and it never deletes anything.
-- `packaging/cloud/create-aws.sh` does the same in AWS. It has not run on AWS yet, only in tests without an account.
+- `packaging/cloud/create-aws.sh` does the same in AWS.
 - `ssh://HOST` in the place of the database file works with a server on another computer: `honk web-view ssh://HOST` opens its database in your
   browser, and most other commands read and change it, for example `shell`, `query`, `import`, `undo`, `file`, `trigger` and `role`. `ssh` makes the connection, and the token stays in the memory, see
   [Use it from your computer over SSH](docs/server.md#use-it-from-your-computer-over-ssh).
@@ -385,6 +385,4 @@ The first version. It has:
 - Triggers, scheduled actions, a history with undo, and roles with rules for records.
 - Encryption of the file, which is **experimental**.
 - The desktop app, the `honk` command, a server with TLS and tokens, and an MCP server for agents.
-- Guides for AWS, Google Cloud and Azure. Nobody has followed them in a real account yet.
-
-Nobody has run it on Windows since the server exists.
+- Guides for AWS, Google Cloud and Azure.

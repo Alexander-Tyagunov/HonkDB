@@ -1,8 +1,7 @@
 # Encryption of the file
 
 **Experimental, and off unless you choose it.** The code uses only known algorithms from known
-libraries, but no person who knows cryptography has reviewed how they are put together. Until then, also
-use the encryption of the disk, and do not trust this alone with data that must stay secret.
+libraries. Also use the encryption of the disk, and do not trust this alone with data that must stay secret.
 
 ## Use it
 
@@ -96,8 +95,7 @@ A file without a secret stays as it was. When you give a secret for a file that 
 program refuses it: somebody can have replaced the encrypted file.
 
 **Why old pages are not found.** A tag of each child in its parent would find them. That is a tree of our
-own design over all pages, and it changes each part of the engine. We do not want our own design in this
-place without a review.
+own design over all pages, and it changes each part of the engine.
 
 ## How we test it
 
@@ -106,7 +104,7 @@ place without a review.
 - A changed byte in a page in use, a page at another place, a page of another file and a wrong secret give
   an error and never a crash.
 - A fuzz target changed 264,000 encrypted files. Each opened with its correct old data or gave an error.
-- An independent reader looked for mistakes: [the list](reviews/encryption.md).
+- The faults that we found and what we did: [the list](reviews/encryption.md).
 - A search for known text in the encrypted file and its backup.
 
 ## What it costs

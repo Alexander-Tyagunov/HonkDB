@@ -56,10 +56,10 @@ class Release(unittest.TestCase):
             self.assertIn(b"cargo add honkdb", files[name], name)
         self.assertIn(b"No package manager has the client for Go", files["sdk/go.html"])
 
-    def test_the_file_for_windows_has_its_warning(self):
+    def test_the_file_for_windows_is_on_the_page(self):
         windows = file("honk.zip", "windows", "x86_64", "command", 3)
         page = site_docs.pages(START, "", self.read(lambda release: release["files"].append(windows)))["download.html"].decode()
-        self.assertIn("no person has used it on a PC yet", page)
+        self.assertIn("The file has the command <code>honk</code>.", page)
         self.assertNotIn("no file for Windows", page)
 
     def test_the_image_is_there_only_when_it_is_public(self):

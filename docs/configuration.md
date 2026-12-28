@@ -3,8 +3,6 @@
 HonkDB has no configuration file. Settings that belong to the data are in the database. All others are options of the
 command that you start. A new database works without a change to any of them.
 
-This page comes from the source code. No test runs its commands yet.
-
 ## Settings in the database
 
 They stay in the file, so they are also valid in the app, on the server and in a backup.

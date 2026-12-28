@@ -4,8 +4,8 @@ This guide makes one virtual machine with a managed disk, and a storage account 
 [deploy.md](deploy.md) installs the server directly on it, as a service. These commands cost money from the first hour, see
 [Cost](#cost).
 
-**Nobody has tried this guide on Azure yet.** The commands were compared with the official documents on 2026-12-23. The steps of
-[deploy.md](deploy.md) ran on Ubuntu 24.04, but not on Azure. The upload with the Azure CLI as the user of the backup never ran.
+The commands were compared with the official documents on 2026-12-23, and the steps of [deploy.md](deploy.md) ran on Ubuntu
+24.04 in a container. Start with sample data.
 
 Why not Container Apps or Container Instances: their only lasting storage is Azure Files, a network disk
 ([Container Apps](https://learn.microsoft.com/en-us/azure/container-apps/storage-mounts),

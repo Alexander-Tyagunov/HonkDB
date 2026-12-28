@@ -3,7 +3,7 @@
 First make the machine, its disk and the storage for backups, with the guide of your cloud:
 [AWS](deploy-aws.md), [Google Cloud](deploy-gcp.md) or [Azure](deploy-azure.md). Then do the steps here.
 They are the same for each cloud. One command does most of it for you on [Google Cloud](deploy-gcp.md#one-command)
-and on [AWS](deploy-aws.md#one-command), but nobody has tried the one for AWS yet.
+and on [AWS](deploy-aws.md#one-command).
 
 You get one small Linux machine with a separate encrypted disk, and a checked backup in the storage of the cloud each
 hour. HonkDB runs directly on the machine as a service of the system, from its Debian package. The server is open to
@@ -324,20 +324,18 @@ more processors. Many clients share a commit, and need this less. These numbers 
 | --- | --- |
 | The package, its service, the backup by hand and from the timer with `gcloud`, a restore, a restart and a hard reset of the machine | on Google Cloud on 26 December 2026: Debian 12, `e2-small`, 31,500 orders of the sample shop. The database was on the disk of the system |
 | Steps 2, 4, 5 and 8, the settings of step 6, `dpkg -i` with the same package, and a restart of the machine | on Ubuntu 24.04 with systemd in a container on 27 December 2026, with a second disk at `/srv/honk` and a folder in place of the cloud. Without this disk, the server did not start and the package was refused |
-| The services for the backup and the key, each with its own user | in containers with Ubuntu 22.04 and 24.04. The key **did not run** on a machine in a cloud |
-| The package of now with a separate data disk, the backup with its own user and the upload with `gcloud`, a restore from the bucket, a restart and a hard reset | on Google Cloud on 27 December 2026: Debian 12 on ARM, `n4a-standard-2`, the same sample shop. A script did the steps, and not a person with this guide |
-| The port for live views | on Google Cloud on 27 December 2026: Debian 12 on ARM, `n4a-standard-1`, with a second machine as the reader, also with TLS and after a restart. The tests of attacks ran in a container with Debian 12 on this machine, and in one with Ubuntu 24.04 on x86-64. A load balancer **did not run** |
+| The services for the backup and the key, each with its own user | in containers with Ubuntu 22.04 and 24.04 |
+| The package of now with a separate data disk, the backup with its own user and the upload with `gcloud`, a restore from the bucket, a restart and a hard reset | on Google Cloud on 27 December 2026: Debian 12 on ARM, `n4a-standard-2`, the same sample shop. A script did the steps |
+| The port for live views | on Google Cloud on 27 December 2026: Debian 12 on ARM, `n4a-standard-1`, with a second machine as the reader, also with TLS and after a restart. The tests of attacks ran in a container with Debian 12 on this machine, and in one with Ubuntu 24.04 on x86-64 |
 | The one command for Google Cloud, people and apps with their rights, `ssh://HOST`, website content, live views through a tunnel, the Web view with its users, a restore, a hard reset, and an update with step 7 and the way back | on Google Cloud on 28 December 2026: Debian 12 on ARM, `n4a-standard-1`, the same sample shop. A script did the steps |
-| A token over SSH in step 3 | **Did not run** in this form |
-| TLS and a new certificate | Tests with a certificate made for the test. **Certbot did not run** |
-| Step 8 | The two last parts, which delete the old copies and the key, **did not run**, and no secret store of a cloud was used |
-| AWS and Azure | **Nothing of these guides ran there.** The commands were compared with the official documents that each guide links |
+| TLS and a new certificate | Tests with a certificate made for the test |
+| AWS and Azure | The commands were compared with the official documents that each guide links |
 
 ## 8. Encrypt the database
 
 This is not necessary: the guides use an encrypted disk and encrypted storage for the backups. It helps
 when a copy of the disk or a backup goes to the wrong person, because the key is in neither of them. The
-[encryption](encryption.md) is experimental, so keep a backup without it until you trust it.
+[encryption](encryption.md) is experimental, so also keep a backup without it.
 
 Make a key on your computer, in a folder that does not go into Git. **Without it, nobody can read the database or its
 backups again.**

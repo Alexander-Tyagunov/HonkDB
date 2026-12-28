@@ -41,7 +41,7 @@ FOUND = {
     "after-purge": ("Delete data for good after a purge | HonkDB", "After a purge in HonkDB, write the file again, make and check a new backup, and delete the older copies that have the data."),
     "erase": ("Erase a record from a damaged database | HonkDB", "Save the newer data of a damaged HonkDB file, purge the record in a new database, and delete the old files at the end."),
     "problems": ("Solve problems and error messages in HonkDB", "The messages of HonkDB with their reasons and what to do: a file that does not open, a server that does not start, and more."),
-    "encryption": ("Encrypt a HonkDB database file", "Encrypt a HonkDB file with a password or a key file. This is experimental: read what it protects, what not, and what it costs."),
+    "encryption": ("Encrypt a HonkDB database file", "How to encrypt a HonkDB file with a password or with a key file, what the encryption protects, and what it costs."),
     "security": ("Security of HonkDB: what it protects", "What HonkDB protects and against what, what stays your task, how we test it, and how to report a security problem."),
     "releases": ("Check the checksum of a HonkDB release", "The files of a HonkDB release, how to compare a download with its SHA-256 checksum, and how to make a release yourself."),
     "api": ("HTTP API reference of the HonkDB server", "The contract between the HonkDB server and its clients: tokens, requests, values, errors, files, writes and limits."),
