@@ -74,6 +74,7 @@ struct Entry {
 }
 
 const THEME: &str = "Change between dark and light";
+const THEME_OF_SYSTEM: &str = "Use the theme of the system";
 const MOTION: &str = "Reduce motion";
 const MOTION_ON: &str = "Allow motion";
 
@@ -229,6 +230,8 @@ fn change_look(ctx: &Context, name: &str) {
     if name == THEME {
         let is_dark = ctx.global_style().visuals.dark_mode;
         ctx.set_theme(if is_dark { ThemePreference::Light } else { ThemePreference::Dark });
+    } else if name == THEME_OF_SYSTEM {
+        ctx.set_theme(ThemePreference::System);
     } else {
         reduce_motion(ctx, name == MOTION);
     }
@@ -293,6 +296,7 @@ fn find(
         entry(icon::GLOBE, "Time zone".into(), Some(Command::Zone)),
         entry(icon::BROWSER, "Open Web view".into(), Some(Command::WebView)),
         entry(icon::MOON, THEME.into(), None),
+        entry(icon::CIRCLE_HALF, THEME_OF_SYSTEM.into(), None),
         entry(icon::WIND, motion.into(), None),
         entry(icon::FILE_PLUS, "Add a database".into(), Some(Command::AddDatabase)),
         entry(icon::SIGN_OUT, "Close database".into(), Some(Command::Close)),
