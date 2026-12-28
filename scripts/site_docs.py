@@ -49,7 +49,7 @@ PARTS = re.compile(
 )
 ITEM = re.compile(r"(-|\d+\.) +")
 FENCE = re.compile(r"(`{3,})(\S*)$")
-LANGUAGES = {"bash", "html", "http", "js", "json", "honkquery", "sh", "text", "toml", "wrong"}
+LANGUAGES = {"bash", "html", "http", "js", "json", "honkquery", "sh", "text", "toml", "wrong", "yaml"}
 # The elements of a page, and the attributes that each of them may have.
 ELEMENTS = {
     "aside": {"class"}, "a": {"aria-current", "class", "href", "rel"}, "div": {"class", "tabindex", "role", "aria-label"},

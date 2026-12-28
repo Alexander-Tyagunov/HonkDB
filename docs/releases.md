@@ -43,7 +43,9 @@ Nothing here publishes a file. It needs a Mac with an Apple processor, Docker, a
    files. The workflow **Release files** on GitHub does the same, and there is no other way for Windows. Then
    `scripts/release.sh join FOLDER...` makes one release from the folders. The file for Windows goes into it only when the job `windows-tests` passed on the same commit.
 5. When there is a key, run `scripts/release.sh sign KEY`, and then `scripts/release.sh verify target/release-VERSION release-signers`.
-6. If the file format has a new feature, add a file with it to `crates/honk-core/tests/old_features.rs`. Each later
+6. After the release is public, write its commit and the checksums of the two archives for Linux into `packaging/docker/release.sha256`, and its version into
+   `packaging/docker/compose.yaml` and [the guide for Docker](docker.md). Then the workflow **Docker image** can make the image from these files.
+7. If the file format has a new feature, add a file with it to `crates/honk-core/tests/old_features.rs`. Each later
    version must open it.
 
 Another person can do step 4 for the same commit. The programs for Linux then have the same checksums in

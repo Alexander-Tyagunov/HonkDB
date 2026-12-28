@@ -87,6 +87,10 @@ Only `honk serve`, `honk web`, `honk frames` and `honk views` use the network. [
   an answer tells nothing about a token. A removed token stops at its next request. A write that waited for others looks at its rights again
   before it starts, and a long request each second. An address that
   sends many wrong tokens must wait, and the log has one line for many of them.
+- **The Docker image is only for local development.** In the container, the server listens on all addresses without TLS, because Docker can publish only such a
+  port. So `-p 127.0.0.1:7600:7600` is what keeps it on this computer, and nothing in the container can check it. Without `127.0.0.1`, other computers reach the port
+  and can read tokens on the way. A request for data still needs a token, there is none until somebody makes it, and a client that uses the address of the computer
+  gets the status 421. The image has no shell, runs as the user 65532 and works with a file system that it cannot change and without capabilities.
 - TLS 1.2 and 1.3 come from `rustls` with `aws-lc-rs`. A client that supports it gets a key exchange
   that a quantum computer cannot break (X25519MLKEM768).
 - HTTP/1.1 only, so attacks on the streams of HTTP/2 cannot occur. Requests from a web page (with an

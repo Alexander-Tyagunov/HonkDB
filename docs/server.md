@@ -596,37 +596,10 @@ honk restore shop-20261223T055451Z.honk shop.honk --replace
 This checks the backup before it changes anything, and keeps the earlier database as
 `shop.honk.before-restore`.
 
-## Docker for local development
+## Docker
 
-Use Docker to try the server on your own computer, or to develop a program with it. **For production, install the server on the machine as a service**:
-see [Ubuntu and Debian](install.md#ubuntu-and-debian), and [Install in a cloud](deploy.md).
-
-There is no public image. This one has only the program, runs as user 65532 and keeps its data in `/data`:
-
-```bash
-docker build --build-arg HONK_COMMIT="$(git rev-parse HEAD)" -t honkdb .
-```
-
-The build cannot see the repository, so it gets the commit as an argument. `docker run --rm honkdb --version` shows it.
-Without the argument, it shows `unknown`.
-
-```bash
-docker run --rm -v honk:/data honkdb demo /data/main.honk
-```
-
-```bash
-docker run -d --name honk --read-only --cap-drop ALL --security-opt no-new-privileges --memory 1g --restart unless-stopped --stop-timeout 40 -p 127.0.0.1:7600:7600 -v honk:/data honkdb serve /data/main.honk --listen 0.0.0.0:7600 --without-tls
-```
-
-Make a token in a file, as in [Tokens](#tokens):
-
-```bash
-(umask 077 && set -C && f=~/.honk/main.header && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(docker exec honk honk user add /data/main.honk reader --role read)" && printf 'Authorization: Bearer %s\n' "$token" > "$f")
-```
-
-In a container, `127.0.0.1` is the container itself, so the server listens on all addresses there.
-The part `-p 127.0.0.1:7600:7600` keeps it private to the computer, so `--without-tls` sends nothing over a
-network here. Do not remove `127.0.0.1` from it without TLS.
+[Docker for local development](docker.md) starts the server in a container on your own computer. For production, install it on the machine as a service: see
+[Ubuntu and Debian](install.md#ubuntu-and-debian), and [Install in a cloud](deploy.md).
 
 On Linux, the server refuses NFS, SMB, FUSE and similar disks, because a lock or a sync can fail
 there without an error. Use a local disk or a block volume of the cloud.

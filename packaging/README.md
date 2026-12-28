@@ -9,7 +9,7 @@ How HonkDB gets to a computer, and why. [docs/install.md](../docs/install.md) is
 | `deb/`: a Debian package with the server, the backup and the key as services | built for arm64 and amd64, tested in containers, and on Google Cloud with Debian 12: an earlier build for amd64, and the one of now for arm64 |
 | `cloud/`: one command that makes a machine for HonkDB in Google Cloud, with the Debian package | made one machine on 2026-12-27, with sample data. Since then it hides the errors of a machine that still starts, and works with the Bash of macOS. These two changes ran only in the test without a cloud |
 | `cloud/create-aws.sh` with `cloud/aws.yaml`: the same for AWS | **never ran on AWS**, only in tests without an account, see below |
-| `Dockerfile`: an image with the server | exists |
+| `Dockerfile` and `docker/`: an image with the server, only for local development | built from the programs of a release, and tested in containers. See [the tests](#tests-of-the-docker-image) |
 | An image with the web app, for the administration | waits, see below |
 | A package for Amazon Linux and Fedora (`.rpm`) | later, with the same service |
 | `windows/`: a test of the command from the archive for Windows | see the state in [release-ready.md](../docs/release-ready.md) |
@@ -84,6 +84,17 @@ Each test needs a new container or machine, with systemd if the test does not sa
 
 [deb/test/service.sh](deb/test/service.sh) has the tests that need systemd, for a new container. It removes
 `/usr/sbin/policy-rc.d` there first, because the image of Ubuntu forbids that packages start services.
+
+## Tests of the Docker image
+
+`docker/build.sh` takes the two programs of a release, so the image has the same bytes as the downloads. `docker/release.sha256` has their checksums, from our
+own build. `docker/start.rs` is the first program in the container. It is there because the image has no shell.
+
+[docker/test.sh](docker/test.sh) tests an image, and removes what it makes: the start with one command, the health check, no access without a token, a stop, a
+kill, a new container with the old volume, a second server, no TLS without the option for it, a folder without rights, and three starts at the same time with one
+empty volume. `scripts/check-all.sh image` runs it with an image from the source.
+
+The workflow **Docker image** does the same with the files of the public release, and publishes the image when the owner says yes.
 
 ## Tests of the setup for a cloud
 

@@ -1,0 +1,76 @@
+# Makes the Docker image from the files of the public release, and tests it. It starts only by hand.
+#
+# With "publish", the second job makes the same image again for both platforms and sends it to the registry of
+# GitHub, with the token of the run. It waits for a yes in the environment "release".
+name: Docker image
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the image
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency: docker
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Load the files of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: packaging/docker/load-release.sh "$RUNNER_TEMP/release"
+      - name: Build and test
+        run: |
+          case $(uname -m) in aarch64) platform=linux/arm64 ;; *) platform=linux/amd64 ;; esac
+          IMAGE=honkdb packaging/docker/build.sh "$RUNNER_TEMP/release" --platform "$platform" --load -t honkdb:test
+          packaging/docker/test.sh honkdb:test
+
+  publish:
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # GitHub makes a missing environment without any protection. The owner sets this variable
+      # in the environment, after its reviewer and its branch.
+      - name: Stop when the environment is not ready
+        env:
+          READY: ${{ vars.RELEASE_READY }}
+        run: test "$READY" = yes
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Load the files of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: packaging/docker/load-release.sh "$RUNNER_TEMP/release"
+      # The builder of Docker itself cannot make one image for two platforms.
+      - name: Start a builder
+        run: docker buildx create --use --driver docker-container --driver-opt "image=$BUILDKIT"
+        env:
+          BUILDKIT: moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+      - name: Build and publish
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          packaging/docker/build.sh "$RUNNER_TEMP/release" --platform linux/amd64,linux/arm64 \
+            -t ghcr.io/alexander-tyagunov/honkdb:latest --output type=registry,rewrite-timestamp=true
+          docker logout ghcr.io

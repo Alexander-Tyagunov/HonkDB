@@ -7,7 +7,7 @@ makes the files on your own computer, see [Releases](releases.md#make-a-release)
 | --- | --- |
 | The app and the command on a Mac | the disk image |
 | A server for production, on a Linux machine | the Debian package. [Install in a cloud](deploy.md) has all steps for AWS, Google Cloud and Azure |
-| A server to try or to develop with, in Docker | [an image that you build](server.md#docker-for-local-development) |
+| A server to try or to develop with, in Docker | [the image](docker.md) |
 
 ## Mac with an Apple processor
 

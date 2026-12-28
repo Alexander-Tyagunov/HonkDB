@@ -1,0 +1,34 @@
+# HonkDB for local development:   docker compose up -d --wait
+#
+# To use this for your project, copy the service "honk" and the volume into its compose.yaml. The first start makes an
+# empty database in the volume. Nobody can sign in until you make a token, see docs/docker.md:
+#
+#   docker compose exec -T honk honk user add /data/main.honk app --role write
+services:
+  honk:
+    image: ghcr.io/alexander-tyagunov/honkdb:0.3.0
+    # Keep 127.0.0.1 here. The server has no TLS, and without this address other computers can reach the port.
+    ports:
+      - "127.0.0.1:7600:7600"
+    volumes:
+      - honk:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    restart: unless-stopped
+    # A query can take 30 s, and the server finishes it before it stops.
+    stop_grace_period: 40s
+
+  # Your own program in a container uses the network of the database. Its address is then http://127.0.0.1:7600, as on
+  # your computer: the clients of HonkDB send no token over plain http to another address. Its ports go to "honk" above.
+  #
+  # app:
+  #   build: .
+  #   network_mode: "service:honk"
+  #   depends_on:
+  #     honk:
+  #       condition: service_healthy
+
+volumes:
+  honk:
