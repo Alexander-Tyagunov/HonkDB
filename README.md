@@ -220,10 +220,10 @@ says what to do then. Try it with a copy of your data first.
 
 | Part | State |
 | --- | --- |
-| macOS on Apple silicon | all tests of 0.3.0 passed on a real Mac, those of the web app in Chrome. Nobody has tested the final desktop app by hand yet |
-| Linux on x86-64 | all tests of 0.3.0 ran in a cloud, in containers and a virtual machine |
+| macOS on Apple silicon | the automatic tests of 0.4.0 passed on a real Mac, those of the web app in Chrome. Nobody has tested the final desktop app by hand yet |
+| Linux on x86-64 | the automatic tests of 0.4.0 passed in a cloud, in containers and a virtual machine |
 | Linux on ARM | the programs of 0.3.0 work in containers with Ubuntu 22.04 and Debian 12. **Not all tests ran there with this version** |
-| Windows | **no download yet**, because the automatic tests found faults there |
+| Windows | **no download yet**. The automatic tests of 0.3.0 found faults there. They are corrected, but the tests have not run there again |
 | Google Cloud | 0.2.0 and the update to 0.3.0 tried in December 2026, with sample data on one ARM machine with Debian 12. **Not tried open to the internet** |
 | AWS and Azure | the guides are there, and **nobody has tried them in an account** |
 | Encryption of the file | **experimental**. No cryptographer has reviewed it |
