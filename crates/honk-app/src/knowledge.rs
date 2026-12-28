@@ -18,7 +18,7 @@ use honk_core::{Note, NoteRight, Recall};
 use crate::app::Action;
 use crate::cited::plain_line;
 use crate::data::{Database, Snapshot};
-use crate::grid::{self, record_name, start_of, with_separators};
+use crate::grid::{self, name_in, record_name, start_of, with_separators};
 use crate::notes::{About, NoteForm, Spot, readers};
 use crate::scene::{Camera, Vec3};
 use crate::task::{Task, finished};
@@ -96,6 +96,8 @@ pub struct Knowledge {
     pointed: Option<usize>,
     /// The names in the last picture, and their nodes.
     names: Vec<(Rect, usize)>,
+    /// The panels over the last picture. No name goes under them.
+    panels: Vec<Rect>,
     /// Turn, tilt, distance, and the point in the middle: now, and where the camera goes.
     now: [f32; 6],
     goal: [f32; 6],
@@ -132,6 +134,7 @@ impl Default for Knowledge {
             selected: None,
             pointed: None,
             names: Vec::new(),
+            panels: Vec::new(),
             now: [goal[0] - 0.9, goal[1] + 0.2, goal[2] * 1.25, 0.0, 0.0, 0.0],
             goal,
             gathered: None,

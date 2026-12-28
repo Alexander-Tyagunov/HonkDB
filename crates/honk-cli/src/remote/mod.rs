@@ -177,8 +177,8 @@ impl Place {
     pub fn needs_ssh(&self) -> Result<()> {
         if !matches!(self.address, Address::Ssh(_)) {
             bail!(
-                "this needs the file or ssh://HOST. For a server on this computer, `honk web` gives \
-                 people a web page"
+                "this needs the file, ssh://HOST, or a server that this computer joined with honk login \
+                 add. For other people, `honk web` gives a web page"
             );
         }
         Ok(())

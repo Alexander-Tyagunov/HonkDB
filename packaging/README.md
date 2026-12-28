@@ -12,7 +12,7 @@ How HonkDB gets to a computer, and why. [docs/install.md](../docs/install.md) is
 | `Dockerfile`: an image with the server | exists |
 | An image with the web app, for the administration | waits, see below |
 | A package for Amazon Linux and Fedora (`.rpm`) | later, with the same service |
-| Windows | no build. Nothing has run there since the server exists |
+| `windows/`: a test of the command from the archive for Windows | see the state in [release-ready.md](../docs/release-ready.md) |
 
 ## Rules for each package
 

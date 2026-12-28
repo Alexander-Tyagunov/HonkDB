@@ -237,6 +237,9 @@ request with the same key gets the first answer again, with the header `Honk-Rep
 database any more.** Make a backup before it when you perhaps need the older version.
 Each answer also has `Honk-Request-Id`, and the log has the same `id`.
 
+A program that has the token of an admin but does not need its rights can send the header `Honk-Most: write`. The server then does no more
+for this request than for a token with the role `write`. Each other value is an error, and the header never gives a right. It is a draft.
+
 ## Files
 
 A record with a field of the type `file` must exist first. To send a file, a client needs the role `write`. This makes a
@@ -438,7 +441,8 @@ honk shell unix:$HOME/.honk-run --login anna
 
 Without an entry in the key ring, the command asks for a [token](#tokens), or reads it from the private file of `--token-file FILE`. Your role at the
 server decides what you can read and change.
-The addresses work with the commands of the next section, but not with `honk web-view`. Without a port, it is 7600.
+The addresses work with the commands of the next section. `honk web-view` takes only `unix:` and `https://` here, and only after this computer
+[joined the server](users.md#your-key-ring). Without a port, it is 7600.
 
 - **At `http://`, nothing proves which program answers.** While your server is stopped, another user of the computer can take the port, and
   then gets your token. A socket and a certificate prevent this. So nobody can sign in with a key ring over `http://`.
@@ -509,7 +513,13 @@ Some things to know:
 ### In the desktop app
 
 On macOS and Linux, the desktop app opens the same database in its own windows: select **Connect to a cloud database** on the
-start page or under **Add a database**. It asks for these values:
+start page or under **Add a database**.
+
+**With your key ring:** the page lists each server that this computer [joined](users.md#your-key-ring), also one on this computer. Select one and type the password of your key
+ring. You type it one time, and the other databases of the key ring then open with a click. The key ring closes with the app, and after 30 minutes in which you open
+no database with it. A database that is open stays open. An admin can do no more here than with the role `write`. To change users, use [the Web view or `honk user`](users.md).
+
+**With a token:** write these values:
 
 | Field | Value |
 | --- | --- |
@@ -533,8 +543,9 @@ can also add, change and delete records. For all other changes, such as an impor
 - When no answer comes to a change, the app says that nobody knows if it was saved. It never sends the change again. Load the
   record again before you try once more.
 - When the connection ends, the data that you see stays. **Connect again** asks for the token again, because the app keeps no token.
+  With the key ring, it asks for nothing, or for the password of the key ring.
 - The app keeps the address, the port and the certificate in [its list of databases](install.md#several-databases-in-one-window), so
-  after its next start you give only the token.
+  after its next start you give only the token. For a database of the key ring, it keeps the address and your name there.
 - An app from the Finder does not have the `PATH` of your terminal. When `~/.ssh/config` has a `ProxyCommand`, write its program with the
   full path.
 

@@ -10,8 +10,9 @@ use std::io::Write;
 use std::process::{Output, Stdio};
 use std::sync::atomic::Ordering;
 
+use common::secure::Secure;
 use common::shop::{HOST, Shop, false_server, text, until};
-use common::typed::{RING, Secure};
+use common::typed::RING;
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value as Json, json};
 

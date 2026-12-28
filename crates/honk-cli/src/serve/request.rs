@@ -15,6 +15,7 @@ use hyper::{Request, Response, StatusCode};
 use tokio::sync::watch;
 
 use super::api::{self, App};
+use super::confirm::MOST_ROLE;
 use super::errors::{self, Code, wants_values};
 use super::guard;
 use super::held::Held;
@@ -246,12 +247,13 @@ async fn check_and_run(
     let mut request_place = None;
     if let Some(needed) = role {
         let token = login(app, peer.from, &parts, seen)?;
-        let user = app.limits.user(&token.id, token.role == Role::Admin);
+        let role = role_of(&parts, &token)?;
+        let user = app.limits.user(&token.id, role == Role::Admin);
         seen.name = Some(token.name.clone());
         seen.user = Some(Arc::clone(&user));
         // Each token can ask what it is, and each person can sign and renew the own keys.
         let is_for_all = matches!(route, Route::Info | Route::Sign | Route::Renew);
-        if !token.role.permits(needed) && !is_for_all {
+        if !role.permits(needed) && !is_for_all {
             let message = format!("this needs a token with the role {needed:?}").to_lowercase();
             return Err(Reply::error(Code::FORBIDDEN, &message));
         }
@@ -274,9 +276,8 @@ async fn check_and_run(
         if request_place.is_none() {
             return Err(Reply::busy());
         }
-        let is_owner = token.role == Role::Admin;
+        let is_owner = role == Role::Admin;
         let sight = token.sight();
-        let role = token.role;
         let stops = vec![Arc::clone(&cancel), Arc::clone(&app.is_stopping)];
         let name = token.name.clone();
         let (token, schema_turn) = (Arc::new(token), user.schema_turn.clone());
@@ -398,6 +399,17 @@ fn login(app: &Arc<App>, from: IpAddr, parts: &Parts, seen: &mut Seen) -> Step<S
     }
     let message = "send one valid token: Authorization: Bearer hnk_...";
     Err(Reply::error(Code::UNAUTHORIZED, message))
+}
+
+/// The role for this request: the one of the token, or less when the client wants that.
+fn role_of(parts: &Parts, token: &Signed) -> Step<Role> {
+    let mut values = parts.headers.get_all(MOST_ROLE).iter();
+    let Some(value) = values.next() else { return Ok(token.role) };
+    if value.as_bytes() != b"write" || values.next().is_some() {
+        let message = "Honk-Most can be there one time, with the value write";
+        return Err(Reply::error(Code::INVALID_REQUEST, message));
+    }
+    Ok(if token.role == Role::Admin { Role::Write } else { token.role })
 }
 
 /// Writes the day of the first request of a day into the file of the users. The request does not wait,

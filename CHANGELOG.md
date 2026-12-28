@@ -6,7 +6,7 @@ The version numbers follow [semantic versioning](https://semver.org). Before 1.0
 The format of a file has its own number and its own list of features, see [docs/format.md](docs/format.md). A
 program never writes a file that it does not know, and `honk upgrade` keeps the earlier file.
 
-## Not released: after 0.2.0
+## 0.3.0
 
 New in HonkQuery:
 
@@ -51,6 +51,11 @@ New in the command and the server:
 - `honk web-view shop.honk office.honk` opens several databases with one command. You sign in one time, on a start page that lists them. Each database has its own
   page and its own process, and a sign-out ends all of them, see
   [Open several databases](docs/web.md#open-several-databases).
+- **Users** in the Web view adds, changes and removes the people and apps of a database on this computer, also with access to only some collections, see
+  [People and apps in the Web view](docs/web.md#people-and-apps-in-the-web-view). Only `honk user` makes or changes an admin.
+- `honk web-view` opens all databases of your key ring with one password, which you type on the start page. An admin changes the users of a server there too,
+  see [Open a database on another computer](docs/web.md#open-a-database-on-another-computer). The new header `Honk-Most: write` limits a request, and is a draft.
+- The desktop app lists the servers of your key ring under **Connect to a cloud database**, also those on this computer, and opens all of them with one password.
 - `honk shell` and the new command `honk write` change records with a line of HonkQuery, such as
   `update orders where id = 7 set status = "paid"`, in a file and with `ssh://HOST`, see
   [Change records](docs/commands.md#change-records). In `/v1/write`, this is the operation `run`, which is a draft.
@@ -109,6 +114,10 @@ New in the desktop app:
   gets, in their order. A record and a table show which notes there are, and you can add, correct and delete one, see
   [the memory](docs/memory.md#see-and-correct-the-notes-in-the-desktop-app). It works for a database file, and not yet over SSH.
   The app has the same small model as the command, so it is 23 MB larger too, and its questions find the same notes.
+- When changes that are not saved stop another action, the reason is over the form, and not at its end. Fields differ more from what is behind them, here and in the
+  web app. A name that is too long for its line ends with `…`, and the pointer shows all of it.
+- The app keeps the theme that you select, also after a restart. **Use the theme of the system** in **Go to** goes back to the one of your computer, which is also the
+  one without a choice. After you close a database, the window shows another one that is open.
 - When a crash stopped an export, its part `FILE.part` stays and stops the next export to that file. The error now says so, and what to do.
 - The app has a new look: a quiet warm gray in place of the dark purple, one sheet for the content, and red only on the main button and on the
   answer of a chart. Exported pages have the same colors.

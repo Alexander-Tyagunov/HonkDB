@@ -8,8 +8,9 @@ mod common;
 use std::fs;
 use std::process::Output;
 
+use common::secure::Secure;
 use common::shop::{HOST, text};
-use common::typed::{RING, Secure};
+use common::typed::RING;
 
 fn good(output: &Output) -> String {
     assert!(output.status.success(), "{output:?}");

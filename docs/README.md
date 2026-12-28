@@ -50,19 +50,19 @@ An agent reads the same pages through [llms.txt](llms.txt).
 - [Problems](problems.md): the messages of the program, their reasons and what to do.
 - [Encryption](encryption.md): encrypt the file, which is experimental, and what this does not protect.
 - [Security](../SECURITY.md): what the program protects, against what, and what stays your task.
-- [Releases](releases.md): check the signature of a download.
+- [Releases](releases.md): check a download.
 
 ## For contributors
 
 - [Writing guide](writing-guide.md): the rules for documents, web pages and examples.
 - [Documents for agents](agent-docs.md): the format of `llms.txt` and `agent/docs.json`.
 - [API contract](api/README.md): what `honk serve` must do, for the authors of SDKs. The server does not do all of it yet.
-- [Pages for the SDKs](sdk/README.md): what the documents of each SDK must cover. None has a release yet.
-- [Go](sdk/go.md): what the client for Go does, its Go versions, and how to keep the token safe. It has no release yet.
-- [Java](sdk/java.md): what the client for Java does, its Java versions, and how to keep the token safe. It has no release yet.
-- [Python](sdk/python.md): what the client for Python does, its Python versions, and how to keep the token safe. It has no release yet.
-- [JavaScript and TypeScript](sdk/javascript.md): what the client for Node.js does, its Node.js versions, and how to keep the token safe. It has no release yet.
-- [Rust](sdk/rust.md): what the client for Rust does, its Rust versions, and how to keep the token safe. It has no release yet.
+- [Pages for the SDKs](sdk/README.md): what the documents of each SDK must cover.
+- [Go](sdk/go.md): what the client for Go does, its Go versions, and how to keep the token safe.
+- [Java](sdk/java.md): what the client for Java does, its Java versions, and how to keep the token safe.
+- [Python](sdk/python.md): what the client for Python does, its Python versions, and how to keep the token safe.
+- [JavaScript and TypeScript](sdk/javascript.md): what the client for Node.js does, its Node.js versions, and how to keep the token safe.
+- [Rust](sdk/rust.md): what the client for Rust does, its Rust versions, and how to keep the token safe.
 - [File format](format.md): each byte of the file.
 - [Release-ready](release-ready.md): the definition of a release, with proofs.
 - [Business features](business-features.md): the plan of the features, with sources. Some do not exist yet.

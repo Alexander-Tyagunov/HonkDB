@@ -77,8 +77,12 @@ impl List {
 
 /// A page shows a name between its own texts, so nothing in it can hide or turn them around.
 pub fn name(text: &str) -> String {
-    let shown = text.chars().take(MOST_NAME);
-    shown.map(|c| if is_hidden(c) { char::REPLACEMENT_CHARACTER } else { c }).collect()
+    shown(text).chars().take(MOST_NAME).collect()
+}
+
+/// The text with a visible sign in the place of each hidden character.
+pub fn shown(text: &str) -> String {
+    text.chars().map(|c| if is_hidden(c) { char::REPLACEMENT_CHARACTER } else { c }).collect()
 }
 
 fn is_hidden(c: char) -> bool {
@@ -165,7 +169,7 @@ mod tests {
             [("\"here\":1", "\"here\":-1"), ("\"here\"", "\"more\":1,\"here\""), ("}\n", "}")]
         {
             let bad = text.replace(from, to);
-            assert!(bad != text && Down::read(bad.as_bytes()).is_err(), "{bad}");
+            assert!(bad != *text && Down::read(bad.as_bytes()).is_err(), "{bad}");
         }
     }
 

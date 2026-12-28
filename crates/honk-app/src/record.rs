@@ -69,6 +69,8 @@ pub struct RecordPanel {
     /// Shows very long texts complete.
     has_long_texts: bool,
     error: Option<String>,
+    /// The person tried something that these changes stop.
+    is_warned: bool,
     /// The notes of agents about this record.
     pub notes: RecordNotes,
     /// The change that could not be taken back, and why.
@@ -101,6 +103,7 @@ impl RecordPanel {
             asks_delete: None,
             has_long_texts: false,
             error: None,
+            is_warned: false,
             notes: RecordNotes::default(),
             undo_error: None,
         }
@@ -169,6 +172,7 @@ impl RecordPanel {
         self.draft = Some(self.start.iter().map(|(text, _)| text.clone()).collect());
         self.changed.clear();
         self.files.clear();
+        self.is_warned = false;
         self.error = None;
     }
 
@@ -222,13 +226,7 @@ impl RecordPanel {
 
     /// Tells the user why another record does not open.
     pub fn warn_unsaved(&mut self) {
-        let is_sending = self.sending.is_some();
-        let text = if is_sending {
-            "Wait for the answer."
-        } else {
-            "Save or discard these changes first."
-        };
-        self.error = Some(text.into());
+        self.is_warned = true;
     }
 
     pub fn show(&mut self, ui: &mut Ui, db: &Database, snapshot: &Snapshot) -> PanelAnswer {
@@ -243,6 +241,12 @@ impl RecordPanel {
         };
         let ask = self.show_head(ui, snapshot, &mut answer);
         ui.add_space(6.0);
+        self.is_warned &= self.is_editing();
+        if self.is_warned {
+            // A long form can hide its end, so this stays over it.
+            problem(ui, if self.sending.is_some() { WAIT } else { UNSAVED });
+            ui.add_space(6.0);
+        }
         ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if self.draft.is_some() {
                 self.take_new_fields(snapshot, schema);
@@ -707,6 +711,9 @@ fn choice_picker(ui: &mut Ui, name: &str, choices: &Choices, text: &mut String) 
     chooser.selected_text(shown).show_ui(ui, options).response
 }
 
+/// What a person reads when the changes in the form stop something else.
+pub const UNSAVED: &str = "Save or discard these changes first.";
+const WAIT: &str = "Wait for the answer.";
 const CHANGED: &str = "Nothing was saved: this record changed while you edited it. The form marks \
     each field that changed. Save again to replace it with your edits, or discard them.";
 const NEW_VALUE: &str = "Changed while you edited. This is the new value.";

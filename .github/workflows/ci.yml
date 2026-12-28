@@ -1,12 +1,16 @@
 name: CI
 
+# Runs cost money while the repository is private, so they start only by hand until it is public. Then put this under
+# "on", and switch the workflow on at Actions > CI:
+#
+#   push:
+#     branches: [main]
+#   pull_request:
+#   schedule:
+#     # Each day, because a new advisory can be about a version that did not change.
+#     - cron: "17 5 * * *"
 on:
-  push:
-    branches: [main, "m[0-9]*"]
-  pull_request:
-  schedule:
-    # Each day, because a new advisory can be about a version that did not change.
-    - cron: "17 5 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,7 +27,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
+      # Git for Windows writes other ends of lines, and the documents in the program must be the same everywhere.
+      - name: Keep the ends of the lines
+        run: git config --global core.autocrlf false
       # Version 7 can read a repository with SHA-256 object names.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -43,6 +51,7 @@ jobs:
 
   dependencies:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -56,6 +65,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

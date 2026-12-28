@@ -83,6 +83,14 @@ pub fn record_name(snapshot: &Snapshot, collection: &str, id: i64) -> String {
     name().unwrap_or_else(|| format!("{collection} {id}"))
 }
 
+/// The name of a record and its collection. A record without a name has the collection in its name.
+pub fn name_in(name: &str, collection: &str, id: u64) -> String {
+    if name == format!("{collection} {id}") {
+        return name.to_owned();
+    }
+    format!("{name} in {collection}")
+}
+
 /// Shows one value. A link shows the name of its record, and a click opens the record.
 pub fn cell(ui: &mut Ui, snapshot: &Snapshot, value: &Value<'_>, ty: &Type) -> Option<Action> {
     cell_in(ui, snapshot, zone(snapshot), (value, ty))

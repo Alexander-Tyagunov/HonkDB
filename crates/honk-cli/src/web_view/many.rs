@@ -26,12 +26,17 @@ use zeroize::Zeroizing;
 use super::{Args, NAME, hangup, input_end, show_browser, start_page, tell};
 use crate::folder::Folder;
 use crate::key::KeyArgs;
+use crate::remote::Place;
 use crate::remote::address::{Address, is_remote};
+use crate::remote::client;
+use crate::ring::file::{self, Entry};
 use crate::serve::stop_signal;
 use crate::token::{hex, random};
 use crate::web::databases::{self, MOST, MOST_LINE, Shown};
 use crate::web::home::message::{self, Down, MOST_UP, Up};
-use crate::web::home::{Home, Side};
+use crate::web::home::ring::Joined;
+use crate::web::home::{Home, Side, Way};
+use crate::web::identity::Server;
 use crate::web::{self, StartPage};
 use crate::{log, term};
 
@@ -39,13 +44,15 @@ use crate::{log, term};
 const STOP_TIME: Duration = Duration::from_secs(15);
 /// A process whose output closed has this time to end by itself.
 const LAST_TIME: Duration = Duration::from_secs(2);
-const ONLY_SSH: &str = "this command opens files and ssh://HOST. For a server on this computer, \
-                        `honk web` gives people a web page";
+const NOT_JOINED: &str = "this command opens files, ssh://HOST, and each server that this computer joined \
+                          with honk login add";
 
 /// What a process tells when a browser can open its page.
 #[derive(Deserialize)]
 struct Told {
     link: String,
+    /// The folder with the socket of `ssh`, for a server on another computer.
+    folder: Option<PathBuf>,
 }
 
 /// The process of one database.
@@ -54,6 +61,7 @@ struct Started {
     input: ChildStdin,
     output: BufReader<ChildStdout>,
     address: String,
+    folder: Option<PathBuf>,
 }
 
 pub fn run(args: &Args, key: &KeyArgs, is_told: &mut bool) -> Result<()> {
@@ -65,15 +73,26 @@ pub fn run(args: &Args, key: &KeyArgs, is_told: &mut bool) -> Result<()> {
         bail!("one command opens at most {MOST} databases");
     }
     let names = names(&args.dbs)?;
+    let joined = args.dbs.iter().map(|db| args.joined(db)).collect::<Result<Vec<_>>>()?;
     let remotes = args.dbs.iter().filter(|db| is_remote(db)).count();
+    let mut has_unknown = false;
+    for (db, _) in
+        args.dbs.iter().zip(&joined).filter(|(db, joined)| is_remote(db) && joined.is_none())
+    {
+        // Nothing starts then, not even the files before this one.
+        if !matches!(Address::read(db)?, Some((Address::Ssh(_), _))) {
+            bail!(NOT_JOINED);
+        }
+        has_unknown = true;
+    }
     let (key, remote) = (key.again()?, args.remote.again());
     // A token is for one server, and its user and certificate too.
     if !remote.is_empty() && remotes != 1 {
         bail!(
-            "--token-file, --login, --server-cert and --server-port need exactly one ssh://HOST here"
+            "--token-file, --login, --server-cert and --server-port need exactly one server here"
         );
     }
-    if args.app && remotes > 0 && !args.remote.has_token() {
+    if args.app && has_unknown && !args.remote.has_token() {
         bail!("--app with ssh:// needs --token-file, because it asks nothing");
     }
     if !key.is_empty() && remotes == args.dbs.len() {
@@ -104,11 +123,14 @@ pub fn run(args: &Args, key: &KeyArgs, is_told: &mut bool) -> Result<()> {
                 Ok(started) => all.push(started),
                 Err(error) => {
                     end(all).await;
+                    if names.len() == 1 {
+                        return Err(error);
+                    }
                     return Err(error.context(format!("{name} did not start, so all stopped")));
                 }
             }
         }
-        serve(args, all, &names, is_told).await
+        serve(args, all, joined, &names, is_told).await
     })
 }
 
@@ -136,19 +158,34 @@ async fn begin(mut command: Command) -> Result<Started> {
     if !databases::is_address(&told.link) {
         bail!("the process gave no address");
     }
-    Ok(Started { child, input, output, address: told.link })
+    Ok(Started { child, input, output, address: told.link, folder: told.folder })
 }
 
 /// Has the start page until a signal or the end of the last database.
-async fn serve(args: &Args, all: Vec<Started>, names: &[String], is_told: &mut bool) -> Result<()> {
-    let shown = all.iter().zip(names).map(|(started, name)| Shown {
-        name: name.clone(),
-        address: Some(started.address.clone()),
-    });
+async fn serve(
+    args: &Args,
+    all: Vec<Started>,
+    joined: Vec<Option<(Place, Entry)>>,
+    names: &[String],
+    is_told: &mut bool,
+) -> Result<()> {
+    let mut shown = Vec::new();
+    let ways = all.iter().zip(&args.dbs).zip(joined);
+    let ways = ways.map(|((started, db), joined)| way(started, db, joined));
+    let ways = match ways.collect::<Result<Vec<_>>>() {
+        Ok(ways) => ways,
+        Err(error) => {
+            end(all).await;
+            return Err(error);
+        }
+    };
+    for ((started, name), way) in all.iter().zip(names).zip(ways) {
+        shown.push((Shown { name: name.clone(), address: Some(started.address.clone()) }, way));
+    }
     // Before the folder is there and the person knows the address.
     let (signal, hangup) = (stop_signal(), hangup());
     let password = Zeroizing::new(hex(&random::<16>()?));
-    let opened = StartPage::open(NAME, &password, shown.collect());
+    let opened = StartPage::open(NAME, &password, shown);
     let opened = opened.and_then(|opened| Ok((opened, Folder::new(&std::env::temp_dir())?)));
     let ((page, sides), folder) = match opened {
         Ok(opened) => opened,
@@ -194,6 +231,24 @@ async fn serve(args: &Args, all: Vec<Started>, names: &[String], is_told: &mut b
     ending.send_replace(true);
     while running.join_next().await.is_some() {}
     result
+}
+
+/// How the start page changes the users of a database. For a server from the key ring, it makes its own
+/// connections, so the process of the database never sees a new token or a signature.
+fn way(started: &Started, db: &Path, joined: Option<(Place, Entry)>) -> Result<Way> {
+    let Some((place, entry)) = joined else {
+        return Ok(if is_remote(db) { Way::Token } else { Way::File(db.to_owned()) });
+    };
+    let certificate = client::certificate_of(&entry, &place)?;
+    let server = match &place.address {
+        Address::Ssh(_) => {
+            let folder = started.folder.clone().context("there is no connection of ssh")?;
+            Server::tunnel(folder, certificate)?
+        }
+        Address::Socket(folder) => Server::socket(folder.clone())?,
+        Address::Here(here) => Server::here(here.port, certificate)?,
+    };
+    Ok(Way::Joined(Arc::new(Joined::new(file::place()?, entry.of, server))))
 }
 
 /// Tells the person about each database that stops, and ends after the last one.
@@ -303,8 +358,7 @@ fn names(dbs: &[PathBuf]) -> Result<Vec<String>> {
     for db in dbs {
         short.push(match Address::read(db)? {
             Some((Address::Ssh(host), _)) => host.name,
-            // Nothing starts then, not even the files before this one.
-            Some(_) => bail!(ONLY_SSH),
+            Some((address, _)) => address.name(),
             None => db.file_stem().unwrap_or(db.as_os_str()).to_string_lossy().into_owned(),
         });
     }
@@ -331,10 +385,10 @@ mod tests {
             ["a/shop.honk", "b/shop.honk", "x\u{fffd}y"]
         );
         assert!(names(&["shop.honk", "shop.honk"]).is_err());
-        for other in
-            ["ssh://me:secret@lab", "unix:run", "http://127.0.0.1", "https://localhost:7600"]
-        {
-            assert!(names(&["shop.honk", other]).is_err(), "{other}");
-        }
+        assert_eq!(
+            names(&["unix:run", "https://localhost:7600"]).unwrap(),
+            ["run", "127.0.0.1:7600"]
+        );
+        assert!(names(&["shop.honk", "ssh://me:secret@lab"]).is_err());
     }
 }

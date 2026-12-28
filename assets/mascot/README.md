@@ -1,6 +1,7 @@
 # HonkDB mascot
 
-- `goose-1024.png`: the goose, on the start screen, on empty pages and in the README. It works on dark and light.
+- `goose-1024.png`: the goose, on the start screen and on empty pages. It works on dark and light.
+- `../banner.webp`: the goose with a title, 1760 by 560 px, at the top of the README.
 - `app-icon-*.png`: the icon. From 128 px on it shows the face of the 3D model. Do not make the large picture smaller than 128 px,
   because the face gets lost: the 64 px icon comes from `app-icon-small.svg`, and 16 and 32 px from `app-icon-tiny.svg`.
 - `HonkDB.icns`: the icon of the app for macOS, with the same drawings.

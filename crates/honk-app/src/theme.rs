@@ -191,6 +191,8 @@ fn visuals(theme: Theme, p: &Palette) -> Visuals {
     v.window_shadow = shadow(p, 48);
     v.popup_shadow = shadow(p, 28);
     v.extreme_bg_color = p.quiet;
+    // The quiet gray is nearly the one of a dialog, so a person would not see where a field is.
+    v.text_edit_bg_color = Some(p.lit);
     v.faint_bg_color = p.line.gamma_multiply(0.25);
     v.override_text_color = Some(p.ink);
     v.weak_text_color = Some(p.muted);

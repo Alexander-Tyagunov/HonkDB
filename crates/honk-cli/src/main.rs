@@ -233,6 +233,10 @@ enum Command {
     #[cfg(unix)]
     #[command(hide = true)]
     AppLink(remote::link::Args),
+    /// Opens the key ring for the desktop app. Only the app starts this
+    #[cfg(unix)]
+    #[command(hide = true)]
+    AppRing,
     /// Open the Web view of a database: the web app in the browser of this computer, without an account
     #[cfg(unix)]
     WebView(web_view::Args),
@@ -341,7 +345,7 @@ fn main() -> ExitCode {
     let needs_key = needs_key
         && match &command {
             Command::SshGuard(_) => false,
-            Command::WebView(args) => !args.is_many(),
+            Command::WebView(args) => !args.is_many(&key),
             _ => true,
         };
     let loaded = match (needs_key, is_remote) {
@@ -379,6 +383,8 @@ fn run(command: Command, key: &key::KeyArgs) -> Result<ExitCode> {
         Command::SshGuard(args) => return remote::tunnel::guard(&args),
         #[cfg(unix)]
         Command::AppLink(args) => return remote::link::run(&args),
+        #[cfg(unix)]
+        Command::AppRing => return ring::for_app::run(),
         Command::Describe { db, remote } => {
             if let Some(place) = remote.place(&db)? {
                 return remote::run(place, Task::Describe);

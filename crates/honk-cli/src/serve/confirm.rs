@@ -24,6 +24,8 @@ use crate::users::Signed;
 
 /// It has the value, a dot, and the signature as 128 hexadecimal digits.
 pub const HEADER: &str = "honk-signature";
+/// A client that shows pages in a browser asks for no more than `write` with it, also for an admin.
+pub const MOST_ROLE: &str = "honk-most";
 const LIFE: Duration = Duration::from_secs(2 * 60);
 /// The values that one user can have at one time. A new one takes the place of the oldest.
 const MAX_VALUES: usize = 16;

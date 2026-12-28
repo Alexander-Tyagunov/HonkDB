@@ -4,6 +4,7 @@ use std::fmt::Debug;
 use std::hash::Hash;
 use std::sync::Arc;
 
+use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
     Align2, Color32, ComboBox, Context, CornerRadius, FontId, Frame, Galley, Id, InnerResponse,
     Label, Margin, Mesh, Modal, Painter, Popup, Rect, RectAlign, Response, Role, Sense, Shape,
@@ -116,7 +117,7 @@ pub fn card<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> InnerResponse
 pub fn floating<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
     let p = palette(ui);
     let frame = Frame::new()
-        .fill(p.overlay.gamma_multiply(0.94))
+        .fill(p.overlay)
         .stroke(Stroke::new(1.0, p.line))
         .corner_radius(12)
         .shadow(shadow(p, 20))
@@ -283,11 +284,19 @@ pub fn nav(ui: &mut Ui, icon: &str, name: &str, number: &str, selected: bool) ->
     let clip = Rect::from_min_max(rect.min, pos2(number.left() - 6.0, rect.bottom()));
     let font = FontId::new(13.5, medium());
     let at = pos2(left, y);
-    painter.with_clip_rect(clip).text(at, Align2::LEFT_CENTER, name, font, ink);
+    let mut job = LayoutJob::simple_singleline(name.to_owned(), font, ink);
+    job.wrap = TextWrapping::truncate_at_width((clip.right() - left).max(0.0));
+    let galley = painter.layout_job(job);
+    let is_cut = galley.elided;
+    painter.galley(at - vec2(0.0, galley.size().y / 2.0), galley, ink);
     if response.has_focus() {
         focus_ring(painter, rect, radius, p);
     }
-    response.clicked()
+    let is_clicked = response.clicked();
+    if is_cut {
+        response.on_hover_text(name);
+    }
+    is_clicked
 }
 
 /// The end of a text that is too long for its room. The end of an address says whose computer it is, so the

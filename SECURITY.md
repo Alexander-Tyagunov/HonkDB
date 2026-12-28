@@ -228,10 +228,10 @@ A copy of `DB.users` from an earlier time brings back removed users.
   asks for its own password, token or key.
 - **The shell gives no right.** `.create`, `.add` and `.rename` are operations of `/v1/write`, and the server checks the token for each.
 
-### Several databases in the Web view
+### The start page of the Web view
 
-`honk web-view` with several databases starts one process for each database, with its own web app. The command itself opens no database. It has the
-start page, with its own origin, and it is the only one that knows the password.
+`honk web-view` with one or more databases starts one process for each database, with its own web app. The command itself opens no database. It has the
+start page, with its own origin, and it is the only one that knows the password of the start.
 
 - **One sign-in, and one session for each database.** The start page gives the page of a database a code, and only the process of this database can
   use it. The code has 256 random bits, works one time and for 30 seconds, and only in the tab that asked: that tab holds a secret, and the
@@ -246,6 +246,24 @@ start page, with its own origin, and it is the only one that knows the password.
 - **The messages between the processes have a strict form and a limit of size.** The command kills a process that sends something else.
 - **Limit: a false page can ask for a password.** The browser shows the address, and a random label tells a person nothing. The password is in no
   message to a database, works only for this command and ends with it.
+- **Only the start page changes users.** The page of a database shows data that others wrote, and it has no request for this. It can only lead to the list of the
+  users, where the person makes each change. The process of a database gives its roles and collections to the start page, and gets no
+  new token or one-time password.
+- **Only the start page asks for the password of the key ring**, one time for each sign-in. It keeps no password: it keeps the tokens of the databases in this
+  command until the sign-out or the end of the time, and no page gets one. **Limit:** old buffers in the memory of the processes can keep copies until the command ends. A wrong password counts, and all programs of the computer wait together.
+- **Each process gets only the token of its own database**, with the first session, over its pipe. Before this, it has a connection and no token. An entry of the key ring
+  that changed after the start is refused.
+- **The pages of an admin have no more rights than `write`.** Each process sends `Honk-Most: write` with the requests of its pages, and the server treats the admin as a writer: no
+  purge, no backup, no list of the users, also with a good signature.
+  **Limit:** this is against a page that does something wrong, and not against a program that runs in the process. Such a program has the token and can leave out the header. It can then purge
+  and make a backup, but it cannot change users, roles, triggers or scheduled actions, because it has no key for a signature.
+- **A change of the users of a server needs the password again**, each time. The start page opens the key for the signature for this change and drops it after it. It talks to the server
+  itself, and the process of the database takes no part.
+  **Limit:** for `ssh://`, this connection goes through the tunnel that the process of the database holds. Without a certificate of the server, a program that runs in this process can read the change and a new token.
+- **No page makes, changes or removes an admin.** Only `honk user` does this. The start page looks at the role just before each change, and not in one step with
+  it, so a change of the same user by an admin in that moment can come between. A new role of the start page never replaces one that is there.
+- **Limit: a sign-in at the start page can add a user with `write`.** Who has this session can already read and change each database of the command. The new user
+  stays after the end of the session, and `honk user list` shows it.
 - **A page reaches only its own database.** Each page has its own origin with 128 random bits in its name, and each process knows only its own
   sessions and its own database server. So a stolen session, a script in a page or a mistake in one process does not open another database.
 - **This does not hold against a program that runs in one of the processes.** All of them have the same user of the system, so such a program can read
@@ -254,7 +272,7 @@ start page, with its own origin, and it is the only one that knows the password.
   An address gives no access. Each process accepts only addresses of the exact form that a web app here has, and it stops after a list that is not correct.
 - **The page asks again before it goes to another database.** After the end of a database, another program can take its port.
 - **No process stays alone.** The input of each one is a pipe from the command. The system closes it when the command ends, also after `kill -9`, and then the
-  process stops. The command kills a process that does not stop after 15 seconds.
+  process stops. The command kills a process that does not stop after 15 seconds, and without the command the process ends itself after this time.
 
 ### A database on another computer
 
@@ -302,11 +320,15 @@ The desktop app uses the same connection. It has no code for a network, and star
 - **The token goes through the pipe one time.** The field for it has no undo, and its memory gets empty after the use. The app shows it
   nowhere and saves neither the token nor the path of its file. **Limit:** the system and the library for the window can have copies in the memory,
   for example of the clipboard. An `admin` token does not work.
+- **The password of the key ring opens only tokens for the app**, and no key for signatures. So the app cannot change users, roles, triggers or scheduled actions. `honk app-ring`,
+  which the app also starts by its full path, reads the key ring and gives the app the token of a database when the person opens it. It forgets the password at once, and the key for the tokens after 30
+  minutes in which no database opens, and at the end of the app. Wrong passwords count as in each other program. The link of a database from the key ring sends `Honk-Most: write`, so an
+  admin has no more rights there than a writer. **Limit:** a program with your rights can read the memory of the app and the key ring while it is open.
 - **Several databases are open next to each other, and stay apart.** Each has its own connection, its own token or key in the memory, and its own
   number, which the app never gives two times. A click, a result and an edit go to the number of the database, and not to a place in the list.
   An undo in a query brings back no text of another database. A test makes random steps in a window with three databases and compares each state
   with a model. **Limit:** all of them are in the memory of one program, so a defect that reads its memory reaches all that are open.
-- **The list of databases has only places**: paths, addresses, ports and certificates. The type of an entry has no field for a password, a token or
+- **The list of databases has only places**: paths, addresses, ports, certificates and your names in the key ring. The type of an entry has no field for a password, a token or
   a file with one, and a list with another field is an error. Only the person can read the file (mode 600). An address from it gets the
   same check as one that a person types, and the app connects to nothing and opens no file before a click. **Limit:** a program of the same person can change the
   list, and also the databases themselves.

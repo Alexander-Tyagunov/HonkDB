@@ -8,12 +8,18 @@ use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use eframe::egui::ThemePreference;
 use serde::{Deserialize, Serialize};
 
 use crate::cloud::Place;
 use crate::connect::is_address;
 
 const MOST_BYTES: u64 = 1 << 20;
+const THEMES: [(&str, ThemePreference); 3] = [
+    ("system", ThemePreference::System),
+    ("light", ThemePreference::Light),
+    ("dark", ThemePreference::Dark),
+];
 const MOST: usize = 500;
 const LOCK_TIME: Duration = Duration::from_secs(2);
 
@@ -30,7 +36,9 @@ impl Known {
     pub fn is_same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::File(a), Self::File(b)) => a == b || real(a) == real(b),
-            (Self::Cloud(a), Self::Cloud(b)) => a.host == b.host && a.port == b.port,
+            (Self::Cloud(a), Self::Cloud(b)) => {
+                a.host == b.host && a.port == b.port && a.login == b.login
+            }
             _ => false,
         }
     }
@@ -82,6 +90,28 @@ impl List {
         })
     }
 
+    /// The theme that the person selected. Without a choice, it is the one of the system.
+    pub fn theme(&self) -> ThemePreference {
+        let mut name = String::new();
+        let read = |path: &Path| fs::File::open(path)?.take(16).read_to_string(&mut name);
+        // Nothing depends on this file, so a damaged one is the same as no choice.
+        let _ = self.theme_file().as_deref().map(read);
+        let theme = THEMES.iter().find(|(one, _)| *one == name.trim());
+        theme.map_or(ThemePreference::System, |(_, theme)| *theme)
+    }
+
+    pub fn save_theme(&self, theme: ThemePreference) -> Result<(), String> {
+        let Some(path) = self.theme_file() else { return Ok(()) };
+        let name = THEMES.iter().find(|(_, one)| *one == theme).map_or("system", |(name, _)| name);
+        lock(&path)
+            .and_then(|_lock| write(&path, name.as_bytes()))
+            .map_err(|error| format!("The app cannot save the theme: {error}."))
+    }
+
+    fn theme_file(&self) -> Option<PathBuf> {
+        Some(self.0.as_ref()?.with_file_name("theme.txt"))
+    }
+
     pub fn add(&self, known: &Known) -> Result<(), String> {
         self.change(|all| match all.iter_mut().find(|one| one.is_same(known)) {
             Some(one) => *one = known.clone(),
@@ -105,7 +135,9 @@ impl List {
         if databases.len() > MOST {
             return Err(format!("The list of databases is full: it has room for {MOST}."));
         }
-        write(path, &Content { databases })
+        serde_json::to_vec_pretty(&Content { databases })
+            .map_err(|error| error.to_string())
+            .and_then(|text| write(path, &text))
             .map_err(|error| format!("The app cannot save its list of databases: {error}."))
     }
 }
@@ -124,7 +156,7 @@ fn read(path: &Path) -> Result<Content, String> {
     let content: Content = serde_json::from_str(&text).map_err(|error| error.to_string())?;
     let is_good = |known: &Known| match known {
         Known::File(path) => path.is_absolute(),
-        Known::Cloud(place) => is_address(&place.host) && place.port > 0,
+        Known::Cloud(place) => (place.is_here() || is_address(&place.host)) && place.port > 0,
     };
     if content.databases.len() > MOST || !content.databases.iter().all(is_good) {
         return Err("it has a place that is not possible".into());
@@ -162,13 +194,12 @@ fn private() -> OpenOptions {
     options
 }
 
-/// Writes a new file and puts it in the place of the old one, so that no half list is left.
-fn write(path: &Path, content: &Content) -> Result<(), String> {
-    let text = serde_json::to_vec_pretty(content).map_err(|error| error.to_string())?;
+/// Writes a new file and puts it in the place of the old one, so that no half file is left.
+fn write(path: &Path, text: &[u8]) -> Result<(), String> {
     let part = path.with_extension("part");
     let save = || {
         let mut file = private().write(true).create(true).truncate(true).open(&part)?;
-        file.write_all(&text)?;
+        file.write_all(text)?;
         file.sync_all()?;
         fs::rename(&part, path)
     };
@@ -184,6 +215,22 @@ mod tests {
 
     use super::*;
     use crate::test_dir::TestDir;
+
+    #[test]
+    fn a_damaged_theme_is_the_one_of_the_system() {
+        let dir = TestDir::new("app-known-theme");
+        let list = List::at(dir.join("app/databases.json"));
+        assert_eq!(list.theme(), ThemePreference::System);
+        for (name, theme) in THEMES {
+            list.save_theme(theme).unwrap();
+            assert_eq!(list.theme(), theme, "{name}");
+        }
+        for bad in [&b"dark dark dark dark"[..], b"blue", b"\xff\xfe", b""] {
+            fs::write(dir.join("app/theme.txt"), bad).unwrap();
+            assert_eq!(list.theme(), ThemePreference::System, "{bad:?}");
+        }
+        assert!(list.read().unwrap().is_empty());
+    }
 
     #[test]
     fn changes_at_the_same_time_are_all_in_the_list() {

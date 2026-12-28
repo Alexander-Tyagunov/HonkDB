@@ -15,8 +15,8 @@ export const CLOCKS = `
 
 export const move = (page, by) => page.run((by) => void Object.assign(window.moved, by), by);
 
-export async function until(work, what) {
-  for (let i = 0; i < 300; i++) {
+export async function until(work, what, tries = 300) {
+  for (let i = 0; i < tries; i++) {
     if (await work()) return;
     await new Promise((done) => setTimeout(done, 25));
   }

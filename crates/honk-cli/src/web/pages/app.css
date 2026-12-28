@@ -86,12 +86,13 @@ button.link { padding: 0; font-weight: 400; }
 .link { color: var(--live); cursor: pointer; }
 .link:hover { text-decoration: underline; background: none; }
 
+/* The quiet gray is nearly the one of a dialog, so a person would not see where a field is. */
 input, textarea {
   width: 100%;
   padding: 8px 12px;
   border: 0;
   border-radius: 8px;
-  background: var(--quiet);
+  background: var(--lit);
   color: var(--ink);
   font: inherit;
 }
@@ -125,6 +126,27 @@ form.sign-in button { justify-content: center; margin-top: 4px; }
 .home-list .count { margin-left: auto; color: var(--cooked); font-size: 12px; font-weight: 400; white-space: nowrap; }
 .home-list ~ #sign-out { justify-self: center; margin-top: 8px; background: none; color: var(--muted); }
 .gate > div > button { justify-content: center; }
+.home-list li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 12px; }
+/* The users of a database, on the start page. */
+.gate > :is(div, form):has(.users), .gate > div:has(form.users) { width: min(560px, 100%); }
+.users { display: grid; gap: 12px; }
+.users h1 { overflow-wrap: anywhere; outline: none; }
+.users select { width: 100%; }
+.users footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.users .part, .some { display: grid; gap: 12px; min-width: 0; margin: 0; }
+.some { max-height: 40vh; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.some .line { gap: 12px; }
+.some .line label { overflow-wrap: anywhere; }
+.some .line select { width: auto; flex: none; }
+.users .check { display: flex; gap: 8px; }
+.users .check input { width: auto; flex: none; }
+.user-list { display: grid; gap: 6px; max-height: 60vh; overflow: auto; }
+.user-list details { padding: 10px 14px; border-radius: 8px; background: var(--quiet); overflow-wrap: anywhere; }
+.user-list summary { cursor: pointer; }
+.user-list summary span { margin-left: 8px; color: var(--muted); }
+.user-list details ul { padding: 8px 0; }
+.user-list footer button { background: var(--lit); }
+#secret { padding: 12px; border-radius: 8px; background: var(--quiet); font: 14px/1.5 var(--mono); overflow-wrap: anywhere; user-select: all; }
 #error, .problem { color: var(--cooked); overflow-wrap: anywhere; }
 .problem { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 0; }
 .problem .hint { color: var(--ink); }
@@ -332,7 +354,7 @@ select {
   padding: 7px 10px;
   border: 0;
   border-radius: 8px;
-  background: var(--quiet);
+  background: var(--lit);
   color: var(--ink);
   font: inherit;
 }

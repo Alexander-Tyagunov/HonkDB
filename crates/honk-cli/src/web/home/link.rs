@@ -7,11 +7,11 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use tokio::sync::oneshot;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
-use super::message::{self, Down, Given, Up};
+use super::message::{self, Down, Found, Given, Up};
 use crate::log;
 use crate::web::clock::Moment;
 use crate::web::databases::{Databases, MOST_LINE};
@@ -24,14 +24,22 @@ const LEAVE_TIME: Duration = Duration::from_secs(10);
 /// The most questions without an answer.
 const MOST_ASKS: usize = 64;
 
+/// The roles of the database, for a person at the start page. No page of the database reaches this.
+pub trait Roles: Send + Sync {
+    fn find(&self) -> Result<Found>;
+    fn add(&self, name: &str, rule: &str) -> Result<()>;
+}
+
 /// The connection to the start page.
 pub struct Link {
     /// The database has one account for this command. Nobody types its password, and no page gets it.
-    pub name: &'static str,
+    pub name: String,
     pub password: Zeroizing<String>,
     out: SyncSender<String>,
     sessions: Arc<Sessions>,
     databases: Arc<Databases>,
+    /// `None` for a database on another computer.
+    roles: Option<Arc<dyn Roles>>,
     state: Mutex<State>,
 }
 
@@ -50,20 +58,23 @@ struct State {
 impl Link {
     /// Each line that goes to `out` is for the start page.
     pub fn new(
-        name: &'static str,
+        name: String,
         password: Zeroizing<String>,
         out: SyncSender<String>,
         sessions: Arc<Sessions>,
         databases: Arc<Databases>,
+        roles: Option<Arc<dyn Roles>>,
     ) -> Self {
-        Self { name, password, out, sessions, databases, state: Mutex::default() }
+        Self { name, password, out, sessions, databases, roles, state: Mutex::default() }
     }
 
     /// Reads what the start page says until its end. After a line that is not correct, nobody can trust the
     /// next ones, so this process must stop then.
     pub fn read(&self, mut input: impl BufRead) -> Result<()> {
+        // It can have a token, so it has its full size from the start, and gets empty after each message.
+        let mut line = Zeroizing::new(Vec::with_capacity(MOST_LINE + 1));
         loop {
-            let mut line = Vec::new();
+            line.zeroize();
             input.by_ref().take(MOST_LINE as u64 + 1).read_until(b'\n', &mut line)?;
             if line.is_empty() {
                 return Ok(());
@@ -100,8 +111,25 @@ impl Link {
                 state.told.insert(sign_in, at);
             }
             Down::Confirmed { sign_in, at } => self.sessions.confirm_of(&sign_in, at),
+            Down::Roles { ask } => self.with_roles(move |roles| {
+                let found = roles.and_then(Roles::find).map_err(|error| format!("{error:#}"));
+                Up::Roles { ask, found }
+            }),
+            Down::AddRole { ask, name, rule } => self.with_roles(move |roles| {
+                let done = roles.and_then(|roles| roles.add(&name, &rule));
+                Up::RoleAdded { ask, done: done.map_err(|error| format!("{error:#}")) }
+            }),
         }
         Ok(())
+    }
+
+    /// Works in a thread of its own: a write can wait long, and an end of a sign-in must not wait for it.
+    fn with_roles(&self, work: impl FnOnce(Result<&dyn Roles>) -> Up + Send + 'static) {
+        let (roles, out) = (self.roles.clone(), self.out.clone());
+        std::thread::spawn(move || {
+            let roles = roles.as_deref().context("the database is on another computer");
+            tell(&out, &work(roles));
+        });
     }
 
     /// The address of the start page, and the place of this database. It is `None` when the start page does
@@ -164,16 +192,20 @@ impl Link {
         answer
     }
 
-    /// A start page that does not read gets nothing more. It then stops this process, because an answer is
-    /// missing.
     fn tell(&self, message: &Up) {
-        let sent = message::line(message).map(|line| self.out.try_send(line).is_ok());
-        if !sent.unwrap_or(false) {
-            log::error("the start page does not read");
-        }
+        tell(&self.out, message);
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A start page that does not read gets nothing more. It then stops this process, because an answer is
+/// missing.
+fn tell(out: &SyncSender<String>, message: &Up) {
+    let sent = message::line(message).map(|line| out.try_send(line.to_string()).is_ok());
+    if !sent.unwrap_or(false) {
+        log::error("the start page does not read");
     }
 }

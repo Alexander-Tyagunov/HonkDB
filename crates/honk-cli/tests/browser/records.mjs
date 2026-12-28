@@ -79,7 +79,7 @@ test("WEB-15: values of the database are only text", async () => {
   assert.equal(await page.run(inside), 0);
 
   // The query screen and the errors use the same texts.
-  await page.run(() => document.querySelectorAll(".side button")[1].click());
+  await page.click(".side button:nth-of-type(2)");
   await page.wait("#query");
   await page.type("#query", `customers | where id = ${id}`);
   await page.click(".records .main");
@@ -97,7 +97,7 @@ test("WEB-15: values of the database are only text", async () => {
 
 test("a query has its values and its time zone apart from its text", async () => {
   const page = await open("orders");
-  await page.run(() => document.querySelectorAll(".side button")[1].click());
+  await page.click(".side button:nth-of-type(2)");
   await page.wait("#query");
   const isOpen = () => page.run(() => document.querySelector("#query-more").open);
   assert.equal(await isOpen(), false);
@@ -149,7 +149,7 @@ test("a query has its values and its time zone apart from its text", async () =>
 test("a query in a low window shows its rows", async () => {
   const page = await open("customers");
   await page.send("Emulation.setDeviceMetricsOverride", { width: 780, height: 430, deviceScaleFactor: 1, mobile: false });
-  await page.run(() => document.querySelectorAll(".side button")[1].click());
+  await page.click(".side button:nth-of-type(2)");
   await page.wait("#query");
   await page.type("#query", "customers");
   await page.click(".records .main");

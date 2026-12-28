@@ -239,12 +239,14 @@ impl Ring {
         tries::start(path)?;
         let salt = unhex(&self.salt).context("the key ring is damaged")?;
         let opener = Opener::new(self.work, &salt, password, signs)?;
-        ensure!(
-            open(&opener.tokens, &self.check, b"check").is_ok(),
-            "the password of the key ring is wrong"
-        );
+        ensure!(self.is_opened_by(&opener), "the password of the key ring is wrong");
         tries::done(path)?;
         Ok(opener)
+    }
+
+    /// Not after a change of the password.
+    pub fn is_opened_by(&self, opener: &Opener) -> bool {
+        open(&opener.tokens, &self.check, b"check").is_ok()
     }
 
     /// The same keys with another password. All entries need new keys after it.

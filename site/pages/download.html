@@ -1,0 +1,53 @@
+<h1>Download HonkDB</h1>
+@IF RELEASE@
+<p class="lead">Version @VERSION@ from @DATE@. HonkDB is free, with the Apache 2.0 licence, and needs no account.</p>
+@END@
+@IF NO RELEASE@
+<p class="lead">There are no files yet. You can build HonkDB from its source code.</p>
+@END@
+@IF MAC@
+<h2 id="mac">Mac</h2>
+@FILES MAC@
+<p>Open the file, drag <strong>HonkDB</strong> to <strong>Applications</strong>, and start it from there. The command <code>honk</code> is inside the app, see <a href="docs/install.html#mac-with-an-apple-processor">Install</a>.</p>
+@END@
+@IF UNSIGNED MAC@
+<p><strong>macOS blocks the app at its first start</strong>, because Apple has not checked it. First <a href="#check">check the file</a>. When it is right, open <strong>System Settings</strong>, then <strong>Privacy &amp; Security</strong>, and select <strong>Open Anyway</strong>. Do not turn off Gatekeeper.</p>
+@END@
+@IF LINUX@
+<h2 id="linux">Linux</h2>
+@FILES LINUX@
+<p>The package for Debian 12, Ubuntu 22.04 and later also makes a service that starts with the machine. For an Intel or AMD processor:</p>
+<pre class="code" tabindex="0"><code>curl -fLO @DEB URL@
+sudo apt install ./@DEB@</code></pre>
+<p><a href="docs/install.html#ubuntu-and-debian">Install</a> says what the package puts where, and how to remove it. For a server on the internet, read <a href="docs/deploy.html">Install in a cloud</a>.</p>
+@END@
+@IF WINDOWS@
+<h2 id="windows">Windows</h2>
+@FILES WINDOWS@
+@END@
+@IF UNSIGNED WINDOWS@
+<p>Windows can warn you at the first start, because the file has no signature. First <a href="#check">check the file</a>.</p>
+@END@
+@IF RELEASE@
+<h2 id="check">Check a file</h2>
+<p>Each file has a SHA-256 above, and <a href="@SUMS@" rel="noopener noreferrer">SHA256SUMS</a> has all of them. Compare it before you open a file. In the folder with the files, on a Mac:</p>
+<pre class="code" tabindex="0"><code>shasum -a 256 --ignore-missing -c SHA256SUMS</code></pre>
+<p>On Linux, write <code>sha256sum</code> in place of <code>shasum -a 256</code>. The line of your file must end with <code>OK</code>. <a href="docs/releases.html#check-a-download">Check a download</a> says what this shows, and what it does not show.</p>
+<p>The page of the <a href="@NOTES@" rel="noopener noreferrer">release</a> has all files and the libraries in them, and <a href="docs/changes.html">Changes</a> says what is new.</p>
+@END@
+<h2 id="source">Build it from the source code</h2>
+<p>This works on a Mac and on Linux. You need <a href="https://rustup.rs" rel="noopener noreferrer">Rust</a>, and the first build takes some minutes.</p>
+<pre class="code" tabindex="0"><code>git clone https://github.com/Alexander-Tyagunov/HonkDB.git
+cd HonkDB
+cargo install --locked --path crates/honk-cli
+cargo run --release -p honk-app</code></pre>
+<p>The third line installs the command, and the last one starts the app. For Docker, see <a href="docs/server.html#docker-for-local-development">the server</a>.</p>
+@IF NO WINDOWS@
+<p>There is no file for Windows, and the app is not tested there.</p>
+@END@
+<h2 id="next">After the installation</h2>
+<ul>
+<li><a href="docs/start.html">Start</a> goes from two small tables to the first answer, in about ten minutes.</li>
+<li><a href="sdk.html">SDKs</a> has the clients for your own program.</li>
+<li><a href="docs/backup.html">Back up and restore</a> is worth a look before you keep real data.</li>
+</ul>

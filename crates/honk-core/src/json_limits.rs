@@ -204,6 +204,8 @@ mod tests {
         assert_eq!(data(), lists(100));
         refuse(insert(100));
         db.check().unwrap();
+        // Windows keeps the folder while the file is open.
+        drop(db);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -263,6 +265,8 @@ mod tests {
         let count = db.query("notes | agg count()", &crate::QueryOptions::default()).unwrap();
         assert_eq!(count.rows[0][0].to_string(), "2");
         db.check().unwrap();
+        // Windows keeps the folder while the file is open.
+        drop(db);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

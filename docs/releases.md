@@ -10,40 +10,39 @@ A release has these files:
 | `honkdb-VERSION-COMMIT-macos-arm64.dmg` | the same app and command, with the start of the commit in the name, to [install](install.md#mac-with-an-apple-processor) |
 | `honkdb_VERSION_arm64.deb`, `honkdb_VERSION_amd64.deb` | the command and a service, for [Ubuntu and Debian](install.md#ubuntu-and-debian) |
 | `honkdb-VERSION-linux-arm64.tar.gz`, `…-linux-amd64.tar.gz` | the command `honk`, for Linux with glibc 2.34 or later. Tried on Debian 12, Ubuntu 22.04 and Amazon Linux 2023 |
+| `honkdb-VERSION-windows-x86_64.zip` | the command `honk`, for [Windows](install.md#windows) on Intel and AMD |
 | `honkdb-VERSION-parts.cdx.json` | all libraries in the programs, with their versions, licenses and checksums (CycloneDX) |
 | `BUILD.txt` | the commit, the compilers and the checksum of each program |
-| `SHA256SUMS`, `SHA256SUMS.sig` | the checksum of each file above, and the signature |
+| `SHA256SUMS` | the checksum of each file above |
 
 `honk --version` shows the version and the commit of the source. After the commit, `changed` means that somebody built it with
 other changes. `unknown` means that the build had no git repository: set the variable `HONK_COMMIT` to give it a commit.
-The text is only information, and not a proof: the signature is.
+The text is only information, and not a proof.
 
-First check the signature. The file `release-signers` in the repository has the public key, so take it from there and
-not from the download:
-
-```bash
-ssh-keygen -Y verify -f release-signers -I honkdb-release -n honkdb-release -s SHA256SUMS.sig < SHA256SUMS
-```
-
-Then check the files. On Linux, use `sha256sum` for `shasum -a 256`:
+Check the files that you have. On Linux, use `sha256sum` for `shasum -a 256`:
 
 ```bash
-shasum -a 256 -c SHA256SUMS
+shasum -a 256 --ignore-missing -c SHA256SUMS
 ```
 
-Both must say that all is good. `scripts/release.sh verify FOLDER release-signers` does the two steps.
+Each line must end with `OK`. This finds a damaged file. **It does not show who made the file**, because the checksums come from the same place, and
+the releases have no signature yet. So compare the checksum also with the one on [honkdb.com/download](https://honkdb.com/download), which is a second place.
 
-macOS also asks if you trust the program, because it has no signature of Apple.
+For Linux you can find out more: build the same commit yourself with `scripts/release.sh build`. The program then has the same checksum as in `BUILD.txt`.
+
+macOS also asks if you trust the program, because it has no signature of Apple. Windows can warn you for the same reason.
 
 ## Make a release
 
 Nothing here publishes a file. It needs a Mac with an Apple processor, Docker, and all changes in a commit:
 
-1. Look for the name of a branch in `docs/deploy.md` and `docs/start.md`: both must give this version.
+1. Look at the `git clone` in `docs/deploy.md` and `docs/start.md`: the branch `main` must have this version.
 2. Write the changes in [CHANGELOG.md](../CHANGELOG.md), and set the version in `Cargo.toml`.
 3. Run `scripts/check-all.sh all`, and the fuzzing with `FUZZ_SECONDS=600`.
-4. Run `scripts/release.sh build`. The files are in `target/release-VERSION`.
-5. Run `scripts/release.sh sign KEY`, and then `scripts/release.sh verify target/release-VERSION release-signers`.
+4. Run `scripts/release.sh build`. The files are in `target/release-VERSION`. On several computers, `ONLY=linux-amd64` or another part makes some of the
+   files. The workflow **Release files** on GitHub does the same, and there is no other way for Windows. Then
+   `scripts/release.sh join FOLDER...` makes one release from the folders. The file for Windows goes into it only when the job `windows-tests` passed on the same commit.
+5. When there is a key, run `scripts/release.sh sign KEY`, and then `scripts/release.sh verify target/release-VERSION release-signers`.
 6. If the file format has a new feature, add a file with it to `crates/honk-core/tests/old_features.rs`. Each later
    version must open it.
 
@@ -52,7 +51,7 @@ Another person can do step 4 for the same commit. The programs for Linux then ha
 
 ## The key
 
-The owner of the project has the key, and nobody else. It is made one time, with a password:
+**There is no key yet, so no release has a signature.** The owner of the project makes the key, and nobody else has it. It is made one time, with a password:
 
 ```bash
 ssh-keygen -t ed25519 -C honkdb-release -f honkdb-release

@@ -30,11 +30,13 @@ fn the_server_holds_under_load() {
 /// The large tests of this file run by hand only. These two small runs of the same code are in each run
 /// of all tests, so that a change of the server cannot break the large ones without a word.
 #[test]
+#[cfg_attr(windows, ignore = "it asks `ps` for the memory of the server")]
 fn the_test_of_the_load_still_works() {
     load("small-load", Duration::from_millis(100), Duration::from_millis(300), 4, 1);
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "it asks `ps` for the memory of the server")]
 fn the_test_of_many_values_still_works() {
     many_values("few-values", 1);
 }

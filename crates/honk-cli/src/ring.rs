@@ -8,12 +8,14 @@
 //! - [`file`](mod@file) keeps them, each one sealed for itself, so a command opens only what it needs.
 //! - [`tries`] counts wrong passwords, for all programs of this computer together.
 //! - [`join`] talks to a server: a computer joins, or gets new keys.
-//! - [`commands`] is `honk login`.
+//! - [`commands`] is `honk login`, and [`for_app`] opens the ring for the desktop app.
 
 #[cfg(unix)]
 pub mod commands;
 #[cfg(unix)]
 pub mod file;
+#[cfg(unix)]
+pub mod for_app;
 #[cfg(unix)]
 pub mod join;
 #[cfg(any(unix, test))]

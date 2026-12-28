@@ -11,7 +11,7 @@ For a database that only you use, on your own computer:
 honk web-view shop.honk
 ```
 
-This opens the **Web view**: the web app in your browser, for this one database. It signs you in as `web-view`. This account can read and change the complete
+This opens the **Web view**: the web app in your browser, for this one database. A start page signs you in as `web-view` and goes to the database. This account can read and change the complete
 database. Stop the command with Ctrl-C. While it runs, no other program can open the database, and the desktop app can't either.
 
 The command needs no `honk serve` and no account. The tokens and the accounts of the database do not work here, and their
@@ -26,9 +26,26 @@ Some things to know:
 
 If several people use the database, or programs need it at the same time, see [Start it](#start-it).
 
+### People and apps in the Web view
+
+The **Users** button at the side of a database opens its people and apps on the start page. Before you start `honk serve` for the file, you can add
+an app that only reads, an app that writes, or a person there. [People and apps](users.md) explains the roles.
+
+- **Add a user** makes an app or a person. The page shows the new token or the one-time password one time. Copy it before you leave the page.
+- **Only some collections** makes a role of the database with the name of the user and `_access`, for example `report_access`. You select for each
+  collection if the user reads it, writes it or does not see it.
+- You can change the role, the right to the notes of agents and the last day, make a new token, remove a computer of a person, and remove a user.
+- The page shows the admins and cannot make, change or remove one. Use [`honk user`](users.md) for them.
+- For a database on a server, the list needs a person with the role `admin`, and this computer must have
+  [joined the server](users.md#your-key-ring). Each change asks for the password of your key ring.
+- With `--token-file`, or without an entry in the key ring, a server has no **Users** button. Use `honk user` with `ssh://HOST` there.
+
+This needs the start page, which is another address in your browser. The page of a database cannot change users, because it shows data that
+others wrote.
+
 ## Open several databases
 
-Name more than one database, also one on [another computer](#open-a-database-on-another-computer):
+Name more than one database, also one on [another computer](#open-a-database-on-another-computer) or of a server on this one:
 
 ```bash
 honk web-view shop.honk office.honk ssh://HOST
@@ -37,8 +54,10 @@ honk web-view shop.honk office.honk ssh://HOST
 Your browser opens the start page, which lists the databases. You are signed in to all of them. Select a database to open its own page. At the side,
 that page lists the **Databases** of the command, and a click goes to the page of another one. Ctrl-C stops all of them.
 
-- Only the start page signs you in. When the page of a database needs a sign-in, it goes to the start page and comes back. It never asks for a
-  password. If it does, another program made that page: close it.
+- When a database is on a server that you [joined](users.md#your-key-ring), the start page asks for the password of your key ring. You type it one
+  time, for all these databases together. It is for this sign-in and this browser. Files open without it.
+- Only the start page signs you in. When the page of a database needs a sign-in, it goes to the start page and comes back. The page of a
+  database never asks for a password. If it does, another program made that page: close it.
 - **Sign out** on one page signs you out of all databases, in all tabs of this browser. A database that does not confirm this in 2 seconds is
   stopped, and its list entry says so. An open page of another database removes its data when you come back to it, and after about one minute in
   all cases.
@@ -50,7 +69,8 @@ that page lists the **Databases** of the command, and a click goes to the page o
 - When one database cannot start, the command stops the others and says why.
 - One command opens at most 20 databases. Together they share the memory, but each one can use up to 512 MiB.
 - `--key-file` or `--password-file` is for all files of the command. If only some files are encrypted, use a second command for the others.
-- `--token-file`, `--server-cert` and `--server-port` work with exactly one `ssh://HOST`. Without `--token-file`, the command asks for each token.
+- `--token-file`, `--login`, `--server-cert` and `--server-port` work with exactly one server. For an `ssh://HOST` without `--token-file` and without an entry
+  in the key ring, the command asks for the token.
 
 ## Open a database on another computer
 
@@ -60,12 +80,19 @@ When `honk serve` runs on another computer, for example in a private network of 
 honk web-view ssh://HOST
 ```
 
-The web app runs on your computer, and its requests go through SSH to the server. The command asks for a
-[token](server.md#tokens) with the role `read` or `write`, or with a role of the database. It refuses an `admin` token. Other
-people and programs can use the database at the same time, and the history shows the name of the token.
+The web app runs on your computer, and its requests go through SSH to the server. Other people and programs can use the database at the same time.
+
+**With your key ring:** when this computer [joined the server](users.md#your-key-ring), your browser opens the start page. Type the password of your key ring
+there. The history shows your name. An admin can use the pages too, but they do no more than with the role `write`. Only **Users** on the start page
+uses the rights of an admin, and asks for the password again for each change. This also works for a server on this computer, with
+`honk web-view unix:DIR` or `honk web-view https://127.0.0.1:7600`.
+
+**With a token:** for a server that this computer did not join, the command asks for a
+[token](server.md#tokens) with the role `read` or `write`, or with a role of the database. It refuses an `admin` token, and the history shows the name of the token.
 [Use it from your computer over SSH](server.md#use-it-from-your-computer-over-ssh) has the options.
 
-The token is only in the memory of the command. The private folder has the password of this start, which
+The token is only in the memory of the command. The command forgets a token of the key ring when you sign out, but parts of
+its memory can keep a copy until the command ends. The private folder has the password of this start, which
 opens nothing after the end of the command, and the folder goes away also after `kill -9`.
 
 When the SSH connection ends, the command ends. A change that waited for its answer at that moment can be saved or not: look
@@ -374,7 +401,7 @@ cargo build -p honk-cli
 ```
 
 ```bash
-node --test --test-force-exit crates/honk-cli/tests/browser/{security,sessions,ends,exports,messages,marks,owners,covered,plots,records,edit,files,pictures,late-files,place,collection,helpers,rules,pattern,new-fields,web-view,databases,help}.mjs
+node --test --test-force-exit crates/honk-cli/tests/browser/{security,sessions,ends,exports,messages,marks,owners,covered,plots,records,edit,files,pictures,late-files,place,collection,helpers,rules,pattern,new-fields,web-view,databases,users,ring,help}.mjs
 ```
 
 The tests use a new profile of Chrome, example data and no library. When a run ends, also after an

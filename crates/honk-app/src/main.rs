@@ -43,6 +43,7 @@ mod records;
 mod relief;
 mod rename;
 mod retype;
+mod ring;
 mod rules;
 mod scale;
 mod scene;
@@ -91,7 +92,8 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             theme::install(&cc.egui_ctx);
             scene::install(&cc.egui_ctx, cc.wgpu_render_state.as_ref());
-            Ok(Box::new(app::App::new(path.as_deref()).with_list(known::List::of_user())))
+            let list = known::List::of_user();
+            Ok(Box::new(app::App::of_user(&cc.egui_ctx, path.as_deref(), list)))
         }),
     )
 }

@@ -11,7 +11,7 @@ use super::{ALSO, About, SOURCE, TIMEOUT, readers, vector_of};
 use crate::app::Action;
 use crate::cited::{plain_line, remove_hidden};
 use crate::data::Snapshot;
-use crate::grid::{self, record_name};
+use crate::grid::{self, name_in, record_name};
 use crate::history::BY;
 use crate::schema::Answer;
 use crate::task::{CHANGE_FAULT, Task, finished};
@@ -379,7 +379,7 @@ fn named(old: &Note, snapshot: &Snapshot) -> Vec<Named> {
     });
     let records = old.cites.iter().map(|to| {
         let name = plain_line(&record_name(snapshot, &to.collection, to.id as i64));
-        let name = format!("Cites the record: {name} in {}", to.collection);
+        let name = format!("Cites the record: {}", name_in(&name, &to.collection, to.id));
         Named { to: To::Record(to.clone()), name, is_kept: true }
     });
     notes.chain(records).collect()

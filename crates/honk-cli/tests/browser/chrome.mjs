@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 
 const CHROME = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const HONK = path.resolve(import.meta.dirname, "../../../../target", process.env.BUILD ?? "debug", "honk");
+export const HONK = path.resolve(import.meta.dirname, "../../../../target", process.env.BUILD ?? "debug", "honk");
 export const PASSWORD = "test shop sentence 7";
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -102,10 +102,12 @@ export function port(dir, views) {
   return start(HONK, args, find, { cwd: dir, stdio: ["pipe", "pipe", "pipe"] });
 }
 
-/** Starts `honk web-view` as the desktop app does. `found` is what it tells about itself. */
+/** Starts `honk web-view` as the desktop app does. `found` is what it tells about itself. The home folder of the
+ * person is `dir`, so that no test uses a real key ring. */
 export function webView(dir, ...dbs) {
   const find = ({ out }) => out.endsWith("\n") && JSON.parse(out);
-  return start(HONK, ["web-view", ...dbs, "--app"], find, { cwd: dir, stdio: ["pipe", "pipe", "pipe"] });
+  const options = { cwd: dir, env: { ...env, HOME: dir }, stdio: ["pipe", "pipe", "pipe"] };
+  return start(HONK, ["web-view", ...dbs, "--app"], find, options);
 }
 
 /** Starts Chrome without a window. */

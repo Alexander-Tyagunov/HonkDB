@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use eframe::egui::DroppedFile;
+use eframe::egui::{DroppedFile, ThemePreference};
 
 use super::*;
 use crate::known::{Known, List};
@@ -121,7 +121,12 @@ fn two_databases_are_open_in_one_window() {
     shop.click("More for blog");
     shop.step("Close it");
     drop(Database::open(shop.path("blog")).unwrap());
-    assert!(!shop.ui.state().is_open() && shop.has("blog") && !shop.has("posts"));
+    // The other one is still open, so the window shows it.
+    assert!(shop.has("Database bakery.honk") && shop.has("blog") && !shop.has("posts"));
+    shop.click("Discard");
+    shop.click("More for bakery");
+    shop.step("Close it");
+    assert!(!shop.ui.state().is_open());
 }
 
 #[test]
@@ -193,6 +198,34 @@ fn the_keyboard_reaches_another_database() {
     }
 }
 
+#[test]
+fn the_theme_stays_after_a_restart() {
+    let mut shop = two("theme");
+    let list = || List::at(shop.dir.join("app/databases.json"));
+    let ctx = eframe::egui::Context::default();
+    let preference = |ctx: &eframe::egui::Context| ctx.options(|it| it.theme_preference);
+    let (first, second) = (list(), list());
+    let _ = std::fs::remove_file(shop.dir.join("app/theme.txt"));
+    drop(App::of_user(&ctx, None, list()));
+    assert_eq!(preference(&ctx), ThemePreference::System, "without a choice");
+
+    shop.open_listed("blog");
+    let mut choose = |name: &str| {
+        shop.ui.key_press_modifiers(Modifiers::COMMAND, Key::K);
+        shop.settle();
+        // The entry is under the end of the menu without a search.
+        shop.ui.get_all_by_role(Role::TextInput).last().unwrap().type_text(name);
+        shop.settle();
+        shop.click(name);
+    };
+    choose("Change between dark and light");
+    drop(App::of_user(&ctx, None, first));
+    assert_eq!(preference(&ctx), ThemePreference::Dark, "the window was light");
+    choose("Use the theme of the system");
+    drop(App::of_user(&ctx, None, second));
+    assert_eq!(preference(&ctx), ThemePreference::System);
+}
+
 /// What must be true of one database after each step.
 #[derive(Clone, Copy, Default)]
 struct Expected {
@@ -205,7 +238,7 @@ struct Expected {
 ///
 /// - the file of a database is free for other programs exactly when it is not open here,
 /// - the saved list has exactly the databases that the person did not remove,
-/// - the window shows the database that the person selected, and each edit is in its own database,
+/// - the window shows the database that the person selected, or another open one after a close, and each edit is in its own database,
 /// - a database with an edit is open.
 #[test]
 fn random_steps_keep_the_databases_apart() {
@@ -253,7 +286,15 @@ fn random_steps_keep_the_databases_apart() {
                     shown = Some(at);
                 } else {
                     all[at] = Expected { is_listed: kind == 3, ..Expected::default() };
-                    shown = shown.filter(|shown| *shown != at);
+                    if shown == Some(at) {
+                        shown = None;
+                        if shop.ui.state().is_open() {
+                            let path = shop.ui.state_mut().workspace().path().to_owned();
+                            shown = DATABASES.iter().position(|(name, _)| shop.path(name) == path);
+                        }
+                        let is_open = |at: usize| all[at].is_open;
+                        assert!(shown.map_or(!all.iter().any(|one| one.is_open), is_open));
+                    }
                 }
             }
             5 => {

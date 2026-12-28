@@ -11,7 +11,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::atomic::Ordering;
 
+use common::secure::Secure;
 use common::shop::{HOST, Shop, false_server, text};
+use common::typed::RING;
 use rustix::process::{Signal, kill_process};
 use serde_json::{Value as Json, json};
 
@@ -194,4 +196,83 @@ fn the_link_says_when_nobody_knows_if_a_change_was_saved() {
     assert_eq!(asked.load(Ordering::SeqCst), before + 1, "it was sent again");
     app.end();
     shop.is_clean();
+}
+
+/// Starts `honk app-ring`, and reads its version.
+fn app_ring(shop: &Shop) -> App {
+    let mut child = shop.command(&["app-ring"]).stdin(Stdio::piped()).spawn().unwrap();
+    let (input, output) = (child.stdin.take(), child.stdout.take().unwrap());
+    let mut ring = App { child, input, output: BufReader::new(output) };
+    assert_eq!(ring.next().0["version"], env!("CARGO_PKG_VERSION"));
+    ring
+}
+
+#[test]
+fn one_password_opens_the_key_ring_for_the_app() {
+    let home = Secure::with("app-ring", &["--socket", "run"]);
+    let shop = &home.shop;
+    let mut ring = app_ring(shop);
+    let mut say = |body: Json| {
+        ring.send(&body, b"");
+        ring.next().0
+    };
+    assert_eq!(say(json!("list"))["servers"], json!([]), "no key ring");
+    home.join_admin();
+    let invited = text(&shop.finish(&["user", "add", "db", "bo", "--person", "--role", "read"]));
+    let here = format!("unix:{}", shop.dir.join("run").display());
+    let add = ["login", "add", &here, "--computer", "laptop", "--name", "bo"];
+    let joined = home.types(&add, &[RING, invited.lines().last().unwrap().trim()]);
+    assert!(joined.status.success(), "{joined:?}");
+    let far = json!({ "address": HOST, "port": 7600, "name": "ada" });
+    let near = json!({ "address": here, "port": null, "name": "bo" });
+    assert_eq!(say(json!("list"))["servers"], json!([far, near]));
+
+    let open = |of: &Json, password: Json| {
+        let mut open = of.clone();
+        open["password"] = password;
+        json!({ "open": open })
+    };
+    assert_eq!(say(open(&far, Json::Null))["locked"], true);
+    let wrong = say(open(&far, json!("another \" password")));
+    assert_eq!(wrong["wrong"], "the password of the key ring is wrong");
+    assert_eq!(say(open(&far, Json::Null))["locked"], true);
+    let first = say(open(&far, json!(RING)))["token"].clone();
+    let second = say(open(&near, Json::Null))["token"].clone();
+    assert!(first.as_str().unwrap().starts_with("hnk_") && first != second);
+    let mut nobody = far.clone();
+    nobody["name"] = "eve".into();
+    let nobody = say(open(&nobody, Json::Null));
+    assert!(nobody["wrong"].as_str().unwrap().contains("does not have this user"), "{nobody}");
+
+    // The link takes the certificate from the key ring. In a window, an admin has the rights of a writer.
+    let mut app = App::start(shop, &["--login", "ada"]);
+    assert_eq!(app.next().0["wants"], "token");
+    app.send(&json!({ "token": first }), b"");
+    assert_eq!(app.next().0["ready"]["token"]["role"], "write");
+    let (head, _) = app.ask(&json!("query"), br#"{"query":"orders"}"#);
+    assert_eq!(head["status"], 200);
+    app.end();
+    // A server on this computer needs no ssh.
+    let mut command = shop.command(&["app-link", "--login", "bo", "--", &here]);
+    let mut child = command.stdin(Stdio::piped()).spawn().unwrap();
+    let (input, output) = (child.stdin.take(), child.stdout.take().unwrap());
+    let mut app = App { child, input, output: BufReader::new(output) };
+    app.next();
+    assert_eq!(app.next().0["wants"], "token");
+    app.send(&json!({ "token": second }), b"");
+    assert_eq!(app.next().0["ready"]["token"]["role"], "read");
+    assert!(!shop.dir.join("words").exists());
+    app.end();
+
+    // After a new password, the old one opens nothing any more.
+    let new = "another marker of the ring 2";
+    let changed = home.types(&["login", "password"], &[RING, new, new]);
+    assert!(changed.status.success(), "{changed:?}");
+    assert_eq!(say(open(&far, Json::Null))["locked"], true);
+    assert_ne!(say(open(&far, json!(new)))["token"], first);
+    // A request of another form ends the program.
+    ring.send(&json!({ "sign": far }), b"");
+    let mut rest = String::new();
+    assert_eq!(ring.output.read_to_string(&mut rest).unwrap(), 0, "{rest}");
+    ring.end();
 }

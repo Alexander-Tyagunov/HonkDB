@@ -22,7 +22,7 @@ use super::identity::{Server, Stream};
 use super::memory::{Full, Memory, Room};
 use super::secret::ServerToken;
 use crate::files::{FILE_EXPECTED, FILE_NAME, Place, encode};
-use crate::serve::confirm::HEADER as SIGNATURE;
+use crate::serve::confirm::{HEADER as SIGNATURE, MOST_ROLE};
 use crate::serve::limits::MAX_RESPONSE;
 use crate::token::{hex, random};
 
@@ -244,12 +244,19 @@ pub enum Opened {
 
 pub struct Upstream {
     server: Server,
+    /// The server gives no more than the role `write`, also to an admin.
+    is_for_pages: bool,
     idle: Mutex<Vec<(Stream, Instant)>>,
 }
 
 impl Upstream {
     pub fn new(server: Server) -> Self {
-        Self { server, idle: Mutex::default() }
+        Self { server, is_for_pages: false, idle: Mutex::default() }
+    }
+
+    /// For the pages in a browser. A script in such a page must not back up or purge, whoever signed in.
+    pub fn for_pages(server: Server) -> Self {
+        Self { is_for_pages: true, ..Self::new(server) }
     }
 
     fn idle(&self) -> Option<Stream> {
@@ -397,6 +404,9 @@ impl Upstream {
                 Replaces::Anything => {}
             }
             kind = new.kind.unwrap_or(kind);
+        }
+        if self.is_for_pages {
+            more += &format!("{MOST_ROLE}: write\r\n");
         }
         if let Some(signature) = head.signature {
             more += &format!("{SIGNATURE}: {signature}\r\n");

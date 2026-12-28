@@ -326,6 +326,49 @@ fn an_edit_is_saved_only_after_the_button() {
     assert!(shop.has("Saved record 3 in customers"));
 }
 
+/// A long form hides its end, and a person must see why nothing happens.
+#[test]
+fn the_reason_that_an_edit_stops_is_over_the_form() {
+    const REASON: &str = "Save or discard these changes first.";
+    let mut shop = Shop::new("edit-reason");
+    shop.show("customers", 3);
+    shop.click("Edit");
+    let first = shop.ui.get_by_label_contains("name  (").rect();
+    assert!(!shop.has(REASON));
+    shop.show("customers", 4);
+    let reason = shop.ui.get_by_label(REASON).rect();
+    assert!(reason.bottom() < first.bottom() && reason.top() > 0.0, "{reason} {first}");
+    let field = shop.ui.get_by_label_contains("name  (").rect();
+    assert!(reason.bottom() <= field.top(), "the form moves down for it");
+    // The next edit starts without it.
+    shop.click("Discard");
+    assert!(!shop.has(REASON));
+    shop.click("Edit");
+    assert!(!shop.has(REASON));
+}
+
+#[test]
+fn a_record_without_a_name_says_its_collection_once() {
+    assert_eq!(crate::grid::name_in("orders 7", "orders", 7), "orders 7");
+    assert_eq!(crate::grid::name_in("orders 7", "orders", 8), "orders 7 in orders");
+    assert_eq!(crate::grid::name_in("Anna", "customers", 3), "Anna in customers");
+}
+
+/// The colors of a field and of the dialog around it must differ.
+#[test]
+fn a_field_differs_from_what_is_behind_it() {
+    for look in [Theme::Light, Theme::Dark] {
+        let shop = Shop::with_theme(&format!("field-{look:?}"), look);
+        let visuals = shop.ui.ctx.style_of(look).visuals.clone();
+        let field = visuals.text_edit_bg_color();
+        for behind in [visuals.window_fill, visuals.panel_fill] {
+            let steps =
+                field.to_array().into_iter().zip(behind.to_array()).map(|(a, b)| a.abs_diff(b));
+            assert!(steps.max() >= Some(12), "{look:?}: {field:?} on {behind:?}");
+        }
+    }
+}
+
 #[test]
 fn a_collection_with_choices_gets_a_record_from_the_menu() {
     let mut shop = Shop::new("choices");

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use eframe::egui::{Align2, Area, Context, Frame, Id, Order, RawInput, Ui, Vec2};
+use eframe::egui::{Align2, Area, Context, Frame, Id, Order, RawInput, ThemePreference, Ui, Vec2};
 use honk_plot::Plot;
 
 use crate::cited::{Citation, CitedQuery};
@@ -36,6 +36,8 @@ pub struct App {
     shown: Option<usize>,
     start: Start,
     list: List,
+    /// The theme that is saved.
+    theme: ThemePreference,
     last_key: u64,
     /// A short message and the time when it goes away.
     notice: Option<(String, f64)>,
@@ -102,6 +104,7 @@ impl App {
             shown: None,
             start: Start::default(),
             list: List::default(),
+            theme: ThemePreference::System,
             last_key: 0,
             notice: None,
             saving: None,
@@ -121,10 +124,17 @@ impl App {
         app
     }
 
+    /// Makes the app of this person, in the theme that they selected.
+    pub fn of_user(ctx: &Context, path: Option<&Path>, list: List) -> Self {
+        ctx.set_theme(list.theme());
+        Self::new(path).with_list(list)
+    }
+
     /// Shows the databases of this list too, and keeps it up to date. None of them opens by itself: an open file
     /// is not free for other programs.
     pub fn with_list(mut self, list: List) -> Self {
         self.list = list;
+        self.theme = self.list.theme();
         let own = std::mem::take(&mut self.databases);
         match self.list.read() {
             Ok(all) => {
@@ -185,7 +195,19 @@ impl App {
         self.shown = Some(at);
     }
 
+    /// Saves another theme, so that the next start has it.
+    fn keep_theme(&mut self, ui: &Ui) {
+        let theme = ui.ctx().options(|options| options.theme_preference);
+        if theme != self.theme {
+            self.theme = theme;
+            if let Err(error) = self.list.save_theme(theme) {
+                self.tell(ui, error, WARNING_TIME);
+            }
+        }
+    }
+
     pub fn show(&mut self, ui: &mut Ui) {
+        self.keep_theme(ui);
         self.open_dropped(ui);
         self.follow(ui);
         let tree = entry::tree(&self.databases, self.shown);
@@ -211,7 +233,7 @@ impl App {
                 self.show_sidebar(ui, &tree);
             }
             if self.shown.is_none()
-                && let Some(done) = self.start.show(ui, &self.programs.honk)
+                && let Some(done) = self.start.show(ui, &self.programs)
             {
                 self.start = Start::default();
                 match done {
@@ -260,7 +282,7 @@ impl App {
         let entry = &mut self.databases[at];
         let (mut done, mut closed) = (None, None);
         ui.push_id(entry.key, |ui| match &mut entry.screen {
-            Screen::Opening(start) => done = start.show(ui, &self.programs.honk),
+            Screen::Opening(start) => done = start.show(ui, &self.programs),
             Screen::WebView(web_view) => closed = web_view.show(ui),
             Screen::Closed | Screen::Open(_) => {}
         });
@@ -425,8 +447,14 @@ impl App {
         }
         self.databases[at].screen = Screen::Closed;
         if self.shown == Some(at) {
-            self.shown = None;
+            self.shown = self.open_near(at);
         }
+    }
+
+    /// The next open database after this place in the list, or else the last one before it.
+    fn open_near(&self, at: usize) -> Option<usize> {
+        let is_open = |at: &usize| matches!(self.databases[*at].screen, Screen::Open(_));
+        (at + 1..self.databases.len()).find(is_open).or_else(|| (0..at).rev().find(is_open))
     }
 
     /// Opens the databases that the person drops on the window. The other files are for an import.

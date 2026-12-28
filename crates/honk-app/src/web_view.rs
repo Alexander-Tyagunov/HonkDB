@@ -16,6 +16,7 @@ use egui_phosphor::regular as icon;
 use honk_core::{Database, Error, StoreError};
 use serde_json::Value as Json;
 
+use crate::ring::Ring;
 use crate::task::{Task, finished};
 use crate::theme::{palette, title};
 use crate::ui::{Look, button, card, problem};
@@ -34,6 +35,8 @@ pub struct Programs {
     pub honk: PathBuf,
     /// Opens a page of this computer in the browser.
     pub browser: fn(&Path) -> io::Result<()>,
+    /// The key ring of this person, for all windows of the app.
+    pub ring: Ring,
 }
 
 impl Default for Programs {
@@ -41,7 +44,7 @@ impl Default for Programs {
     fn default() -> Self {
         let app = std::env::current_exe().and_then(fs::canonicalize).unwrap_or_default();
         let name = format!("honk{}", std::env::consts::EXE_SUFFIX);
-        Self { honk: app.with_file_name(name), browser }
+        Self { honk: app.with_file_name(name), browser, ring: Ring::default() }
     }
 }
 
