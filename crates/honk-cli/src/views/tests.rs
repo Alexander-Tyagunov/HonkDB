@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
 use std::fs::{self, File, Permissions};
-use std::io::Write;
+use std::io::{self, Write};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -43,22 +43,31 @@ impl Stand {
     }
 
     async fn send(&self, request: &str) -> String {
-        let mut stream = TcpStream::connect(self.at).await.unwrap();
+        self.try_send(request).await.unwrap()
+    }
+
+    /// An error when there is no connection.
+    async fn try_send(&self, request: &str) -> io::Result<String> {
+        let mut stream = TcpStream::connect(self.at).await?;
         // On macOS, the port can end the connection while a long request is still on its way.
         let _ = stream.write_all(request.as_bytes()).await;
         let mut answer = Vec::new();
         // The port can end the connection before it read all of a long request.
         let _ = stream.read_to_end(&mut answer).await;
-        String::from_utf8(answer).unwrap()
+        Ok(String::from_utf8(answer).unwrap())
     }
 
     async fn get(&self, path: &str) -> String {
-        self.send(&format!("GET {path} HTTP/1.1\r\nHost: a\r\n\r\n")).await
+        self.send(&get(path)).await
     }
 
     async fn page(&self) -> String {
         self.get(&format!("/{}", self.id)).await
     }
+}
+
+fn get(path: &str) -> String {
+    format!("GET {path} HTTP/1.1\r\nHost: a\r\n\r\n")
 }
 
 /// A label for the next seconds.
@@ -213,7 +222,8 @@ async fn requests_with_wrong_names_leave_places_and_traffic_for_the_readers() {
         strangers.spawn(async move {
             let mut count = [0; 2];
             while Instant::now() < end {
-                let answer = stand.get("/x").await;
+                // macOS keeps at most 128 waiting connections for a port, and refuses the others.
+                let answer = stand.try_send(&get("/x")).await.unwrap_or_default();
                 count[0] += usize::from(answer.starts_with("HTTP/1.1 404"));
                 count[1] += usize::from(answer.starts_with("HTTP/1.1 503"));
             }
@@ -223,7 +233,8 @@ async fn requests_with_wrong_names_leave_places_and_traffic_for_the_readers() {
     let mut shown = 0;
     for _ in 0..8 {
         tokio::time::sleep(Duration::from_millis(250)).await;
-        shown += usize::from(stand.page().await.ends_with(PAGE));
+        let page = stand.try_send(&get(&format!("/{}", stand.id))).await.unwrap_or_default();
+        shown += usize::from(page.ends_with(PAGE));
     }
     let counts = strangers.join_all().await;
     let [missing, busy] = [0, 1].map(|i| counts.iter().map(|count| count[i]).sum::<usize>());

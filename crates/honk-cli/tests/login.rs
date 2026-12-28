@@ -206,7 +206,9 @@ fn a_server_on_this_computer_needs_a_certificate_or_a_socket() {
     assert!(bad(&home.types(&wrong, &[])).contains("a socket has no certificate"));
     good(&home.types(&add, &[RING, password.trim()]));
     let list = good(&home.types(&["login", "list"], &[]));
-    assert!(list.contains(&format!("unix:{}/run  honk  computer b", shop.dir.display())));
+    // On macOS, `/tmp` is a link.
+    let dir = fs::canonicalize(&*shop.dir).unwrap();
+    assert!(list.contains(&format!("unix:{}/run  honk  computer b", dir.display())), "{list}");
     good(&home.types(&["user", "add", "unix:run", "bo", "--person"], &[RING]));
     let renewed = good(&home.types(&["login", "renew"], &[RING]));
     assert_eq!(renewed.matches(": new keys").count(), 2, "{renewed}");

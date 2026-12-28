@@ -5,7 +5,7 @@
 
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
@@ -33,6 +33,9 @@ pub fn typed(mut command: Command, answers: &[&str], lines: &str) -> Output {
     options.read(true).write(true).custom_flags(OFlags::NOCTTY.bits().cast_signed());
     let screen = options.open(OsStr::from_bytes(name.as_bytes())).unwrap();
     let mut keyboard = File::from(keyboard);
+    let mut shown = keyboard.try_clone().unwrap();
+    // What the program writes to the terminal. Without a reader, macOS lets the program wait.
+    thread::spawn(move || io::copy(&mut shown, &mut io::sink()));
     command.stdin(screen).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().unwrap();
     drop(command);
