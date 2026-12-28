@@ -118,7 +118,7 @@ HASHES = {
     "index.html": "4f0c62b465fef6476df1ebb7a0c685fe42ed0174b0ce56ffa7a06b54ad708ff6",
     "main.js": "f19395827e58237a287c98ffa127370abf4574462dcad72c89db0b1db1ec5e85",
     "pages/404.html": "1b3ea8dd276497ff5505ac13c9ec0274efe5ec7121ffde3bf8940488303cad9e",
-    "pages/download.html": "494cb3cf4fbece7bfd96c22a378b04c0e29303aeab83e80681d5730df8ccc55e",
+    "pages/download.html": "be8c1fe38a3de8bcbe79c51c773e58fba39352c8d16f30d0787f6a64ffbf825a",
     "pages/footer.html": "acdd3299ecc241672ad93f84dcb805638e21c96102334e0e2857cf2ad3ee2f32",
     "pages/sdk.html": "dc798800cae0559525ac7aa4a29d5195b75bc30b17ccbc34c0417d852af3cbf7",
     "pages/tools.html": "04b600b797301cfdb38238222256b2c2dad00bab9634cdb44412d6c257d38919",

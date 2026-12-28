@@ -21,7 +21,7 @@
 sudo apt install ./@DEB@</code></pre>
 <p><a href="docs/install.html#ubuntu-and-debian">Install</a> says what the package puts where, and how to remove it. For a server on the internet, read <a href="docs/deploy.html">Install in a cloud</a>.</p>
 @END@
-@IF LINUX@
+@IF DOCKER@
 <h2 id="docker">Docker, for local development</h2>
 <p>This starts the server on your own computer, with an Intel, AMD or ARM processor, and keeps the data in a volume:</p>
 <pre class="code" tabindex="0"><code>docker run -d --name honk -p 127.0.0.1:7600:7600 -v honk:/data ghcr.io/alexander-tyagunov/honkdb</code></pre>
