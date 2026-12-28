@@ -16,6 +16,9 @@ mod dir;
 #[path = "../../../honk-cli/tests/common/shop.rs"]
 mod shop;
 
+#[path = "../../../honk-cli/tests/common/typed.rs"]
+mod typed;
+
 const PLACE: &str = "anna@db.example.com";
 
 /// The program from the same build.
@@ -65,7 +68,7 @@ impl Remote {
         let honk = near.join("honk");
         let (here, program) = (far.dir.display(), program());
         let script = format!(
-            "#!/bin/sh\nexport HERE={here} TMPDIR={here}/tmp PATH={here}/bin\nexec {} \"$@\"\n",
+            "#!/bin/sh\nexport HERE={here} TMPDIR={here}/tmp PATH={here}/bin HOME={here}\nexec {} \"$@\"\n",
             program.display()
         );
         shop::program(&honk, &script);
@@ -304,6 +307,67 @@ fn a_cloud_database_stands_next_to_a_file_and_the_list_has_no_token() {
     remote.shop.ui.run_steps(5);
     remote.click(PLACE);
     assert!(remote.shop.has_input(PLACE) && remote.shop.has("Token"));
+    remote.click("Cancel");
+    assert!(remote.shop.has("Create a demo shop"));
+}
+
+/// One password for two people of a server on this computer. The first one is an admin.
+#[test]
+fn the_key_ring_opens_all_its_databases_with_one_password() {
+    let mut remote = Remote::with_options("app-ring", &["--socket", "run"]);
+    let here = format!("unix:{}", remote.far.dir.join("run").display());
+    let setup = remote.far.finish(&["user", "setup", "db"]);
+    let add = remote.far.finish(&["user", "add", "db", "bo", "--person", "--role", "read"]);
+    for (name, invited, mut answers) in
+        [("ada", setup, vec![typed::RING, typed::RING]), ("bo", add, vec![typed::RING])]
+    {
+        let invited = String::from_utf8(invited).unwrap();
+        answers.push(invited.trim().lines().last().unwrap());
+        let command =
+            remote.far.command(&["login", "add", &here, "--computer", "a", "--name", name]);
+        let joined = typed::typed(command, &answers, "");
+        assert!(joined.status.success(), "{joined:?}");
+    }
+    let file = remote.shop.dir.join("databases.json");
+    let programs = remote.shop.ui.state().programs.clone();
+    remote.shop.ui = harness(App::new(None).with_list(List::at(file.clone())), Theme::Light);
+    remote.shop.ui.state_mut().programs = programs.clone();
+    remote.shop.ui.run_steps(5);
+
+    remote.click("Connect to a cloud database");
+    let (ada, bo) = (format!("{here}, as ada"), format!("{here}, as bo"));
+    remote.wait(&bo);
+    remote.click(&ada);
+    remote.wait("Password of your key ring");
+    remote.write("Password of your key ring", "not the password");
+    remote.click("Unlock");
+    remote.wait("The password of the key ring is wrong.");
+    remote.write("Password of your key ring", typed::RING);
+    remote.click("Unlock");
+    remote.wait("orders");
+    remote.shop.go(Action::Browse { collection: "customers".into(), filter: String::new() });
+    let name = remote.far_value("customers | sort id | take 1 | select name");
+    remote.wait(&name);
+    assert!(remote.shop.has("Add record"), "an admin writes here");
+
+    // The second one asks for nothing.
+    remote.click("Add a database");
+    remote.click("Connect to a cloud database");
+    remote.wait(&bo);
+    remote.click(&bo);
+    remote.wait("orders");
+    assert!(!remote.shop.has("Password of your key ring"));
+
+    // The list has the names, and no secret. After the next start, the key ring is locked.
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("\"ada\"") && text.contains("\"bo\""), "{text}");
+    assert!(!text.contains("hnk_") && !text.contains(typed::RING), "{text}");
+    remote.shop.ui = harness(App::new(None).with_list(List::at(file)), Theme::Light);
+    remote.shop.ui.state_mut().programs =
+        Programs { ring: crate::ring::Ring::default(), ..programs };
+    remote.shop.ui.run_steps(5);
+    remote.click(&bo);
+    remote.wait("Password of your key ring");
     remote.click("Cancel");
     assert!(remote.shop.has("Create a demo shop"));
 }

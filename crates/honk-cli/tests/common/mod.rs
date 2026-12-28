@@ -5,6 +5,8 @@
 #[cfg(unix)]
 pub mod dir;
 #[cfg(unix)]
+pub mod secure;
+#[cfg(unix)]
 pub mod shop;
 #[cfg(unix)]
 pub mod typed;

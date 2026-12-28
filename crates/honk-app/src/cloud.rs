@@ -28,7 +28,7 @@ mod link;
 mod schema;
 mod views;
 
-pub use link::{Connecting, Lost, Place, Token};
+pub use link::{Connecting, Lost, Place, Token, sentence, shown};
 use link::{Link, until};
 use schema::Schema;
 pub use schema::Written;

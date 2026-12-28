@@ -513,7 +513,13 @@ Some things to know:
 ### In the desktop app
 
 On macOS and Linux, the desktop app opens the same database in its own windows: select **Connect to a cloud database** on the
-start page or under **Add a database**. It asks for these values:
+start page or under **Add a database**.
+
+**With your key ring:** the page lists each server that this computer [joined](users.md#your-key-ring), also one on this computer. Select one and type the password of your key
+ring. You type it one time, and the other databases of the key ring then open with a click. The key ring closes with the app, and after 30 minutes in which you open
+no database with it. A database that is open stays open. An admin can do no more here than with the role `write`. To change users, use [the Web view or `honk user`](users.md).
+
+**With a token:** write these values:
 
 | Field | Value |
 | --- | --- |
@@ -537,8 +543,9 @@ can also add, change and delete records. For all other changes, such as an impor
 - When no answer comes to a change, the app says that nobody knows if it was saved. It never sends the change again. Load the
   record again before you try once more.
 - When the connection ends, the data that you see stays. **Connect again** asks for the token again, because the app keeps no token.
+  With the key ring, it asks for nothing, or for the password of the key ring.
 - The app keeps the address, the port and the certificate in [its list of databases](install.md#several-databases-in-one-window), so
-  after its next start you give only the token.
+  after its next start you give only the token. For a database of the key ring, it keeps the address and your name there.
 - An app from the Finder does not have the `PATH` of your terminal. When `~/.ssh/config` has a `ProxyCommand`, write its program with the
   full path.
 

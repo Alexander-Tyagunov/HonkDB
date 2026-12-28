@@ -43,6 +43,7 @@ mod records;
 mod relief;
 mod rename;
 mod retype;
+mod ring;
 mod rules;
 mod scale;
 mod scene;

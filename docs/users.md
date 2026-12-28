@@ -88,6 +88,8 @@ honk web-view shop.honk ssh://HOST
 
 You type the password of your key ring one time on the start page, and it opens all your servers. A change of the users of a server asks for it again.
 
+[The desktop app](server.md#in-the-desktop-app) opens your servers with the same password. It has no list of the users.
+
 ## Rights
 
 | Role | Can |

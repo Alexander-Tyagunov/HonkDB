@@ -211,7 +211,7 @@ impl App {
                 self.show_sidebar(ui, &tree);
             }
             if self.shown.is_none()
-                && let Some(done) = self.start.show(ui, &self.programs.honk)
+                && let Some(done) = self.start.show(ui, &self.programs)
             {
                 self.start = Start::default();
                 match done {
@@ -260,7 +260,7 @@ impl App {
         let entry = &mut self.databases[at];
         let (mut done, mut closed) = (None, None);
         ui.push_id(entry.key, |ui| match &mut entry.screen {
-            Screen::Opening(start) => done = start.show(ui, &self.programs.honk),
+            Screen::Opening(start) => done = start.show(ui, &self.programs),
             Screen::WebView(web_view) => closed = web_view.show(ui),
             Screen::Closed | Screen::Open(_) => {}
         });

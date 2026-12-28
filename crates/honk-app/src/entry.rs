@@ -34,7 +34,7 @@ impl Entry {
     fn listed(&self, is_shown: bool) -> Listed {
         let place = match &self.known {
             Known::File(path) => path.display().to_string(),
-            Known::Cloud(place) => format!("{}, port {}", place.host, place.port),
+            Known::Cloud(place) => place.shown(),
         };
         let mut snapshot = None;
         let state = match &self.screen {
@@ -59,9 +59,11 @@ impl Entry {
         }
     }
 
-    /// The name of the file, also with its folder when another one has the same name.
+    /// The name of the file or the server, with its folder or its user when another one has the same name.
     fn name(&self, with_folder: bool) -> String {
         let name = match &self.known {
+            // Two people of the key ring can use one server.
+            Known::Cloud(place) if with_folder && place.login.is_some() => place.shown(),
             Known::Cloud(place) => place.host.clone(),
             Known::File(path) => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();

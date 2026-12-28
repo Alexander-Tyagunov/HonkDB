@@ -34,7 +34,7 @@ egui_kittest.workspace = true
 
 # The tests use the false `ssh` of honk-cli.
 [target.'cfg(unix)'.dev-dependencies]
-rustix.workspace = true
+rustix = { workspace = true, features = ["pty"] }
 
 [lints]
 workspace = true

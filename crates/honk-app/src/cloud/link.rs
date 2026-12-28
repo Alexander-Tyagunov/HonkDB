@@ -23,6 +23,8 @@ use crate::cited::with_codes;
 /// The requests that can be on their way at one time. The program refuses more.
 const AT_ONE_TIME: usize = 8;
 const MOST_LINE: u64 = 1 << 20;
+/// The servers on this computer that a key ring can have.
+const HERE: [&str; 2] = ["unix:/", "https://127.0.0.1:"];
 /// The largest answer of a server is a file.
 const MOST_BODY: u64 = 64 << 20;
 /// The most text of `ssh` that the app keeps.
@@ -36,10 +38,37 @@ const LOOK: Duration = Duration::from_millis(50);
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Place {
-    /// The address for `ssh`, for example `anna@db.example.com`.
+    /// The address for `ssh`, for example `anna@db.example.com`. With `login`, it can also be `unix:DIR` or
+    /// `https://127.0.0.1:PORT`, a server on this computer.
     pub host: String,
     pub port: u16,
     pub cert: Option<PathBuf>,
+    /// The user in the key ring, which then has the token and the certificate.
+    pub login: Option<String>,
+}
+
+impl Place {
+    /// Whether the server is on this computer, so nothing needs `ssh`.
+    pub fn is_here(&self) -> bool {
+        self.login.is_some() && HERE.iter().any(|scheme| self.host.starts_with(scheme))
+    }
+
+    /// The address as the program takes it.
+    pub fn address(&self) -> String {
+        if self.is_here() { self.host.clone() } else { format!("ssh://{}", self.host) }
+    }
+
+    /// For a person.
+    pub fn shown(&self) -> String {
+        let place = match self.is_here() {
+            true => self.host.clone(),
+            false => format!("{}, port {}", self.host, self.port),
+        };
+        match &self.login {
+            Some(login) => format!("{place}, as {login}"),
+            None => place,
+        }
+    }
 }
 
 /// The token of the server. It is never in an argument, a file of the app or an error.
@@ -130,14 +159,20 @@ impl Link {
         connecting: &Connecting,
     ) -> Result<Self, String> {
         let mut command = Command::new(honk);
-        command.arg("app-link").arg(format!("ssh://{}", place.host));
-        command.arg("--server-port").arg(place.port.to_string());
+        command.arg("app-link");
+        if !place.is_here() {
+            command.arg("--server-port").arg(place.port.to_string());
+        }
+        if let Some(login) = &place.login {
+            command.arg(format!("--login={login}"));
+        }
         if let Some(cert) = &place.cert {
             command.arg("--server-cert").arg(cert);
         }
         if let Token::File(file) = token {
             command.arg("--token-file").arg(file);
         }
+        command.arg("--").arg(place.address());
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().map_err(|error| {
             format!("Cannot start {}: {error}. Install HonkDB again.", honk.display())
@@ -344,7 +379,7 @@ pub fn shown(text: &str) -> String {
     with_codes(text).unwrap_or_else(|| text.to_owned())
 }
 
-fn sentence(text: &str) -> String {
+pub fn sentence(text: &str) -> String {
     let mut chars = shown(text).chars().collect::<Vec<_>>();
     if let Some(first) = chars.first_mut() {
         *first = first.to_ascii_uppercase();

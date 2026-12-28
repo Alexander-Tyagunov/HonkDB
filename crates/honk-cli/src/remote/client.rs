@@ -91,6 +91,17 @@ impl Access {
         Ok(Self { tunnel, server, token, address: place.address, signer, login: None })
     }
 
+    /// For a token of the key ring that another program opened.
+    pub fn with_token(
+        link: (Option<Tunnel>, Server),
+        place: Place,
+        token: Zeroizing<String>,
+    ) -> Result<Self> {
+        let (tunnel, server) = link;
+        let token = ServerToken::new(token).context("a key is damaged")?;
+        Ok(Self { tunnel, server, token, address: place.address, signer: None, login: place.login })
+    }
+
     pub fn open_with(
         place: Place,
         questions: Questions,
@@ -237,6 +248,17 @@ pub type Answered = std::result::Result<String, Refused>;
 
 impl Client {
     pub fn new(access: Access) -> Result<Self> {
+        let upstream = Upstream::new(access.server.clone());
+        Self::with(access, upstream)
+    }
+
+    /// The server gives no more than the role `write`, also to an admin.
+    pub fn for_pages(access: Access) -> Result<Self> {
+        let upstream = Upstream::for_pages(access.server.clone());
+        Self::with(access, upstream)
+    }
+
+    fn with(access: Access, upstream: Upstream) -> Result<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .enable_all()
@@ -268,7 +290,6 @@ impl Client {
             }
             std::process::exit(1);
         });
-        let upstream = Upstream::new(access.server.clone());
         let memory = Memory::new(MEMORY);
         Ok(Self { access, upstream, memory, runtime, unfinished, is_waiting, unknown })
     }
