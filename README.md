@@ -219,7 +219,7 @@ says what to do then. Try it with a copy of your data first.
 | --- | --- |
 | macOS on Apple silicon | all tests ran on a real Mac |
 | Linux on ARM and x86-64 | all tests ran in containers, x86-64 in emulation |
-| Windows | **not tested** |
+| Windows | **not ready**: automatic tests found faults, so there is no file |
 | Google Cloud | tried with sample data in December 2026 |
 | AWS and Azure | the guides are there, and **nobody has tried them in an account** |
 | Encryption of the file | **experimental**. No cryptographer has reviewed it |

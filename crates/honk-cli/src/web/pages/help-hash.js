@@ -1,2 +1,2 @@
 // The SHA-256 of /help.json. The page shows no other documents. `scripts/docs.py build` writes this file.
-export const HASH = "d589091be5607de30c4d65fcfbfa49259e3222c75999d2e35bea00910645d613";
+export const HASH = "052fe3beaac55023cd78db81c8a2a0e76e867016e200fde87a4c78b7aae8d96b";
