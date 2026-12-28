@@ -27,7 +27,7 @@ python3 scripts/site.py serve
   the list of changes.
 - `docs.js` is the search in the documents. It loads all sections at the first search, and `find.js` looks at every
   one, so it misses no section that has all of the words. The documents work without them.
-- `live.js` puts the newest public versions and the result of the automatic tests into the elements with `data-live`, see below.
+- `live.js` puts the newest public versions into the elements with `data-live`, see below.
 - `pages/` has the text of `download.html`, `sdk.html`, `tools.html`, `status.html` and `404.html`, and the links at the end of each page.
 
 `python3 scripts/site.py build FOLDER https://example.com` writes the complete website for that address to a new
@@ -71,9 +71,9 @@ never change this way, because their checksums need a review. The page only says
 `/status.json` comes from a small Worker of Cloudflare in `packaging/website/status`, and it is the only code on the host. Every 15 minutes it asks
 GitHub, Docker Hub and the five package registries, and it keeps the last good answers:
 
-- The sources get at most 768 requests a day, for any number of visitors, because a visitor only reads the stored answers. The address of a visitor goes
+- The sources get at most 672 requests a day, for any number of visitors, because a visitor only reads the stored answers. The address of a visitor goes
   to none of them.
-- A source that does not answer changes only its own value: the last one stays, a version for 7 days and the result of the tests for 6 hours. Then
+- A source that does not answer changes only its own value: the last one stays for 7 days. Then
   the pages show their own text.
 - A new version is on a page after at most 15 minutes, the time that Cloudflare needs to copy the store, and 5 minutes in the cache of the browser.
 

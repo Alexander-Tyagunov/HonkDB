@@ -7,9 +7,8 @@ import worker from "./worker.js";
 
 console.log = () => {}; // The Worker says which source failed.
 const AT = "https://github.com/Alexander-Tyagunov/HonkDB";
-const good = (v, tests = "passing") => ({
+const good = (v) => ({
   [`${AT}/releases/latest`]: () => new Response(null, { status: 302, headers: { Location: `${AT}/releases/tag/v${v}` } }),
-  [`${AT}/actions/workflows/ci.yml/badge.svg?branch=main`]: () => new Response(`<svg><title>CI - ${tests}</title></svg>`),
   "https://hub.docker.com/v2/repositories/alextyagunov/honkdb/tags?page_size=100": () =>
     Response.json({ results: ["0.0.9", v, "latest", "0.0.10"].map((name) => ({ name })) }),
   "https://pypi.org/pypi/honkdb/json": () => Response.json({ info: { version: v } }),
@@ -28,7 +27,7 @@ const values = (found) => Object.fromEntries(Object.entries(found).map(([name, {
 test("each source gives its value, with the promised number of requests", async () => {
   const seen = [];
   const found = await round(null, from(good("0.10.2"), seen), 5);
-  assert.deepEqual(values(found), Object.fromEntries(Object.keys(SOURCES).map((name) => [name, name === "tests" ? "passing" : "0.10.2"])));
+  assert.deepEqual(values(found), Object.fromEntries(Object.keys(SOURCES).map((name) => [name, "0.10.2"])));
   assert.equal(seen.length, REQUESTS);
   const [, minutes] = /"crons": \["\*\/(\d+) \* \* \* \*"\]/.exec(await readFile(new URL("wrangler.jsonc", import.meta.url), "utf8"));
   assert.equal(RUNS_A_DAY, 24 * 60 / minutes);
@@ -58,12 +57,12 @@ test("any mix of failures gives the same as a list of all good answers", async (
   const history = []; // the slow model: every good answer, never removed
   let stored = null, down = {};
   for (let i = 1; i <= 3000; i++) {
-    const now = i * step, v = `1.${i}.0`, tests = random() < 0.5 ? "passing" : "failing";
-    const answers = good(v, tests);
+    const now = i * step, v = `1.${i}.0`;
+    const answers = good(v);
     names.forEach((name, n) => {
       if (random() < 0.01) down[name] = random() < 0.5 ? 0 : i + Math.floor(random() * 1500);
       if (random() < 0.2 || down[name] > i) answers[address[n]] = () => new Response("", { status: 503 });
-      else history.push({ name, at: now, value: name === "tests" ? tests : v });
+      else history.push({ name, at: now, value: v });
     });
     stored = JSON.parse(JSON.stringify(await round(stored, from(answers), now)));
     const later = now + Math.floor(random() * step);
@@ -75,7 +74,7 @@ test("any mix of failures gives the same as a list of all good answers", async (
 
 test("the address only reads, and a store that fails loses nothing", async () => {
   const store = (value) => ({ STATUS: { get: async () => value, put: () => assert.fail("a visitor must not write") } });
-  const kept = { release: { value: "0.4.0", at: Date.now() }, tests: { value: "passing", at: 1 }, other: { value: "x", at: Date.now() } };
+  const kept = { release: { value: "0.4.0", at: Date.now() }, java: { value: "0.1.0", at: 1 }, other: { value: "x", at: Date.now() } };
   const answer = await worker.fetch(new Request("https://honkdb.com/status.json"), store(kept));
   assert.deepEqual(await answer.json(), { release: kept.release });
   assert.equal(answer.headers.get("Cache-Control"), "public, max-age=300");
