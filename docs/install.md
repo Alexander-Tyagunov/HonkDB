@@ -1,7 +1,7 @@
 # Install
 
-There is no public download yet. `scripts/release.sh build` makes the files for a Mac and for Linux on your own
-computer, see [Releases](releases.md#make-a-release).
+[honkdb.com/download](https://honkdb.com/download) has the files for a Mac and for Linux, with their checksums. `scripts/release.sh build` makes
+the same files on your own computer, see [Releases](releases.md#make-a-release).
 
 | You want | Use |
 | --- | --- |

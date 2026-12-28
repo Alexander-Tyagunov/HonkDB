@@ -46,12 +46,12 @@ img { display: block; max-width: 100%; height: auto; }
 .name { display: flex; align-items: center; gap: .6rem; font-weight: 650; letter-spacing: -.01em; }
 .top nav { display: flex; gap: clamp(1rem, 2.5vw, 2.25rem); font-size: .9375rem; }
 
-/* A phone has room for three links, on a line of their own. The others lead to a place on the same page. */
+/* A phone has room for four links, on a line of their own. The last one leads to a place on the same page. */
 @media (max-width: 760px) {
   .moving .step .words { --sky: 7rem; }
   .top { flex-wrap: wrap; gap: .5rem 1rem; }
   .top nav { width: 100%; justify-content: space-between; gap: 1rem; }
-  .top nav a[href]:nth-child(3), .top nav a[href]:nth-child(4) { display: none; }
+  .top nav a[href]:nth-child(5) { display: none; }
   .top nav a { padding: .35rem 0; }
   .stage .step.hero { padding-top: 8.5rem; }
 }

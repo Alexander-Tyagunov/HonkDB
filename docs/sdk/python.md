@@ -4,12 +4,11 @@ The Python client lets a Python program use a database through `honk serve`. It 
 reads files, and shows the history. It has a normal and an async interface, and uses only the standard library of
 Python.
 
-**There is no release yet**, and nothing is on PyPI, so this page has no command to install it. The names in the client
-can change until then.
+The names in the client can change before its version 1.0.
 
 The client has its own repository, [honkdb-python](https://github.com/Alexander-Tyagunov/honkdb-python). Its
 [guide](https://github.com/Alexander-Tyagunov/honkdb-python/blob/main/docs/guide.md) has the detailed documents, with
-examples. The repository is private until the release, so you need access to open these links.
+examples.
 
 The client needs a server that has version 1 of the [API](../api/README.md) and sends the header
 `Honk-Request-Check` back. HonkDB 0.2.0 does this. Only some builds with the number 0.1.0 do it, and the client
@@ -169,7 +168,7 @@ the role `read` is enough.
 - The client refuses a member that is `None`, blank or an empty list, because without it the answer has other
   documents.
 - `write` and `dry_run` change the content. Each [operation](../website.md#change-a-draft) is a `dict` that names its
-  `op`. `content` in the result has one entry for each. When the server does not tell them, the whole write is saved,
+  `op`. `content` in the result has one entry for each, but none for `create_content`. When the server does not tell them, the whole write is saved,
   so do not send it again.
 - **Do a dry run of `publish` first**, show the changes to a person, and send its `sha256` with the real one. Then the
   server publishes only what the person saw. `expected` is the version that visitors see now.

@@ -8,18 +8,20 @@ an agent. All data is in one file, `my.honk`.
 
 ## Install
 
-There is no download yet. You need [Rust](https://rustup.rs). The branch `main` is still empty, so get the
-branch `m2-links`:
+[honkdb.com/download](https://honkdb.com/download) has the app for a Mac, and the command for a Mac and Linux. [Install](install.md) has the steps
+for each file.
+
+You can also build HonkDB yourself. For that, you need [Rust](https://rustup.rs):
 
 ```bash
-git clone --branch m2-links https://github.com/Alexander-Tyagunov/HonkDB.git && cd HonkDB
+git clone https://github.com/Alexander-Tyagunov/HonkDB.git && cd HonkDB
 ```
 
 ```bash
 cargo install --locked --path crates/honk-cli
 ```
 
-The app needs no installation: `cargo run --release -p honk-app`. Each step below also works in the app.
+`cargo run --release -p honk-app` starts the app from the source code. Each step below also works in the app.
 **Help** in the app has these documents, also without the internet.
 Close the app before you use a command, because one program at a time can have the file open.
 

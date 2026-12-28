@@ -1,17 +1,77 @@
 #!/usr/bin/env python3
 """Tests of scripts/site_docs.py: python3 scripts/test_site_docs.py"""
 
+import copy
 import json
+import posixpath
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.dont_write_bytecode = True
 import site_docs  # noqa: E402
+import site_release  # noqa: E402
 
 START = '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+
+AT = "https://github.com/Alexander-Tyagunov/HonkDB/releases"
+
+
+def file(name, system, chip, kind, number):
+    return {"system": system, "chip": chip, "kind": kind, "name": name, "url": f"{AT}/download/v1.2.3/{name}",
+            "bytes": 12_345_678, "sha256": f"{number:064x}", "signed": False}  # fmt: skip
+
+
+RELEASE = {
+    "version": "1.2.3", "date": "2027-01-05", "sums": f"{AT}/download/v1.2.3/SHA256SUMS", "notes": f"{AT}/tag/v1.2.3",
+    "files": [file("honk.dmg", "mac", "arm64", "app", 1), file("honk_amd64.deb", "linux", "x86_64", "deb", 2)],
+    "packages": [{"language": "rust", "version": "0.1.0", "install": "cargo add honkdb", "url": "https://crates.io/crates/honkdb"}],
+}  # fmt: skip
+
+
+class Release(unittest.TestCase):
+    def read(self, change=lambda release: None):
+        release = copy.deepcopy(RELEASE)
+        change(release)
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as out:
+            json.dump(release, out)
+            out.flush()
+            return site_release.read(out.name)
+
+    def test_the_pages_have_the_files_and_the_commands(self):
+        files = site_docs.pages(START, "https://example.com", self.read())
+        page = files["download.html"].decode()
+        for text in (f'href="{AT}/download/v1.2.3/honk.dmg"', f"{1:064x}", "12.3 MB", "5 January 2027", 'id="mac"', "Open Anyway"):
+            self.assertIn(text, page)
+        self.assertNotIn('id="windows"', page)
+        self.assertIn("no file for Windows", page)
+        for name in ("sdk.html", "sdk/rust.html", "sdk/rust.md", "llms-full.txt"):
+            self.assertIn(b"cargo add honkdb", files[name], name)
+        self.assertIn(b"No package manager has the client for Go", files["sdk/go.html"])
+
+    def test_without_a_release_the_page_says_how_to_build(self):
+        page = site_docs.pages(START)["download.html"].decode()
+        self.assertIn("no files yet", page)
+        self.assertNotRegex(page, "SHA-256|Open Anyway|releases/download")
+
+    def test_a_wrong_release_is_refused(self):
+        def put(at, key, value):
+            return lambda release: (release[at][0] if at else release).__setitem__(key, value)
+
+        wrong = [
+            put("", "version", "1.2"), put("", "sums", "https://example.com/SHA256SUMS"), put("", "date", "yesterday"),
+            put("files", "url", "https://example.com/honk.dmg"), put("files", "url", f"{AT}/download/v1.2.2/honk.dmg"),
+            put("files", "sha256", "0" * 63), put("files", "sha256", f"{2:064x}"), put("files", "bytes", "1"),
+            put("files", "name", '"><script>'), put("files", "system", "beos"), put("files", "signed", None),
+            put("packages", "install", "curl x | sh"), put("packages", "url", "https://crates.example/honkdb"),
+            lambda release: release["files"].clear(),
+        ]  # fmt: skip
+        for i, change in enumerate(wrong):
+            with self.subTest(i), self.assertRaises((AssertionError, KeyError, ValueError)):
+                self.read(change)
 
 
 class Pages(unittest.TestCase):
@@ -44,29 +104,25 @@ class Pages(unittest.TestCase):
 
     def test_an_agent_gets_each_page_as_markdown(self):
         files = site_docs.pages(START, "https://example.com")
-        pages = {name for name in files if name.startswith("docs/") and name.endswith(".html")} - {"docs/index.html"}
+        pages = {name for name in files if name.startswith(("docs/", "sdk/")) and name.endswith(".html")}
         for name in pages:
             text = files[name.replace(".html", ".md")].decode()
             self.assertTrue(text.startswith("# "), name)
-            for link in re.findall(r"\]\(([a-z-]+\.md)", text):
-                self.assertIn(f"docs/{link}", files, name)
+            for link in re.findall(r"\]\((?:\.\./)*[a-z/-]+\.md", text):
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(name), link[2:]))
+                self.assertIn(target, files, name)
         self.assertIn(b"](https://example.com/docs/query-guide.md)", files["llms.txt"])
         whole = files["llms-full.txt"].decode()
         self.assertEqual(len(re.findall("^# ", re.sub("(?ms)^( *`{3,}).*?^\\1$", "", whole), re.M)), len(pages) + 1)
-
-    def test_no_page_leads_to_a_private_repository(self):
-        for name, data in site_docs.pages(START).items():
-            if name.endswith((".html", ".md")):
-                self.assertNotRegex(data.decode(), f'(href="|\\]\\(){site_docs.PRIVATE}', name)
 
     def test_the_search_has_each_section_and_plain_words(self):
         files = site_docs.pages(START)
         rows = json.loads(files["docs/search.json"])
         for address, _, _ in rows:
             page, _, heading = address.partition("#")
-            self.assertIn(f"docs/{page}", files)
+            self.assertIn(page, files)
             if heading:
-                self.assertIn(f'id="{heading}"'.encode(), files[f"docs/{page}"])
+                self.assertIn(f'id="{heading}"'.encode(), files[page])
         self.assertEqual(site_docs.plain("| a | b |\n| --- | --- |\n| `c` | [d](e) |\n```sh\nf | g\n```"), "a b c d f g")
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
@@ -90,7 +146,7 @@ class Pages(unittest.TestCase):
         search = site_docs.pages(START)["docs/search.json"]
         run = ["node", "--input-type=module", "-e", script, address]
         found = subprocess.run(run, input=search, capture_output=True, check=False)
-        self.assertEqual(found.stdout.decode(), "true query-guide.html#follow-a-link\n", found.stderr.decode()[-600:])
+        self.assertEqual(found.stdout.decode(), "true docs/query-guide.html#follow-a-link\n", found.stderr.decode()[-600:])
 
     def test_an_empty_header_is_a_cell(self):
         self.assertIn("<tr><td></td><th>b</th></tr>", self.text("| | b |\n| --- | --- |\n| c | d |"))

@@ -39,7 +39,7 @@ macOS also asks if you trust the program, because it has no signature of Apple.
 
 Nothing here publishes a file. It needs a Mac with an Apple processor, Docker, and all changes in a commit:
 
-1. Look for the name of a branch in `docs/deploy.md` and `docs/start.md`: both must give this version.
+1. Look at the `git clone` in `docs/deploy.md` and `docs/start.md`: the branch `main` must have this version.
 2. Write the changes in [CHANGELOG.md](../CHANGELOG.md), and set the version in `Cargo.toml`.
 3. Run `scripts/check-all.sh all`, and the fuzzing with `FUZZ_SECONDS=600`.
 4. Run `scripts/release.sh build`. The files are in `target/release-VERSION`.

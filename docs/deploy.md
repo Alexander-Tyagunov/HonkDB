@@ -17,13 +17,12 @@ later version. [What was tested](#what-was-tested) shows which steps ran, and wh
 
 ## 1. Build the package and copy it
 
-There is no public download yet, so build the package on your computer. The script needs Docker, but only to build: the machine in the cloud
-does not get it. `arm64` is for the machine in the guide for AWS. The machines for Google Cloud and Azure need `amd64`.
-
-Until the server is in the branch `main`, use the branch `m2-links`:
+[honkdb.com/download](https://honkdb.com/download) has the package too. Then [check it](releases.md#check-a-download) and go on with the copy. To build it on
+your computer, the script needs Docker, but only to build: the machine in the cloud does not get it. `arm64` is for the machine in the guide for
+AWS. The machines for Google Cloud and Azure need `amd64`.
 
 ```bash
-git clone --branch m2-links https://github.com/Alexander-Tyagunov/HonkDB.git && cd HonkDB
+git clone https://github.com/Alexander-Tyagunov/HonkDB.git && cd HonkDB
 ```
 
 ```bash

@@ -1,6 +1,6 @@
 # The website
 
-One page that explains HonkDB, a page with the SDKs and tools, and the documents. It is plain HTML, CSS and JavaScript, with no library.
+One page that explains HonkDB, pages for the download, the SDKs and the tools, and the documents. It is plain HTML, CSS and JavaScript, with no library.
 Nothing publishes it.
 
 ```bash
@@ -25,7 +25,7 @@ python3 scripts/site.py serve
   the list of changes.
 - `docs.js` is the search in the documents. It loads all sections at the first search, and `find.js` looks at every
   one, so it misses no section that has all of the words. The documents work without them.
-- `pages/` has the text of `tools.html` and `404.html`, and the links at the end of each page.
+- `pages/` has the text of `download.html`, `sdk.html`, `tools.html` and `404.html`, and the links at the end of each page.
 
 `python3 scripts/site.py build FOLDER https://example.com` writes the complete website for that address to a new
 folder. Publish that folder, because the links to the documents lead nowhere in `site/`. With the address, the pages
@@ -34,11 +34,17 @@ visitors to the short address anyway. Without the address, the pages work too.
 
 For agents, the folder has `llms.txt`, `llms-full.txt`, `docs/docs.json` and each page as Markdown.
 
-## When the repositories become public
+## The downloads
 
-`PRIVATE` in `scripts/site_docs.py` holds the start of the addresses that visitors cannot open. The pages show their
-text without a link. Empty this line when the repositories are public. Then correct the sentences in `index.html` and
-`pages/tools.html` that say that something is private or has no release.
+`scripts/site_release.py` puts the files, their sizes and checksums, and the packages of the clients into `pages/download.html`,
+`pages/sdk.html` and the pages of the clients. They come from a JSON file that belongs to the release, and its form is at the start of the script:
+
+```bash
+python3 scripts/site.py build FOLDER https://honkdb.com release.json
+```
+
+It refuses an address outside of our releases, a wrong checksum and a command that a shell reads in another way. Without the file, the pages
+say how to build HonkDB. After a new release, build the website again with the new file.
 
 ## Make the goose again
 

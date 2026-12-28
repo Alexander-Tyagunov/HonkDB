@@ -4,14 +4,13 @@ The Rust client lets a Rust program use a database through `honk serve`. It send
 files, and shows the history. Its crate is `honkdb`. The crate `honk-core` is another thing: it opens the file of
 a database itself, without a server. Use the client when several programs or computers share the data.
 
-**There is no release yet**, and the crate is not on crates.io, so this page has no command to install it. The names in
-the client can change until then.
+The names in the client can change before its version 1.0.
 
 The client has its own repository, [honkdb-rust](https://github.com/Alexander-Tyagunov/honkdb-rust). Its
 [guide](https://github.com/Alexander-Tyagunov/honkdb-rust/blob/main/docs/guide.md) has the detailed documents, with
-examples. The repository is private until the release, so you need access to open these links.
+examples.
 
-The client needs HonkDB 0.2.0 or later, which is not released yet. The server must have version 1 of the
+The client needs HonkDB 0.2.0 or later. The server must have version 1 of the
 [API](../api/README.md) and send the header `Honk-Request-Check` back. Some builds with the number 0.1.0 do this too,
 so the client does not compare versions: it checks the header of each answer. The tests of the client ran with a build
 of 0.2.0.
@@ -176,7 +175,7 @@ the role `read` is enough.
   between mixes two versions.
 - The client refuses a member that is null, blank or an empty list, because without it the answer has other documents.
 - `write` and `dry_run` change the content, with `Change::operation` for each
-  [operation](../website.md#change-a-draft). `content` in the result has one entry for each. When the server does not
+  [operation](../website.md#change-a-draft). `content` in the result has one entry for each, but none for `create_content`. When the server does not
   tell them, the whole write is saved, so do not send it again.
 - **Do a dry run of `publish` first**, show the changes to a person, and send its `sha256` with the real one. Then the
   server publishes only what the person saw. `expected` is the version that visitors see now.

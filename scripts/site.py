@@ -5,9 +5,10 @@
     scripts/site.py check HONK    compare the page with the demo shop, and site/ with the lists in this script
     scripts/site.py links            open each address of another site, and list the ones that do not answer
     scripts/site.py serve [PORT]     show the website on this computer, with the headers of site/_headers
-    scripts/site.py build FOLDER [ORIGIN]
+    scripts/site.py build FOLDER [ORIGIN [RELEASE]]
                                      write the complete website, with the documents, to a new folder. With its address,
-                                     such as https://example.com, it also has what search engines and previews need
+                                     such as https://example.com, it also has what search engines and previews need.
+                                     RELEASE is the JSON file with the downloads, see scripts/site_release.py
 """
 
 import concurrent.futures
@@ -31,6 +32,7 @@ from decimal import Decimal
 # A clean checkout must stay clean, see site/README.md.
 sys.dont_write_bytecode = True
 import site_docs  # noqa: E402
+import site_release  # noqa: E402
 
 if not __debug__:
     sys.exit("site.py cannot check anything here: `python3 -O` and PYTHONOPTIMIZE switch off its rules")
@@ -73,21 +75,21 @@ SERVED = {
     *(f"img/step-{step}-{scheme}.webp" for step in range(5) for scheme in ("dark", "light")),
 }  # fmt: skip
 # Parts of the pages that site_docs.py makes.
-FRAGMENTS = {"pages/404.html", "pages/footer.html", "pages/tools.html"}
+FRAGMENTS = {f"pages/{name}.html" for name in ("404", "download", "footer", "sdk", "tools")}
 FILES = SERVED | FRAGMENTS | {"README.md", "_headers"}
 # A host can read these in the root of the repository, and then change the headers or run code.
 HOST_FILES = {
     "_headers", "_redirects", "_routes.json", "_worker.js", "functions", "netlify", "netlify.toml", "vercel.json",
     "wrangler.json", "wrangler.jsonc", "wrangler.toml",
 }  # fmt: skip
-LINKS = {"https://rustup.rs"}
+LINKS = {"https://github.com/Alexander-Tyagunov/HonkDB"}
 # Every file that a visitor loads needs a new SHA-256 here after a review of its change. The other checks read the page
 # with Python, and a browser can read the same page in another way. `check` compares orders.bin with the demo shop.
 HASHES = {
     "boot.js": "63c44fe38b1d45c09f5682e0f3c5f55479790da04378de54851457bd70d6ce02",
     "copy.js": "dcc875bb4d27c52758d3ccb4b9d95810b57cff12d3f42389ebd96f160fa9d8b9",
-    "docs.css": "13f1ee6ae993993a502add189ce8b883f4308edebbec98d915eb8d63331c94cb",
-    "docs.js": "ef8055e2971abd4e877099504d13c987034b059bd138280ae7912d4ac861b584",
+    "docs.css": "597ec98065874a57d9e9acabe6e3502d55dff37637712a7ebfc478ef67918e03",
+    "docs.js": "a9972246c4c6e2b98620307219c512124b7b367d61048b483797bbe04c4bcd0e",
     "find.js": "5d5b42a160ebe89c169fe6d4e9a135d7aa44a00e98cb1f25c23aca1caef8ab33",
     "fonts/LICENSE-Inter.txt": "40dfe0003dcd0bbde5a51ef5df205076e0e2921bd3ba190dae4ef783d74f919b",
     "fonts/LICENSE-JetBrainsMono.txt": "30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad",
@@ -113,13 +115,15 @@ HASHES = {
     "img/step-3-light.webp": "04ebbd885a5bd08f0f457c5ae7782eaa1d870ba3220f5266b0992a3fad7b294a",
     "img/step-4-dark.webp": "42d2cf6de6c20e2e51ae854155f957e7fb5a5eac4479c5427b59f0a3640915dc",
     "img/step-4-light.webp": "a55f44af6a76bd54faf3e222422d0ab4dc6a0201e0f28b96d6f0dba3b35be25a",
-    "index.html": "0e710d205eac4604cac6c046d68809d8c438d459f486f53fcd7f1430330b6e51",
+    "index.html": "4f0c62b465fef6476df1ebb7a0c685fe42ed0174b0ce56ffa7a06b54ad708ff6",
     "main.js": "f19395827e58237a287c98ffa127370abf4574462dcad72c89db0b1db1ec5e85",
-    "pages/404.html": "e0c9cbc191f6c5484f78dcff301acbe7ec5c11bc1b971150bca9c75d5ae22659",
-    "pages/footer.html": "7d8a33f278463ba461c2dd25a32874a11011820a351790fd8be6b9cb6554b2d2",
-    "pages/tools.html": "207c0430e80c21aad7f64311e130a8e714e8bae7c1b664621a969a3163dea0aa",
+    "pages/404.html": "1b3ea8dd276497ff5505ac13c9ec0274efe5ec7121ffde3bf8940488303cad9e",
+    "pages/download.html": "490e42129f4b1b6c13e51e898751b6180a219eac172caad800b267b4f11db4b7",
+    "pages/footer.html": "acdd3299ecc241672ad93f84dcb805638e21c96102334e0e2857cf2ad3ee2f32",
+    "pages/sdk.html": "dc798800cae0559525ac7aa4a29d5195b75bc30b17ccbc34c0417d852af3cbf7",
+    "pages/tools.html": "04b600b797301cfdb38238222256b2c2dad00bab9634cdb44412d6c257d38919",
     "scene.js": "d21076b12cb0598409e315b0ac42735f0c2c652aa297c646276c9e1c5d3faabb",
-    "style.css": "c3fdce34a2e5d467ed4d9ccf9e40cd9e9ec14beab7db4f3a229516bbde906799",
+    "style.css": "d4d8203906eba36b77901c8ffc76cc617af631c680d46f51248f9183e046dbb6",
 }
 # The elements of the page after START, and the attributes that each of them may have.
 ELEMENTS = {
@@ -297,9 +301,9 @@ def check(query):
     print(f"site: the numbers agree with the demo shop, and the first view needs {size:,} bytes")
 
 
-def website(origin=""):
+def website(origin="", release=None):
     """Each file that a visitor can load: the ones of site/, and the documents."""
-    documents = site_docs.pages(START, origin)
+    documents = site_docs.pages(START, origin, release)
     assert not documents.keys() & SERVED, "a document has the name of another file"
     files = {name: (SITE / name).read_bytes() for name in sorted(SERVED)} | documents
     return with_address(files, origin) if origin else files
@@ -340,10 +344,10 @@ def with_address(files, origin):
     return files
 
 
-def build(folder, origin=""):
+def build(folder, origin="", release=None):
     folder = pathlib.Path(folder)
     check_files()
-    files = website(origin) | {"_headers": (SITE / "_headers").read_bytes()}
+    files = website(origin, release and site_release.read(release)) | {"_headers": (SITE / "_headers").read_bytes()}
     # An old file in the folder would become public too.
     folder.mkdir(parents=True)
     for name, data in files.items():
@@ -406,8 +410,8 @@ def main():
             (SITE / "orders.bin").write_bytes(with_shop(honk, orders))
         case ["check", honk]:
             with_shop(honk, check)
-        case ["build", folder, *origin] if len(origin) < 2:
-            build(folder, *origin)
+        case ["build", folder, *more] if len(more) < 3:
+            build(folder, *more)
         case ["links"]:
             sys.exit(links())
         case ["serve", *port]:

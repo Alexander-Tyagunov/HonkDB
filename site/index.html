@@ -22,11 +22,11 @@
 <header class="top">
   <a class="name" href="#top"><img src="img/icon.svg" width="32" height="32" alt="">HonkDB</a>
   <nav aria-label="Main">
-    <a href="docs/index.html">Documents</a>
-    <a href="tools.html">SDKs and tools</a>
-    <a href="#agents">Agents</a>
+    <a href="download.html">Download</a>
+    <a href="docs.html">Docs</a>
+    <a href="sdk.html">SDKs</a>
+    <a href="tools.html">Agents</a>
     <a href="#cloud">Cloud</a>
-    <a href="#start">Get started</a>
   </nav>
 </header>
 <main id="top">
@@ -36,7 +36,7 @@
       <div class="words">
         <h1>A database in one file</h1>
         <p>Keep your customers, orders and bills together, and ask questions about them. You can use HonkDB as an app, from the command line, or through an AI agent. There is no server to set up.</p>
-        <p class="actions"><a class="press" href="#start">Try the demo shop</a> <a href="#orders">See how a question works</a></p>
+        <p class="actions"><a class="press" href="download.html">Download</a> <a href="#orders">See how a question works</a></p>
       </div>
       <picture class="photo">
         <source srcset="img/step-0-dark.webp" media="(prefers-color-scheme: dark)">
@@ -188,8 +188,8 @@
       <div class="words">
         <h2>Use it from your program</h2>
         <p><code>honk serve</code> shares one file with your team, your website and your agents. A person signs in with one password for all databases, and an app gets a token. A role can limit each of them to some collections or to their own records. <a href="docs/users.html">People and apps</a></p>
-        <p>There are clients for five languages. None has a release yet, so no package manager has them.</p>
-        <p><a href="tools.html">All SDKs and tools</a></p>
+        <p>There are clients for five languages. The page of each one has the command to install it.</p>
+        <p><a href="sdk.html">All SDKs</a></p>
       </div>
       <div class="langs">
         <details name="language" open>
@@ -206,7 +206,7 @@ with honkdb.Client("http://127.0.0.1:7600", os.environ["HONK_TOKEN"]) as db:
     )
     for name, price in result:
         print(name, price)</code></pre>
-          <p><a href="docs/sdk-python.html">Python client</a></p>
+          <p><a href="sdk/python.html">Python client</a></p>
         </details>
         <details name="language">
           <summary>JavaScript and TypeScript</summary>
@@ -219,7 +219,7 @@ const result = await db.query(
 );
 for (const [name, price] of result.rows) console.log(name, price);
 await db.close();</code></pre>
-          <p><a href="docs/sdk-javascript.html">JavaScript and TypeScript client</a></p>
+          <p><a href="sdk/javascript.html">JavaScript and TypeScript client</a></p>
         </details>
         <details name="language">
           <summary>Go</summary>
@@ -242,7 +242,7 @@ if err != nil {
 for _, row := range result.Rows {
 	fmt.Println(row[0], row[1])
 }</code></pre>
-          <p><a href="docs/sdk-go.html">Go client</a></p>
+          <p><a href="sdk/go.html">Go client</a></p>
         </details>
         <details name="language">
           <summary>Java</summary>
@@ -253,7 +253,7 @@ for _, row := range result.Rows {
         System.out.println(row.get(0) + " " + row.get(1));
     }
 }</code></pre>
-          <p><a href="docs/sdk-java.html">Java client</a></p>
+          <p><a href="sdk/java.html">Java client</a></p>
         </details>
         <details name="language">
           <summary>Rust</summary>
@@ -266,7 +266,7 @@ for record in result.records()? {
         println!("{} {}", name.as_str().unwrap_or("?"), price.as_decimal().unwrap_or_default());
     }
 }</code></pre>
-          <p><a href="docs/sdk-rust.html">Rust client</a></p>
+          <p><a href="sdk/rust.html">Rust client</a></p>
         </details>
       </div>
     </section>
@@ -275,7 +275,7 @@ for record in result.records()? {
       <div class="words">
         <h2>Put it in your cloud</h2>
         <p>One command makes a machine, a separate disk, a private network and a backup each hour. It first shows what it will make, and starts only after you write the name of the database. Nobody can reach the database from the internet.</p>
-        <p>The machine costs money from the first hour. You need a copy of the source code, because there is no download yet.</p>
+        <p>The machine costs money from the first hour. The command is part of the <a href="https://github.com/Alexander-Tyagunov/HonkDB">source code</a>, so start with a copy of it.</p>
       </div>
       <ol class="ways">
         <li><h3>Google Cloud</h3><p>The command made a machine there on 27 December 2026, with sample data.</p>
@@ -323,11 +323,11 @@ for record in result.records()? {
     <section class="limits">
       <div class="words">
         <h2>What is missing today</h2>
-        <p>HonkDB is at version 0.2.0 and has no release yet. Try it with test data.</p>
+        <p>HonkDB is young. Before version 1.0, a new version can change commands, names and the answers of the server. <a href="docs/changes.html">Changes</a> says what to do.</p>
         <p>Before you store real data, read <a href="#security">what HonkDB does not protect</a>.</p>
       </div>
       <ul>
-        <li>There is no download. You build it with Rust, on a Mac or on Linux. Nobody has run the current version on Windows.</li>
+        <li>Apple has not checked the app, so a Mac asks you before its first start. <a href="download.html">Download</a> has the files for each system.</li>
         <li>One program at a time can open a file. To share it, use the server.</li>
         <li>One machine holds the data. If its disk is lost, so is everything since your last backup.</li>
         <li>The page <a href="docs/limits.html">Limits</a> has the largest file, record, query and import, each with its test.</li>
@@ -354,9 +354,9 @@ for record in result.records()? {
       <img src="img/goose.webp" width="720" height="655" loading="lazy" alt="">
       <div class="words">
         <h2>Try the demo shop</h2>
-        <p>The source code is not public yet. If you have a copy, install <a href="https://rustup.rs">Rust</a> and open a terminal in the folder of the code. The first build takes a few minutes.</p>
+        <p>The app has a shop with 31,500 orders, so you can ask questions before you bring your own data.</p>
         <ol>
-          <li><p>Start the app, then select <strong>Create a demo shop</strong>.</p><pre class="command"><code>cargo run --release -p honk-app</code></pre></li>
+          <li><p><a href="download.html">Download</a> HonkDB. Start the app, then select <strong>Create a demo shop</strong>. In a terminal, this command makes the same shop.</p><pre class="command"><code>honk demo shop.honk</code></pre></li>
           <li><p>Select <strong>Ask a query</strong> and paste the question from this page.</p><pre class="command"><code>orders | where status = "paid" | group customer.country | agg revenue = sum(total) | sort -revenue</code></pre></li>
           <li><p>Go on with your own data: <a href="docs/start.html">Start</a> takes about ten minutes.</p></li>
         </ol>
@@ -370,20 +370,23 @@ for record in result.records()? {
       <li><a href="docs/start.html">Start</a></li>
       <li><a href="docs/install.html">Install</a></li>
       <li><a href="docs/query-guide.html">Learn HonkQuery</a></li>
-      <li><a href="docs/index.html">All documents</a></li></ul></nav>
+      <li><a href="docs.html">All documents</a></li></ul></nav>
     <nav aria-label="Build"><p>Build</p><ul>
-      <li><a href="tools.html">SDKs and tools</a></li>
+      <li><a href="sdk.html">SDKs</a></li>
       <li><a href="docs/api.html">HTTP API</a></li>
-      <li><a href="docs/mcp.html">MCP server</a></li>
+      <li><a href="tools.html">Agents and tools</a></li>
       <li><a href="docs/deploy.html">Install in a cloud</a></li></ul></nav>
+    <nav aria-label="Get it"><p>Get it</p><ul>
+      <li><a href="download.html">Download</a></li>
+      <li><a href="docs/changes.html">Changes</a></li>
+      <li><a href="https://github.com/Alexander-Tyagunov/HonkDB">Source code</a></li></ul></nav>
     <nav aria-label="For agents"><p>For agents</p><ul>
       <li><a href="llms.txt">llms.txt</a></li>
       <li><a href="llms-full.txt">llms-full.txt</a></li>
       <li><a href="docs/docs.json">docs.json</a></li></ul></nav>
     <nav aria-label="Before you rely on it"><p>Before you rely on it</p><ul>
       <li><a href="docs/security.html">Security</a></li>
-      <li><a href="docs/limits.html">Limits</a></li>
-      <li><a href="docs/changes.html">Changes</a></li></ul></nav>
+      <li><a href="docs/limits.html">Limits</a></li></ul></nav>
   </div>
   <p>HonkDB has the Apache 2.0 licence. This website sets no cookies and loads nothing from other sites. If you select the button below, your browser stores your choice.</p>
   <button class="motion" type="button">Show still pictures</button>

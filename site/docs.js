@@ -63,7 +63,7 @@ function show() {
     const name = document.createElement("strong"), part = document.createElement("span");
     const near = Math.max(section.inText.indexOf(words[0]) - 40, 0);
     const at = near && section.text.indexOf(" ", near) + 1;
-    link.href = new URL(`docs/${section.address}`, home);
+    link.href = new URL(section.address, home);
     name.textContent = section.title;
     part.textContent = (at ? "… " : "") + section.text.slice(at, at + 140);
     link.append(name, part);

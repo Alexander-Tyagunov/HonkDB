@@ -3,11 +3,11 @@
 The Go client lets a Go program use a database through `honk serve`. It sends queries and writes, saves and reads
 files, and shows the history. It uses only the standard library of Go.
 
-**There is no release yet**, so this page has no command to install it. The names in the client can change until then.
+The names in the client can change before its version 1.0.
 
 The client has its own repository, [honkdb-go](https://github.com/Alexander-Tyagunov/honkdb-go). Its
 [guide](https://github.com/Alexander-Tyagunov/honkdb-go/blob/main/docs/guide.md) has the detailed documents, with
-examples. The repository is private until the release, so you need access to open these links.
+examples.
 
 The client needs a server that has version 1 of the [API](../api/README.md) and sends the header
 `Honk-Request-Check` back. Use HonkDB 0.2.0 or later. The tests of the client ran with a build of 0.2.0.
@@ -159,7 +159,7 @@ the role `read` is enough.
   those of `Next`. Send the `version` of the first part too, or a publish in between mixes two versions.
 - The client refuses a member that is nil, blank or an empty list, because without it the answer has other documents.
 - `Write` and `DryRun` change the content, with `Operation` for each [operation](../website.md#change-a-draft).
-  `Content` in the result has one entry for each. When the server does not tell them, the whole write is saved, so do
+  `Content` in the result has one entry for each, but none for `create_content`. When the server does not tell them, the whole write is saved, so do
   not send it again.
 - **Do a dry run of `publish` first**, show the changes to a person, and send its `sha256` with the real one. Then the
   server publishes only what the person saw. `expected` is the version that visitors see now.

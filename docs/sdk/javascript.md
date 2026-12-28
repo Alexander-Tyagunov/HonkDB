@@ -7,12 +7,11 @@ no other package when it runs.
 **Use the client only on a server. Never put a token into code for a browser**, because each visitor can read it there.
 The client refuses to start in a browser.
 
-**There is no release yet**, and nothing is on npm, so this page has no command to install it. The names in the client
-can change until then.
+The names in the client can change before its version 1.0.
 
 The client has its own repository, [honkdb-js](https://github.com/Alexander-Tyagunov/honkdb-js). Its
 [guide](https://github.com/Alexander-Tyagunov/honkdb-js/blob/main/docs/guide.md) has the detailed documents, with
-examples. The repository is private until the release, so you need access to open these links.
+examples.
 
 The client needs a server that has version 1 of the [API](../api/README.md) and sends the header
 `Honk-Request-Check` back. HonkDB 0.2.0 does this. Only some builds with the number 0.1.0 do it, and the client
@@ -178,7 +177,7 @@ the role `read` is enough.
 - The client refuses a member that is `null` or `undefined`, blank or an empty list, because without it the answer has
   other documents.
 - `write` and `dryRun` change the content. Each [operation](../website.md#change-a-draft) is an object that names its
-  `op`. `content` in the result has one entry for each. When the server does not tell them, the whole write is saved,
+  `op`. `content` in the result has one entry for each, but none for `create_content`. When the server does not tell them, the whole write is saved,
   so do not send it again.
 - **Do a dry run of `publish` first**, show the changes to a person, and send its `sha256` with the real one. Then the
   server publishes only what the person saw. `expected` is the version that visitors see now.
