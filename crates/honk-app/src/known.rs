@@ -272,10 +272,19 @@ mod tests {
             for thread in 0..4 {
                 let (list, file) = (List::at(path.clone()), &file);
                 scope.spawn(move || {
+                    // The lock has no queue. With a slow disk, the others can take it for all of LOCK_TIME, and
+                    // then the change is refused. A refused change did nothing, so it can start again.
+                    let end = Instant::now() + Duration::from_secs(60);
+                    let until_done = |change: &dyn Fn() -> Result<(), String>| {
+                        while let Err(error) = change() {
+                            let is_busy = error.contains(&TryLockError::WouldBlock.to_string());
+                            assert!(is_busy && Instant::now() < end, "{error}");
+                        }
+                    };
                     for i in 0..20 {
-                        list.add(&file(thread, i)).unwrap();
+                        until_done(&|| list.add(&file(thread, i)));
                         if i % 2 == 1 {
-                            list.remove(&file(thread, i)).unwrap();
+                            until_done(&|| list.remove(&file(thread, i)));
                         }
                     }
                 });

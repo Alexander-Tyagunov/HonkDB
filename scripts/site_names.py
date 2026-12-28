@@ -122,5 +122,6 @@ def loaded(files):
 
 def with_previous(files, previous):
     """Adds what the pages of the website before this one load, and nothing older. A visitor who has an old page open,
-    or gets one during the upload, can still load the rest of it."""
-    return {name: previous[name] for name in loaded(previous) - files.keys()} | files
+    or gets one during the upload, can still load the rest of it. Pages load only files with a hash in the name, so a file
+    with a plain name never stays because a comment has its name."""
+    return {name: previous[name] for name in loaded(previous) - files.keys() if name.startswith("a/")} | files

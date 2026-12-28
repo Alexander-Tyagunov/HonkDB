@@ -2,6 +2,7 @@
 
 import { copyButtons } from "./copy.js";
 import { find, prepare } from "./find.js";
+import "./live.js";
 
 const MOST = 12; // results
 // The folder of the website, also on the page for a wrong address.

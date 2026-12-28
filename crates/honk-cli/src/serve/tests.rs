@@ -26,7 +26,7 @@ use super::clock::Clock;
 use super::limits::Limits;
 use super::listen::Listeners;
 use super::tls::Tls;
-use super::{State, serve};
+use super::{MAX_HEAD, State, serve};
 use crate::ring::keys::Keys;
 use crate::test_dir::TestDir;
 use crate::users::{self, Role, Users};
@@ -929,7 +929,9 @@ async fn slow_and_large_requests_end() {
     let size = large.len();
     let chunked = format!("{half}Transfer-Encoding: chunked\r\n\r\n{size:x}\r\n{large}\r\n");
     assert_eq!(exchange(server.connect().await, &chunked).await.0, 413);
-    let long_head = format!("{half}A: {}", "a".repeat(80 << 10));
+    // At exactly the limit, the server has read all of it when it answers. With more, it closes a connection that still has
+    // bytes for it, and then Windows can throw the answer away before the client reads it.
+    let long_head = format!("{half}A: {}", "a".repeat(MAX_HEAD - half.len() - 3));
     assert_eq!(exchange(server.connect().await, &long_head).await.0, 431);
     // Two lengths can hide a second request from a proxy.
     let twice = format!("{half}Content-Length: 3\r\nContent-Length: 4\r\n\r\nabcd");

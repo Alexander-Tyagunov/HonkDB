@@ -126,6 +126,7 @@ the rights and the limits.
 ## Go on
 
 - [Share the database](server.md) with other people and programs, and [install it in a cloud](deploy.md).
+- Use it from your own program: [honkdb.com/sdk](https://honkdb.com/sdk) has the packages for Python, JavaScript and TypeScript, Go, Java and Rust.
 - [Parallel use and crashes](parallel-use.md): several people at the same time, and when a write is safe.
 - [Back it up](backup.md).
 - [Encrypt it](encryption.md), which is experimental.
