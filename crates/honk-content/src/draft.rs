@@ -30,7 +30,7 @@ use crate::operation::{
 use crate::path::check_path;
 use crate::place::{GAP, Place, check_root, check_slot, delete_all, height, subtree, too_deep};
 use crate::store::{
-    BLOCKS, Block, DOCUMENTS, Draft, MAX_LEVELS, Source, StoredType, Types, USES, field, text_of,
+    BLOCKS, Block, DOCUMENTS, Draft, MAX_LEVELS, Source, StoredType, Types, field, text_of,
 };
 use crate::uses::{self, can_use_files, files_in};
 use crate::values;
@@ -71,17 +71,14 @@ impl Batch {
                 .hint("the owner can make it with honk content create")
                 .into());
         }
-        if !writer.content_has(USES) {
-            let error = InputError::new("an earlier version of HonkDB made this website content");
-            let hint = "the owner must run honk content upgrade one time";
-            return Err(error.code(ErrorCode::ContentIsOld).hint(hint).into());
-        }
         for collection in operation.reads() {
             writer.check_read(collection)?;
         }
         match operation {
             Operation::SetType(new) => self.set_type(writer, new),
             Operation::DeleteType(old) => self.delete_type(writer, old),
+            Operation::SetSettings(new) => self.set_settings(writer, new),
+            Operation::DeleteSettings(old) => self.delete_settings(writer, old),
             Operation::AddDocument(new) => self.add_document(writer, new),
             Operation::MoveDocument(change) => self.move_document(writer, change),
             Operation::DeleteDocument(old) => self.delete_document(writer, old),

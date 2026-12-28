@@ -155,7 +155,6 @@ Without a name, each command shows what exists. With a name and a rule, it sets 
 | Command | Effect |
 | --- | --- |
 | `honk content create DB` | makes the collections |
-| `honk content upgrade DB` | adds what [content from 0.3.0](website.md#content-from-honkdb-030) does not have. `--dry-run` saves nothing |
 | `honk content read DB ASK` | reads types, drafts, versions or pages, for example `'{"ask": "documents"}'` |
 | `honk content write DB FILE` | saves a JSON list of changes. `-` is the standard input. `--dry-run` saves nothing, and `--reason TEXT` is for the history |
 | `honk content publish DB --to FOLDER` | writes the published site to a folder. `--origin ADDRESS`, `--site-version ID` and `--max-size MB` change what it writes |

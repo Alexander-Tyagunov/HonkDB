@@ -117,6 +117,12 @@ pub enum Ask {
         #[serde(default)]
         schema: bool,
     },
+    /// The shared settings.
+    Settings {
+        /// All settings of these ones. Without a name, only a list with the types that use them.
+        #[serde(default)]
+        names: Vec<String>,
+    },
     /// The versions, the newest first.
     Versions {
         /// Only versions with a lower id, for the next part of a long list.
@@ -208,6 +214,7 @@ pub fn answer(snapshot: &Snapshot, ask: &Ask, room: usize, options: &QueryOption
             Ok(out)
         }
         Ask::Types { names, schema } => read_types(&mut types, from, names, *schema),
+        Ask::Settings { names } => crate::shared::read(&mut types, from, names),
         Ask::Versions { before } => versions(from, *before),
         Ask::Version { version, after } => {
             let found = find_version(from, *version)?;
@@ -364,7 +371,7 @@ fn outline(
     }
     let mut answer = json!({
         "document": found.id, "path": found.path, "revision": found.revision,
-        "blocks": blocks.len(), "outline": out,
+        "block_count": blocks.len(), "outline": out,
     });
     if left_out > 0 {
         answer["left_out"] = left_out.into();

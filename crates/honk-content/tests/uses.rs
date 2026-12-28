@@ -1,59 +1,20 @@
-//! Files in use, pages that leave the site, new documents that link to each other, and the upgrade.
+//! Files in use, pages that leave the site, new documents that link to each other.
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 #![allow(clippy::needless_pass_by_value, reason = "json! makes a value")]
 
-use honk_content::{Ask, Batch, FILES, Operation, USES, answer, check, create, create_in, upgrade};
-use honk_core::{Access, Database, Error, ErrorCode, File, QueryOptions, Result, Role, Value};
+use common::run::{ask, code, publish, run, run_as};
+use honk_content::{Batch, FILES, Operation, USES, check, create, create_in};
+use honk_core::{Access, Database, ErrorCode, File, Result, Role, Value};
 use serde_json::{Value as Json, json};
+
+mod common {
+    pub mod run;
+}
 
 #[path = "../../test_dir.rs"]
 mod test_dir;
 use test_dir::TestDir;
-
-fn run_as(db: &Database, access: Option<&Access>, operations: &Json, dry: bool) -> Result<Json> {
-    let mut writer = db.write()?;
-    if let Some(access) = access {
-        writer.limit_to(access)?;
-    }
-    let mut batch = Batch::new("test", dry);
-    let mut out = Vec::new();
-    for operation in operations.as_array().unwrap() {
-        let operation: Operation = serde_json::from_value(operation.clone()).unwrap();
-        out.push(batch.run(&mut writer, &operation)?);
-    }
-    if !dry {
-        writer.commit()?;
-    }
-    Ok(out.into())
-}
-
-fn run(db: &Database, operations: Json) -> Result<Json> {
-    run_as(db, None, &operations, false)
-}
-
-fn ask(db: &Database, ask: Json) -> Result<Json> {
-    let ask: Ask = serde_json::from_value(ask).unwrap();
-    answer(&db.read()?, &ask, 1 << 20, &QueryOptions::default())
-}
-
-fn code<T: std::fmt::Debug>(result: Result<T>) -> ErrorCode {
-    match result.unwrap_err() {
-        Error::Input(error) => error.code,
-        other => panic!("{other}"),
-    }
-}
-
-/// Publishes, and gives the changes of the dry run.
-fn publish(db: &Database, documents: &[u64], remove: &[u64]) -> Result<Json> {
-    let live = ask(db, json!({ "ask": "versions" }))?["live"].clone();
-    let mut change = json!([{ "op": "publish", "documents": documents, "remove": remove,
-        "expected": live }]);
-    let dry = run_as(db, None, &change, true)?[0].clone();
-    change[0]["sha256"] = dry["sha256"].clone();
-    run(db, change)?;
-    Ok(dry["changes"].clone())
-}
 
 /// Any bytes that are no picture. They go out as they are.
 fn file(text: &str) -> Value<'static> {
@@ -172,23 +133,23 @@ fn a_restore_has_the_files_of_its_version() {
 
     // The way back does not touch the record, because other pages can use it.
     let done = restore(&db, 1);
-    let copy = done["media"][id.to_string()].as_u64().unwrap();
+    let copy = done["media_ids"][id.to_string()].as_u64().unwrap();
     assert_ne!(copy, id);
     publish(&db, &[1], &[]).unwrap();
     assert_eq!(live_text(&db), "old");
     // A second time finds the copy.
-    assert_eq!(restore(&db, 1)["media"][id.to_string()], copy);
+    assert_eq!(restore(&db, 1)["media_ids"][id.to_string()], copy);
     assert_eq!(db.read().unwrap().all_content_ids(FILES).unwrap(), [id, copy]);
 
     // A deleted file comes back with its id, and then the version has the same SHA-256.
     run(&db, json!([{ "op": "delete_document", "document": 1, "seen": 99 }])).unwrap();
     delete(&db, id).unwrap();
     delete(&db, copy).unwrap();
-    assert_eq!(restore(&db, 1)["media"], json!({ id.to_string(): id }));
+    assert_eq!(restore(&db, 1)["media_ids"], json!({ id.to_string(): id }));
     publish(&db, &[1], &[]).unwrap();
     assert_eq!(live_text(&db), "old");
     assert_eq!(sha256(4), sha256(1));
-    assert_eq!(restore(&db, 1).get("media"), None);
+    assert_eq!(restore(&db, 1).get("media_ids"), None);
     check(&db.read().unwrap()).unwrap();
 }
 
@@ -297,7 +258,6 @@ fn new_documents_link_to_each_other() {
     assert_eq!(restore(&db, 1)["deleted_documents"], json!([b]));
 }
 
-/// The roles of 0.3.0 keep working, and give no more than before.
 #[test]
 fn an_editor_needs_no_right_for_the_list_of_uses() {
     let (_dir, db) = new("uses-roles");
@@ -346,9 +306,6 @@ fn an_editor_needs_no_right_for_the_list_of_uses() {
     // A restore that must bring back a file needs the right to write files.
     assert_eq!(code(run_as(&db, Some(&access("words")), &back, false)), ErrorCode::NotAllowed);
     run_as(&db, Some(&editor), &back, false).unwrap();
-    let mut writer = db.write().unwrap();
-    writer.limit_to(&editor).unwrap();
-    assert_eq!(code(upgrade(&mut writer)), ErrorCode::NotAllowed);
 }
 
 #[test]
@@ -361,65 +318,55 @@ fn a_program_can_ask_if_there_is_content() {
         code(run(&db, json!([{ "op": "erase_version", "version": 1 }]))),
         ErrorCode::NoContent
     );
-    assert_eq!(code(upgrade(&mut db.write().unwrap())), ErrorCode::NoContent);
     create_in(&db).unwrap();
     ask(&db, types).unwrap();
     assert_eq!(code(create(&mut db.write().unwrap())), ErrorCode::ContentExists);
 }
 
-/// Copies the content without the list of files and without one file, as 0.3.0 could leave it.
-fn as_the_first_version(dir: &TestDir, db: &Database, lost: u64) -> Database {
-    let old = Database::create(dir.join("old.honk")).unwrap();
-    let snapshot = db.read().unwrap();
-    let mut writer = old.write().unwrap();
-    for collection in &snapshot.catalog().collections {
-        let (name, fields) = (collection.name.as_str(), collection.fields.clone());
-        if name == USES {
-            continue;
-        }
-        writer.create_content(name, fields, collection.content.unwrap()).unwrap();
-        for id in (1..100).filter(|id| name != FILES || *id != lost) {
-            if let Some(record) = snapshot.get(name, id).unwrap() {
-                // The bytes of the files do not matter here.
-                let values =
-                    collection.fields.iter().map(|f| match record.value(&f.name).unwrap() {
-                        Value::File(_) => Value::Null,
-                        value => value,
-                    });
-                let values: Vec<Value<'_>> = values.collect();
-                writer.write_content(name, |w| w.insert(name, Some(id), &values)).unwrap();
-            }
-        }
+/// The memory that a server gives to one request.
+const MEMORY: u64 = 128 << 20;
+
+fn run_within(db: &Database, operation: Json, dry: bool) -> Json {
+    let mut writer = db.write().unwrap();
+    writer.limit_memory(MEMORY);
+    let operation: Operation = serde_json::from_value(operation).unwrap();
+    let answer = Batch::new("test", dry).run(&mut writer, &operation).unwrap();
+    if !dry {
+        writer.commit().unwrap();
     }
-    writer.commit().unwrap();
-    old
+    answer
 }
 
 #[test]
-fn content_of_the_first_version_gets_its_list() {
-    let (dir, db) = new("uses-upgrade");
-    let (kept, lost) = (upload(&db, "kept"), upload(&db, "lost"));
-    page(&db, "index", json!({ "file": kept, "list": [{ "file": lost }], "secret": kept }));
-    let old = as_the_first_version(&dir, &db, lost);
+fn a_page_with_many_changed_files_comes_back() {
+    let (_dir, db) = new("uses-many-files");
+    let files: Vec<u64> = (0..1000).map(|i| upload(&db, &format!("old {i}"))).collect();
+    let list: Vec<Json> = files.iter().map(|id| json!({ "file": id })).collect();
+    page(&db, "a", json!({ "list": list }));
+    publish(&db, &[1], &[]).unwrap();
+    for (i, id) in files.iter().enumerate() {
+        replace(&db, *id, &format!("new {i}"));
+    }
+    let back = json!({ "op": "restore_document", "document": 1, "version": 1, "seen": 99 });
+    let first = run_within(&db, back.clone(), false);
+    assert_eq!(first["media_ids"].as_object().unwrap().len(), 1000);
+    // The copies of the first time are found again.
+    assert_eq!(run_within(&db, back, false)["media_ids"], first["media_ids"]);
+    assert_eq!(db.read().unwrap().all_content_ids(FILES).unwrap().len(), 2000);
+}
 
-    // It can read all, and a write says what to do.
-    ask(&old, json!({ "ask": "outline", "path": "index" })).unwrap();
-    let change =
-        json!([{ "op": "set_block", "block": 1, "seen": 1, "settings": { "file": null } }]);
-    assert_eq!(code(run(&old, change.clone())), ErrorCode::ContentIsOld);
-
-    let upgrade_it = || {
-        let mut writer = old.write().unwrap();
-        let answer = upgrade(&mut writer).unwrap();
-        writer.commit().unwrap();
-        answer
-    };
-    assert_eq!(upgrade_it(), json!({ "blocks": 1, "media_without_file": [lost] }));
-    assert_eq!(upgrade_it(), json!({ "blocks": 0, "media_without_file": [] }));
-    check(&old.read().unwrap()).unwrap();
-    assert_eq!(code(delete(&old, kept)), ErrorCode::BrokenLink);
-    run(&old, change).unwrap();
-    // The private setting uses it still.
-    assert_eq!(code(delete(&old, kept)), ErrorCode::BrokenLink);
-    assert_eq!(code(publish(&old, &[1], &[])), ErrorCode::InvalidValue);
+#[test]
+fn many_pages_leave_a_site_with_many_versions() {
+    let (_dir, db) = new("uses-many-pages");
+    let pages: Vec<u64> = (0..300).map(|i| page(&db, &format!("p{i}"), json!({}))).collect();
+    publish(&db, &pages, &[]).unwrap();
+    for _ in 1..60 {
+        publish(&db, &pages[..1], &[]).unwrap();
+    }
+    let remove = json!({ "op": "publish", "remove": &pages[1..], "expected": 60 });
+    let dry = run_within(&db, remove, true);
+    let lines = dry["changes"].as_array().unwrap();
+    assert_eq!(lines.len(), 299);
+    let newest: Vec<u64> = (41..=60).rev().collect();
+    assert!(lines.iter().all(|line| line["still_in"] == json!(newest)), "{}", lines[0]);
 }

@@ -145,7 +145,7 @@ pub fn history() -> Tool {
 
 /// Returns `true` for a tool that can wait for another writer.
 pub fn is_write(name: &str) -> bool {
-    matches!(name, "write" | "remember" | "forget")
+    matches!(name, "write" | "edit_content" | "remember" | "forget")
 }
 
 pub fn recall() -> Tool {

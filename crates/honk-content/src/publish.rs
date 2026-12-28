@@ -26,6 +26,8 @@ use crate::version::{Entry, Version, body, check_version, facts, id_of, live};
 const MAX_LABEL: usize = 200;
 /// The most names in an error or an answer.
 const MAX_SHOWN: usize = 20;
+/// The most documents of versions that a dry run looks at for removed pages.
+const MAX_ENTRIES: usize = 200_000;
 
 impl Batch {
     pub(crate) fn publish(&mut self, writer: &mut Writer<'_>, change: &Publish) -> Result<Json> {
@@ -56,13 +58,17 @@ impl Batch {
         let live_ones: HashMap<u64, &Entry> =
             before.iter().map(|entry| (entry.id, entry)).collect();
         let (mut made, mut shown) = (HashMap::new(), Vec::new());
+        // People remove a page mostly after a mistake, and these versions still show it.
+        let mut still_in = match self.is_dry_run {
+            true => versions_with(writer, &change.remove)?,
+            false => HashMap::new(),
+        };
         for id in &change.remove {
             let old = live_ones.get(id);
             let old = old.ok_or_else(|| missing(format!("document {id} is not on the site")))?;
             let mut line = json!({ "document": id, "path": old.path, "change": "removed" });
-            if self.is_dry_run {
-                // People remove a page mostly after a mistake, and these versions still show it.
-                line["still_in"] = versions_with(writer, *id)?.into();
+            if let Some(versions) = still_in.remove(id) {
+                line["still_in"] = versions.into();
             }
             shown.push(line);
         }
@@ -79,7 +85,7 @@ impl Batch {
                 make(&mut self.types, writer, &draft).map_err(|error| in_place(error, &path))?;
             let mut line = match old {
                 None => {
-                    json!({ "document": id, "path": path, "change": "new", "blocks": new.facts.cost.blocks })
+                    json!({ "document": id, "path": path, "change": "new", "block_count": new.facts.cost.blocks })
                 }
                 Some(old) if old.sha256 == new.sha256 && old.path == path => {
                     json!({ "document": id, "path": path, "change": "same" })
@@ -91,7 +97,8 @@ impl Batch {
                     }
                     if old.sha256 != new.sha256 {
                         let old = body(writer, &old.sha256)?;
-                        line["blocks"] = changes::between(&old.blocks, new.document.blocks());
+                        line["changed_blocks"] =
+                            changes::between(&old.blocks, new.document.blocks());
                         let media = new.changed_files(&old.media);
                         if !media.is_empty() {
                             line["media"] = media.into();
@@ -100,7 +107,7 @@ impl Batch {
                             let names = new.facts.types.iter();
                             let names =
                                 names.filter(|(name, sha)| old.types.get(*name) != Some(sha));
-                            line["types"] =
+                            line["changed_types"] =
                                 names.map(|(name, _)| Json::from(name.as_str())).collect();
                         }
                     }
@@ -137,7 +144,7 @@ impl Batch {
         ];
         let id = writer.write_content(VERSIONS, |w| w.insert(VERSIONS, None, &values))?;
         set_live(writer, id)?;
-        let mut answer = json!({ "sha256": sha256, "documents": count, "changes": shown });
+        let mut answer = json!({ "sha256": sha256, "document_count": count, "changes": shown });
         if self.is_dry_run {
             let old = self.with_old_types(writer, &before, &listed)?;
             if !old.is_empty() {
@@ -205,16 +212,25 @@ impl Batch {
     }
 }
 
-/// The last versions with a document, the newest first. `erase_version` removes one for ever.
-fn versions_with(writer: &mut Writer<'_>, document: u64) -> Result<Vec<u64>> {
-    let mut found = Vec::new();
-    for id in writer.all(VERSIONS)?.into_iter().rev() {
+/// For each document, which of the last versions have it, the newest first. It reads each version one time,
+/// so many documents cost nearly the same as one. `erase_version` removes a version for ever.
+fn versions_with(writer: &mut Writer<'_>, documents: &[u64]) -> Result<HashMap<u64, Vec<u64>>> {
+    let mut found: HashMap<u64, Vec<u64>> = documents.iter().map(|id| (*id, Vec::new())).collect();
+    if found.is_empty() {
+        return Ok(found);
+    }
+    let mut seen = 0;
+    for id in writer.all(VERSIONS)?.into_iter().rev().take(MAX_SHOWN) {
         writer.look()?;
-        if Version::get(writer, id)?.documents.iter().any(|entry| entry.id == document) {
-            found.push(id);
-            if found.len() == MAX_SHOWN {
-                break;
+        let version = Version::get(writer, id)?;
+        for entry in &version.documents {
+            if let Some(versions) = found.get_mut(&entry.id) {
+                versions.push(id);
             }
+        }
+        seen += version.documents.len();
+        if seen > MAX_ENTRIES {
+            break;
         }
     }
     Ok(found)

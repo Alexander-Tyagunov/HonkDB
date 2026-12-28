@@ -55,7 +55,11 @@ pub struct Public {
 
 #[derive(Clone)]
 pub struct Model {
+    /// The complete types: the own settings of each one, and then the shared ones.
     pub types: BTreeMap<String, Json>,
+    /// The types as the website writes them.
+    pub own: BTreeMap<String, Json>,
+    pub shared: BTreeMap<String, Json>,
     pub docs: BTreeMap<u64, Doc>,
     pub media: BTreeMap<u64, Media>,
     pub versions: BTreeMap<u64, BTreeMap<u64, Public>>,
@@ -101,33 +105,123 @@ pub fn first_types() -> BTreeMap<String, Json> {
             "head": { "title": "title", "lang": "en" }, "template": [{ "slot": "main" }] },
         "part": { "document": true, "settings": [title], "slots": slots("part", &["main"]),
             "template": [{ "tag": "footer", "children": [{ "slot": "main" }] }] },
-        "columns": { "settings": [title], "slots": slots("columns", &["left", "right"]),
+        "columns": { "settings": [title], "use": ["extra"], "slots": slots("columns", &["left", "right"]),
             "template": [{ "tag": "div", "children": [{ "slot": "left" }, { "slot": "right" }] }] },
         "show": { "settings": [{ "name": "document", "type": "document", "accepts": ["part"] }],
             "template": [{ "document": "document" }] },
-        "text": text_type(0),
+        "text": text_type(true),
     });
     types.as_object().unwrap().clone().into_iter().collect()
 }
 
-/// The type `text` changes in the test.
-pub fn text_type(variant: usize) -> Json {
-    let mut settings = vec![
-        json!({ "name": "title", "type": "text", "max": 10, "required": true }),
-        json!({ "name": "note", "type": "text", "private": true }),
+/// The type `text` changes in the test: with and without the shared settings.
+pub fn text_type(is_with_extra: bool) -> Json {
+    let settings = json!([
+        { "name": "title", "type": "text", "max": 10, "required": true },
+        { "name": "note", "type": "text", "private": true },
+        { "name": "picture", "type": "media" },
+        { "name": "sketch", "type": "media", "private": true },
+    ]);
+    let mut out = json!({ "settings": settings, "template": [
+        { "tag": "p", "children": [{ "value": "title" }] },
+        { "tag": "img", "attributes": { "src": { "value": "picture" } } }] });
+    if is_with_extra {
+        out["use"] = json!(["extra"]);
+    }
+    out
+}
+
+/// The shared settings `extra` change in the test too: a group, and `more` in several forms.
+pub fn extra(variant: usize) -> Json {
+    let mut items = vec![
         json!({ "name": "picture", "type": "media" }),
-        json!({ "name": "sketch", "type": "media", "private": true }),
+        json!({ "name": "label", "type": "text", "max": 10, "default": "L" }),
+        json!({ "name": "hint", "type": "text", "private": true }),
     ];
-    match variant {
-        0 => {}
+    if variant % 5 != 4 {
+        items.push(json!({ "name": "size", "type": "number" }));
+    }
+    let mut group = json!({ "name": "box", "type": "group", "items": items });
+    if variant >= 5 {
+        group["default"] = json!({});
+    }
+    let mut settings = vec![group];
+    match variant % 5 {
         // The number of before is the id of a file now.
         3 => settings.push(json!({ "name": "more", "type": "media" })),
         1 => settings.push(json!({ "name": "more", "type": "number", "default": 7 })),
-        _ => settings.push(json!({ "name": "more", "type": "number", "required": true })),
+        2 => settings.push(json!({ "name": "more", "type": "number", "required": true })),
+        _ => {}
     }
-    json!({ "settings": settings, "template": [
-        { "tag": "p", "children": [{ "value": "title" }] },
-        { "tag": "img", "attributes": { "src": { "value": "picture" } } }] })
+    settings.into()
+}
+
+fn name_of(setting: &Json) -> &str {
+    setting["name"].as_str().unwrap()
+}
+
+/// The files in values, also in groups.
+fn files_in(settings: &[Json], values: &Settings, out: &mut BTreeSet<u64>) {
+    for setting in settings {
+        match (setting["type"].as_str().unwrap(), values.get(name_of(setting))) {
+            ("media", Some(value)) => out.extend(value.as_u64()),
+            ("group", Some(Json::Object(group))) => {
+                files_in(setting["items"].as_array().unwrap(), group, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// What visitors get: no private values, and the defaults.
+fn shown(settings: &[Json], values: &Settings) -> Settings {
+    let mut out = Settings::new();
+    for setting in settings.iter().filter(|setting| setting["private"] != true) {
+        let Some(value) = values.get(name_of(setting)).or(setting.get("default")) else { continue };
+        let value = match value {
+            Json::Object(group) => shown(setting["items"].as_array().unwrap(), group).into(),
+            value => value.clone(),
+        };
+        out.insert(name_of(setting).to_owned(), value);
+    }
+    out
+}
+
+/// Gives each file its id of now, and brings the private values of a group back.
+fn back(settings: &[Json], values: &mut Settings, files: &BTreeMap<u64, u64>, old: &Settings) {
+    for setting in settings {
+        let name = name_of(setting);
+        match (setting["type"].as_str().unwrap(), values.get_mut(name)) {
+            ("media", Some(value)) => {
+                *value = files.get(&value.as_u64().unwrap()).copied().into();
+            }
+            ("group", Some(Json::Object(group))) => {
+                let none = Settings::new();
+                let old = old.get(name).and_then(Json::as_object).unwrap_or(&none);
+                back(setting["items"].as_array().unwrap(), group, files, old);
+                group.extend(old.get("hint").map(|hint| ("hint".to_owned(), hint.clone())));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Puts the shared settings after the own ones.
+pub fn complete(
+    own: &BTreeMap<String, Json>,
+    shared: &BTreeMap<String, Json>,
+) -> Try<BTreeMap<String, Json>> {
+    let mut all = own.clone();
+    for definition in all.values_mut() {
+        for name in definition["use"].as_array().cloned().into_iter().flatten() {
+            let settings = shared.get(name.as_str().unwrap()).ok_or("shared")?;
+            for mut setting in settings.as_array().unwrap().iter().cloned() {
+                setting["from"] = name.clone();
+                definition["settings"].as_array_mut().unwrap().push(setting);
+            }
+        }
+    }
+    Ok(all)
 }
 
 impl Node {
@@ -160,17 +254,14 @@ impl Node {
         public: bool,
         out: &mut Flat,
     ) {
-        let mut settings = Settings::new();
-        for setting in settings_of(&types[&self.kind]) {
-            let name = setting["name"].as_str().unwrap();
-            if public && setting["private"] == true {
-                continue;
-            }
-            let default = setting.get("default").filter(|_| public);
-            if let Some(value) = self.settings.get(name).or(default) {
-                settings.insert(name.to_owned(), value.clone());
-            }
-        }
+        let known = settings_of(&types[&self.kind]);
+        let settings = if public {
+            shown(known, &self.settings)
+        } else {
+            let mut settings = self.settings.clone();
+            settings.retain(|name, _| known.iter().any(|setting| name_of(setting) == name));
+            settings
+        };
         let (parent, slot) = (parent.map(|p| p.0), parent.map(|p| p.1.to_owned()));
         out.push((self.id, self.kind.clone(), parent, slot, settings));
         for (slot, list) in &self.slots {
@@ -193,9 +284,9 @@ impl Model {
 
     /// The files that a block uses, with the types of now.
     pub fn files_of(&self, node: &Node) -> BTreeSet<u64> {
-        let settings = settings_of(&self.types[&node.kind]).iter();
-        let files = settings.filter(|setting| setting["type"] == "media");
-        files.filter_map(|s| node.settings.get(s["name"].as_str().unwrap())?.as_u64()).collect()
+        let mut files = BTreeSet::new();
+        files_in(settings_of(&self.types[&node.kind]), &node.settings, &mut files);
+        files
     }
 
     /// Each use of a file by a block of a draft.
@@ -207,7 +298,10 @@ impl Model {
 
     fn values(&mut self, kind: &str, values: &Settings, is_complete: bool) -> Try<()> {
         let definition = self.types.get(kind).ok_or("no type")?.clone();
-        let known = settings_of(&definition);
+        self.check(settings_of(&definition), values, is_complete)
+    }
+
+    fn check(&mut self, known: &[Json], values: &Settings, is_complete: bool) -> Try<()> {
         for (name, value) in values {
             let setting =
                 known.iter().find(|setting| setting["name"] == **name).ok_or("setting")?;
@@ -217,6 +311,10 @@ impl Model {
                     text.chars().count() as u64 <= setting["max"].as_u64().unwrap_or(10_000)
                 }),
                 "number" => value.is_number(),
+                "group" => {
+                    let items = setting["items"].as_array().unwrap();
+                    value.as_object().is_some_and(|group| self.check(items, group, true).is_ok())
+                }
                 "media" => value.as_u64().is_some_and(|id| self.media.contains_key(&id)),
                 _ => value.as_u64().is_some_and(|id| {
                     self.doc(id).is_ok_and(|doc| doc.root.as_ref().unwrap().kind == "part")
@@ -227,10 +325,40 @@ impl Model {
             }
         }
         let is_missing = |setting: &Json| {
-            let name = setting["name"].as_str().unwrap();
-            setting["required"] == true && values.get(name).is_none_or(Json::is_null)
+            setting["required"] == true && values.get(name_of(setting)).is_none_or(Json::is_null)
         };
         if is_complete && known.iter().any(is_missing) { Err("required") } else { Ok(()) }
+    }
+
+    /// Old values can have a setting in a group that is gone.
+    fn check_known(&self, kind: &str, settings: &Settings) -> Try<()> {
+        let mut all = self.clone();
+        // Not all files are there in a try.
+        let mut files = BTreeSet::new();
+        files_in(settings_of(&self.types[kind]), settings, &mut files);
+        let file = Media { size: 0, secret: 0, alt: String::new() };
+        files.into_iter().for_each(|id| drop(all.media.insert(id, file.clone())));
+        let mut settings = settings.clone();
+        settings.remove("document");
+        all.values(kind, &settings, true)
+    }
+
+    /// Takes other types. All blocks of the drafts must fit the ones that are different.
+    fn change_types(&mut self) -> Try<()> {
+        let types = complete(&self.own, &self.shared)?;
+        let before = std::mem::replace(&mut self.types, types);
+        let mut nodes = Vec::new();
+        self.docs.values().filter_map(|doc| doc.root.as_ref()).for_each(|r| r.all(&mut nodes));
+        let nodes: Vec<Node> = nodes.into_iter().cloned().collect();
+        for mut node in nodes {
+            if before[&node.kind] == self.types[&node.kind] {
+                continue;
+            }
+            let known = settings_of(&self.types[&node.kind]).to_vec();
+            node.settings.retain(|name, _| known.iter().any(|setting| name_of(setting) == name));
+            self.check(&known, &node.settings, true)?;
+        }
+        Ok(())
     }
 
     fn new_node(&mut self, json: &Json, ids: &mut impl Iterator<Item = u64>) -> Try<Node> {
@@ -310,25 +438,16 @@ impl Model {
         let now = self.now;
         match op["op"].as_str().unwrap() {
             "set_type" => {
-                let new = &op["definition"];
-                if self.types["text"] != *new {
-                    let mut after = self.clone();
-                    after.types.insert("text".into(), new.clone());
-                    if after.uses().iter().any(|(_, file)| !self.media.contains_key(file)) {
-                        return Err("file");
-                    }
-                }
-                let must_have =
-                    settings_of(new).iter().any(|s| s["name"] == "more" && s["required"] == true);
-                let has_all = self.docs.values().filter_map(|doc| doc.root.as_ref()).all(|root| {
-                    let mut all = Vec::new();
-                    root.all(&mut all);
-                    all.iter().all(|n| n.kind != "text" || n.settings.contains_key("more"))
-                });
-                if must_have && !has_all && self.types["text"] != *new {
-                    return Err("uses");
-                }
-                self.types.insert("text".into(), new.clone());
+                self.own.insert("text".into(), op["definition"].clone());
+                self.change_types()?;
+            }
+            "set_settings" => {
+                self.shared.insert("extra".into(), op["settings"].clone());
+                self.change_types()?;
+            }
+            "delete_settings" => {
+                self.shared.remove("extra").ok_or("shared")?;
+                self.change_types()?;
             }
             "add_document" => {
                 let path = op["path"].as_str().unwrap();
@@ -468,10 +587,10 @@ impl Model {
         answer: Option<&Json>,
     ) -> Try<BTreeMap<u64, u64>> {
         let mut now = BTreeMap::new();
-        for (id, _, _, _, settings) in &public.blocks {
+        for (id, kind, _, _, settings) in &public.blocks {
             let node = Node {
                 id: *id,
-                kind: "text".into(),
+                kind: kind.clone(),
                 settings: settings.clone(),
                 slots: BTreeMap::new(),
                 changed: 0,
@@ -487,7 +606,7 @@ impl Model {
                     continue;
                 };
                 let Some(answer) = answer else { continue };
-                let new = answer["media"][file.to_string()].as_u64();
+                let new = answer["media_ids"][file.to_string()].as_u64();
                 let is_there = |id: &u64| self.media.get(id).is_some_and(|m| m.public() == *old);
                 match new {
                     None => assert!(is_there(&file), "{file} is another file"),
@@ -520,9 +639,7 @@ impl Model {
             root.all(&mut all);
             for node in all {
                 own.extend(self.files_of(node));
-                let mut kept = node.settings.clone();
-                kept.retain(|name, _| matches!(&**name, "note" | "sketch"));
-                private.insert(node.id, kept);
+                private.insert(node.id, node.settings.clone());
             }
         } else if self.docs.values().any(|other| other.path.as_ref() == Some(&public.path)) {
             return Err("path");
@@ -532,13 +649,12 @@ impl Model {
         for (id, kind, parent, slot, mut settings) in public.blocks {
             let known = settings_of(&self.types[&kind]);
             settings.retain(|name, _| known.iter().any(|setting| setting["name"] == **name));
-            for setting in known.iter().filter(|setting| setting["type"] == "media") {
-                let value = settings.get_mut(setting["name"].as_str().unwrap());
-                value.into_iter().for_each(|value| {
-                    *value = files.get(&value.as_u64().unwrap()).copied().into();
-                });
-            }
-            settings.extend(private.get(&id).cloned().unwrap_or_default());
+            let old = private.get(&id).cloned().unwrap_or_default();
+            back(known, &mut settings, &files, &old);
+            settings.extend(old.into_iter().filter(|(name, _)| {
+                known.iter().any(|setting| name_of(setting) == name && setting["private"] == true)
+            }));
+            self.check_known(&kind, &settings)?;
             if known.iter().any(|s| {
                 s["required"] == true && !settings.contains_key(s["name"].as_str().unwrap())
             }) {

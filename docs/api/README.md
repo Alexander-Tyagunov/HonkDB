@@ -239,7 +239,7 @@ program asked for it.
 | 404 | `not_found`: there is no such route. `no_content` (draft): there is no [website content](../website.md), or the client cannot see it. `record_not_found`: there is no such record or file, or the client cannot see it |
 | 405 | `method_not_allowed` |
 | 408 | `request_timeout`: the body did not arrive in time |
-| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `no_views` (draft); `already_used` and `role_in_use` (draft): see [People](#people); `cursor_expired` (not sent yet); `key_reused`; `record_changed` (draft); `note_exists` (draft); `roles_can_use` (draft); `name_retired` (draft); `content_exists` and `content_is_old` (draft): see [Website content](../website.md#errors); `saved_answer_unavailable` (draft): the write **is saved**, but the client gets no answer to it |
+| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `no_views` (draft); `already_used` and `role_in_use` (draft): see [People](#people); `cursor_expired` (not sent yet); `key_reused`; `record_changed` (draft); `note_exists` (draft); `roles_can_use` (draft); `name_retired` (draft); `content_exists` (draft): see [Website content](../website.md#errors); `saved_answer_unavailable` (draft): the write **is saved**, but the client gets no answer to it |
 | 413 | `request_too_large` |
 | 421 | `wrong_host` |
 | 422 | `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large`; `write_too_large`; `too_many_renames` (draft) |

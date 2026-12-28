@@ -310,12 +310,16 @@ pub enum Change {
     Forget(notes::Forgotten),
     /// Makes the collections for the content of a website.
     CreateContent {},
-    /// Adds what the website content of an earlier version does not have, or repairs it.
-    UpgradeContent {},
     // The website content, see [`Operation`].
     SetType(#[serde(deserialize_with = "content::read::<_, honk_content::SetType>")] Operation),
     DeleteType(
         #[serde(deserialize_with = "content::read::<_, honk_content::DeleteType>")] Operation,
+    ),
+    SetSettings(
+        #[serde(deserialize_with = "content::read::<_, honk_content::SetSettings>")] Operation,
+    ),
+    DeleteSettings(
+        #[serde(deserialize_with = "content::read::<_, honk_content::DeleteSettings>")] Operation,
     ),
     AddDocument(
         #[serde(deserialize_with = "content::read::<_, honk_content::AddDocument>")] Operation,
@@ -609,6 +613,8 @@ impl Change {
         match self {
             Self::SetType(operation)
             | Self::DeleteType(operation)
+            | Self::SetSettings(operation)
+            | Self::DeleteSettings(operation)
             | Self::AddDocument(operation)
             | Self::MoveDocument(operation)
             | Self::DeleteDocument(operation)
@@ -695,8 +701,6 @@ impl Change {
                 .hint("use honk memory create, or a token with the role admin"),
             Self::CreateContent {} => refuse("only the owner can make the website content")
                 .hint("use honk content create, or a token with the role admin"),
-            Self::UpgradeContent {} => refuse("only the owner can upgrade the website content")
-                .hint("use honk content upgrade, or a token with the role admin"),
             // They run later without this client, so a client can only try them.
             Self::RunSchedule { .. } => refuse("only the owner can run a scheduled action")
                 .hint("use honk schedule --run, or a token with the role admin"),
@@ -1292,9 +1296,6 @@ impl<'a> Run<'a> {
             }
             Change::CreateMemory { collection } => writer.create_memory(collection.as_deref()),
             Change::CreateContent {} => honk_content::create(writer),
-            Change::UpgradeContent {} => {
-                honk_content::upgrade(writer).map(|done| saved.content.push(done))
-            }
             Change::Remember(note) => note.save(writer, author.is_owner).map(|note| {
                 saved.touch_note(writer, note.id);
                 saved.notes.push(note);

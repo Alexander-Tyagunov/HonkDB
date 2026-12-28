@@ -10,7 +10,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use honk_content::{
     Ask, Batch, FACTS, FILES, Operation, PUBLIC_FILES, PUBLISHED, USES, answer, check, create_in,
-    upgrade,
 };
 use honk_core::{Database, File, QueryOptions, Result, Value};
 use serde_json::{Value as Json, json};
@@ -21,7 +20,9 @@ use test_dir::TestDir;
 
 #[path = "model/model.rs"]
 mod model;
-use model::{Flat, Media, Model, Node, first_types, is_document, text_type};
+use model::{
+    Flat, Media, Model, Node, complete, extra, first_types, is_document, settings_of, text_type,
+};
 
 struct Random(u64);
 
@@ -105,15 +106,20 @@ impl Test {
         let db = Database::create_with_history(dir.join("a.honk")).unwrap();
         create_in(&db).unwrap();
         let types = first_types();
+        let shared = BTreeMap::from([("extra".to_owned(), extra(0))]);
         let mut writer = db.write().unwrap();
         let mut batch = Batch::new("test", false);
+        let new = json!({ "op": "set_settings", "name": "extra", "settings": extra(0) });
+        batch.run(&mut writer, &serde_json::from_value(new).unwrap()).unwrap();
         for name in ["text", "part", "show", "columns", "page"] {
             let new = json!({ "op": "set_type", "name": name, "definition": types[name] });
             batch.run(&mut writer, &serde_json::from_value(new).unwrap()).unwrap();
         }
         writer.commit().unwrap();
         let model = Model {
-            types,
+            types: complete(&types, &shared).unwrap(),
+            own: types,
+            shared,
             docs: BTreeMap::new(),
             media: BTreeMap::new(),
             versions: BTreeMap::new(),
@@ -168,9 +174,28 @@ impl Test {
                     out[name] = self.random.one(&media).into();
                 }
             }
-            if self.random.below(4) == 0 && self.model.types["text"] != text_type(0) {
-                out["more"] = (1 + self.random.below(9)).into();
+        }
+        let known = self.model.types.get(kind).map_or(Vec::new(), |t| settings_of(t).to_vec());
+        let is_there = |name: &str| known.iter().any(|setting| setting["name"] == name);
+        if self.random.below(4) == 0 && is_there("more") {
+            out["more"] = (1 + self.random.below(9)).into();
+        }
+        if self.random.below(3) == 0 && (is_there("box") || self.random.below(30) == 0) {
+            let media: Vec<u64> = self.model.media.keys().copied().collect();
+            let mut group = json!({});
+            if self.random.below(2) == 0 {
+                group["picture"] = self.random.one(&media).into();
             }
+            if self.random.below(2) == 0 {
+                group["label"] = "ß".repeat(self.random.below(12)).into();
+            }
+            if self.random.below(3) == 0 {
+                group["hint"] = format!("hint {}", self.random.below(100)).into();
+            }
+            if self.random.below(8) == 0 {
+                group["size"] = self.random.below(9).into();
+            }
+            out["box"] = group;
         }
         out
     }
@@ -248,7 +273,7 @@ impl Test {
         let seen = revision(Some(doc));
         let of_block = self.model.doc_of(block).ok();
         let seen_block = revision(of_block);
-        match self.random.below(21) {
+        match self.random.below(22) {
             0..2 => {
                 let kind = ["page", "page", "part", "text"][self.random.below(4)];
                 let mut root = json!({ "type": kind, "settings": self.settings(kind) });
@@ -287,7 +312,16 @@ impl Test {
             19 => {
                 let types = ask(&self.db, json!({ "ask": "types", "names": ["text"] })).unwrap();
                 json!({ "op": "set_type", "name": "text",
-                    "definition": text_type(self.random.below(4)), "expected": types["types"][0]["sha256"] })
+                    "definition": text_type(self.random.below(3) > 0), "expected": types["types"][0]["sha256"] })
+            }
+            20 => {
+                let all = ask(&self.db, json!({ "ask": "settings" })).unwrap();
+                let sha256 = all["settings"][0]["sha256"].clone();
+                if self.random.below(6) == 0 && sha256.is_string() {
+                    return json!({ "op": "delete_settings", "name": "extra", "expected": sha256 });
+                }
+                json!({ "op": "set_settings", "name": "extra",
+                    "settings": extra(self.random.below(10)), "expected": sha256 })
             }
             _ if self.random.below(2) == 0 => {
                 json!({ "op": "go_back", "version": self.random.one(&versions),
@@ -427,6 +461,11 @@ impl Test {
             .collect();
         assert_eq!(uses.len(), self.model.uses().len());
         assert_eq!(uses.into_iter().collect::<BTreeSet<_>>(), self.model.uses());
+        for (name, definition) in &self.model.types {
+            let read = ask(&self.db, json!({ "ask": "types", "names": [name] })).unwrap();
+            let read = settings_of(&read["types"][0]["definition"]);
+            assert_eq!(read, settings_of(definition), "{name}");
+        }
         let mut documents = Vec::new();
         for (id, doc) in &self.model.docs {
             let read = ask(&self.db, json!({ "ask": "draft", "document": id }));
@@ -521,21 +560,19 @@ impl Test {
                 return;
             }
             3 => {
-                // An earlier version of HonkDB does not write the uses, and the upgrade repairs them.
+                // The check finds a use that is missing.
                 let uses = writer.all_content_ids(USES).unwrap();
                 if uses.is_empty() {
                     return;
                 }
                 let id = uses[self.random.below(uses.len())];
+                let record = writer.content_record(USES, id).unwrap().unwrap();
                 writer.write_content(USES, |w| w.delete(USES, id)).unwrap();
                 writer.commit().unwrap();
                 assert!(check(&self.db.read().unwrap()).is_err());
-                for blocks in [1, 0] {
-                    let mut writer = self.db.write().unwrap();
-                    let done = upgrade(&mut writer).unwrap();
-                    assert_eq!(done, json!({ "blocks": blocks, "media_without_file": [] }));
-                    writer.commit().unwrap();
-                }
+                let mut writer = self.db.write().unwrap();
+                writer.write_content(USES, |w| w.insert(USES, None, &record)).unwrap();
+                writer.commit().unwrap();
                 return;
             }
             4..7 if !ids.is_empty() => {
@@ -572,8 +609,11 @@ impl Test {
                 let mut operations: Vec<_> = (0..count).map(|_| self.operation(&client)).collect();
                 // A second one would need the SHA-256 of the first.
                 let mut has_type = false;
-                operations
-                    .retain(|op| op["op"] != "set_type" || !std::mem::replace(&mut has_type, true));
+                operations.retain(|op| {
+                    let is_type = ["set_type", "set_settings", "delete_settings"];
+                    !is_type.iter().any(|name| op["op"] == *name)
+                        || !std::mem::replace(&mut has_type, true)
+                });
                 self.request(&client, operations)
             };
             counts[usize::from(is_publish) * 2 + usize::from(is_done)] += 1;

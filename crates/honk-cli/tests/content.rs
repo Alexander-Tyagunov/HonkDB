@@ -277,7 +277,7 @@ fn the_guide_shows_what_the_command_does() {
         .skip(1)
         .map(|rest| serde_json::from_str(rest.split("\n```").next().unwrap()).unwrap())
         .collect();
-    let [types, page, change, into_box, links, remove] = &examples[..] else {
+    let [types, page, change, into_box, links, remove, shared] = &examples[..] else {
         panic!("{}", examples.len())
     };
     write(&dir, types, false);
@@ -328,6 +328,14 @@ fn the_guide_shows_what_the_command_does() {
         "{html}"
     );
 
+    // The shared settings and the group.
+    let done = write(&dir, shared, false);
+    assert_eq!(done["content"][0]["settings"], "space", "{done}");
+    let html = run(&dir, &["content", "read", "a.honk", r#"{"ask": "preview", "document": 1}"#]);
+    let html = serde_json::from_str::<Json>(&html).unwrap()["html"].clone();
+    let card = r#"<div style="--top:8;--bottom:4;"><a href="/order">Order</a></div>"#;
+    assert!(html.as_str().unwrap().contains(card), "{html}");
+
     // The rich text and each question of the guide.
     let (_, rich) = guide.split_once("as data: `").unwrap();
     let rich: Json = serde_json::from_str(rich.split('`').next().unwrap()).unwrap();
@@ -344,6 +352,8 @@ fn the_guide_shows_what_the_command_does() {
         json!({ "ask": "find", "words": "bread", "type": "hero", "document": 1 }),
         json!({ "ask": "changes", "document": 1 }),
         json!({ "ask": "types", "names": ["hero"], "schema": true }),
+        json!({ "ask": "settings" }),
+        json!({ "ask": "settings", "names": ["space"] }),
         json!({ "ask": "versions" }),
         json!({ "ask": "version" }),
         json!({ "ask": "pages", "path": "index" }),
@@ -374,6 +384,4 @@ fn the_guide_shows_what_the_command_does() {
     let uses = uses.split("\n```").next().unwrap().replace('7', "1");
     let answer = run(&dir, &["query", "a.honk", &format!("content_uses{uses}")]);
     assert!(answer.contains("\"index\""), "{answer}");
-    let upgraded = run(&dir, &["content", "upgrade", "a.honk", "--dry-run"]);
-    assert!(upgraded.contains("\"blocks\":0"), "{upgraded}");
 }

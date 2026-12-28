@@ -132,13 +132,6 @@ impl Writer<'_> {
         Err(InputError::new(error).code(ErrorCode::NotAllowed).hint(hint).into())
     }
 
-    /// Returns `true` when the content has this collection, also when the client cannot see it. An earlier
-    /// version of HonkDB can have made the content without it.
-    pub fn content_has(&self, collection: &str) -> bool {
-        let of = self.catalog.collection(collection);
-        of.is_ok_and(|of| of.content.is_some())
-    }
-
     /// Refuses a normal write to the content, also the one of an undo: an old place of a block can be
     /// inside a block that is gone.
     pub(crate) fn check_content(&self, c: usize) -> Result<()> {

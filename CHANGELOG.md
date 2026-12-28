@@ -10,8 +10,18 @@ program never writes a file that it does not know, and `honk upgrade` keeps the 
 
 What to do after 0.3.0:
 
-- **A database with website content needs `honk content upgrade DB` one time**, see [Content from HonkDB 0.3.0](docs/website.md#content-from-honkdb-030). Before it, only reading works.
+- **Make a database with website content from an earlier version again.** No step changes it.
 - A question or a change without website content has the code `no_content` with the status 404, and not `invalid_input` with 400.
+- Each member in an answer about website content has one meaning now, and `openapi.yaml` describes the answer of each operation. These names changed:
+
+  | Answer | Before | Now |
+  |---|---|---|
+  | `outline` | `blocks` | `block_count` |
+  | `publish` | `documents` | `document_count` |
+  | `publish`, a line of `changes` | `blocks` | `block_count` for a new page, `changed_blocks` for a changed one |
+  | `publish`, a line of `changes` | `types` | `changed_types` |
+  | `erase_version` | `documents`, `types`, `media` | `document_count`, `type_count`, `media_count` |
+  | `restore_document` | `blocks` | `block_count` |
 
 New for websites:
 
@@ -19,8 +29,11 @@ New for websites:
   The dry run of a publish lists each picture that changed.
 - `publish` has `remove`: a page leaves the site and keeps its draft. `documents` can be missing.
 - `add_document` has `as`, so new documents can link to each other in one request.
+- A setting can be a `group`: one object, for example a button with a label and an address.
+- [Shared settings](docs/website.md#shared-settings): several types can have the same settings with `use`. `set_settings` and `delete_settings` change them, and `{"ask": "settings"}` reads them.
+- An agent can publish and change types with `edit_content`. Before, the server answered with "a defect".
 - The names of colors can have `_`.
-- New codes: `no_content`, `content_exists` and `content_is_old`.
+- New codes: `no_content` and `content_exists`.
 
 ## 0.3.0
 

@@ -59,7 +59,6 @@ impl Code {
             | ErrorCode::NameRetired
             | ErrorCode::NoteExists
             | ErrorCode::ContentExists
-            | ErrorCode::ContentIsOld
             | ErrorCode::SavedAnswerUnavailable => StatusCode::CONFLICT,
             ErrorCode::Required
             | ErrorCode::CheckFailed

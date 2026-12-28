@@ -10,11 +10,11 @@
 use std::collections::BTreeSet;
 
 use honk_core::{ErrorCode, InputError, Result, Snapshot, Value, Writer};
-use serde_json::{Map, Value as Json, json};
+use serde_json::{Map, Value as Json};
 
 use crate::definition::{Kind, Setting};
 use crate::draft::{Batch, known};
-use crate::store::{BLOCKS, Block, FILES, Source, Types, USES, damaged, missing, number_of};
+use crate::store::{Block, FILES, Source, USES, damaged, missing, number_of};
 use crate::values;
 
 /// Returns `true` when a setting can have a file. The blocks of other types need no look at [`USES`].
@@ -102,38 +102,6 @@ impl Batch {
     }
 }
 
-/// Makes [`USES`] for the content of an earlier version, or repairs it. A second run changes nothing.
-///
-/// That version could delete a file in use. Its record comes back without a file, so no draft changes, and
-/// a publish still names it. The answer has these ids.
-pub fn upgrade(writer: &mut Writer<'_>) -> Result<Json> {
-    if !writer.catalog().has_content() {
-        return Err(no_content().into());
-    }
-    writer.check_content_owner()?;
-    if !writer.content_has(USES) {
-        crate::store::create_uses(writer)?;
-    }
-    let mut types = Types::default();
-    let (mut changed, mut lost) = (0, BTreeSet::new());
-    for id in writer.all(BLOCKS)? {
-        writer.look()?;
-        let block = Block::get(writer, id)?;
-        let kind = types.get(writer, block.kind)?.block;
-        let settings = &kind.definition.settings;
-        let files = files_in(settings, &known(settings, &block.settings));
-        for file in &files {
-            if writer.record(FILES, *file)?.is_none() {
-                let values = [Value::Null, Value::Null, Value::Null];
-                writer.write_content(FILES, |w| w.insert(FILES, Some(*file), &values))?;
-                lost.insert(*file);
-            }
-        }
-        changed += usize::from(save(writer, id, &files, false)?);
-    }
-    Ok(json!({ "blocks": changed, "media_without_file": lost }))
-}
-
 /// Compares the records of all blocks with their values, for `honk check`. Returns how many there are.
 pub(crate) fn check_block(
     from: &mut &Snapshot,
@@ -145,7 +113,7 @@ pub(crate) fn check_block(
     uses.sort_unstable();
     if !uses.iter().eq(&files) {
         let error = damaged(&format!("the files that block {} uses", block.id));
-        return Err(error.hint("repair it with honk content upgrade").into());
+        return Err(error.into());
     }
     Ok(uses.len())
 }

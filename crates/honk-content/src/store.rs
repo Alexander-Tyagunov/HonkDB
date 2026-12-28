@@ -16,6 +16,8 @@ use crate::publish::save_file;
 
 /// The types of the website.
 pub const TYPES: &str = "content_types";
+/// The shared settings, see [`crate::shared`].
+pub const SETTINGS: &str = "content_settings";
 /// The documents. A deleted one stays without a path, so its revision never starts again.
 pub const DOCUMENTS: &str = "content_documents";
 /// The blocks of the drafts.
@@ -61,10 +63,11 @@ fn unique(name: &str) -> Field {
     Field { unique: true, ..text(name) }
 }
 
-fn collections() -> [(&'static str, Vec<Field>); 10] {
+fn collections() -> [(&'static str, Vec<Field>); 11] {
     let site = vec![link("live", VERSIONS)];
     [
         (TYPES, vec![unique("name"), text("sha256"), json("definition")]),
+        (SETTINGS, vec![unique("name"), text("sha256"), json("settings")]),
         (DOCUMENTS, vec![unique("path"), int("revision"), int("size")]),
         (
             BLOCKS,
@@ -80,7 +83,7 @@ fn collections() -> [(&'static str, Vec<Field>); 10] {
             ],
         ),
         (FILES, vec![unique("name"), Field::new("file", Type::File), text("alt")]),
-        (USES, uses()),
+        (USES, vec![link("block", BLOCKS), link("media", FILES)]),
         (PUBLISHED, vec![unique("sha256"), json("body")]),
         (FACTS, vec![unique("sha256"), json("facts")]),
         (
@@ -106,15 +109,6 @@ fn collections() -> [(&'static str, Vec<Field>); 10] {
         ),
         (SITE, site),
     ]
-}
-
-fn uses() -> Vec<Field> {
-    vec![link("block", BLOCKS), link("media", FILES)]
-}
-
-/// Adds the one collection that the content of HonkDB 0.3.0 does not have.
-pub(crate) fn create_uses(writer: &mut Writer<'_>) -> Result<()> {
-    writer.create_content(USES, uses(), Protection::Records)
 }
 
 /// Makes the collections of the content. Only the owner can do it.

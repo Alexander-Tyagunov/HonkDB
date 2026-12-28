@@ -172,6 +172,7 @@ fn requests() -> Vec<(&'static str, &'static str, String)> {
         json!({ "ask": "documents" }),
         json!({ "ask": "versions" }),
         json!({ "ask": "types" }),
+        json!({ "ask": "settings" }),
         json!({ "ask": "pages" }),
         json!({ "ask": "find", "words": "giraffe" }),
         json!({ "ask": "outline", "document": 1 }),
@@ -184,8 +185,9 @@ fn requests() -> Vec<(&'static str, &'static str, String)> {
         json!({ "op": "add_document", "path": "new", "block": { "type": "page" } }),
         json!({ "op": "delete_block", "block": 1, "seen": 1 }),
         json!({ "op": "erase_version", "version": 1 }),
+        json!({ "op": "set_settings", "name": "a", "settings": [{ "name": "a", "type": "text" }] }),
+        json!({ "op": "delete_settings", "name": "a", "expected": "a" }),
         json!({ "op": "create_content" }),
-        json!({ "op": "upgrade_content" }),
         json!({ "op": "publish", "remove": [1], "expected": null }),
         json!({ "op": "insert", "collection": "content_media", "record": { "name": "a" } }),
     ] {

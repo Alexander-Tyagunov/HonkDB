@@ -9,8 +9,8 @@ use crate::path::check_path;
 use crate::place::{check_root, check_slot};
 use crate::render::Document;
 use crate::store::{
-    BLOCKS, Block, DOCUMENTS, Draft, MAX_LEVELS, PUBLIC_FILES, PUBLISHED, Source, TYPES, Types,
-    USES, VERSIONS, damaged, text_of,
+    BLOCKS, Block, DOCUMENTS, Draft, MAX_LEVELS, PUBLIC_FILES, PUBLISHED, Source, Types, USES,
+    VERSIONS, damaged, text_of,
 };
 use crate::uses::check_block;
 use crate::version::{Facts, PublicTypes, Version, facts, live};
@@ -34,13 +34,9 @@ pub fn check(snapshot: &Snapshot) -> Result<Report> {
     }
     let mut from = snapshot;
     let from = &mut from;
-    // Content of 0.3.0 before its upgrade has no list of the files.
-    let has_uses = from.catalog().collection(USES).is_ok();
     let mut uses = 0;
     let mut types = Types::default();
-    for id in from.all(TYPES)? {
-        types.get(from, id)?;
-    }
+    crate::shared::check(&mut types, from)?;
     for id in from.all(DOCUMENTS)? {
         let draft = Draft::find(from, id)?.ok_or_else(|| damaged("a document is missing"))?;
         let Some(path) = &draft.path else { continue };
@@ -48,10 +44,8 @@ pub fn check(snapshot: &Snapshot) -> Result<Report> {
         report.documents += 1;
         for block in check_tree(&mut types, from, &draft)? {
             report.blocks += 1;
-            if has_uses {
-                let kind = types.get(from, block.kind)?.block;
-                uses += check_block(from, &kind.definition.settings, &block)?;
-            }
+            let kind = types.get(from, block.kind)?.block;
+            uses += check_block(from, &kind.definition.settings, &block)?;
         }
     }
     let all = from.all(BLOCKS)?.len();
@@ -59,7 +53,7 @@ pub fn check(snapshot: &Snapshot) -> Result<Report> {
         let error = format!("{} blocks have no document", all.abs_diff(report.blocks));
         return Err(damaged(&error).into());
     }
-    if has_uses && from.all(USES)?.len() != uses {
+    if from.all(USES)?.len() != uses {
         return Err(damaged("a file has a use without a block").into());
     }
     let now = live(from)?;

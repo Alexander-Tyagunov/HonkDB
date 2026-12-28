@@ -69,8 +69,10 @@ impl Batch {
         types.iter().try_for_each(|sha256| purge(writer, PUBLISHED, sha256))?;
         files.iter().try_for_each(|sha256| purge(writer, PUBLIC_FILES, sha256))?;
         writer.write_content(VERSIONS, |w| w.purge(VERSIONS, version.id))?;
-        Ok(json!({ "version": version.id, "documents": documents.len(), "types": types.len(),
-            "media": files.len() }))
+        Ok(
+            json!({ "version": version.id, "document_count": documents.len(), "type_count": types.len(),
+            "media_count": files.len() }),
+        )
     }
 
     /// The blocks keep their ids, so a comparison and an address inside a page still work.
@@ -128,10 +130,8 @@ impl Batch {
             files
                 .bring_back(writer, settings, &mut values)
                 .map_err(|error| in_place(error, &format!("block {}", block.id)))?;
-            for setting in settings.iter().filter(|setting| setting.private) {
-                // A version has no private values, so the ones of the draft stay.
-                let kept = private.get(&block.id).and_then(|old| old.get(&setting.name));
-                values.extend(kept.map(|value| (setting.name.clone(), value.clone())));
+            if let Some(old) = private.get(&block.id) {
+                keep_private(settings, old, &mut values);
             }
             let values = values::check(settings, &values, &mut |_, _| Ok(())).map_err(context)?;
             self.resize(writer, draft.id, (0, memory_of(&values)))?;
@@ -179,15 +179,32 @@ impl Batch {
         self.touch(writer, draft.id)?;
         self.forget_count(draft.id);
         let mut answer =
-            json!({ "document": draft.id, "revision": revision, "blocks": body.blocks.len() });
+            json!({ "document": draft.id, "revision": revision, "block_count": body.blocks.len() });
         if !files.changed.is_empty() {
-            answer["media"] = files.changed.into();
+            answer["media_ids"] = files.changed.into();
         }
         if !deleted.is_empty() {
             // A publish is not possible before they come back, or before the links are gone.
             answer["deleted_documents"] = deleted.into_iter().collect();
         }
         Ok(answer)
+    }
+}
+
+/// A version has no private values, so the ones of the draft stay, also in a group. An item of a list has no
+/// name that says which one it was before, so there they go away.
+fn keep_private(settings: &[Setting], old: &Map<String, Json>, values: &mut Map<String, Json>) {
+    for setting in settings {
+        let Some(before) = old.get(&setting.name) else { continue };
+        if setting.private {
+            values.insert(setting.name.clone(), before.clone());
+        } else if let (Kind::Group, Some(before), Some(now)) = (
+            setting.kind,
+            before.as_object(),
+            values.get_mut(&setting.name).and_then(Json::as_object_mut),
+        ) {
+            keep_private(&setting.items, before, now);
+        }
     }
 }
 
@@ -198,8 +215,8 @@ impl Batch {
 struct Files {
     /// By the ids in the version.
     old: BTreeMap<u64, Picture>,
-    /// The files that the draft used before.
-    of_draft: BTreeSet<u64>,
+    /// The files that the draft used before, by the SHA-256 of their bytes and their `alt`.
+    of_draft: HashMap<(String, String), u64>,
     /// The id in the version and now.
     now: HashMap<u64, u64>,
     /// The ids in the version and now, for each file whose record is new or another one.
@@ -208,12 +225,19 @@ struct Files {
 
 impl Files {
     fn of(writer: &mut Writer<'_>, old: BTreeMap<u64, Picture>, blocks: &[Block]) -> Result<Self> {
-        let mut of_draft = BTreeSet::new();
+        let mut of_draft = HashMap::new();
         if !old.is_empty() {
             writer.check_read(FILES)?;
             writer.check_read(PUBLIC_FILES)?;
+            let mut ids = BTreeSet::new();
             for block in blocks {
-                of_draft.extend(uses::files_of(writer, block.id)?);
+                ids.extend(uses::files_of(writer, block.id)?);
+            }
+            // The first of two equal ones wins, so the answer is always the same.
+            for id in ids {
+                if let Some(key) = file_and_alt(writer, id)? {
+                    of_draft.entry(key).or_insert(id);
+                }
             }
         }
         Ok(Self { old, of_draft, now: HashMap::new(), changed: Map::new() })
@@ -256,16 +280,21 @@ fn find_or_make(
     writer: &mut Writer<'_>,
     id: u64,
     old: &Picture,
-    others: &BTreeSet<u64>,
+    others: &HashMap<(String, String), u64>,
 ) -> Result<(u64, bool)> {
-    for id in std::iter::once(&id).chain(others) {
-        if is_same(writer, *id, old)? {
-            return Ok((*id, false));
-        }
+    if is_same(writer, id, old)? {
+        return Ok((id, false));
     }
     let public = id_of(writer, PUBLIC_FILES, &old.sha256)?;
     let public = public.map(|id| writer.record(PUBLIC_FILES, id)).transpose()?.flatten();
-    let file = public.and_then(|values| values.into_iter().nth(2));
+    let public = public.unwrap_or_default();
+    // Another record with the public file or with its original.
+    let source = public.get(1).and_then(text_of);
+    let same = [Some(old.sha256.clone()), source].into_iter().flatten();
+    if let Some(id) = same.filter_map(|sha256| others.get(&(sha256, old.alt.clone()))).min() {
+        return Ok((*id, false));
+    }
+    let file = public.into_iter().nth(2);
     let file = file.ok_or_else(|| damaged("a public file is missing"))?;
     let alt = if old.alt.is_empty() { Value::Null } else { Value::Str(old.alt.clone().into()) };
     let free = writer.record(FILES, id)?.is_none().then_some(id);
@@ -274,14 +303,19 @@ fn find_or_make(
     Ok((id, true))
 }
 
+/// The SHA-256 of the file in a record and its `alt`, or nothing without a file.
+fn file_and_alt(from: &mut impl Source, id: u64) -> Result<Option<(String, String)>> {
+    let values = from.record(FILES, id)?.unwrap_or_default();
+    let [_, Value::File(file), alt] = values.as_slice() else { return Ok(None) };
+    Ok(Some((file.sha256_text(), text_of(alt).unwrap_or_default())))
+}
+
 /// Returns `true` when a publish of this record gives this file. It reads no file.
 fn is_same(from: &mut impl Source, id: u64, public: &Picture) -> Result<bool> {
-    let Some(values) = from.record(FILES, id)? else { return Ok(false) };
-    let [_, Value::File(file), alt] = values.as_slice() else { return Ok(false) };
-    if text_of(alt).unwrap_or_default() != public.alt {
+    let Some((sha256, alt)) = file_and_alt(from, id)? else { return Ok(false) };
+    if alt != public.alt {
         return Ok(false);
     }
-    let sha256 = file.sha256_text();
     if sha256 == public.sha256 {
         return Ok(true);
     }

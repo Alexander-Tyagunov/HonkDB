@@ -92,11 +92,15 @@ fn types() -> BTreeMap<String, Arc<BlockType>> {
         },
         "text": {
             "settings": [text("title"), { "name": "url", "type": "url" }, { "name": "body", "type": "rich" },
-                { "name": "day", "type": "date" }],
+                { "name": "day", "type": "date" },
+                { "name": "more", "type": "group", "items": [text("title"), { "name": "in", "type": "group",
+                    "items": [text("title"), { "name": "url", "type": "url" }] }] }],
             "template": [{ "tag": "p", "children": [{ "tag": "a",
                 "attributes": { "href": { "value": "url" }, "aria-label": { "value": "title" } }, "children": [{ "value": "title" }] }] },
                 { "value": "body" }, { "tag": "time", "attributes": { "datetime": { "value": "day" } } },
-                { "tag": "pre", "children": [{ "value": "title" }] }]
+                { "tag": "pre", "children": [{ "value": "title" }] },
+                { "if": "more.in", "then": [{ "tag": "a", "attributes": { "href": { "value": "more.in.url" },
+                    "title": { "value": "more.title" } }, "children": [{ "value": "more.in.title" }] }] }]
         },
         "picture": {
             "settings": [text("title"), { "name": "picture", "type": "media" }],
@@ -148,6 +152,13 @@ impl Random {
                 { "type": "ul", "items": [[self.text()], [piece(self)]] }]),
             );
         }
+        let inner = json!({ "title": self.text(), "url": self.text() });
+        let group = [
+            json!(self.text()),
+            json!({ "title": self.text(), "in": inner }),
+            json!({ "in": [inner] }),
+        ];
+        out.insert("more".into(), group[self.below(3) as usize].clone());
         if kind == "list" {
             let items = (0..self.below(4)).map(|_| {
                 let links =

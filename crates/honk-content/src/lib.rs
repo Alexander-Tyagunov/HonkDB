@@ -32,6 +32,7 @@ mod render;
 mod restore;
 mod rich;
 mod schema;
+mod shared;
 mod store;
 mod template;
 mod uses;
@@ -49,10 +50,9 @@ pub use path::{FIRST_PAGE, MEDIA, address, check_path};
 pub use read::{Ask, answer};
 pub use render::{Document, Page, Picture, PublicBlock, Site};
 pub use store::{
-    BLOCKS, DOCUMENTS, FACTS, FILES, MAX_LEVELS, PUBLIC_FILES, PUBLISHED, SITE, TYPES, USES,
-    VERSIONS, create, create_in,
+    BLOCKS, DOCUMENTS, FACTS, FILES, MAX_LEVELS, PUBLIC_FILES, PUBLISHED, SETTINGS, SITE, TYPES,
+    USES, VERSIONS, create, create_in,
 };
 pub use template::{MAX_NODES, Template};
-pub use uses::upgrade;
 pub use values::MAX_SETTINGS;
 pub use version::{Body, Entry, MAX_DOCUMENTS, Version};

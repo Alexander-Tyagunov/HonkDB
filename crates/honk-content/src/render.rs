@@ -176,14 +176,20 @@ struct Scope<'a> {
 impl<'a> Scope<'a> {
     /// The value of a setting that is not empty.
     fn find(&self, name: &Name) -> Option<(&'a Setting, &'a Json)> {
-        let (settings, values) = if name.of_item {
+        let (mut settings, mut values) = if name.of_item {
             self.item?
         } else {
             let settings = &self.document.kind(self.block).definition.settings;
             (settings.as_slice(), &self.document.blocks[self.block].settings)
         };
-        let setting = settings.iter().find(|setting| setting.name == name.name)?;
-        Some((setting, values.get(&name.name)?))
+        let find = |settings: &'a [Setting], name: &String| {
+            settings.iter().find(|setting| setting.name == *name)
+        };
+        for group in &name.groups {
+            let setting = find(settings, group).filter(|setting| setting.kind == Kind::Group)?;
+            (settings, values) = (&setting.items, values.get(group)?.as_object()?);
+        }
+        Some((find(settings, &name.name)?, values.get(&name.name)?))
     }
 
     fn holds(&self, name: &Name, is: Option<&Json>) -> bool {
@@ -193,6 +199,7 @@ impl<'a> Scope<'a> {
             (None, None | Some(Json::Null | Json::Bool(false))) => false,
             (None, Some(Json::String(text))) => !text.is_empty(),
             (None, Some(Json::Array(list))) => !list.is_empty(),
+            (None, Some(Json::Object(group))) => !group.is_empty(),
             (None, Some(_)) => true,
         }
     }
@@ -265,7 +272,7 @@ impl Site<'_> {
         };
         let scope = Scope { document, block: 0, item: None };
         let text = |name: &String| {
-            let name = Name { of_item: false, name: name.clone() };
+            let name = Name::of_block(name);
             scope.find(&name).and_then(|(_, value)| value.as_str())
         };
         let mut out = String::from("<!doctype html>\n<html lang=\"");
@@ -291,7 +298,7 @@ impl Site<'_> {
         if let (Some(origin), Some(path)) = (self.origin, self.paths.get(&id)) {
             tag("<link rel=\"canonical\" href=\"", &format!("{origin}{}", address(path)), "\">\n");
             let picture = head.image.as_ref().and_then(|name| {
-                let name = Name { of_item: false, name: name.clone() };
+                let name = Name::of_block(name);
                 document.media.get(&scope.find(&name)?.1.as_u64()?)
             });
             if let Some(picture) = picture {
