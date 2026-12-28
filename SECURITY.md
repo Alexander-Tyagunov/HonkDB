@@ -325,7 +325,8 @@ The desktop app uses the connection of the section before. It has no code for a 
   nowhere and saves neither the token nor the path of its file. **Limit:** the system and the library for the window can have copies in the memory,
   for example of the clipboard. An `admin` token does not work.
 - **A paste leaves the token in the clipboard of the system**, where other programs can read it. A copy from the app gets there too,
-  but never the text of a field for a secret. Copy something else after the paste, or use a token file.
+  but never the text of a field for a secret. Only **Copy password** of the Web view puts a secret there, after a click. Copy something else after
+  the paste, or use a token file.
 - **A link opens only when the person selects it**, and only a page of the web with `https://`. The browser of the system opens it.
 - **The password of the key ring opens only tokens for the app**, and no key for signatures. So the app cannot change users, roles, triggers or scheduled actions. `honk app-ring`,
   which the app also starts by its full path, reads the key ring and gives the app the token of a database when the person opens it. It forgets the password at once, and the key for the tokens after 30
