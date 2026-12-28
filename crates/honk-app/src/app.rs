@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use eframe::egui::{Align2, Area, Context, Frame, Id, Order, RawInput, ThemePreference, Ui, Vec2};
+use eframe::egui::{
+    Align2, Area, Context, Frame, Id, Order, OutputCommand, RawInput, ThemePreference, Ui, Vec2,
+};
 use honk_plot::Plot;
 
 use crate::cited::{Citation, CitedQuery};
@@ -43,6 +45,8 @@ pub struct App {
     notice: Option<(String, f64)>,
     /// A picture of a chart on its way to a file.
     saving: Option<Task<Result<String, String>>>,
+    /// A page of the web on its way to the browser.
+    opening: Option<Task<Result<(), String>>>,
     pub programs: Programs,
 }
 
@@ -108,6 +112,7 @@ impl App {
             last_key: 0,
             notice: None,
             saving: None,
+            opening: None,
             programs: Programs::default(),
         };
         if let Some(path) = path {
@@ -247,6 +252,7 @@ impl App {
             }
         }
         self.save_picture(ui);
+        self.open_link(ui);
         // A message could be in the picture of a chart.
         if !shot::is_on(ui.ctx()) {
             self.show_notice(ui);
@@ -492,6 +498,29 @@ impl App {
         if let Some(result) = finished(&mut self.saving) {
             let message = result.unwrap_or_else(|error| error);
             self.notice = Some((message, ui.input(|i| i.time) + NOTICE_TIME));
+        }
+    }
+
+    /// Opens the link that the person selected in a text. The browser gets only a page of the web.
+    fn open_link(&mut self, ui: &Ui) {
+        let mut link = None;
+        ui.output_mut(|o| {
+            o.commands.retain(|command| match command {
+                OutputCommand::OpenUrl(open) => {
+                    link = Some(open.url.clone());
+                    false
+                }
+                _ => true,
+            });
+        });
+        if let Some(link) = link.filter(|link| link.starts_with("https://")) {
+            let browser = self.programs.browser;
+            self.opening = Some(Task::start(ui.ctx(), move || {
+                browser(Path::new(&link)).map_err(|e| format!("Cannot open the browser: {e}."))
+            }));
+        }
+        if let Some(Err(error)) = finished(&mut self.opening) {
+            self.tell(ui, error, NOTICE_TIME);
         }
     }
 

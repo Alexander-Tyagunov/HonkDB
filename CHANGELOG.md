@@ -6,6 +6,14 @@ The version numbers follow [semantic versioning](https://semver.org). Before 1.0
 The format of a file has its own number and its own list of features, see [docs/format.md](docs/format.md). A
 program never writes a file that it does not know, and `honk upgrade` keeps the earlier file.
 
+## 0.4.1
+
+Only the desktop app changes. The files, the commands and the server are as in 0.4.0.
+
+- Copy and paste work between the app and other programs, in each field. Before, a text from another program, such as a
+  token, did not arrive, and a copied citation, link or password did not leave the app.
+- A link to a website in **Help** opens in the browser. Before, it did nothing.
+
 ## 0.4.0
 
 This is the first version with files to download. The versions below were never public.

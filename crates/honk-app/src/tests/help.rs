@@ -1,10 +1,16 @@
 //! Help: a person reads the documents, opens what an agent cites, and runs an example.
 
-use eframe::egui::Key;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{Key, OpenUrl};
 use egui_kittest::kittest::Queryable;
 use honk_docs::DOCS;
 
 use super::Shop;
+use crate::app::Action;
 use crate::workspace::View;
 
 const SECTION: &str = "query-guide#follow-a-link";
@@ -80,7 +86,7 @@ fn an_example_runs_on_the_data_and_an_error_leads_to_the_mistakes() {
     let text = shop.ui.state_mut().workspace().query.text().to_owned();
     assert!(text.starts_with("orders | where customer.country"), "{text}");
     let ctx = shop.ui.ctx.clone();
-    let action = crate::app::Action::Query("orders | where totl > 1".into());
+    let action = Action::Query("orders | where totl > 1".into());
     shop.ui.state_mut().workspace().go(&ctx, action);
     shop.settle();
     shop.click("Common mistakes");
@@ -103,7 +109,7 @@ fn each_page_of_the_help_can_be_shown() {
             shop.ui.state_mut().workspace().help.as_mut().unwrap().open(address);
             shop.ui.run_steps(30);
             let name = format!("app-{}.png", address.replace('#', "-"));
-            let folder = std::path::Path::new(&folder);
+            let folder = Path::new(&folder);
             shop.ui.render().unwrap().save(folder.join(name)).unwrap();
         }
     }
@@ -111,4 +117,28 @@ fn each_page_of_the_help_can_be_shown() {
     let before = shop.here();
     shop.ui.state_mut().workspace().help.as_mut().unwrap().open("nothing#here");
     assert_eq!(shop.here(), before);
+}
+
+#[test]
+fn a_link_to_the_web_opens_in_the_browser() {
+    static OPENED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    let mut shop = Shop::new("help-web-link");
+    shop.ui.state_mut().programs.browser = |page| {
+        OPENED.lock().unwrap().push(page.to_owned());
+        Err(io::Error::other("there is none"))
+    };
+    shop.go(Action::Help("start#install"));
+    shop.click("Rust");
+    let end = Instant::now() + Duration::from_secs(20);
+    while !shop.has("Cannot open the browser: there is none.") {
+        assert!(Instant::now() < end, "the app says why no page opens");
+        std::thread::sleep(Duration::from_millis(5));
+        shop.ui.run_steps(2);
+    }
+    assert_eq!(*OPENED.lock().unwrap(), [Path::new("https://rustup.rs")]);
+
+    // Another kind of link could start a program.
+    shop.ui.ctx.open_url(OpenUrl::same_tab("file:///etc/hosts"));
+    shop.settle();
+    assert_eq!(OPENED.lock().unwrap().len(), 1);
 }
