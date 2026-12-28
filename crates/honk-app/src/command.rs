@@ -45,6 +45,7 @@ impl Command {
         matches!(
             self,
             Self::Go(View::Import)
+                | Self::Go(View::Knowledge)
                 | Self::NewCollection
                 | Self::Rules
                 | Self::Rename
@@ -285,6 +286,7 @@ fn find(
         entry(icon::TERMINAL_WINDOW, "Write a query".into(), Some(Command::Go(View::Query))),
         entry(icon::DOWNLOAD_SIMPLE, "Import a file".into(), Some(Command::Go(View::Import))),
         entry(icon::CLOCK_COUNTER_CLOCKWISE, "History".into(), Some(Command::Go(View::History))),
+        entry(icon::GRAPH, "Knowledge".into(), Some(Command::Go(View::Knowledge))),
         entry(icon::BROADCAST, "Live views".into(), Some(Command::Go(View::LiveViews))),
         entry(icon::QUESTION, "Help".into(), Some(Command::Go(View::Help))),
         entry(icon::PLUS, "New collection".into(), Some(Command::NewCollection)),

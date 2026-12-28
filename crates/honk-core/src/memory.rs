@@ -11,6 +11,7 @@
 mod about;
 mod check;
 mod copy;
+mod graph;
 mod head;
 mod kept;
 mod links;

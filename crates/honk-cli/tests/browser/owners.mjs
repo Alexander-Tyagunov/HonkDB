@@ -335,6 +335,7 @@ test("no key comes back after a sign-out, in any tab", async () => {
   await second.run(() => {
     const { open } = IDBFactory.prototype;
     window.opens = 0;
+    window.lateOnes = 0;
     const gate = new Promise((done) => (window.letGo = done));
     IDBFactory.prototype.open = function (...args) {
       window.opens++;
@@ -345,6 +346,7 @@ test("no key comes back after a sign-out, in any tab", async () => {
           real[name] = () => {
             late.result = real.result;
             late[name]?.();
+            window.lateOnes++;
           };
         }
       });
@@ -357,11 +359,13 @@ test("no key comes back after a sign-out, in any tab", async () => {
   await first.wait("#name");
   await second.wait("#name");
   await second.run(() => window.letGo());
-  await sleep(500);
+  await until(() => second.run(() => window.lateOnes > 0), "the late storing");
+  const isEmpty = (page) => page.run(async () => (await indexedDB.databases()).length === 0);
   for (const page of [first, second]) {
-    assert.equal(await page.run(async () => (await indexedDB.databases()).length), 0);
+    await until(() => isEmpty(page), "the end of the late key");
     await page.reload();
     await page.wait("#name");
+    assert.ok(await isEmpty(page));
   }
 });
 

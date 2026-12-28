@@ -17,7 +17,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::dir::Dir;
-use common::shop::{HOST, Shop, text};
 use rustix::fs::OFlags;
 use rustix::process::{Pid, Signal, kill_process};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
@@ -156,6 +155,8 @@ fn a_pause_does_nothing_and_the_password_is_never_visible() {
 #[cfg(target_os = "linux")]
 #[test]
 fn one_of_several_databases_asks_for_its_token() {
+    use common::shop::{HOST, Shop, text};
+
     let shop = Shop::new("ask", &[]);
     shop.finish(&["new", "file"]);
     let token = text(&fs::read(shop.dir.join("write")).unwrap());

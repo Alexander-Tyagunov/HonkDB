@@ -119,7 +119,7 @@ impl Camera {
     }
 
     /// The matrix from the world to the picture, in columns.
-    fn matrix(&self) -> [f32; 16] {
+    pub fn matrix(&self) -> [f32; 16] {
         const NEAR: f32 = 0.05;
         const FAR: f32 = 40.0;
         let (right, up, back) = self.axes();

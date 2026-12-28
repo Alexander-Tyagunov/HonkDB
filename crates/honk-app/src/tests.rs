@@ -40,6 +40,7 @@ mod delete_history;
 mod edits;
 mod faults;
 mod help;
+mod knowledge;
 mod language;
 mod large;
 #[cfg(unix)]
@@ -83,7 +84,7 @@ impl Shop {
             let dialog = dialog && workspace.export.as_ref().is_none_or(ExportView::is_ready);
             let dialog = dialog && workspace.add_field.as_ref().is_none_or(AddField::is_ready);
             let dialog = dialog && workspace.rename.as_ref().is_none_or(Rename::is_ready);
-            let dialog = dialog && workspace.is_record_ready();
+            let dialog = dialog && workspace.is_record_ready() && workspace.is_note_ready();
             let dialog = dialog && workspace.share.as_ref().is_none_or(ShareView::is_ready);
             let dialog =
                 dialog && workspace.history.delete.as_ref().is_none_or(DeleteHistory::is_ready);
@@ -93,6 +94,7 @@ impl Shop {
                 View::Plot => workspace.plot.as_ref().is_some_and(PlotView::is_ready),
                 View::Query => workspace.query.is_ready(),
                 View::LiveViews => workspace.live.is_ready(),
+                View::Knowledge => workspace.knowledge.is_ready(),
                 View::Import | View::History | View::Help => workspace.import.is_ready(),
             };
             if dialog && view {

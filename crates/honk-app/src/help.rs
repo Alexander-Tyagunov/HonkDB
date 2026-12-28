@@ -56,6 +56,7 @@ pub fn section_for(view: View) -> &'static str {
         View::Import => "import",
         View::History => "server#history-and-undo",
         View::LiveViews => "live-views",
+        View::Knowledge => "memory#see-and-correct-the-notes-in-the-desktop-app",
         View::Records | View::Charts | View::Plot | View::Help => FIRST,
     }
 }

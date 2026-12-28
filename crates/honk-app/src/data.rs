@@ -6,7 +6,8 @@
 use std::sync::Arc;
 
 use honk_core::{
-    Catalog, ChangeInfo, Collection, File, QueryOptions, QueryResult, RecordChange, Result, Value,
+    Catalog, ChangeInfo, Collection, File, NoteRight, QueryOptions, QueryResult, RecordChange,
+    Result, Value,
 };
 
 use crate::cloud::{Cloud, Row, View};
@@ -95,6 +96,12 @@ impl Snapshot {
             Self::File(snapshot) => snapshot.catalog(),
             Self::Cloud(view) => &view.schema().catalog,
         }
+    }
+
+    /// What the person can do with the notes of agents. The app does not show the ones of a database on
+    /// another computer yet.
+    pub fn note_right(&self) -> NoteRight {
+        self.file().map_or(NoteRight::None, honk_core::Snapshot::note_right)
     }
 
     /// Whether the person can add, change and delete records of this collection.

@@ -40,7 +40,8 @@ that page lists the **Databases** of the command, and a click goes to the page o
 - Only the start page signs you in. When the page of a database needs a sign-in, it goes to the start page and comes back. It never asks for a
   password. If it does, another program made that page: close it.
 - **Sign out** on one page signs you out of all databases, in all tabs of this browser. A database that does not confirm this in 2 seconds is
-  stopped, and its list entry says so.
+  stopped, and its list entry says so. An open page of another database removes its data when you come back to it, and after about one minute in
+  all cases.
 - You stay signed in to all of them while you use one. The session ends after 30 minutes without a request on all pages together, and after 12 hours.
 - An export or a live view needs an answer from the last 15 minutes. When it is older, the page has the button **Open the start page**. There, select
   **Allow for 15 minutes**, which is for this one database, and go back to the first tab.

@@ -102,7 +102,12 @@ async fn only_a_token_with_the_right_publishes_and_its_views_end_with_it() {
     server.wait_for("shown").await;
     users::run(permit(true)).unwrap();
     server.wait_for("stopped").await;
-    assert!(!server.has_page(&id));
+    // The list knows it first, and the page goes right after it.
+    let end = Instant::now() + Duration::from_secs(5);
+    while server.has_page(&id) {
+        assert!(Instant::now() < end, "the page is still there");
+        sleep(Duration::from_millis(10)).await;
+    }
     server.stop().await;
 }
 

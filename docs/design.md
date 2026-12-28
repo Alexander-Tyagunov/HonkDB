@@ -118,6 +118,34 @@ again with `cargo test --release -p honk-app measure_frames -- --ignored --nocap
 A window does not need the copy, so these times are an upper limit. 60 frames for each second leave
 16.7 ms for a frame.
 
+## The graph of the knowledge
+
+**Knowledge** shows the notes of agents. A place in it has a meaning, and the page says it: a note stands halfway between its own place in the collection and the middle of the
+notes and records linked to it. So two notes are near each other because of their links or the order in which somebody wrote them, and not because their texts are similar.
+
+| Statement | How we know it |
+|---|---|
+| The rule has exactly one solution for each set of links, and each start leads to it | Proven: one step is a contraction with the factor 1/2 (fixed point theorem of Banach) |
+| The error of a place is not larger than the last step, and it halves with each step | Proven by the same theorem. Rounding is not in the proof. 60 random graphs agree with an exact solution |
+| A changed note moves a note `k` links away by at most `2^-k` of the size of the graph | Proven for one change of a place or a link. A new collection can move all of them |
+| The time grows with the notes and links, times the digits of the result | Proven: `O((n + m) log(1 / error))` |
+| Two collections do not overlap | Proven: the last step uses the smallest factor that separates them |
+| Related collections are near each other | Only partly: each step lowers the error of the distances (Gansner, Koren and North, 2004), but the end is not always the best one |
+| Two notes do not cover each other | Neither proven nor true for each graph. Turn it, or use the list |
+
+Coral has one meaning: selected, or in the answer to the question. A coral line is a step that the recall took. The list has the same notes for a person who cannot use the picture.
+
+Measured on a virtual machine without a graphics card, with `cargo test --release -p honk-app measure_the_knowledge -- --ignored --nocapture`:
+
+| Notes | Read them from the file | Make the graph | Layout of a frame | The slowest frame of a search |
+|---|---|---|---|---|
+| 1,000 | not measured | 17 ms | 0.3 ms | 0.5 ms |
+| 10,000 | 39 ms | 35 ms | 0.5 ms | 1.3 ms |
+| 100,000 | 404 ms | 248 ms | 3.4 ms | 16 ms |
+
+The read and the graph are made on another thread, so the window does not wait for them. The first column is from other notes than the rest: `measure_the_read_of_all_notes`. We did
+not measure the time that a graphics card needs for the dots.
+
 ## Charts
 
 - Each chart answers one question, and its title is the question's answer in words.

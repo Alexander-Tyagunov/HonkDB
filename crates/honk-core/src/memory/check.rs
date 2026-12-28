@@ -75,6 +75,13 @@ impl NewNote {
         also.map(|also| check_text("also", also, MAX_ALSO)).transpose()?;
         Ok(())
     }
+
+    /// The text that a model gets for the vector of the note. All programs use the same one, so that a
+    /// question finds each note in the same way.
+    #[must_use]
+    pub fn text_for_vector(&self) -> String {
+        format!("{}. {} {}", self.topic, self.text, self.also.as_deref().unwrap_or_default())
+    }
 }
 
 impl Writer<'_> {

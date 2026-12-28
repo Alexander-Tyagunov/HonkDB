@@ -113,7 +113,7 @@ pub(super) struct Reading<'a> {
     view: &'a Snapshot,
     memory: &'a Collection,
     now: Timestamp,
-    end: Deadline,
+    pub(super) end: Deadline,
     records: RefCell<HashMap<Kept, bool>>,
     /// For the collections of which the client can read all records: the missing ones of the copy.
     gone: Vec<(u32, Arc<HashSet<u64>>)>,

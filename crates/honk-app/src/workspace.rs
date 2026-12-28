@@ -21,7 +21,9 @@ use crate::help::{self, Help};
 use crate::history::HistoryView;
 use crate::import::Import;
 use crate::indexes::Indexes;
+use crate::knowledge::Knowledge;
 use crate::live::{self, LiveViews};
+use crate::notes::NoteForm;
 use crate::plot::PlotView;
 use crate::query::QueryView;
 use crate::record::RecordPanel;
@@ -56,6 +58,8 @@ pub struct Workspace {
     pub share: Option<ShareView>,
     pub history: HistoryView,
     pub live: LiveViews,
+    pub knowledge: Knowledge,
+    note: Option<Box<NoteForm>>,
     /// The first use makes it.
     pub help: Option<Help>,
     record: Option<RecordPanel>,
@@ -77,6 +81,7 @@ pub enum View {
     Import,
     History,
     LiveViews,
+    Knowledge,
     Help,
 }
 
@@ -106,6 +111,8 @@ impl Workspace {
             path: path.to_owned(),
             file_name,
             view,
+            knowledge: Knowledge::default(),
+            note: None,
             records: first.map(|name| Records::new(name, String::new())),
             analysis: None,
             plot: None,
@@ -184,6 +191,11 @@ impl Workspace {
         self.record.as_ref().is_none_or(RecordPanel::is_ready)
     }
 
+    #[cfg(test)]
+    pub fn is_note_ready(&self) -> bool {
+        self.note.as_ref().is_none_or(|form| form.is_ready())
+    }
+
     /// Reads the data again after a change.
     pub fn reload(&mut self) {
         if let Some(cloud) = self.db.cloud() {
@@ -197,6 +209,10 @@ impl Workspace {
             plot.reload();
         }
         self.query.reload_plot();
+        self.knowledge.reload();
+        if let Some(panel) = &mut self.record {
+            panel.notes.reload();
+        }
     }
 
     /// Goes to the place that a view asked for.
@@ -207,6 +223,19 @@ impl Workspace {
                 Some(panel) => panel.follow(collection, id),
                 None => self.record = Some(RecordPanel::new(collection, id)),
             },
+            Action::ShowNotes { collection, id } => {
+                self.go(ctx, Action::ShowRecord { collection, id });
+                if let Some(panel) = &mut self.record {
+                    panel.notes.is_wanted = true;
+                }
+            }
+            Action::ShowKnowledge(spot) => {
+                self.knowledge.go(spot);
+                // The graph shows the record itself, and it needs the room.
+                self.record = self.record.take().filter(RecordPanel::is_editing);
+                self.view = View::Knowledge;
+            }
+            Action::WriteNote(form) => self.note = Some(form),
             Action::Cited(citation) => match &mut self.record {
                 Some(panel) if panel.is_editing() => panel.warn_unsaved(),
                 Some(panel) => panel.follow_citation(citation),
@@ -307,6 +336,16 @@ impl Workspace {
                 Answer::Created(created) => {
                     actions.extend(created);
                     self.add_field = None;
+                }
+            }
+        }
+        if let (Some(dialog), Some((db, _))) = (&mut self.note, file) {
+            match dialog.show(ui, db, &snapshot) {
+                Answer::Open => {}
+                Answer::Cancelled => self.note = None,
+                Answer::Created(created) => {
+                    actions.extend(created);
+                    self.note = None;
                 }
             }
         }
@@ -441,6 +480,9 @@ impl Workspace {
                     }
                     View::History => actions.extend(self.history.show(ui, &self.db, snapshot)),
                     View::LiveViews => actions.extend(self.live.show(ui, snapshot, programs)),
+                    View::Knowledge => {
+                        actions.extend(self.knowledge.show(ui, &self.db, snapshot));
+                    }
                     View::Help => {
                         let help = self.help.get_or_insert_default();
                         actions.extend(help.show(ui, snapshot.catalog()));

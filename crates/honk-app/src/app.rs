@@ -10,6 +10,7 @@ use crate::cloud::Place;
 use crate::data::Database;
 use crate::entry::{self, Entry, Screen, absolute, known};
 use crate::known::{Known, List};
+use crate::notes::{NoteForm, Spot};
 use crate::share::{self, Picture};
 use crate::shot;
 use crate::start::{Done, Start};
@@ -47,6 +48,12 @@ pub struct App {
 pub enum Action {
     /// Shows a record in the side panel.
     ShowRecord { collection: String, id: u64 },
+    /// The same, at the notes about it.
+    ShowNotes { collection: String, id: u64 },
+    /// Goes to a place in the graph of the knowledge.
+    ShowKnowledge(Spot),
+    /// Opens the dialog for a note.
+    WriteNote(Box<NoteForm>),
     /// Shows the records of a collection that match a condition.
     Browse { collection: String, filter: String },
     /// Puts a query in the editor and runs it.

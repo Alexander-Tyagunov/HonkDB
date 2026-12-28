@@ -254,7 +254,22 @@ async fn a_role_with_a_user_stays_at_the_server_too() {
     let other = json!([{ "name": "own", "rule": "read items where id > 1" }]);
     assert_eq!(send(set(other)).await.0, 200, "another rule is no other role");
     assert_eq!(order(&server, &json!({ "op": "remove", "name": "anna" })).await.0, 200);
-    assert_eq!(send(set(json!([]))).await.0, 200);
+
+    // A repeated request gets its saved answer, also when a user has a new role with this name.
+    let body = set(json!([])).to_string();
+    let remove = async || {
+        let key = "Idempotency-Key: 0123456789abcdef01234567\r\n";
+        let head = format!("{key}{}", sign(&server, &ADMIN, "/v1/write", &body).await);
+        ask(&server, &ADMIN.token, "/v1/write", &head, &body).await
+    };
+    let first = remove().await;
+    assert_eq!(first.0, 200, "{}", first.1);
+    let own = json!([{ "name": "own", "rule": "read items" }]);
+    assert_eq!(send(set(own)).await.0, 200);
+    let add = json!({ "op": "add", "name": "ben", "role": "own", "days": 1 });
+    assert_eq!(order(&server, &add).await.0, 200);
+    assert_eq!(remove().await, first);
+    assert_eq!(send(set(json!([]))).await.0, 409, "a new request still finds the user");
     server.stop().await;
 }
 

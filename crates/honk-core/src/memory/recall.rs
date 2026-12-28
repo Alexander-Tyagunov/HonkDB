@@ -374,7 +374,11 @@ fn first_step((i, (_, record)): (usize, &(Kept, RecordRef))) -> Step {
 }
 
 /// The links of a note to the notes that the client can get.
-fn links_to_show(reading: &Reading<'_>, note: &Note, from_others: bool) -> Result<Vec<u64>> {
+pub(super) fn links_to_show(
+    reading: &Reading<'_>,
+    note: &Note,
+    from_others: bool,
+) -> Result<Vec<u64>> {
     let mut links = Vec::new();
     for id in &note.links {
         if let Some(bytes) = reading.note(*id)?

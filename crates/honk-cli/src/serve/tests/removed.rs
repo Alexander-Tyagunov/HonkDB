@@ -1,5 +1,7 @@
 //! A user who is removed while a request of this user still runs.
 
+use std::sync::{Mutex, mpsc};
+
 use super::export::{export, start as start_large};
 use super::*;
 
@@ -42,36 +44,42 @@ async fn a_write_that_waits_saves_nothing_after_the_removal() {
     server.stop().await;
 }
 
+/// The threads for queries are busy until the user is gone, so each answer is made after that.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_long_query_gives_no_data_after_the_removal() {
-    let server = Server::start().await;
-    let many = |writer: &mut honk_core::Writer<'_>| {
-        for i in 0..40_000 {
-            writer.insert("items", None, &[Value::Str(format!("secret {i}").into())])?;
-        }
-        Ok(())
+async fn a_query_that_waits_gives_no_data_after_the_removal() {
+    let dir = new_dir();
+    let db = Database::create(dir.join("shop.honk")).unwrap();
+    let limits = Limits::new(256 << 20);
+    let pool = limits.pool.clone();
+    let server = Server::start_within(dir, db, None, limits).await;
+    let add = |writer: &mut honk_core::Writer<'_>| {
+        writer.insert("items", None, &[Value::Str("secret".into())]).map(drop)
     };
-    server.db.change(many).unwrap();
-    let query = json!({ "query": "items | where name != \"b\" | sort name | take 1" }).to_string();
-    let call = rpc(
-        "tools/call",
-        &json!({ "name": "query", "arguments": { "query":
-        "items | where name != \"b\" | sort name | take 1" } }),
-    );
-    let requests = [("/v1/query", &query), ("/mcp", &call)];
+    server.db.change(add).unwrap();
+    let query = json!({ "query": "items | take 1" });
+    let call = rpc("tools/call", &json!({ "name": "query", "arguments": query }));
+    let query = query.to_string();
     let send = async |path: &str, body: &str| server.send(Role::Read, "POST", path, body).await;
-    let mut times = Vec::new();
-    for (path, body) in requests {
-        let start = Instant::now();
+    for (path, body) in [("/v1/query", &query), ("/mcp", &call)] {
         let (status, answer) = send(path, body).await;
         assert!(status == 200 && answer.contains("secret"), "{answer}");
-        times.push(start.elapsed());
+    }
+    let (busy, end) = mpsc::channel::<()>();
+    let end = Arc::new(Mutex::new(end));
+    for _ in 0..200 {
+        let (pool, end) = (pool.clone(), Arc::clone(&end));
+        tokio::spawn(async move { pool.run(move || end.lock().unwrap().recv()).await });
     }
     let after = async {
-        sleep(times.iter().min().unwrap().mul_f32(0.4)).await;
+        sleep(Duration::from_millis(300)).await;
         remove(&server, "Read");
+        drop(busy);
     };
-    let (query, call, ()) = tokio::join!(send("/v1/query", &query), send("/mcp", &call), after);
+    let late = async |path: &str, body: &str| {
+        sleep(Duration::from_millis(100)).await;
+        send(path, body).await
+    };
+    let (query, call, ()) = tokio::join!(late("/v1/query", &query), late("/mcp", &call), after);
     for (status, answer) in [query, call] {
         assert!(!answer.contains("secret"), "{answer}");
         assert!(status == 503 && answer.contains("the rights of this user changed"), "{answer}");

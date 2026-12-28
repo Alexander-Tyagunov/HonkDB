@@ -152,9 +152,31 @@ impl CitedQuery {
     }
 }
 
+fn is_hidden(c: char) -> bool {
+    is_invisible(c) || (c.is_control() && !"\n\t".contains(c))
+}
+
+/// Takes the characters out that nobody can see. Returns `true` when there were some.
+pub fn remove_hidden(text: &mut String) -> bool {
+    let has_hidden = text.contains(is_hidden);
+    if has_hidden {
+        text.retain(|c| !is_hidden(c));
+    }
+    has_hidden
+}
+
+/// The text of another person or program, with codes for the characters that nobody can see.
+pub fn plain(text: &str) -> String {
+    with_codes(text).unwrap_or_else(|| text.to_owned())
+}
+
+/// The same for one line. No part of the text is missing.
+pub fn plain_line(text: &str) -> String {
+    plain(text).replace(['\n', '\t'], " ")
+}
+
 /// The text with codes for the characters that nobody can see. `None` when there are none.
 pub fn with_codes(text: &str) -> Option<String> {
-    let is_hidden = |c: char| is_invisible(c) || (c.is_control() && !"\n\t".contains(c));
     if !text.contains(is_hidden) {
         return None;
     }
@@ -351,6 +373,10 @@ mod tests {
     #[test]
     fn signs_that_nobody_can_see_get_their_codes() {
         assert_eq!(with_codes("orders\n\t| take 1 ✈\u{fe0f}"), None);
+        assert_eq!(plain_line("a\u{202e}b\nc"), "a\\u{202e}b c");
+        let mut text = "a\u{202e}b\n\u{e0041}✈\u{fe0f}".to_owned();
+        assert!(remove_hidden(&mut text) && !remove_hidden(&mut text));
+        assert_eq!(text, "ab\n✈\u{fe0f}");
         let shown = with_codes("a\u{202e}b\u{1b}c").unwrap();
         assert_eq!(shown, r"a\u{202e}b\u{1b}c");
     }

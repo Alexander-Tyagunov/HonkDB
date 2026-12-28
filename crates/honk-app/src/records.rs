@@ -1,20 +1,38 @@
 //! The records of one collection in a table, with a filter and a sort.
 
+use std::collections::HashMap;
+use std::time::Duration;
+
 use eframe::egui::text::{LayoutJob, TextFormat};
-use eframe::egui::{Align, FontId, Layout, Margin, RichText, TextEdit, Ui};
+use eframe::egui::{
+    Align, FontId, Label, Layout, Margin, RichText, Role, Sense, TextEdit, Ui, WidgetInfo,
+};
 use egui_phosphor::regular as icon;
-use honk_core::{Collection, ID, QueryOptions, Type, Value};
+use honk_core::{Collection, ID, QueryOptions, Recall, Type, Value};
 use honk_plot::name_field;
 
 use crate::app::Action;
 use crate::data::{Database, Snapshot};
 use crate::grid::{self, Grid, with_separators};
+use crate::notes::Spot;
 use crate::task::{Task, finished};
 use crate::theme::{icons, medium, note, palette};
-use crate::ui::{icon_button, problem};
+use crate::ui::{Look, button, icon_button, problem};
 
-/// The ids, and `true` when the database has more.
-type Ids = Result<(Vec<u64>, bool), String>;
+/// What the table reads on another thread.
+struct Read {
+    ids: Vec<u64>,
+    /// The database has more records than these.
+    is_cut: bool,
+    /// The number of notes about this collection and its records.
+    notes: usize,
+}
+
+/// The name of the column with the signs.
+const MARK: &str = "notes";
+/// The time for the count of the notes of one record, on the thread of the window.
+const COUNT_TIME: Duration = Duration::from_millis(8);
+const NOTES_TIME: Duration = Duration::from_secs(5);
 
 /// The table of one collection. It keeps only the ids and reads a record when a row is visible.
 pub struct Records {
@@ -28,7 +46,11 @@ pub struct Records {
     ids: Vec<u64>,
     /// There are more records than a server gives.
     is_cut: bool,
-    loading: Option<Task<Ids>>,
+    /// The number of notes about this collection and its records.
+    notes: usize,
+    /// The number of notes about each record that was on the screen.
+    noted: HashMap<u64, Option<u32>>,
+    loading: Option<Task<Result<Read, String>>>,
     stale: bool,
     error: Option<String>,
 }
@@ -42,6 +64,8 @@ impl Records {
             sort: None,
             ids: Vec::new(),
             is_cut: false,
+            notes: 0,
+            noted: HashMap::new(),
             loading: None,
             stale: true,
             error: None,
@@ -86,11 +110,13 @@ impl Records {
             self.stale = false;
             self.filter.trim().clone_into(&mut self.applied);
             let (db, query) = (db.clone(), format!("{} | select {ID}", self.query()));
-            self.loading = Some(Task::start(ui.ctx(), move || read_ids(&db, &query)));
+            let collection = self.collection.clone();
+            self.loading = Some(Task::start(ui.ctx(), move || read(&db, &query, &collection)));
         }
         match finished(&mut self.loading) {
-            Some(Ok((ids, is_cut))) => {
-                (self.ids, self.is_cut) = (ids, is_cut);
+            Some(Ok(Read { ids, is_cut, notes })) => {
+                (self.ids, self.is_cut, self.notes) = (ids, is_cut, notes);
+                self.noted.clear();
                 self.error = None;
             }
             Some(Err(error)) => self.error = Some(error),
@@ -150,6 +176,14 @@ impl Records {
                 if icon_button(ui, icon::TERMINAL_WINDOW, "Edit as query").clicked() {
                     actions.push(Action::Query(self.query()));
                 }
+                if self.notes > 0 {
+                    let name = format!("Notes: {}", with_separators(&self.notes.to_string()));
+                    let open = button(ui, icon::GRAPH, &name, Look::Ghost);
+                    if open.on_hover_text("What agents know about this collection").clicked() {
+                        let spot = Spot::Collection(self.collection.clone());
+                        actions.push(Action::ShowKnowledge(spot));
+                    }
+                }
                 self.show_filter(ui, schema);
             });
         });
@@ -167,7 +201,10 @@ impl Records {
         let fields = schema.fields.iter().map(|f| (f.name.as_str(), &f.ty));
         let computed = snapshot.catalog().computed_columns(schema).unwrap_or_default();
         let fields = fields.chain(computed.iter().map(|c| (c.name.as_str(), &c.ty)));
-        let columns: Vec<_> = std::iter::once((ID, &id_type)).chain(fields).collect();
+        // The sign for notes comes after the id. It is not a field, so no query and no export has it.
+        let marks = usize::from(self.notes > 0);
+        let mark = std::iter::repeat_n((MARK, &id_type), marks);
+        let columns: Vec<_> = std::iter::once((ID, &id_type)).chain(mark).chain(fields).collect();
         let grid = Grid {
             name: self.collection.clone(),
             columns: columns.clone(),
@@ -176,9 +213,18 @@ impl Records {
             sorted: self.sort.as_ref().map(|(field, down)| (field.as_str(), *down)),
         };
         let main = name_field(schema).map(|field| field.name.as_str());
+        let (noted, collection) = (&mut self.noted, &self.collection);
         let clicks = grid.show(ui, |ui, row, column| {
             let id = self.ids[row];
             let (name, ty) = columns[column];
+            if marks > 0 && column == 1 {
+                let count =
+                    noted.entry(id).or_insert_with(|| count_notes(snapshot, collection, id));
+                if show_mark(ui, *count) {
+                    actions.push(Action::ShowNotes { collection: collection.clone(), id });
+                }
+                return;
+            }
             // The name of the record leads. Its other texts and dates are quiet.
             if Some(name) == main {
                 ui.style_mut().override_font_id = Some(FontId::new(13.5, medium()));
@@ -190,7 +236,7 @@ impl Records {
                 return;
             }
             // A record can be gone when the ids are older than the snapshot.
-            if let Some(i) = column.checked_sub(schema.fields.len() + 1) {
+            if let Some(i) = column.checked_sub(schema.fields.len() + 1 + marks) {
                 let values = snapshot.computed_values(&self.collection, id).unwrap_or_default();
                 if let Some(value) = values.get(i) {
                     grid::cell(ui, snapshot, value, ty);
@@ -205,7 +251,7 @@ impl Records {
                 }
             }
         });
-        if let Some(column) = clicks.header {
+        if let Some(column) = clicks.header.filter(|column| marks == 0 || *column != 1) {
             let (name, ty) = columns[column];
             if ty.has_order() {
                 self.sort = match self.sort.take() {
@@ -226,13 +272,49 @@ impl Records {
     }
 }
 
-fn read_ids(db: &Database, query: &str) -> Ids {
+/// The number of notes about a record, or `None` when the count takes too long.
+fn count_notes(snapshot: &Snapshot, collection: &str, id: u64) -> Option<u32> {
+    let counts = snapshot.file()?.count_notes(collection, &[id], true, Some(COUNT_TIME)).ok()?;
+    counts.first().copied()
+}
+
+/// The sign of a record with notes. Returns `true` after a click.
+fn show_mark(ui: &mut Ui, count: Option<u32>) -> bool {
+    let (number, name) = match count {
+        Some(0) => return false,
+        Some(1) => ("1".into(), "1 note about this record".into()),
+        Some(count) => (count.to_string(), format!("{count} notes about this record")),
+        None => ("many".into(), "Many notes about this record".to_owned()),
+    };
+    let p = palette(ui);
+    let mut text = LayoutJob::default();
+    let color = p.live;
+    text.append(icon::GRAPH, 0.0, TextFormat::simple(FontId::new(14.0, icons()), color));
+    text.append(&number, 5.0, TextFormat::simple(FontId::new(12.5, medium()), color));
+    let response = ui.add(Label::new(text).selectable(false).sense(Sense::click()));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+    response.on_hover_text(name).clicked()
+}
+
+fn read(db: &Database, query: &str, collection: &str) -> Result<Read, String> {
+    let snapshot = db.read().map_err(|e| e.to_string())?;
+    let about = Recall {
+        about: Some(collection.into()),
+        from_others: true,
+        limit: Some(1),
+        timeout: Some(NOTES_TIME),
+        ..Recall::default()
+    };
+    // Without an answer, the table is as without notes.
+    let found = snapshot.file().and_then(|file| file.recall(&about).ok());
+    let notes = found.map_or(0, |found| found.notes.len() + found.more);
     let result = db.query(query, &QueryOptions::default()).map_err(|e| e.to_string())?;
     let id = |row: &Vec<Value<'_>>| match row.first() {
         Some(Value::Int(id)) => u64::try_from(*id).ok(),
         _ => None,
     };
-    Ok((result.rows.iter().filter_map(id).collect(), result.stats.truncated))
+    let ids = result.rows.iter().filter_map(id).collect();
+    Ok(Read { ids, is_cut: result.stats.truncated, notes })
 }
 
 /// A condition that works for this collection.

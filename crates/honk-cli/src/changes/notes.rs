@@ -85,8 +85,7 @@ impl Changes {
             let (topic, text, also) = (note.topic.clone(), note.text.clone(), note.also.clone());
             let new = NewNote { topic, text, also, ..NewNote::default() };
             if new.check_texts().is_ok() {
-                let also = new.also.as_deref().unwrap_or_default();
-                note.own_vector = values::vector_of(&format!("{}. {} {also}", new.topic, new.text));
+                note.own_vector = values::vector_of(&new.text_for_vector());
             }
         }
         self.has_vectors = true;
