@@ -137,18 +137,25 @@ impl Start {
         ui.painter().rect_filled(window, 0.0, palette(ui).base);
         // The mascot and the actions stand in the middle of the window as one group.
         const GAP: f32 = 80.0;
-        /// The height of the question for a cloud database, with a little space under it.
-        const FORM: f32 = 556.0;
+        /// The size of the question for a cloud database, with a little space around it.
+        const FORM: eframe::egui::Vec2 = vec2(520.0, 556.0);
         let left = 300.0;
         let right = (window.width() - left - GAP - 48.0).min(380.0);
         let group = Rect::from_center_size(window.center(), vec2(left + GAP + right, 340.0));
         let half = Rect::from_min_size(group.min, vec2(left, group.height()));
         let middle = Layout::top_down(Align::Center);
-        ui.scope_builder(UiBuilder::new().max_rect(half).layout(middle), show_name);
+        // In a narrow window, the form needs the room of the mascot.
+        let is_alone = self.connect.is_some() && window.width() < 1000.0;
+        if !is_alone {
+            ui.scope_builder(UiBuilder::new().max_rect(half).layout(middle), show_name);
+        }
         let mut start = pos2(group.right() - right, group.top() + 20.0);
         if self.connect.is_some() {
             // The form is higher than the group. In a small window it begins higher, so that its buttons are visible.
-            start.y = start.y.min(window.bottom() - FORM).max(window.top() + 16.0);
+            start.y = start.y.min(window.bottom() - FORM.y).max(window.top() + 16.0);
+        }
+        if is_alone {
+            start.x = window.left() + ((window.width() - FORM.x) / 2.0).max(16.0);
         }
         let half = Rect::from_min_max(start, pos2(group.right(), window.bottom()));
         ui.scope_builder(UiBuilder::new().max_rect(half), |ui| {
