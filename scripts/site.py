@@ -76,7 +76,7 @@ FOREVER = "public, max-age=31536000, immutable"
 MOST_RULES = 100
 # A visitor can load these files and no others.
 SERVED = {
-    "index.html", "style.css", "docs.css", "boot.js", "main.js", "scene.js", "goose.js", "copy.js", "docs.js", "find.js", "theme.js",
+    "index.html", "style.css", "docs.css", "boot.js", "main.js", "scene.js", "goose.js", "copy.js", "docs.js", "find.js", "live.js", "theme.js",
     "orders.bin", "goose.bin", "goose.json",
     "fonts/LICENSE-Inter.txt", "fonts/LICENSE-JetBrainsMono.txt", "fonts/inter.woff2", "fonts/jetbrains-mono.woff2",
     "img/app-charts-dark.webp", "img/app-charts-light.webp", "img/app-import.webp", "img/icon.svg", "img/icon-180.png",
@@ -84,21 +84,22 @@ SERVED = {
     *(f"img/step-{step}-{scheme}.webp" for step in range(5) for scheme in ("dark", "light")),
 }  # fmt: skip
 # Parts of the pages that site_docs.py makes.
-FRAGMENTS = {f"pages/{name}.html" for name in ("404", "download", "footer", "sdk", "tools")}
+FRAGMENTS = {f"pages/{name}.html" for name in ("404", "download", "footer", "sdk", "status", "tools")}
 FILES = SERVED | FRAGMENTS | {"README.md", "_headers"}
 # A host can read these in the root of the repository, and then change the headers or run code.
 HOST_FILES = {
     "_headers", "_redirects", "_routes.json", "_worker.js", "functions", "netlify", "netlify.toml", "vercel.json",
     "wrangler.json", "wrangler.jsonc", "wrangler.toml",
 }  # fmt: skip
-LINKS = {"https://github.com/Alexander-Tyagunov/HonkDB"}
+LINKS = {"https://github.com/Alexander-Tyagunov/HonkDB", "https://hub.docker.com/r/alextyagunov/honkdb",
+         *(address for *_, address in site_release.CLIENTS.values())}
 # Every file that a visitor loads needs a new SHA-256 here after a review of its change. The other checks read the page
 # with Python, and a browser can read the same page in another way. `check` compares orders.bin with the demo shop.
 HASHES = {
     "boot.js": "63c44fe38b1d45c09f5682e0f3c5f55479790da04378de54851457bd70d6ce02",
-    "copy.js": "dcc875bb4d27c52758d3ccb4b9d95810b57cff12d3f42389ebd96f160fa9d8b9",
+    "copy.js": "db350b3306c425c490a639511b89adadc03524c7ab48026b6c7a71fc6d42e599",
     "docs.css": "fc65e6968196e6ad45db58ef95e7b4729ce8c3cff39490b938c093f65d663022",
-    "docs.js": "a9972246c4c6e2b98620307219c512124b7b367d61048b483797bbe04c4bcd0e",
+    "docs.js": "635dc7d752246c650b5ded3ee0142a6905a33a634e5af003df70b1867d03c618",
     "find.js": "5d5b42a160ebe89c169fe6d4e9a135d7aa44a00e98cb1f25c23aca1caef8ab33",
     "fonts/LICENSE-Inter.txt": "40dfe0003dcd0bbde5a51ef5df205076e0e2921bd3ba190dae4ef783d74f919b",
     "fonts/LICENSE-JetBrainsMono.txt": "30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad",
@@ -124,15 +125,17 @@ HASHES = {
     "img/step-3-light.webp": "04ebbd885a5bd08f0f457c5ae7782eaa1d870ba3220f5266b0992a3fad7b294a",
     "img/step-4-dark.webp": "42d2cf6de6c20e2e51ae854155f957e7fb5a5eac4479c5427b59f0a3640915dc",
     "img/step-4-light.webp": "a55f44af6a76bd54faf3e222422d0ab4dc6a0201e0f28b96d6f0dba3b35be25a",
-    "index.html": "f8738406b6a9965186eee709c61014a1477ef0da4b65513885e837612e1f9972",
-    "main.js": "2946ae4615532f3e9c66967d5924d95263d63213de1c18a62144068581040b14",
+    "index.html": "274cf4023ad42b2ba12dc4bf5f9b18b4ead0d4da9d499f8f458593ef95df7b02",
+    "live.js": "85f9754f71880acaf7e77b29c45006f0e253ecfb217007a2e620d879c342fc1c",
+    "main.js": "aa0be3a4f23eb7d79a8e56fed0dfb5d1c85cac9a1ef6701513b2921d677e171d",
     "pages/404.html": "1b3ea8dd276497ff5505ac13c9ec0274efe5ec7121ffde3bf8940488303cad9e",
-    "pages/download.html": "2aacdf5e1b1e46625cc09e9178a14ee0488fb326117b463d8f4c2bcd2a7b9927",
-    "pages/footer.html": "112a1392a6425d863e8e3564c4afe4e3bf4f888144ee82f1d2953ecda78bec94",
+    "pages/download.html": "890d1e04209890b563dd5d94e923089701d392a308db8da9eacc15425d94275b",
+    "pages/footer.html": "c635cca760185bb71eb3066c0b6bb5120e600d8ee8de24ecdb74fdcb58b0cbb5",
     "pages/sdk.html": "dc798800cae0559525ac7aa4a29d5195b75bc30b17ccbc34c0417d852af3cbf7",
+    "pages/status.html": "a5188163af996b6a96d4d1c241e47c6c4753d659d74bcf7a470142cb5afbfc9f",
     "pages/tools.html": "d238aebee5df380236ae20c3db666f35ee90884ea995944606970704809b2de4",
     "scene.js": "d21076b12cb0598409e315b0ac42735f0c2c652aa297c646276c9e1c5d3faabb",
-    "style.css": "c27e00bc6c13febbcd7133d9f0ab982cae8d007550122a4c8a2fe19086f44f5a",
+    "style.css": "1184f17b0367ef5807371b682752b655d4ef3e796314dd5fc666ad0b7fee7444",
     "theme.js": "0c9b8f35c61d9e9cc1bbe01acfff11b85684e8ecdd53af0b65b55bead91a725b",
 }
 # The elements of the page after START, and the attributes that each of them may have.
@@ -142,7 +145,7 @@ ELEMENTS = {
     "img": "alt height loading src width", "li": "class", "link": "as crossorigin href rel type",
     "main": "id", "meta": "content media name", "nav": "aria-label", "ol": "class", "p": "class",
     "picture": "class", "pre": "class", "script": "src type", "section": "class id", "source": "media srcset",
-    "span": "", "table": "class", "th": "scope",
+    "span": "data-live", "table": "class", "th": "scope",
     **dict.fromkeys(
         "body canvas caption dd dt footer h1 h2 h3 mark strong summary tbody td thead title tr ul".split(), ""
     ),
@@ -306,7 +309,7 @@ def check(query):
     own, others = (foot.search(text)[0] for text in ((SITE / "index.html").read_text("utf-8"), site_docs.footer("")))
     assert own == others, "the links at the end of index.html differ from pages/footer.html"
 
-    first = ["index.html", "theme.js", "style.css", "boot.js", "main.js", "copy.js", "scene.js", "goose.js", "orders.bin"]
+    first = ["index.html", "theme.js", "style.css", "boot.js", "main.js", "copy.js", "live.js", "scene.js", "goose.js", "orders.bin"]
     first += ["goose.bin", "goose.json"]
     size = sum(len(gzip.compress((SITE / name).read_bytes())) for name in first)
     size += sum(font.stat().st_size for font in SITE.glob("fonts/*.woff2"))
@@ -319,6 +322,11 @@ def website(origin="", release=None):
     documents = site_docs.pages(START, origin, release)
     assert not documents.keys() & SERVED, "a document has the name of another file"
     files = {name: (SITE / name).read_bytes() for name in sorted(SERVED)} | documents
+    # The first page has these commands too, with their versions.
+    first = re.sub(r'<span data-live="[a-z]+">([^<]*)</span>', r"\1", files["index.html"].decode())
+    if release:
+        for part in [f"Version {release['version']}<", *(f"<code>{package['install']}</code>" for package in release["packages"])]:
+            assert part in first, f"index.html needs {part}"
     return with_address(files, origin, release) if origin else files
 
 
@@ -347,7 +355,7 @@ def with_address(files, origin, release=None):
     rows = [[address.replace(".html", "", 1), *rest] for address, *rest in rows]
     files["docs/search.json"] = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()
     # The browser finds these files only inside of the scripts before them, so it would load one after the other.
-    chains = {name: ["copy.js", "find.js"] for name in files} | {"index.html": ["copy.js", "scene.js", "goose.js"]}
+    chains = {name: ["copy.js", "find.js", "live.js"] for name in files} | {"index.html": ["copy.js", "live.js", "scene.js", "goose.js"]}
     urls = []
     for name in sorted(files):
         if not name.endswith(".html") or name == "404.html":
@@ -374,7 +382,7 @@ def with_address(files, origin, release=None):
         files[name] = text.encode()
         # The downloads and the commands to install change with the release, and not with a commit.
         dates = [changed(sources[name])]
-        if release and (name in {"download.html", "sdk.html"} or name.startswith("sdk/")):
+        if release and (name in {"download.html", "sdk.html", "status.html"} or name.startswith("sdk/")):
             dates.append(release["date"])
         day = f"<lastmod>{max(dates)}</lastmod>" if all(dates) else ""
         urls.append(f"<url><loc>{html.escape(address)}</loc>{day}</url>\n")
@@ -412,8 +420,12 @@ def headers(files, origin):
     Markdown the address of the page that a search engine shows in place of it."""
     rules = [(SITE / "_headers").read_text()]
     if origin:
-        # Without the first line, Cloudflare adds the value to its own one.
-        rules.append(f"/{site_names.FOLDER}/*\n  ! Cache-Control\n  Cache-Control: {FOREVER}\n")
+        # One rule for each file, and none for the folder: during an upload a browser can ask for a new file at a place
+        # that still has the old website, and it must not keep the answer 404 for a year. Without the line with `!`,
+        # Cloudflare adds the value to its own one. The files of the website before this one stay without a rule.
+        for name in sorted(site_names.loaded(files)):
+            if site_names.NAMED.fullmatch(name):
+                rules.append(f"/{name}\n  ! Cache-Control\n  Cache-Control: {FOREVER}\n")
         for name in sorted(files):
             page = name.removesuffix(".md")
             if page != name and f"{page}.html" in files:

@@ -5,7 +5,10 @@ export function copyButtons(blocks) {
     const copy = document.createElement("button"), code = block.querySelector("code");
     copy.type = "button";
     copy.textContent = "Copy";
-    copy.setAttribute("aria-label", `Copy: ${code.textContent.slice(0, 80)}`);
+    // live.js can change a version in the code later.
+    const name = () => copy.setAttribute("aria-label", `Copy: ${code.textContent.slice(0, 80)}`);
+    name();
+    copy.addEventListener("focus", name);
     copy.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(code.textContent);

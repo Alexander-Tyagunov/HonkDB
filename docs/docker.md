@@ -3,6 +3,8 @@
 The image `ghcr.io/alexander-tyagunov/honkdb` starts a HonkDB server on your computer with one command, for Intel, AMD and ARM processors. It has the
 program of the release. Use it to try the server or to develop a program with it.
 
+The same image is on [Docker Hub](https://hub.docker.com/r/alextyagunov/honkdb) as `alextyagunov/honkdb`. In each command here, you can write this shorter name.
+
 **Docker is not the way for production.** Install the server on the machine as a service: see [Ubuntu and Debian](install.md#ubuntu-and-debian), and
 [Install in a cloud](deploy.md). The package there has the backups, the key of an encrypted database and the updates, and this image has none of them.
 
