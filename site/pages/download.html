@@ -11,7 +11,7 @@
 <p>Open the file, drag <strong>HonkDB</strong> to <strong>Applications</strong>, and start it from there. The command <code>honk</code> is inside the app, see <a href="docs/install.html#mac-with-an-apple-processor">Install</a>.</p>
 @END@
 @IF UNSIGNED MAC@
-<p><strong>macOS asks you to allow the app at its first start.</strong> First <a href="#check">check the file</a>. When it is right, open <strong>System Settings</strong>, then <strong>Privacy &amp; Security</strong>, and select <strong>Open Anyway</strong>. Do not turn off Gatekeeper.</p>
+<p><strong>macOS asks you to allow the app at its first start</strong>, because it has no certificate of Apple yet. First <a href="#check">check the file</a>. When it is right, open <strong>System Settings</strong>, then <strong>Privacy &amp; Security</strong>, and select <strong>Open Anyway</strong>. Do not turn off Gatekeeper.</p>
 @END@
 @IF LINUX@
 <h2 id="linux">Linux</h2>
@@ -33,7 +33,7 @@ sudo apt install ./@DEB@</code></pre>
 <p>The file has the command <code>honk</code>. The desktop app and the web app are for macOS and Linux. <a href="docs/install.html#windows">Install</a> has the steps.</p>
 @END@
 @IF UNSIGNED WINDOWS@
-<p>Windows can ask you to confirm the first start. First <a href="#check">check the file</a>.</p>
+<p>Windows can ask you to confirm the first start, because the file has no signature yet. First <a href="#check">check the file</a>.</p>
 @END@
 @IF RELEASE@
 <h2 id="check">Check a file</h2>

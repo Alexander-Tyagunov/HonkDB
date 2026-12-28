@@ -201,7 +201,7 @@ rules.
 ## Send a write again safely
 
 With the option `writeKeys(true)`, the client can send a write again after a lost answer, and the server saves it only
-one time. The option is off by default.
+one time. The option is experimental and off by default.
 
 - Turn keys on only if the server's clock is kept right automatically. If the server's clock jumps forward, a repeated
   write can be saved twice.
