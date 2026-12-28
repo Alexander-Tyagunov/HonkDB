@@ -8,11 +8,16 @@ program never writes a file that it does not know, and `honk upgrade` keeps the 
 
 ## 0.4.1
 
-Only the desktop app changes. The files, the commands and the server are as in 0.4.0.
+Only the desktop app and the documents change. The files, the commands and the server are as in 0.4.0.
 
 - Copy and paste work between the app and other programs, in each field. Before, a text from another program, such as a
   token, did not arrive, and a copied citation, link or password did not leave the app.
 - A link to a website in **Help** opens in the browser. Before, it did nothing.
+- The desktop app can give each database a name and a color, for example "my website" in green: in the form for a cloud database, and later with
+  **Name and color** in its menu. They stay on your computer, and the real address stays at the top left. The list of 0.4.0 stays as it is, so
+  both versions can use it.
+- The form **Connect to a cloud database** has a question mark. It opens [the guide](docs/server.md#in-the-desktop-app), which now has all steps from the
+  address to the token.
 
 ## 0.4.0
 

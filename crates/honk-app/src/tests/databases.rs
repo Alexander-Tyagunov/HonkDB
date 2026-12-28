@@ -24,7 +24,7 @@ impl DroppedFile for Dropped {
 const NAMES: [&str; 2] = ["blog", "bakery"];
 
 /// An app that knows two closed databases, each with one collection.
-fn two(name: &str) -> Shop {
+pub(super) fn two(name: &str) -> Shop {
     let dir = std::env::temp_dir().join(format!("honk-app-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let list = List::at(dir.join("app/databases.json"));
@@ -44,11 +44,11 @@ fn two(name: &str) -> Shop {
 }
 
 impl Shop {
-    fn path(&self, name: &str) -> PathBuf {
+    pub(super) fn path(&self, name: &str) -> PathBuf {
         self.dir.join(name).with_extension("honk")
     }
 
-    fn list(&self) -> String {
+    pub(super) fn list(&self) -> String {
         std::fs::read_to_string(self.dir.join("app/databases.json")).unwrap()
     }
 
@@ -59,12 +59,12 @@ impl Shop {
     }
 
     /// Drops a file on the window.
-    fn drop_file(&mut self, path: PathBuf) {
+    pub(super) fn drop_file(&mut self, path: PathBuf) {
         self.ui.input_mut().dropped_files.push(Arc::new(Dropped(path)));
         self.wait_until_open();
     }
 
-    fn wait_until_open(&mut self) {
+    pub(super) fn wait_until_open(&mut self) {
         self.ui.run_steps(2);
         let end = Instant::now() + Duration::from_secs(20);
         while !self.ui.state().is_open() {
@@ -80,7 +80,7 @@ impl Shop {
         input.value().as_deref() == Some(text)
     }
 
-    fn step(&mut self, label: &str) {
+    pub(super) fn step(&mut self, label: &str) {
         self.ui.get_by_role_and_label(Role::Button, label).click();
         self.ui.run_steps(30);
     }

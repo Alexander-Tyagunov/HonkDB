@@ -47,12 +47,17 @@ For a database on another computer, the app starts the `ssh` of your system, see
 | Add a database, or create one | Select **Add a database**, the plus next to **Databases**. You can choose several files at one time, or drop them on the window |
 | Go to another one | Select it or one of its collections, or type its name in **Go to** |
 | Close it, so that another program can open the file | Select **Close it** in its menu with three dots. It stays in the list |
+| Give it a name and a color, for example to see which one is your live website | Select **Name and color** in the same menu. The form for a cloud database asks for them too |
 | Take it out of the list | Select **Remove from the list** in the same menu. The app deletes no database |
 
 - Several databases can be open at the same time. Each one keeps its own page, query and edits while you look at another one.
 - After its next start, the app shows the list and opens nothing. Select a database to open it. An encrypted one asks for its password each time, and one
   on another computer for its token.
 - A database with an edit that is not saved does not close. The app shows you the edit.
+- A name and a color are only in this app on this computer. The file or the server does not change. The real address or file name stays at the top left
+  while the database is open, and the pointer shows the complete one. Two databases with the same name also show their places.
+- Names and colors are in `labels.json` next to the list. An app of version 0.4.0 does not know this file. It opens the same list and shows the
+  addresses. When the app cannot read the names, it says so and still shows all databases.
 - The list has only the paths of the files, and the address, the port and the certificate of the other computers. It has no password and no
   token. It is in `~/Library/Application Support/HonkDB` on a Mac, in `~/.config/HonkDB` on Linux, and in `%APPDATA%\HonkDB` on Windows.
 

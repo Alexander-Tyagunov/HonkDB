@@ -1,6 +1,7 @@
 //! The list of the databases that the app knows, so that it can show them again after its next start.
 //!
-//! The file has only their places. A password, a token or the path of a file with one is never in it.
+//! The file has only their places. A password, a token or the path of a file with one is never in it. The names and
+//! colors that the person gives are in another file, see [`crate::label`].
 
 use std::fs::{self, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Read, Write};
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cloud::Place;
 use crate::connect::is_address;
+use crate::label::Labels;
 
 const MOST_BYTES: u64 = 1 << 20;
 const THEMES: [(&str, ThemePreference); 3] = [
@@ -20,7 +22,7 @@ const THEMES: [(&str, ThemePreference); 3] = [
     ("light", ThemePreference::Light),
     ("dark", ThemePreference::Dark),
 ];
-const MOST: usize = 500;
+pub const MOST: usize = 500;
 const LOCK_TIME: Duration = Duration::from_secs(2);
 
 /// Where a database is.
@@ -34,14 +36,32 @@ pub enum Known {
 impl Known {
     /// A file under another path, for example through a link, is the same one.
     pub fn is_same(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::File(a), Self::File(b)) => a == b || real(a) == real(b),
-            (Self::Cloud(a), Self::Cloud(b)) => {
-                a.host == b.host && a.port == b.port && a.login == b.login
+        self.key() == other.key()
+    }
+
+    /// Two places of one database have the same key, and no others have it.
+    pub fn key(&self) -> Key {
+        match self {
+            Self::File(path) => Key::File(real(path)),
+            Self::Cloud(Place { host, port, login, .. }) => {
+                Key::Cloud(host.clone(), *port, login.clone())
             }
-            _ => false,
         }
     }
+
+    pub fn is_possible(&self) -> bool {
+        match self {
+            Self::File(path) => path.is_absolute(),
+            Self::Cloud(place) => (place.is_here() || is_address(&place.host)) && place.port > 0,
+        }
+    }
+}
+
+/// What tells databases apart.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub enum Key {
+    File(PathBuf),
+    Cloud(String, u16, Option<String>),
 }
 
 /// The path without links. A file that is not there keeps its path.
@@ -88,6 +108,11 @@ impl List {
                 path.display()
             )
         })
+    }
+
+    /// The names and colors of the databases.
+    pub fn labels(&self) -> Labels {
+        Labels(self.0.as_ref().map(|path| path.with_file_name("labels.json")))
     }
 
     /// The theme that the person selected. Without a choice, it is the one of the system.
@@ -143,9 +168,19 @@ impl List {
 }
 
 fn read(path: &Path) -> Result<Content, String> {
+    let Some(text) = read_text(path)? else { return Ok(Content::default()) };
+    let content: Content = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+    if content.databases.len() > MOST || !content.databases.iter().all(Known::is_possible) {
+        return Err("it has a place that is not possible".into());
+    }
+    Ok(content)
+}
+
+/// The text of a file of the app. `None` when there is no file.
+pub fn read_text(path: &Path) -> Result<Option<String>, String> {
     let file = match fs::File::open(path) {
         Ok(file) => file,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Content::default()),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.to_string()),
     };
     let mut text = String::new();
@@ -153,19 +188,11 @@ fn read(path: &Path) -> Result<Content, String> {
     if text.len() as u64 > MOST_BYTES {
         return Err("it is too large".into());
     }
-    let content: Content = serde_json::from_str(&text).map_err(|error| error.to_string())?;
-    let is_good = |known: &Known| match known {
-        Known::File(path) => path.is_absolute(),
-        Known::Cloud(place) => (place.is_here() || is_address(&place.host)) && place.port > 0,
-    };
-    if content.databases.len() > MOST || !content.databases.iter().all(is_good) {
-        return Err("it has a place that is not possible".into());
-    }
-    Ok(content)
+    Ok(Some(text))
 }
 
 /// Only one program at a time has this lock. The system gives it back also after a crash.
-fn lock(path: &Path) -> Result<fs::File, String> {
+pub fn lock(path: &Path) -> Result<fs::File, String> {
     let open = || {
         fs::create_dir_all(path.parent().unwrap_or(path))?;
         let mut options = private();
@@ -195,7 +222,11 @@ fn private() -> OpenOptions {
 }
 
 /// Writes a new file and puts it in the place of the old one, so that no half file is left.
-fn write(path: &Path, text: &[u8]) -> Result<(), String> {
+pub fn write(path: &Path, text: &[u8]) -> Result<(), String> {
+    // The next read would refuse it.
+    if text.len() as u64 > MOST_BYTES {
+        return Err("it is too large".into());
+    }
     let part = path.with_extension("part");
     let save = || {
         let mut file = private().write(true).create(true).truncate(true).open(&part)?;

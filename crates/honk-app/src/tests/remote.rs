@@ -464,6 +464,75 @@ fn a_change_without_an_answer_is_not_sent_again() {
     assert!(remote.shop.has("Drop my edits and connect again"));
 }
 
+#[test]
+fn the_form_gives_a_name_and_a_color_and_has_a_guide() {
+    let mut remote = Remote::new("app-named");
+    let file = remote.shop.dir.join("databases.json");
+    let programs = remote.shop.ui.state().programs.clone();
+    remote.shop.ui = harness(App::new(None).with_list(List::at(file.clone())), Theme::Light);
+    remote.shop.ui.state_mut().programs = programs.clone();
+    remote.shop.ui.run_steps(5);
+
+    remote.click("Connect to a cloud database");
+    // The keyboard reaches the sign, and only the address of the guide goes to the browser.
+    let sign = "How to set this up. Opens the guide in your browser";
+    remote.shop.ui.get_by_label(sign).focus();
+    remote.shop.ui.run_steps(2);
+    remote.shop.ui.key_down(Key::Enter);
+    remote.shop.ui.step();
+    let opened: Vec<String> =
+        remote.shop.ui.output().platform_output.commands.iter().filter_map(opened_url).collect();
+    remote.shop.ui.key_up(Key::Enter);
+    assert_eq!(opened, ["https://honkdb.com/docs/server#in-the-desktop-app"]);
+
+    remote.write("Computer", PLACE);
+    remote.write("Token", &remote.token("write"));
+    remote.write("Name, optional. Only this app shows it", "my website");
+    remote.click("Red");
+    remote.click("Connect");
+    remote.far.connect();
+    remote.wait("orders");
+    assert!(remote.shop.has("Database anna@db.example.com, my website, red"));
+    // The question before a delete names the real computer, and not the name.
+    remote.shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
+    remote.shop.show("orders", 7);
+    remote.wait("More for this record");
+    remote.click("More for this record");
+    remote.click("Delete");
+    remote.wait("Delete this record from the database on anna@db.example.com?");
+    remote.click("Keep it");
+
+    let (list, labels) = (
+        fs::read_to_string(&file).unwrap(),
+        fs::read_to_string(remote.shop.dir.join("labels.json")).unwrap(),
+    );
+    assert!(!list.contains("my website") && labels.contains("my website"), "{list}{labels}");
+    assert!(!labels.contains("hnk_") && !labels.contains(&remote.token("write")), "{labels}");
+
+    // After the next start, the form has them. A corrected address takes them along.
+    remote.shop.ui = harness(App::new(None).with_list(List::at(file.clone())), Theme::Light);
+    remote.shop.ui.state_mut().programs = programs;
+    remote.shop.ui.run_steps(5);
+    remote.click("my website, red");
+    assert!(remote.shop.has_input(PLACE) && remote.shop.has_input("my website"));
+    fs::remove_file(remote.far.dir.join("words")).unwrap();
+    remote.change("Computer", "bob@db.example.com");
+    remote.write("Token", &remote.token("read"));
+    remote.click("Connect");
+    remote.far.connect();
+    remote.wait("orders");
+    assert!(remote.shop.has("Database bob@db.example.com, my website, red"));
+    let labels = fs::read_to_string(remote.shop.dir.join("labels.json")).unwrap();
+    assert!(labels.contains("bob@") && !labels.contains("anna@"), "{labels}");
+}
+
+fn opened_url(command: &eframe::egui::OutputCommand) -> Option<String> {
+    match command {
+        eframe::egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+        _ => None,
+    }
+}
+
 /// Writes the pictures of a connected app into `target/screenshots`.
 #[test]
 #[ignore = "it writes pictures"]
@@ -473,13 +542,22 @@ fn take_remote_screenshots() {
     let mut remote = Remote::new("app-picture");
     remote.click("Connect to a cloud database");
     remote.write("Computer", PLACE);
+    remote.write("Token", &remote.token("write"));
+    remote.write("Name, optional. Only this app shows it", "my website");
+    remote.click("Green");
     picture(&mut remote.shop.ui, false, &folder.join("cloud-connect.png"));
-    remote.click("Cancel");
-    remote.connect("write");
+    remote.click("Connect");
+    remote.far.connect();
+    remote.wait("orders");
     let filter = "total > 100".into();
     remote.shop.go(Action::Browse { collection: "orders".into(), filter });
     remote.shop.show("orders", 7);
     remote.wait("paid");
+    remote.click("More for my website");
+    picture(&mut remote.shop.ui, false, &folder.join("cloud-menu.png"));
+    remote.click("Name and color");
+    picture(&mut remote.shop.ui, false, &folder.join("cloud-label.png"));
+    remote.click("Cancel");
     picture(&mut remote.shop.ui, false, &folder.join("cloud-records.png"));
     remote.shop.go(Action::Query("orders | group status | agg n = count() | sort -n".into()));
     remote.wait("shipped");

@@ -7,17 +7,22 @@
 
 use std::path::PathBuf;
 
-use eframe::egui::{Key, Response, RichText, ScrollArea, TextEdit, Ui, text_edit::TextEditState};
+use eframe::egui::{
+    Key, OpenUrl, Response, RichText, ScrollArea, TextEdit, Ui, text_edit::TextEditState,
+};
 use egui_phosphor::regular as icon;
 use zeroize::Zeroizing;
 
 use crate::cloud::{Cloud, Connecting, Place, Token, shown};
+use crate::label::Label;
 use crate::ring::{LONGEST_PASSWORD, Opened, empty_password};
 use crate::task::{Task, finished};
 use crate::theme::palette;
 use crate::ui::{Look, button, card, heading, icon_button, problem};
 use crate::web_view::Programs;
 
+/// How to get from nothing to a database in this window.
+const GUIDE: &str = "https://honkdb.com/docs/server#in-the-desktop-app";
 const PORT: u16 = 7600;
 const WIDTH: f32 = 420.0;
 /// A token never needs more. A text that grows would leave copies of its parts in the memory.
@@ -29,6 +34,9 @@ pub struct Connect {
     token: Zeroizing<String>,
     token_file: Option<PathBuf>,
     cert: Option<PathBuf>,
+    /// The name and the color in the form, and the ones from before.
+    label: Label,
+    old_label: Label,
     error: Option<String>,
     has_focus: bool,
     opening: Option<Task<Result<Step, String>>>,
@@ -50,7 +58,8 @@ enum Step {
 }
 
 pub enum Answer {
-    Open(Cloud),
+    /// The label is there when the person changed it.
+    Open(Cloud, Option<Label>),
     Cancel,
 }
 
@@ -62,6 +71,8 @@ impl Default for Connect {
             token: empty_token(),
             token_file: None,
             cert: None,
+            label: Label::default(),
+            old_label: Label::default(),
             error: None,
             has_focus: false,
             opening: None,
@@ -82,17 +93,22 @@ fn empty_token() -> Zeroizing<String> {
 impl Connect {
     /// The same place again, after its connection ended. Without the key ring, the person gives the token
     /// again.
-    pub fn again(place: Place) -> Self {
+    pub fn again(place: Place, label: Label) -> Self {
+        let new = Self { old_label: label.clone(), label, ..Self::default() };
         if place.login.is_some() {
-            return Self { joined: Some(place), ..Self::default() };
+            return Self { joined: Some(place), ..new };
         }
         let Place { host, port, cert, .. } = place;
-        Self { host, port: port.to_string(), cert, ..Self::default() }
+        Self { host, port: port.to_string(), cert, ..new }
     }
 
     pub fn show(&mut self, ui: &mut Ui, programs: &Programs) -> Option<Answer> {
         match finished(&mut self.opening) {
-            Some(Ok(Step::Open(cloud))) => return Some(Answer::Open(cloud)),
+            Some(Ok(Step::Open(cloud))) => {
+                // An empty form must not take the label of a database that is in the list already.
+                let label = (self.label != self.old_label).then(|| self.label.clone());
+                return Some(Answer::Open(cloud, label));
+            }
             Some(Ok(Step::Locked)) => (self.is_locked, self.has_focus) = (true, false),
             Some(Err(error)) => self.error = Some(error),
             None => {}
@@ -104,7 +120,13 @@ impl Connect {
         let mut answer = None;
         card(ui, |ui| {
             ui.set_max_width(WIDTH + 40.0);
-            heading(ui, "Connect to a cloud database");
+            ui.horizontal(|ui| {
+                heading(ui, "Connect to a cloud database");
+                let help = "How to set this up. Opens the guide in your browser";
+                if icon_button(ui, icon::QUESTION, help).clicked() {
+                    ui.ctx().open_url(OpenUrl::new_tab(GUIDE));
+                }
+            });
             ui.add_space(8.0);
             let is_connecting = self.opening.is_some();
             if !is_connecting && let Some(place) = self.show_listed(ui) {
@@ -307,7 +329,8 @@ impl Connect {
             "The token goes to the program at this port. SSH proves the computer, and not the program. \
              The app does not keep the token."
         }));
-        enter
+        ui.add_space(6.0);
+        enter | self.label.edit(ui, WIDTH, false)
     }
 
     fn start(&mut self, ui: &Ui, programs: &Programs) {
