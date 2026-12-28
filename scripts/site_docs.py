@@ -16,6 +16,7 @@ from pathlib import Path
 
 import docs
 import site_release
+import site_search
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCUMENTS = ROOT / "docs" / "agent" / "docs.json"
@@ -31,15 +32,10 @@ EXTRA = [
     ("CHANGELOG.md", "changes", "Changes", "what is new in each version."),
 ]  # fmt: skip
 EXTRA_PART = "SDKs, API and versions"
-# Pages with a text of their own in site/pages/: the file, its title and what it is about.
-FIXED = [
-    ("download.html", "Download", "HonkDB for a Mac and for Linux, with the checksum of each file, and how to build it yourself."),
-    ("sdk.html", "SDKs", "The clients of HonkDB for Python, JavaScript and TypeScript, Go, Java and Rust, and the HTTP API."),
-    ("tools.html", "Agents and tools", "The MCP server, the documents for agents, the apps, the command and the cloud guides of HonkDB."),
-    ("404.html", "Not found", "This page does not exist."),
-]  # fmt: skip
+# Pages with a text of their own in site/pages/. site_search.py has their titles.
+FIXED = ["download.html", "sdk.html", "tools.html", "404.html"]
 # What these pages load or link to, and what another script makes.
-OTHER_FILES = {"index.html", "style.css", "docs.css", "docs.js", "img/icon.svg", "img/icon-180.png"}
+OTHER_FILES = {"index.html", "theme.js", "style.css", "docs.css", "docs.js", "img/icon.svg", "img/icon-180.png"}
 
 PARTS = re.compile(
     r"(?P<ticks>`+)(?P<code>.+?)(?P=ticks)(?!`)"
@@ -185,8 +181,9 @@ def footer(root):
     return (FRAGMENTS / "footer.html").read_text("utf-8").strip().replace("@", root)
 
 
-def frame(start, title, description, body, root="../", markdown=None):
+def frame(start, page, body, root="../", markdown=None):
     """A complete page. `start` has the policy of the website, and `root` is the way to the first page."""
+    title, description = site_search.FOUND[page]
     other = f'<link rel="alternate" type="text/markdown" href="{html.escape(markdown)}">\n' if markdown else ""
     return (
         f'{start}<meta name="viewport" content="width=device-width, initial-scale=1">\n'
@@ -195,7 +192,7 @@ def frame(start, title, description, body, root="../", markdown=None):
         '<meta name="color-scheme" content="dark light">\n'
         f'<link rel="icon" href="{root}img/icon.svg" type="image/svg+xml">\n'
         f'<link rel="apple-touch-icon" href="{root}img/icon-180.png">\n{other}'
-        f'<link rel="stylesheet" href="{root}style.css">\n<link rel="stylesheet" href="{root}docs.css">\n'
+        f'<script src="{root}theme.js"></script>\n<link rel="stylesheet" href="{root}style.css">\n<link rel="stylesheet" href="{root}docs.css">\n'
         f'<script src="{root}docs.js" type="module"></script>\n</head>\n<body>\n'
         '<a class="skip" href="#content">Skip to the text</a>\n<header class="bar">'
         f'<a class="name" href="{root}index.html"><img src="{root}img/icon.svg" width="32" height="32" alt="">HonkDB</a>'
@@ -332,8 +329,7 @@ def pages(start, origin="", release=None):
         )
         text = f'<main id="content"><article>{article}</article>{text}'
         body = f'<div class="docs">{moved(side(parts, page) + text, folder)}{beside}</div>'
-        title = f"{page['title']} | HonkDB"
-        files[name] = frame(start, title, sentence(page["description"]), body, markdown=as_text)
+        files[name] = frame(start, page["page"], body, markdown=as_text)
         as_markdown = markdown(page, sections, lambda other: way(file_of(other), folder).replace(".html", ".md"))
         texts[page["page"]] = with_install(as_markdown, release, language) if client else as_markdown
     lists = "".join(
@@ -350,8 +346,7 @@ def pages(start, origin="", release=None):
         "and the apps have most of them too, under Help."
     )
     body = f'<div class="docs all"><main id="content"><h1>Documents</h1><p>{text}</p>{lists}</main></div>'
-    about = "How to use HonkDB and its query language, HonkQuery."
-    files["docs.html"] = frame(start, "Documents | HonkDB", about, body, root="")
+    files["docs.html"] = frame(start, "docs.html", body, root="")
 
     found = {name: text.encode() for name, text in files.items()}
     found |= {file_of(page).replace(".html", ".md"): text.encode() for page, text in texts.items()}
@@ -375,12 +370,12 @@ def pages(start, origin="", release=None):
     found["llms-full.txt"] = "\n---\n\n".join([head + "\n", *whole]).encode()
 
     size = f"{len(found['llms-full.txt']) / 1000:.0f} kB"
-    for name, title, about in FIXED:
+    for name in FIXED:
         text = (FRAGMENTS / name).read_text("utf-8").replace("@FULL@", size)
         text = site_release.fill(text, release)
         body = f'<div class="docs one"><main id="content"><article>{text}</article></main></div>'
         # The host shows 404.html for each wrong address, so its own addresses start at the root.
-        found[name] = frame(start, f"{title} | HonkDB", about, body, root="/" if name == "404.html" else "").encode()
+        found[name] = frame(start, name, body, root="/" if name == "404.html" else "").encode()
     check({name: data.decode() for name, data in found.items() if name.endswith(".html")}, found.keys() | OTHER_FILES)
     return found
 
@@ -391,7 +386,8 @@ def with_install(text, release, language):
     return f"{name}\n\n{site_release.install_text(release, language)}\n{rest}"
 
 
-SCRIPTS = [{"src": f"{root}docs.js", "type": "module"} for root in ("", "../", "/")]
+ROOTS = ("", "../", "/")
+SCRIPTS = [{"src": f"{root}docs.js", "type": "module"} for root in ROOTS] + [{"src": f"{root}theme.js"} for root in ROOTS]
 
 
 class Reader(html.parser.HTMLParser):
@@ -405,7 +401,7 @@ class Reader(html.parser.HTMLParser):
         names = {name for name, _ in attrs}
         assert tag in ELEMENTS and names <= ELEMENTS[tag], f"<{tag}> has {sorted(names)}"
         attrs = dict(attrs)
-        # The text of a script stays forbidden: the only one is a file of the website.
+        # The text of a script stays forbidden: each one is a file of the website.
         assert tag != "script" or attrs in SCRIPTS, "a page has another script"
         if tag not in {"img", "link", "meta"}:
             self.open.append(tag)

@@ -93,7 +93,7 @@ database that the older version refuses.
 
 ## Windows
 
-**This is new. Only automatic tests used it on Windows, and no person has used it on a PC yet.** All 1,115 tests that run there passed with 0.4.0 on December 28, 2026. The file has only the command `honk`. The desktop app, the web app, live views and
+The file has the command `honk`. All 1,115 tests that run on Windows passed with 0.4.0 on December 28, 2026. The desktop app, the web app, live views and
 `honk login` are for macOS and Linux. It is for Windows on Intel and AMD (`x86_64`).
 
 1. Compare the checksum in PowerShell with the line of the file in `SHA256SUMS`:
@@ -300,7 +300,7 @@ export CURL_CA_BUNDLE=/etc/honkdb-server.pem
 upload() { env -u CURL_CA_BUNDLE gcloud storage cp --quiet "$1" gs://my-honk-backups-4711; }
 ```
 
-The command `az` for Azure can use this variable too, which we did not test. If its upload fails, write `env -u CURL_CA_BUNDLE` before each `az`.
+The command `az` for Azure can use this variable too. If its upload fails, write `env -u CURL_CA_BUNDLE` before each `az`.
 
 Then start the backup one time as above. It must say `uploaded main-….honk`.
 

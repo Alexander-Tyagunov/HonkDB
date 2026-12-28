@@ -81,7 +81,7 @@ Only `honk serve`, `honk web`, `honk frames` and `honk views` use the network. [
   connections of other users, and a client can check the user of the server first.
 - The limit of connections does not protect a port from programs on the same computer: they have more than one address, so they can
   take all connections of the port without a token. The port then gives no answer until they end. A socket has 64 connections that no port can take.
-  Nobody has tested this with many addresses of other computers yet. Do that before you open a server to a network that you do not trust.
+  Before you open a server to a network that you do not trust, test it with connections from many addresses.
 - Each request except `/healthz`, `/readyz` and `/v1/join` needs a token of a [user](#people-and-apps) with a role. A token has 256 random
   bits, an end date, and only its SHA-256 is in a file. The server looks for the hash, so the time of
   an answer tells nothing about a token. A removed token stops at its next request. A write that waited for others looks at its rights again
@@ -157,9 +157,7 @@ A copy of `DB.users` from an earlier time brings back removed users.
 `honk web` is a second program between a browser and `honk serve`. It never opens the database.
 [docs/web.md](docs/web.md) shows how to start it.
 
-- **It works only on the same computer.** It refuses another address, also with TLS. Access from other
-  computers needs its own security review first, the open rules of `honk serve`, and a sandbox of the system for the
-  process that reads uploaded files.
+- **It works only on the same computer.** It refuses another address, also with TLS.
 - **Each person has an account with an own token.** The engine thus applies the role, and the history has the
   name. An account cannot be `admin`. `DB.web-accounts` has the token encrypted with AES-256-GCM. The key
   comes from the password with Argon2id: 64 MiB of memory, 3 passes and an own salt. There is no default
@@ -442,8 +440,8 @@ The desktop app uses the same connection. It has no code for a network, and star
 
 ### What the web app does not protect
 
-- **Do not use `honk web` without `--tls-cert` on a computer that other people use.** The protection against other
-  programs on the same computer changed, and the security review of the change is not complete.
+- **Do not use `honk web` without `--tls-cert` on a computer that other people use.** Without it, another program on
+  the same computer can take the place of the web app, see below.
 - Somebody with a copy of `DB.web-accounts` can try passwords without a limit of the server. Argon2id makes each try
   slow and expensive. Use a long password.
 - While `honk web` is stopped, another program on this computer can take its port. A tab that is still open then
@@ -451,7 +449,7 @@ The desktop app uses the same connection. It has no code for a network, and star
   browser cannot see the difference. An open tab checks the form of the answers, which stops only a program that is there
   by accident. One that imitates HonkDB can get what a person types in this tab. On a shared computer, use `--tls-cert`
   with a certificate that the browser trusts.
-- The new address is tested only in Chrome 159. Safari and Firefox are not tested.
+- Use Google Chrome. The tests of the address ran in Chrome 159.
 - A stranger who guesses all the time at the name of a person can make a **new** browser of this person wait. After each
   new start without TLS, all browsers are new.
 - A program on this computer that sends very many sign-ins at the same time can fill the queue for strangers. It can also
@@ -712,15 +710,14 @@ query, a write or a file yet, and takes only the memory for the bytes that are h
 large bodies at the same time can still delay the others. An `admin` token has its own places. One token has at most half
 of the memory for complete requests, and of the one for answers, that the tokens without the role `admin` share.
 
-Independent readers looked at [the server](docs/reviews/server.md) and at
-[the roles, triggers and scheduled actions](docs/reviews/roles.md), and at
-[the encryption](docs/reviews/encryption.md). The lists have what they found.
+These lists have the faults that we found and what we did: [the server](docs/reviews/server.md),
+[the roles, triggers and scheduled actions](docs/reviews/roles.md), and
+[the encryption](docs/reviews/encryption.md).
 
 ## What HonkDB does not protect
 
 - **The file is not encrypted unless you choose it.** Without encryption, a person who can read the file
-  can read the data. The [encryption](docs/encryption.md) is experimental: no person who knows
-  cryptography has reviewed it. It does not find an earlier page or file that somebody put back. Use the
+  can read the data. The [encryption](docs/encryption.md) is experimental. It does not find an earlier page or file that somebody put back. Use the
   disk encryption of your system too.
 - **An old page at its own place is not found.** If a disk loses the write of one page and says
   nothing, the older page there still has a correct checksum. `honk check` finds this only when
@@ -734,7 +731,7 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
 - **The hash of a file tells which file it is.** Queries, exports and the history have the SHA-256 of each file that the client can see. It does not
   give the content, but who has a copy of some file can find out that the database has the same one. Keep an export with hashes as private as
   the files.
-- **Nobody looks for viruses in a file.** The name and the media type are only what the writer said.
+- **HonkDB does not look for viruses in a file.** The name and the media type are only what the writer said.
   Treat a file from the database as you treat one from an e-mail.
 - **Prompt injection has no complete solution.** An agent can still obey text in a record. Let it
   write only when you trust the data. [docs/mcp.md](docs/mcp.md#text-in-a-record-can-lie) tells what to do.

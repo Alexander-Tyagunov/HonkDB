@@ -8,6 +8,7 @@ const canvas = stage.querySelector("canvas");
 const tags = stage.querySelector(".tags");
 const steps = [...stage.querySelectorAll(".step")];
 const button = document.querySelector(".motion");
+const dark = matchMedia("(prefers-color-scheme: dark)");
 
 const INTRO = 2.6; // seconds until all dots stand
 const CALM = 3.4; // seconds until the last movement that nobody asked for fades out
@@ -47,7 +48,6 @@ async function start() {
   };
   const aim = { step: scrollStep(), look: [0, 0], touch: [0, 0, 0], awake: 0 };
   state.step = aim.step;
-  const dark = matchMedia("(prefers-color-scheme: dark)");
   let level = innerWidth < 760 ? 1 : 0;
   let running = false, visible = true, stopped = false, last = 0, begun = 0, slow = [];
 
@@ -172,10 +172,12 @@ async function start() {
     wake();
   }, { passive: true });
   document.addEventListener("visibilitychange", wake);
-  dark.addEventListener("change", () => {
+  const paint = () => {
     state.theme = readTheme();
     wake();
-  });
+  };
+  dark.addEventListener("change", paint);
+  addEventListener("themechange", paint);
   stage.addEventListener("pointermove", (event) => {
     if (event.pointerType !== "mouse") return;
     const box = canvas.getBoundingClientRect();
@@ -225,7 +227,7 @@ function readTheme() {
   };
   return {
     base: color("--base"), low: color("--low"), high: color("--high"), hot: color("--hot"),
-    night: matchMedia("(prefers-color-scheme: dark)").matches,
+    night: root.dataset.theme ? root.dataset.theme === "dark" : dark.matches,
   };
 }
 

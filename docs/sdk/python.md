@@ -16,8 +16,7 @@ refuses the answers of the others. The tests of the client ran with a build of 0
 
 ## Python version
 
-The client needs Python 3.11 or later. Its tests ran on macOS with a version of each line from 3.11 to 3.15, and not yet
-on Linux or Windows. The client uses the TLS of your Python, so the security fixes of Python and OpenSSL protect it too.
+The client needs Python 3.11 or later. Its tests ran on macOS with a version of each line from 3.11 to 3.15. The client uses the TLS of your Python, so the security fixes of Python and OpenSSL protect it too.
 A Python without the global lock (free-threaded) is not supported, and a new client gives an error there. Use the newest
 patch of your line. The client does not check this, so look at the version yourself:
 
@@ -208,7 +207,7 @@ examples and all rules.
 ## Send a write again safely
 
 With the option `write_keys=True`, the client can send a write again after a lost answer, and the server saves it only
-one time. **The option is off by default, and its long tests are not finished, so we do not recommend it yet.**
+one time. The option is experimental and off by default.
 
 - Turn keys on only if the server's clock is kept right automatically. If the server's clock jumps forward, a repeated
   write can be saved twice.

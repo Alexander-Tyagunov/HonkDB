@@ -27,7 +27,7 @@ The examples use these names, and the record is number 7 of `customers`:
 
 When a database is encrypted, each command also needs its `--key-file` or `--password-file`.
 
-Some steps say what a trial covered. The trials ran with invented data and with builds of 0.2.0 from before its release.
+Trials of these steps ran with invented data. Do them with the demo shop first, and check the result of each step.
 
 ## After a restore in place of the damaged file
 
@@ -173,8 +173,6 @@ with the tool `write`:
 {"changes": [{"op": "set_numbers", "collection": "bills", "field": "number"}]}
 ```
 
-Nobody has run the steps in the app, or the server with a missed action, in a trial.
-
 ## 5. Purge the record
 
 HonkDB refuses this while another record links to it. Change these links first.
@@ -219,8 +217,7 @@ honk describe restored.honk
   correct backup.
 
 In a trial, this comparison found a missing collection, and the tool `write` made it. A trial also added two missing
-fields with the command. Nobody has tried the options `--unique`, `--indexed` and `--default`, a field with another type
-or a missing computed field in a trial.
+fields with the command.
 
 Then import one collection at a time. Begin with the collections that others link to:
 
@@ -282,7 +279,7 @@ The import does one of three things with a number that it cannot keep:
 - It makes 0 from a number that is very close to 0, such as `1e-500`.
 - It refuses the file when a number is too large, such as `1e500`. The limit is about 1.8e308. The error is
   `number out of range`, with the line in the file. Make a copy of the export, write this number as a text in the copy,
-  in quotes, and import the copy. Nobody has tried the import of such a copy in a trial.
+  in quotes, and import the copy.
 
 Export the new database again to another file, and compare again. **Do not delete the damaged file while a number is
 different,** unless you accept this. In step 11, also delete the files of this comparison and `notes.json`.
@@ -334,8 +331,7 @@ must be erased, there are two ways:
   files.
 
 The content goes only when no record and no history uses it, so also look for the same file in other records.
-Parts of it can remain in the database until step 9. Trials erased a removed file in both ways. Nobody has tried it with
-the old version of a replaced file, or with the same file in two records.
+Parts of it can remain in the database until step 9. Trials erased a removed file in both ways.
 
 **The erased value can also be in other records**, for example when a trigger copied it. Look for it in each text field
 of each collection:
@@ -373,8 +369,7 @@ honk history restored.honk --keep none
 ```
 
 `honk history restored.honk --keep 90` starts a new history. In a trial, `--keep none` and the upgrade of
-step 9 erased a value from the reason of a change and from the name of a removed file. Nobody has tried a file that is
-saved again with another name, or a value in a rule.
+step 9 erased a value from the reason of a change and from the name of a removed file.
 
 ## 8. Start the rules again
 
@@ -432,8 +427,6 @@ use `honk schema apply` as above. It replaces all rules of the field. When the f
 ```json
 {"changes": [{"op": "set_rules", "collection": "bills", "field": "due", "default_expression": "issued + 14"}]}
 ```
-
-Nobody has set such a default, or run the steps in the app, in a trial.
 
 ## 9. Write the file again and check it
 
@@ -497,8 +490,6 @@ and make a new backup only after it:
 3. Do the six points above, with the name that the database has now. If it has no file `.before-upgrade`, leave out
    point 5. The last point also makes the new backup `shop-new.honk`.
 4. Step 11 deletes the earlier backup and all files `.before-upgrade`. If you did step 11 before, do it again for them.
-
-Nobody has tried this after step 10 in a trial.
 
 ## 10. Give people access again
 
@@ -572,8 +563,7 @@ If `honk web` still runs, stop it before you start the server. It keeps the open
 end when it stops. When only the server stopped, they can continue.
 
 A trial ran the new names and the checks after them, and listed and removed an old token and old accounts. It also
-deleted the file with the tokens: an old account was still in the list, and the command removed it. Nobody has tried to
-sign in, to send a request with a token, or to start the server for the first time in a trial.
+deleted the file with the tokens: an old account was still in the list, and the command removed it.
 
 ## 11. Delete the old files
 

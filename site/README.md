@@ -10,6 +10,8 @@ python3 scripts/site.py serve
 - `index.html` has all of the text. It is complete without JavaScript.
 - `boot.js` chooses between the moving scene and the still pictures, before the first paint. The pictures are for
   people who ask their system for less motion, and for computers with little memory, few cores or no WebGL 2.
+- `theme.js` runs first on every page. It adds the list with the themes System, Light and Dark, and stores a choice of
+  light or dark in the browser. Without it, or without a choice, the pages follow the system.
 - `main.js` moves the scene with the scroll. It draws only when something changes. After 40 slow frames it lowers
   the quality, and after three times it shows the pictures.
 - `scene.js` draws the dots. `goose.js` reads the goose: 11,800 points on the surface of a 3D model from `goose.bin`, and
@@ -19,7 +21,7 @@ python3 scripts/site.py serve
   real order of the demo shop. Its height in the mountains is its total: the orders and the places are both sorted,
   so the largest order gets the highest place. The height of a column is the revenue of the country.
 - `copy.js` adds the buttons that copy an example.
-- `_headers` has the security headers.
+- `_headers` has the security headers. The script adds the rules for the cache and for the pages as Markdown.
 - `docs.css` is for the documents. Their pages are not in this folder: `scripts/site_docs.py` makes them from
   `docs/`, with the text and the addresses of the help in the apps. The website also has the HTTP API, the SDKs and
   the list of changes.
@@ -31,6 +33,19 @@ python3 scripts/site.py serve
 folder. Publish that folder, because the links to the documents lead nowhere in `site/`. With the address, the pages
 have a preview picture for chats, there is a `sitemap.xml`, and the links have no `.html`, because Cloudflare sends
 visitors to the short address anyway. Without the address, the pages work too.
+
+With the address, each file that a page loads also gets a new name in the folder `a`, such as `a/style.c09ba5b21ed20481.css`.
+The digits are the start of the SHA-256 of the file. So a browser can keep the file for a year without a question, and a
+changed file has another name. `scripts/site_names.py` explains why this is safe. `scripts/site_search.py` has the
+titles and descriptions that search engines show, and the facts about the program for them. The date of a page in
+`sitemap.xml` is the day of the last commit that changed its text.
+
+Give the folder of the website that is online as the last value. The new folder then also has the files that its pages
+load, for visitors who still have an old page open:
+
+```bash
+python3 scripts/site.py build FOLDER https://honkdb.com release.json PREVIOUS
+```
 
 For agents, the folder has `llms.txt`, `llms-full.txt`, `docs/docs.json` and each page as Markdown.
 

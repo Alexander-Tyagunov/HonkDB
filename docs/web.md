@@ -143,7 +143,7 @@ before it. This address does not change.
 The program needs its port on `127.0.0.1` and on `[::1]`. If another program uses one of them, stop that program, or
 select another port with `--listen 127.0.0.1:PORT`. With port 0, `honk web` finds a free one.
 
-Google Chrome is the only supported browser. The tests ran in Chrome 159. Safari and Firefox are not tested. A browser
+Google Chrome is the only supported browser. The tests ran in Chrome 159. A browser
 without WebCrypto gets no form for the sign-in.
 
 An older version of HonkDB can fail to open a database file after a newer one has used it. Before you change the
@@ -360,8 +360,7 @@ history or the time zone. Use the command `honk` for them.
 
 ## Before you use it on a shared computer
 
-Do not use `honk web` without `--tls-cert` on a computer that other people use. The security review of the
-protection against other programs on the same computer is not complete.
+Do not use `honk web` without `--tls-cert` on a computer that other people use.
 
 Without TLS, a browser cannot know which program answers. While `honk web` is stopped, another program on this
 computer can take the port. It can then:

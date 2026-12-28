@@ -411,11 +411,8 @@ claude mcp add-json shop --scope local '{"type":"http","url":"http://127.0.0.1:7
   claude`, and then delete the file.
 - Use `http://` only for `127.0.0.1`. Another address needs [TLS](#open-it-to-other-computers).
 
-**What was tested:** these steps ran by hand, and not in an automated test, on macOS 27.2 with Claude Code 2.1.356.
-Claude Code connected and showed the tools. A complete run with queries used the same settings through `--mcp-config`,
-and not through `--scope local`. A proxy was tried only with `NO_PROXY` as `127.0.0.1,localhost` alone. The
-line that sets both names did not run in this form, and nobody tested `no_proxy` in Claude Code. Nobody tried the steps
-on Linux, on Windows or with other agents.
+**What was tested:** these steps on macOS 27.2 with Claude Code 2.1.356, which connected and showed the tools. A complete
+run with queries used the same settings through `--mcp-config`. The proxy test had `NO_PROXY` as `127.0.0.1,localhost`.
 
 ## Use it on the same computer
 

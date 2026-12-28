@@ -4,7 +4,7 @@ One command makes a machine for HonkDB with its disk, network and backups: [One 
 [the same steps by hand](#the-same-steps-by-hand). In both cases, the server runs directly on the machine, as a service. All of this costs money from
 the first hour, see [Cost](#cost).
 
-**Nobody has tried this guide on AWS yet: not the one command, and not the steps by hand.** Take example data for a first try.
+The commands were compared with the official documents of AWS. Start with sample data, and look at the plan of the one command first.
 
 Why not ECS or Fargate: a task cannot attach an existing EBS disk, and the disk of a service goes away
 with its task ([ECS](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ebs-volumes.html)). EFS

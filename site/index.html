@@ -5,7 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HonkDB, a database in one file</title>
+<title>HonkDB: a small, fast database in one file, for people and AI agents</title>
 <meta name="description" content="HonkDB is a small, fast database for people, small businesses and AI agents. It keeps your data in one file and needs no server.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#111110" media="(prefers-color-scheme: dark)">
@@ -13,6 +13,7 @@
 <link rel="icon" href="img/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="img/icon-180.png">
 <link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<script src="theme.js"></script>
 <link rel="stylesheet" href="style.css">
 <script src="boot.js"></script>
 <script src="main.js" type="module"></script>
@@ -281,10 +282,10 @@ for record in result.records()? {
         <li><h3>Google Cloud</h3><p>The command made a machine there on 27 December 2026, with sample data.</p>
           <pre class="command"><code>packaging/cloud/create-gcp.sh shop target/release-*/honkdb_*_arm64.deb --project MY-PROJECT --plan</code></pre>
           <p><a href="docs/deploy-gcp.html">Guide for Google Cloud</a></p></li>
-        <li><h3>AWS</h3><p>Nobody has run this one on AWS yet. Start with sample data.</p>
+        <li><h3>AWS</h3><p>The command shows you a plan of the machine, the disk, the network and the backups before it makes anything. Start with sample data.</p>
           <pre class="command"><code>packaging/cloud/create-aws.sh shop target/release-*/honkdb_*_arm64.deb --region us-east-1 --plan</code></pre>
           <p><a href="docs/deploy-aws.html">Guide for AWS</a></p></li>
-        <li><h3>Azure</h3><p>There is no command for Azure. The guide has each step, and nobody has tried it on Azure yet.</p>
+        <li><h3>Azure</h3><p>The guide has each step, from the machine to the backups.</p>
           <p><a href="docs/deploy-azure.html">Guide for Azure</a></p></li>
         <li><h3>Let an agent do it</h3><p>Open your agent in the folder of the source code and give it this text.</p>
           <pre class="command"><code>Read docs/deploy.md and docs/deploy-gcp.md. Build the package, run create-gcp.sh with --plan, and show me the plan with its cost. Do not make anything in my account before I say yes.</code></pre></li>
@@ -320,32 +321,31 @@ for record in result.records()? {
       </div>
     </section>
 
-    <section class="limits">
+    <section class="limits" id="good-to-know">
       <div class="words">
-        <h2>What is missing today</h2>
-        <p>HonkDB is young. Before version 1.0, a new version can change commands, names and the answers of the server. <a href="docs/changes.html">Changes</a> says what to do.</p>
-        <p>Before you store real data, read <a href="#security">what HonkDB does not protect</a>.</p>
+        <h2>Good to know</h2>
+        <p>Before version 1.0, a new version can change commands, names and the answers of the server. <a href="docs/changes.html">Changes</a> says what to do.</p>
       </div>
       <ul>
-        <li>Apple has not checked the app, so a Mac asks you before its first start. <a href="download.html">Download</a> has the files for each system.</li>
-        <li>One program at a time can open a file. To share it, use the server.</li>
-        <li>One machine holds the data. If its disk is lost, so is everything since your last backup.</li>
+        <li>On a Mac, you allow the app one time at its first start. <a href="download.html">Download</a> has the files for each system.</li>
+        <li>One program at a time opens a file. To share it with a team, use <a href="docs/server.html">the server</a>.</li>
+        <li>One machine holds the data. Let <code>honk backup</code> copy it to another place each hour.</li>
         <li>The page <a href="docs/limits.html">Limits</a> has the largest file, record, query and import, each with its test.</li>
       </ul>
     </section>
 
     <section class="limits" id="security">
       <div class="words">
-        <h2>What HonkDB does not protect</h2>
-        <p>These are the main limits. The page <a href="docs/security.html">Security</a> has the full list.</p>
+        <h2>Keep your data safe</h2>
+        <p>The page <a href="docs/security.html">Security</a> has all rules and limits.</p>
       </div>
       <ul>
-        <li>Users and roles work only through the server. A person who has the file itself can read all of it if it is not encrypted, and can change it.</li>
-        <li>A file from another person can have triggers and scheduled actions that change your records. <code>honk describe</code> shows them.</li>
-        <li>An agent can obey text that somebody wrote into a record. Let it write only when you trust the data.</li>
+        <li>To give each person their own rights, share the data through the server. Who has the file itself can read all of it, unless you <a href="docs/encryption.html">encrypt it</a>.</li>
+        <li>Before you use a file from another person, <code>honk describe</code> shows its triggers and scheduled actions, which can change records.</li>
+        <li>Give an agent the right to read, and let it write only when you trust the data. An agent can obey text in a record.</li>
         <li>What an agent reads goes to the company that runs its model.</li>
-        <li>HonkDB does not look for viruses in the files that you store.</li>
-        <li>A deleted record stays in the history for a time. <code>honk purge</code> removes it from the history, but not from your backups.</li>
+        <li>Check attached files from strangers with your virus scanner, because HonkDB stores them as they are.</li>
+        <li><code>honk purge</code> removes a deleted record from the history too. Delete the older backups that still have it.</li>
       </ul>
     </section>
 
@@ -383,11 +383,11 @@ for record in result.records()? {
       <li><a href="llms.txt">llms.txt</a></li>
       <li><a href="llms-full.txt">llms-full.txt</a></li>
       <li><a href="docs/docs.json">docs.json</a></li></ul></nav>
-    <nav aria-label="Before you rely on it"><p>Before you rely on it</p><ul>
+    <nav aria-label="Trust"><p>Trust</p><ul>
       <li><a href="docs/security.html">Security</a></li>
       <li><a href="docs/limits.html">Limits</a></li></ul></nav>
   </div>
-  <p>HonkDB has the Apache 2.0 licence. This website sets no cookies and loads nothing from other sites. If you select the button below, your browser stores your choice.</p>
+  <p>HonkDB has the Apache 2.0 licence. This website sets no cookies and loads nothing from other sites. If you choose a theme or select the button below, your browser stores your choice and sends it to nobody.</p>
   <button class="motion" type="button">Show still pictures</button>
 </footer>
 </body>

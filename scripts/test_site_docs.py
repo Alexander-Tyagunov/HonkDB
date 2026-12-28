@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Tests of scripts/site_docs.py: python3 scripts/test_site_docs.py"""
+"""Tests of scripts/site_docs.py, site_names.py and site_search.py: python3 scripts/test_site_docs.py"""
 
 import copy
+import hashlib
+import importlib.util
 import json
 import posixpath
 import re
@@ -13,7 +15,9 @@ import unittest
 
 sys.dont_write_bytecode = True
 import site_docs  # noqa: E402
+import site_names  # noqa: E402
 import site_release  # noqa: E402
+import site_search  # noqa: E402
 
 START = '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
 
@@ -52,10 +56,10 @@ class Release(unittest.TestCase):
             self.assertIn(b"cargo add honkdb", files[name], name)
         self.assertIn(b"No package manager has the client for Go", files["sdk/go.html"])
 
-    def test_the_file_for_windows_has_its_warning(self):
+    def test_the_file_for_windows_is_on_the_page(self):
         windows = file("honk.zip", "windows", "x86_64", "command", 3)
         page = site_docs.pages(START, "", self.read(lambda release: release["files"].append(windows)))["download.html"].decode()
-        self.assertIn("no person has used it on a PC yet", page)
+        self.assertIn("The file has the command <code>honk</code>.", page)
         self.assertNotIn("no file for Windows", page)
 
     def test_the_image_is_there_only_when_it_is_public(self):
@@ -180,6 +184,93 @@ class Pages(unittest.TestCase):
             site_docs.check({"a.html": page, "b.html": "<p></p>"})
         with self.assertRaisesRegex(AssertionError, "script"):
             site_docs.check({"a.html": "<script></script>"})
+
+
+class Names(unittest.TestCase):
+    SMALL = {
+        "index.html": b'<link href="s.css"><script src="m.js"></script><img srcset="img/p.webp 2x" alt="m.js"><a href="docs/x">s.css</a>',
+        "docs/x.html": b'<link href="../s.css"><link href="x.md">',
+        "404.html": b'<link href="/s.css">',
+        "docs/x.md": b"s.css",
+        "s.css": b"@font-face { src: url(f/i.woff2) }",
+        "m.js": b'import "./c.js"; load("d.bin"); say("no.js")',
+        "c.js": b"1", "d.bin": b"2", "f/i.woff2": b"3", "img/p.webp": b"4",
+    }  # fmt: skip
+
+    def test_each_name_has_the_hash_of_its_content(self):
+        files, new = site_names.rename(self.SMALL)
+        for name, data in files.items():
+            if name.startswith("a/"):
+                self.assertEqual(name.split(".")[-2], hashlib.sha256(data).hexdigest()[:16])
+        self.assertEqual(files[new["s.css"]], f"@font-face {{ src: url({new['f/i.woff2'][2:]}) }}".encode())
+        script = f'import "./{new["c.js"][2:]}"; load("{new["d.bin"]}"); say("no.js")'
+        self.assertEqual(files[new["m.js"]], script.encode())
+        self.assertIn(f'href="../{new["s.css"]}"><link href="x.md"'.encode(), files["docs/x.html"])
+        self.assertIn(f'href="/{new["s.css"]}"'.encode(), files["404.html"])
+        self.assertIn(f'srcset="{new["img/p.webp"]} 2x" alt="m.js"'.encode(), files["index.html"])
+        self.assertEqual(files["docs/x.md"], b"s.css")
+        self.assertFalse(self.SMALL.keys() & files.keys() - {"index.html", "docs/x.html", "404.html", "docs/x.md"})
+
+    def test_a_change_changes_each_name_above_it_and_no_other(self):
+        _, one = site_names.rename(self.SMALL)
+        _, two = site_names.rename(self.SMALL | {"c.js": b"5"})
+        self.assertEqual({name for name in one if one[name] != two[name]}, {"c.js", "m.js"})
+
+    def test_a_circle_and_an_unused_file_are_errors(self):
+        with self.assertRaisesRegex(AssertionError, "circle"):
+            site_names.rename(self.SMALL | {"c.js": b'import "./m.js"'})
+        with self.assertRaisesRegex(AssertionError, "no page loads"):
+            site_names.rename(self.SMALL | {"old.js": b""})
+
+    def test_the_files_of_one_website_before_stay(self):
+        first, one = site_names.rename(self.SMALL)
+        second, two = site_names.rename(self.SMALL | {"c.js": b"5"})
+        third, _ = site_names.rename(self.SMALL | {"c.js": b"6"})
+        online = site_names.with_previous(second, first)
+        self.assertEqual(online.keys() - second.keys(), {one["c.js"], one["m.js"]})
+        self.assertEqual(site_names.with_previous(third, online).keys() - third.keys(), {two["c.js"], two["m.js"]})
+
+
+class Theme(unittest.TestCase):
+    def test_the_dark_theme_has_the_same_colors_for_a_dark_system_and_for_a_choice(self):
+        style = (site_docs.ROOT / "site/style.css").read_text("utf-8")
+        blocks = re.findall(r':root(?::not\(\[data-theme="light"\]\)|\[data-theme="dark"\])? \{([^}]*--base[^}]*)\}', style)
+        light, system, choice = (dict(re.findall(r"(--[a-z-]+): (#\w{6});", block)) for block in blocks)
+        self.assertEqual(system, choice)
+        self.assertEqual(light.keys(), choice.keys())
+
+
+class Search(unittest.TestCase):
+    def test_each_page_has_its_own_title_and_description(self):
+        found = {name: text for name, text in site_search.FOUND.items() if name != "404.html"}
+        pages = {page["page"] for page in site_docs.read()[1]} | {"docs.html", *site_docs.FIXED}
+        self.assertEqual(site_search.FOUND.keys(), pages)
+        for name, (title, about) in found.items():
+            with self.subTest(name):
+                self.assertIn("HonkDB", title)
+                self.assertTrue(30 <= len(title) <= 60, f"{len(title)} signs: {title}")
+                self.assertTrue(70 <= len(about) <= 160, f"{len(about)} signs: {about}")
+        for texts in zip(*found.values()):
+            self.assertEqual(len(set(texts)), len(found))
+
+    def test_the_public_website_has_addresses_for_search_engines(self):
+        place = importlib.util.spec_from_file_location("site_script", site_docs.ROOT / "scripts/site.py")
+        script = importlib.util.module_from_spec(place)
+        place.loader.exec_module(script)
+        files = script.website("https://example.com")
+        self.assertRegex(files["sitemap.xml"].decode(), "<loc>https://example.com/docs/start</loc><lastmod>[0-9-]{10}</lastmod>")
+        facts = json.loads(site_search.BLOCK.search(files["docs/start.html"].decode())[1])
+        self.assertEqual([step["name"] for step in facts["itemListElement"]], ["HonkDB", "Documents", "Start"])
+        self.assertEqual(json.loads(site_search.BLOCK.search(files["index.html"].decode())[1])["@type"], "SoftwareApplication")
+        rules = script.headers(files, "https://example.com").decode()
+        self.assertIn('/docs/start.md\n  Link: <https://example.com/docs/start>; rel="canonical"\n', rules)
+        self.assertIn("/a/*\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n", rules)
+        for change in ('<script>x</script>', '<script src="https://example.net/x.js"></script>', '<img src="a/no.webp">'):
+            with self.assertRaises(AssertionError):
+                script.check_public(files | {"index.html": files["index.html"].replace(b"</body>", change.encode() + b"</body>")})
+
+    def test_a_fact_cannot_end_its_block(self):
+        self.assertEqual(site_search.data_block({"a": "</script>"}).count("<"), 2)
 
 
 if __name__ == "__main__":

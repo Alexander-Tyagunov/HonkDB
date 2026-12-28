@@ -10,13 +10,21 @@
   --edge: clamp(1.25rem, 5vw, 5.5rem);
   --apart: clamp(2.5rem, 6vw, 6rem);
 }
+/* The dark theme, for a dark system without another choice, and for whoever chose it. theme.js sets the choice. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --base: #111110; --raised: #1A1918; --quiet: #222120; --lit: #33322F; --line: #2F2E2C;
     --ink: #ECEAE6; --muted: #A5A19A; --live: #86AFF2; --press: #D43E27; --pressed: #BE3520; --on-press: #FFFFFF;
     --hot: #F0563C; --cooked: #E5B25C; --low: #35332F; --high: #F4F1EB;
   }
 }
+:root[data-theme="dark"] {
+  --base: #111110; --raised: #1A1918; --quiet: #222120; --lit: #33322F; --line: #2F2E2C;
+  --ink: #ECEAE6; --muted: #A5A19A; --live: #86AFF2; --press: #D43E27; --pressed: #BE3520; --on-press: #FFFFFF;
+  --hot: #F0563C; --cooked: #E5B25C; --low: #35332F; --high: #F4F1EB;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
 *, *::before, *::after { box-sizing: border-box; }
 html { background: var(--base); -webkit-text-size-adjust: 100%; }
@@ -46,11 +54,31 @@ img { display: block; max-width: 100%; height: auto; }
 .name { display: flex; align-items: center; gap: .6rem; font-weight: 650; letter-spacing: -.01em; }
 .top nav { display: flex; gap: clamp(1rem, 2.5vw, 2.25rem); font-size: .9375rem; }
 
+/* The list of themes. The circle is half full for the system, empty for light and full for dark. */
+.theme { position: relative; flex: none; font-size: .9375rem; }
+.theme::before {
+  content: ""; position: absolute; top: 50%; left: .7rem; width: .875rem; height: .875rem; margin-top: -.4375rem;
+  border: 1.5px solid; border-radius: 50%; background: linear-gradient(90deg, currentColor 50%, transparent 50%);
+  pointer-events: none;
+}
+.theme::after {
+  content: ""; position: absolute; top: 50%; right: .85rem; width: .4rem; height: .4rem; margin-top: -.3rem;
+  border: solid; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); pointer-events: none;
+}
+[data-theme="light"] .theme::before { background: none; }
+[data-theme="dark"] .theme::before { background: currentColor; }
+.theme select {
+  padding: .4rem 1.9rem .4rem 2.1rem; border: 0; border-radius: 8px; appearance: none; font: inherit; line-height: 1.6;
+  color: var(--ink); background: var(--quiet); cursor: pointer;
+}
+.theme select:hover { background: var(--lit); }
+.theme option { color: var(--ink); background: var(--raised); }
+
 /* A phone has room for four links, on a line of their own. The last one leads to a place on the same page. */
 @media (max-width: 760px) {
   .moving .step .words { --sky: 7rem; }
   .top { flex-wrap: wrap; gap: .5rem 1rem; }
-  .top nav { width: 100%; justify-content: space-between; gap: 1rem; }
+  .top nav { order: 1; width: 100%; justify-content: space-between; gap: 1rem; }
   .top nav a[href]:nth-child(5) { display: none; }
   .top nav a { padding: .35rem 0; }
   .stage .step.hero { padding-top: 8.5rem; }
@@ -243,4 +271,4 @@ footer p { max-width: none; }
 .foot a { display: inline-block; padding: .25rem 0; color: inherit; text-decoration: none; }
 .foot a:hover { color: var(--ink); text-decoration: underline; }
 footer .motion { margin-top: 1rem; }
-@media (forced-colors: active) { .press, .command { border: 1px solid; } }
+@media (forced-colors: active) { .press, .command, .theme select { border: 1px solid; } }

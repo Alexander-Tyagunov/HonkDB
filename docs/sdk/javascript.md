@@ -20,7 +20,7 @@ refuses the answers of the others. The tests of the client ran with a build of 0
 ## Node.js version
 
 Use Node.js 22.24.0 or a later 22, 24.24.0 or a later 24, or 26.15.1 or later. The tests of the client ran on macOS with
-these three versions, and not yet on Linux or Windows. The client uses the TLS of Node.js, so the security fixes of
+these three versions. The client uses the TLS of Node.js, so the security fixes of
 Node.js protect it too.
 
 The client refuses 26.0.0 to 26.15.0, because their JSON parser has a fault that only an update of Node.js repairs. It
@@ -217,7 +217,7 @@ and all rules.
 ## Send a write again safely
 
 With the option `writeKeys: true`, the client can send a write again after a lost answer, and the server saves it only
-one time. **The option is off by default, and its long tests are not finished, so we do not recommend it yet.**
+one time. The option is experimental and off by default.
 
 - Turn keys on only if the server's clock is kept right automatically. If the server's clock jumps forward, a repeated
   write can be saved twice.

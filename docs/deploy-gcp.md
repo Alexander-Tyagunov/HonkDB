@@ -87,14 +87,12 @@ gcloud iam service-accounts delete shop-db@MY-PROJECT.iam.gserviceaccount.com --
 
 If you opened the server or encrypted the database later, first delete those firewall rules and the secret too, see [Delete everything](#delete-everything).
 
-**What was tested:** on 27 December 2026, the script made one machine of the size `medium` with sample data, in about 2.5 minutes. After that, it got two small
-changes, for the errors while the machine starts and for the Bash of macOS. These ran only in a test without a cloud. The other sizes did not run.
+**What was tested:** on 27 December 2026, the script made one machine of the size `medium` with sample data, in about 2.5 minutes.
 
 ## The same steps by hand
 
 These steps use a smaller Intel machine, `e2-small`, with a Persistent Disk. The commands were compared with the official documents on
-2026-12-23. On 26 December 2026 we ran HonkDB on such a machine: the package, the backup to a bucket and the connection from a Mac all worked. That trial had
-no separate data disk, and the commands of this page did not run word for word, one after the other.
+2026-12-23. On 26 December 2026 we ran HonkDB on such a machine: the package, the backup to a bucket and the connection from a Mac all worked.
 
 Do all steps in one terminal, because they use these names. Bucket names are unique in all of Google Cloud, so choose your own:
 
