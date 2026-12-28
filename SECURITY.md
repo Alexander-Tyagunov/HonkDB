@@ -324,8 +324,10 @@ The desktop app uses the connection of the section before. It has no code for a 
 - **The token goes through the pipe one time.** The field for it has no undo, and its memory gets empty after the use. The app shows it
   nowhere and saves neither the token nor the path of its file. **Limit:** the system and the library for the window can have copies in the memory,
   for example of the clipboard. An `admin` token does not work.
+- **A token in the wrong field goes nowhere.** The form refuses a text with `hnk_` as an address, before `ssh` asks the network for a computer with this
+  name. It refuses one as a name too, before the name goes to a file.
 - **A paste leaves the token in the clipboard of the system**, where other programs can read it. A copy from the app gets there too,
-  but never the text of a field for a secret. Copy something else after the paste, or use a token file.
+  but never the text of a field for a secret. **Copy password** of the Web view puts its password there. Copy something else after the paste, or use a token file.
 - **A link opens only when the person selects it**, and only a page of the web with `https://`. The browser of the system opens it.
 - **The password of the key ring opens only tokens for the app**, and no key for signatures. So the app cannot change users, roles, triggers or scheduled actions. `honk app-ring`,
   which the app also starts by its full path, reads the key ring and gives the app the token of a database when the person opens it. It forgets the password at once, and the key for the tokens after 30
@@ -342,7 +344,8 @@ The desktop app uses the connection of the section before. It has no code for a 
 - **A name or a color never replaces the place of a database.** A person gives them, and they are only in `labels.json` next to the list, with the same rights
   (mode 600) and no field for a secret. The server does not get them. The address or the file name stays at the top left, and the questions before a save and a delete
   use only the address. Two equal names show their places, and a character that nobody can see becomes a code. A damaged file with names stops no database.
-  **Limit:** in the list on the left side, the address of a named database is only under the pointer. A program of the same person can change the names.
+  A corrected address that is in the list already keeps its own name and color, when the person did not
+  change them in the form. **Limit:** in the list on the left side, the address of a named database is only under the pointer. A program of the same person can change the names.
 - **The question mark in the form for a cloud database opens one fixed address**, `https://honkdb.com/docs/server`, in the browser. Nothing from the form goes with it, and
   nothing opens before a click.
 - **A very large answer does not stop the window.** It has at most 100,000 rows and 2,000 columns, and a line in a table shows at most

@@ -348,8 +348,16 @@ impl App {
         let old = std::mem::replace(&mut entry.known, known.clone());
         entry.screen = Screen::Open(Box::new(Workspace::new(db, path)));
         let is_same = old.is_same(&known);
-        // The person saw the label next to the address that they corrected, so it goes with the address.
-        let label = label.or_else(|| (!is_same).then(|| entry.label.clone()));
+        // The label goes with a corrected address. But a database that has one already keeps it: with the label of a
+        // test, a person could change the wrong database.
+        let own = self.labels.get(&known.key()).filter(|own| !own.is_empty());
+        let label = label.or_else(|| match own {
+            Some(own) => {
+                entry.label.clone_from(own);
+                None
+            }
+            None => (!is_same).then(|| entry.label.clone()),
+        });
         let removed = if is_same { Ok(()) } else { self.list.remove(&old) };
         if let Err(error) = removed.and_then(|()| self.list.add(&known)) {
             self.tell(ui, error, WARNING_TIME);
@@ -359,6 +367,11 @@ impl App {
         }
         if let Some(label) = label {
             self.set_label(ui, at, &label);
+        } else if !is_same
+            && let Err(error) =
+                self.list.labels().save(&old, &Label::default(), || self.list.read())
+        {
+            self.tell(ui, error, WARNING_TIME);
         }
     }
 
