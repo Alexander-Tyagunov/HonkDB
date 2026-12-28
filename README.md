@@ -220,7 +220,7 @@ says what to do then. Try it with a copy of your data first.
 
 | Part | State |
 | --- | --- |
-| macOS on Apple silicon | the app and the command of 0.3.0 start and work. All code and browser tests of a version shortly before 0.3.0 passed on a real Mac, with Chrome |
+| macOS on Apple silicon | all tests of 0.3.0 passed on a real Mac, those of the web app in Chrome. Nobody has tested the final desktop app by hand yet |
 | Linux on x86-64 | all tests of 0.3.0 ran in a cloud, in containers and a virtual machine |
 | Linux on ARM | the programs of 0.3.0 work in containers with Ubuntu 22.04 and Debian 12. **Not all tests ran there with this version** |
 | Windows | **no download yet**, because the automatic tests found faults there |
