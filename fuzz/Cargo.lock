@@ -374,7 +374,7 @@ checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
 name = "honk-content"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "honk-core",
  "serde",
@@ -383,7 +383,7 @@ dependencies = [
 
 [[package]]
 name = "honk-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -416,7 +416,7 @@ dependencies = [
 
 [[package]]
 name = "honk-import"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "calamine",
  "csv",
@@ -430,11 +430,11 @@ dependencies = [
 
 [[package]]
 name = "honk-meaning"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "honk-store"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "hybrid-array"

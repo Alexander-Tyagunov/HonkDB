@@ -295,6 +295,7 @@ async fn a_repeat_after_the_role_is_gone_tells_that_the_write_is_saved() {
 
 /// The bytes of the key and of the token must not be in the file.
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(windows, ignore = "Windows lets no other handle read a file that is locked")]
 async fn the_file_has_only_hashes_of_a_key() {
     let server = Server::start().await;
     let secret = &server.tokens[1];

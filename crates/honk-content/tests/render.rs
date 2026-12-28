@@ -74,7 +74,10 @@ fn a_template_cannot_make_a_script_or_too_much_work() {
         json!({ "settings": [{ "name": "title", "type": "text" }, { "name": "secret", "type": "text", "private": true },
             { "name": "raw", "type": "data" }, { "name": "url", "type": "url" }, { "name": "picture", "type": "media" },
             { "name": "a", "type": "list", "items": [{ "name": "b", "type": "list", "items": [{ "name": "x", "type": "text" }] }] },
-            { "name": "c", "type": "list", "items": [{ "name": "x", "type": "text" }] }],
+            { "name": "c", "type": "list", "items": [{ "name": "x", "type": "text" }] },
+            { "name": "g", "type": "group", "items": [{ "name": "x", "type": "text" },
+                { "name": "hint", "type": "text", "private": true }] },
+            { "name": "h", "type": "group", "private": true, "items": [{ "name": "x", "type": "text" }] }],
             "slots": [{ "name": "main" }], "template": template })
     };
     for tag in [
@@ -139,6 +142,19 @@ fn a_template_cannot_make_a_script_or_too_much_work() {
         (json!([{ "value": "raw" }]), "data"),
         (json!([{ "value": "titel" }]), "did you mean 'title'?"),
         (json!([{ "value": "item.x" }]), "outside an each"),
+        (json!([{ "value": "g.hint" }]), "private"),
+        (json!([{ "value": "h.x" }]), "private"),
+        (json!([{ "if": "h" }]), "private"),
+        (json!([{ "value": "g" }]), "group"),
+        (json!([{ "value": "g.y" }]), "did you mean 'x'?"),
+        (json!([{ "value": "g." }]), "''"),
+        (json!([{ "value": "title.x" }]), "no group"),
+        (json!([{ "value": "a.b" }]), "no group"),
+        (json!([{ "each": "g", "children": [] }]), "list"),
+        (
+            json!([{ "each_block": "main", "children": [{ "value": "item.a.b.c.d.e.f" }] }]),
+            "too many parts",
+        ),
         (json!([{ "slot": "main" }, { "slot": "main" }]), "more than once"),
         (
             json!([{ "slot": "main" }, { "if": "title", "then": [{ "slot": "main" }] }]),

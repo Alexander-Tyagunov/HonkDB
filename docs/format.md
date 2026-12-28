@@ -330,9 +330,11 @@ the rules of the tree.
 | Collection | `content` | Fields |
 |---|---|---|
 | `content_types` | `records` | `name`, `sha256` and `definition` as JSON |
+| `content_settings` | `records` | `name`, `sha256` and `settings` as JSON: settings that several types share |
 | `content_documents` | `records` | `path`, or null for a deleted one, `revision`, and `size`: the memory for the values of its blocks |
 | `content_blocks` | `records` | `document`, `parent`, `slot`, `rank`, `type`, `revision`, `settings` as JSON, and `text` with the words of the settings |
 | `content_media` | `schema` | `name`, `file`, `alt` |
+| `content_uses` | `records` | `block` and `media`: one record for each block and each file in its settings |
 | `content_published` | `records` | `sha256` and `body`: a definition, or a document with its blocks and the SHA-256 of each type that it uses |
 | `content_facts` | `records` | `sha256` of a document and `facts`: the costs, links and pictures that a publish checks |
 | `content_public_media` | `records` | `sha256` and `source`, `file`, `ending`, `width`, `height` |
@@ -341,6 +343,8 @@ the rules of the tree.
 
 These rules hold for each document, and `honk check` looks at all of them: the first block has no parent, and each other block has a parent in the same document. There is no circle, and there are at
 most 64 levels and 10,000 blocks. The parent's type has the slot, and the slot accepts the type of the child. Two blocks of one slot have different ranks. The values fit the type.
+A definition is complete: after its own settings, it has the ones of each name in its `use`, in this order and with this name in `from`.
+`content_uses` has one record for each block and each record of `content_media` in its `media` and `file` settings, and no other one.
 A rank is a signed integer. A new one is in the middle of its neighbors, and 2^32 after the last one at the end of a slot. When there is no free number between two neighbors, all blocks of the slot get
 new ranks.
 

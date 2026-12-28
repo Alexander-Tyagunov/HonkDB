@@ -3,8 +3,8 @@
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
 use honk_core::{
-    Access, Check, Database, Error, ErrorCode, Field, Protection, Result, Role, Trigger, Type,
-    Value, Writer,
+    Access, CONTENT_BLOCKS, CONTENT_USES, Check, Database, Error, ErrorCode, Field, Protection,
+    Result, Role, Trigger, Type, Value, Writer,
 };
 
 #[path = "../../test_dir.rs"]
@@ -157,4 +157,44 @@ fn a_role_needs_the_right_to_all_records() {
     };
     assert_eq!(read("reader").unwrap(), [1]);
     assert!(read("part").is_err() && read("other").is_err());
+}
+
+/// A client that writes blocks keeps the list of their files, and writes nothing else with this right.
+#[test]
+fn the_list_of_files_needs_the_right_to_all_blocks() {
+    let dir = TestDir::new("content-uses");
+    let db = new(&dir);
+    let link = |name: &str, to: &str| Field::new(name, Type::Link(to.into()));
+    change(&db, |w| {
+        w.create_content(CONTENT_BLOCKS, vec![Field::new("n", Type::Int)], Protection::Records)?;
+        let fields = vec![link("block", CONTENT_BLOCKS), link("media", "media")];
+        w.create_content(CONTENT_USES, fields, Protection::Records)?;
+        w.write_content(CONTENT_BLOCKS, |w| w.insert(CONTENT_BLOCKS, None, &[Value::Int(1)]))?;
+        w.insert("media", None, &values("m"))?;
+        let role = |name: &str, rule: &str| Role { name: name.into(), rule: rule.into() };
+        w.set_roles(vec![
+            role("all", "write content_blocks"),
+            role("some", "write content_blocks where n = 1"),
+            role("reader", "read content_blocks, content_uses"),
+        ])
+    })
+    .unwrap();
+    let try_as = |role: &str, gone: &[u64], new: &[u64]| {
+        let mut writer = db.write()?;
+        writer.limit_to(&Access { role: role.into(), user: "u".into() })?;
+        writer.change_content_uses(1, gone, new)?;
+        writer.commit()
+    };
+    for role in ["some", "reader"] {
+        let Err(Error::Input(error)) = try_as(role, &[], &[1]) else { panic!("{role}") };
+        assert_eq!(error.code, ErrorCode::NotAllowed);
+    }
+    try_as("all", &[], &[1]).unwrap();
+    let Err(Error::Input(error)) = try_as("all", &[], &[7]) else { panic!("a broken link") };
+    assert_eq!(error.code, ErrorCode::BrokenLink);
+    try_as("all", &[1], &[]).unwrap();
+    // The permission does not stay after the call.
+    let mut writer = db.write().unwrap();
+    writer.change_content_uses(1, &[], &[1]).unwrap();
+    refused(writer.insert(CONTENT_USES, None, &[Value::Int(1), Value::Int(1)]));
 }

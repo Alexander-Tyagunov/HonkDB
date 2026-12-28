@@ -48,6 +48,7 @@ fn value(setting: &Setting) -> Json {
         Kind::File => id("the id of a record in content_media, not of a picture or a font"),
         Kind::Document => id("the id of a document"),
         Kind::List => json!({ "type": "array", "items": object(&setting.items) }),
+        Kind::Group => object(&setting.items),
         Kind::Data => json!({}),
     };
     let limits = [("minimum", &setting.min), (most_name(setting.kind), &setting.max)];

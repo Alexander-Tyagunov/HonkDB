@@ -4,8 +4,8 @@
 #   packaging/docker/build.sh FOLDER [OPTION OF "docker buildx build"...]
 #
 # FOLDER has the archives of the release for Linux. For example, for this computer:
-#                                packaging/docker/build.sh target/release-0.3.0 --load
-# as files for "docker load":    OUT=target/docker packaging/docker/build.sh target/release-0.3.0
+#                                packaging/docker/build.sh target/release-0.4.0 --load
+# as files for "docker load":    OUT=target/docker packaging/docker/build.sh target/release-0.4.0
 #
 # The archives must have the checksums in packaging/docker/release.sha256, which came from our own build
 # and not from the place of the download. RELEASE=FILE takes another list, for a build that is not public.

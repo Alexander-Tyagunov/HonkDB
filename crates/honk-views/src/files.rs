@@ -212,13 +212,17 @@ pub fn open_own(path: &Path) -> Result<Option<fs::File>> {
 /// changes also when the time and the size stay equal.
 pub type Stamp = (SystemTime, u64, u64);
 
-/// The stamp of a file, to see that another one took its place.
+/// The stamp of a file, to see that another one took its place. Without the number of the file, two
+/// changes in one tick of the clock look equal, and a right that somebody took away could stay. So
+/// other systems have no stamp, and their callers read the file each time.
 pub fn stamp(file: &fs::Metadata) -> io::Result<Stamp> {
     #[cfg(unix)]
-    let number = std::os::unix::fs::MetadataExt::ino(file);
+    return Ok((file.modified()?, file.len(), std::os::unix::fs::MetadataExt::ino(file)));
     #[cfg(not(unix))]
-    let number = 0;
-    Ok((file.modified()?, file.len(), number))
+    {
+        let _ = file;
+        Err(io::ErrorKind::Unsupported.into())
+    }
 }
 
 /// Removes a file, or returns `false` when there is none.

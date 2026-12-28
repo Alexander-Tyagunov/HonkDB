@@ -315,6 +315,12 @@ pub enum Change {
     DeleteType(
         #[serde(deserialize_with = "content::read::<_, honk_content::DeleteType>")] Operation,
     ),
+    SetSettings(
+        #[serde(deserialize_with = "content::read::<_, honk_content::SetSettings>")] Operation,
+    ),
+    DeleteSettings(
+        #[serde(deserialize_with = "content::read::<_, honk_content::DeleteSettings>")] Operation,
+    ),
     AddDocument(
         #[serde(deserialize_with = "content::read::<_, honk_content::AddDocument>")] Operation,
     ),
@@ -607,6 +613,8 @@ impl Change {
         match self {
             Self::SetType(operation)
             | Self::DeleteType(operation)
+            | Self::SetSettings(operation)
+            | Self::DeleteSettings(operation)
             | Self::AddDocument(operation)
             | Self::MoveDocument(operation)
             | Self::DeleteDocument(operation)
