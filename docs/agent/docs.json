@@ -1,5 +1,5 @@
 {"format": 1,
-"version": "0.4.0",
+"version": "0.4.1",
 "pages": [
 {"page": "start", "title": "Start", "part": "Start", "description": "install, import two tables, ask the first questions and connect an agent.", "source": "docs/start.md", "sections": ["start", "start#install", "start#bring-your-data", "start#ask", "start#take-a-mistake-back", "start#connect-an-agent", "start#go-on"]},
 {"page": "install", "title": "Install", "part": "Start", "description": "the app on a Mac, and the server as a service on Ubuntu and Debian.", "source": "docs/install.md", "sections": ["install", "install#mac-with-an-apple-processor", "install#several-databases-in-one-window", "install#the-web-view", "install#install-a-newer-version-on-the-mac", "install#windows", "install#ubuntu-and-debian", "install#commands-on-the-database-of-the-service", "install#back-up-each-hour", "install#a-backup-from-a-server-with-tls", "install#before-you-install-it-again"]},

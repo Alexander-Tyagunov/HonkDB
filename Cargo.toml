@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/honk-store", "crates/honk-core", "crates/honk-import", "crates/honk-content", "crates/honk-plot", "crates/honk-meaning", "crates/honk-views", "crates/honk-docs", "crates/honk-cli", "crates/honk-app"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"

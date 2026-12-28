@@ -1951,7 +1951,7 @@ dependencies = [
 
 [[package]]
 name = "honk-app"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -1977,7 +1977,7 @@ dependencies = [
 
 [[package]]
 name = "honk-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2009,7 +2009,7 @@ dependencies = [
 
 [[package]]
 name = "honk-content"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "honk-core",
  "serde",
@@ -2018,7 +2018,7 @@ dependencies = [
 
 [[package]]
 name = "honk-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -2035,7 +2035,7 @@ dependencies = [
 
 [[package]]
 name = "honk-docs"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2043,7 +2043,7 @@ dependencies = [
 
 [[package]]
 name = "honk-import"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "calamine",
  "cfb",
@@ -2058,11 +2058,11 @@ dependencies = [
 
 [[package]]
 name = "honk-meaning"
-version = "0.4.0"
+version = "0.4.1"
 
 [[package]]
 name = "honk-plot"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "honk-core",
  "honk-import",
@@ -2071,11 +2071,11 @@ dependencies = [
 
 [[package]]
 name = "honk-store"
-version = "0.4.0"
+version = "0.4.1"
 
 [[package]]
 name = "honk-views"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
