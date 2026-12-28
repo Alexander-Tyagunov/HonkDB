@@ -93,8 +93,8 @@ database that the older version refuses.
 
 ## Windows
 
-**There is no file for Windows yet.** On December 28, 2026, 1,093 automatic tests of the command passed there and 10 failed. The desktop app is not tested on
-Windows. Until this is corrected, use a Mac or Linux, or [a server on Linux](deploy.md) from any computer.
+**There is no file for Windows yet.** On December 28, 2026, 1,093 automatic tests of the command passed there with 0.3.0, and 10 failed. 0.4.0 corrects the faults, but the tests have not run there again. The desktop app is not tested on
+Windows. Until all tests pass there, use a Mac or Linux, or [a server on Linux](deploy.md) from any computer.
 
 ## Ubuntu and Debian
 
