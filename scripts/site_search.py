@@ -55,7 +55,7 @@ FOUND = {
     "docs.html": ("HonkDB documentation: guides and reference", "All documents of HonkDB: first steps, the query language HonkQuery, the server, cloud guides, the SDKs and the HTTP API."),
     "download.html": ("Download HonkDB for Mac, Linux and Windows", "Download HonkDB, with the size and the checksum of each file, or build it yourself from the source code."),
     "sdk.html": ("SDKs for Python, JavaScript, Go, Java, Rust | HonkDB", "The HonkDB clients for Python, JavaScript and TypeScript, Go, Java and Rust, and the HTTP API for every other language."),
-    "status.html": ("Status and newest versions of HonkDB", "The newest public version of HonkDB, its Docker image and its five SDKs, and the result of the automatic tests on GitHub."),
+    "status.html": ("Status and newest versions of HonkDB", "The newest public version of HonkDB, its Docker image and its five SDKs."),
     "tools.html": ("HonkDB for AI agents: MCP server and tools", "The MCP server of HonkDB, its documents for AI agents, the apps, the command line and the guides for the cloud."),
 }  # fmt: skip
 

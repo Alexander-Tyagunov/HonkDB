@@ -1,17 +1,15 @@
-// Which versions are public, and if the automatic tests pass. worker.js runs `round` every 15 minutes, and a visitor only
-// reads the last answers, so:
+// Which versions are public. worker.js runs `round` every 15 minutes, and a visitor only reads the last answers, so:
 // - The sources get at most RUNS_A_DAY * REQUESTS requests a day, for any number of visitors, and never a visitor's address.
 // - A source that does not answer changes nothing: its last answer stays, with its own time.
 // - An answer is never older than its limit in SOURCES, because `current` leaves it out then.
 // worker.test.js compares both functions with a simple model, also with sources that fail.
 
 const REPOSITORY = "https://github.com/Alexander-Tyagunov/HonkDB";
-const HOUR = 3_600_000;
-const WEEK = 7 * 24 * HOUR;
+const WEEK = 7 * 24 * 3_600_000;
 const MOST_BYTES = 500_000;
 const PATIENCE = 10_000; // milliseconds for one source
 export const RUNS_A_DAY = 96; // the cron of wrangler.jsonc
-export const REQUESTS = 8; // one for each source
+export const REQUESTS = 7; // one for each source
 
 /** The numbers of a version such as 0.4.0, and nothing for a preview or another text. */
 export function version(text) {
@@ -42,10 +40,6 @@ export const SOURCES = {
     const answer = await ask(`${REPOSITORY}/releases/latest`);
     const start = `${REPOSITORY}/releases/tag/v`, place = answer.headers.get("Location") ?? "";
     return place.startsWith(start) ? version(place.slice(start.length)) : null;
-  }],
-  tests: [6 * HOUR, async (ask) => {
-    const badge = await text(await ask(`${REPOSITORY}/actions/workflows/ci.yml/badge.svg?branch=main`));
-    return /<title>[^<]* - (passing|failing)<\/title>/.exec(badge)?.[1] ?? null;
   }],
   docker: [WEEK, async (ask) => {
     const found = await text(await ask("https://hub.docker.com/v2/repositories/alextyagunov/honkdb/tags?page_size=100"));
