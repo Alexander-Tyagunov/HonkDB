@@ -399,6 +399,7 @@ async fn a_file_is_only_a_download() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(not(unix), ignore = "the server does not know the free space there")]
 async fn a_full_disk_still_permits_reads_and_deletes() {
     let dir = new_dir();
     let db = Database::create(dir.join("shop.honk")).unwrap();

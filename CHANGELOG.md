@@ -6,7 +6,7 @@ The version numbers follow [semantic versioning](https://semver.org). Before 1.0
 The format of a file has its own number and its own list of features, see [docs/format.md](docs/format.md). A
 program never writes a file that it does not know, and `honk upgrade` keeps the earlier file.
 
-## Not released: after 0.2.0
+## 0.3.0
 
 New in HonkQuery:
 

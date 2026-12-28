@@ -426,6 +426,8 @@ mod tests {
             snapshot.tree(&tree).unwrap().len()
         };
         assert_eq!(states(&db), 3);
+        // Windows keeps the folder while the file is open.
+        drop(db);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -32,7 +32,7 @@ sudo apt install ./@DEB@</code></pre>
 <h2 id="check">Check a file</h2>
 <p>Each file has a SHA-256 above, and <a href="@SUMS@" rel="noopener noreferrer">SHA256SUMS</a> has all of them. Compare it before you open a file. In the folder with the files, on a Mac:</p>
 <pre class="code" tabindex="0"><code>shasum -a 256 --ignore-missing -c SHA256SUMS</code></pre>
-<p>On Linux, write <code>sha256sum</code> in place of <code>shasum -a 256</code>. The line of your file must end with <code>OK</code>. <a href="docs/releases.html#check-a-download">Check a download</a> also has the check of the signature.</p>
+<p>On Linux, write <code>sha256sum</code> in place of <code>shasum -a 256</code>. The line of your file must end with <code>OK</code>. <a href="docs/releases.html#check-a-download">Check a download</a> says what this shows, and what it does not show.</p>
 <p>The page of the <a href="@NOTES@" rel="noopener noreferrer">release</a> has all files and the libraries in them, and <a href="docs/changes.html">Changes</a> says what is new.</p>
 @END@
 <h2 id="source">Build it from the source code</h2>
