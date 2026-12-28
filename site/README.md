@@ -27,7 +27,8 @@ python3 scripts/site.py serve
   the list of changes.
 - `docs.js` is the search in the documents. It loads all sections at the first search, and `find.js` looks at every
   one, so it misses no section that has all of the words. The documents work without them.
-- `pages/` has the text of `download.html`, `sdk.html`, `tools.html` and `404.html`, and the links at the end of each page.
+- `live.js` puts the newest public versions and the result of the automatic tests into the elements with `data-live`, see below.
+- `pages/` has the text of `download.html`, `sdk.html`, `tools.html`, `status.html` and `404.html`, and the links at the end of each page.
 
 `python3 scripts/site.py build FOLDER https://example.com` writes the complete website for that address to a new
 folder. Publish that folder, because the links to the documents lead nowhere in `site/`. With the address, the pages
@@ -60,6 +61,30 @@ python3 scripts/site.py build FOLDER https://honkdb.com release.json
 
 It refuses an address outside of this release, a wrong checksum, and each command or package that is not in its table. Without the file, the pages
 say how to build HonkDB. After a new release, build the website again with the new file.
+
+## The live versions
+
+The pages have the versions of the day of the build. In the browser, `live.js` asks `/status.json` one time after the page is complete, and shows newer
+versions, never older ones, also inside the commands for Go and Java. Without an answer, or with a wrong one, the texts of the page stay. The files on `download.html`
+never change this way, because their checksums need a review. The page only says that a newer version is out.
+
+`/status.json` comes from a small Worker of Cloudflare in `packaging/website/status`, and it is the only code on the host. Every 15 minutes it asks
+GitHub, Docker Hub and the five package registries, and it keeps the last good answers:
+
+- The sources get at most 768 requests a day, for any number of visitors, because a visitor only reads the stored answers. The address of a visitor goes
+  to none of them.
+- A source that does not answer changes only its own value: the last one stays, a version for 7 days and the result of the tests for 6 hours. Then
+  the pages show their own text.
+- A new version is on a page after at most 15 minutes, the time that Cloudflare needs to copy the store, and 5 minutes in the cache of the browser.
+
+The test compares the Worker with a simple model over 3,000 rounds with random failures:
+
+```bash
+node --test packaging/website/status/worker.test.js
+```
+
+The free plan of Cloudflare allows 100,000 requests a day to this address. Above it, only the live versions are missing, because the website itself has
+no code.
 
 ## Make the goose again
 

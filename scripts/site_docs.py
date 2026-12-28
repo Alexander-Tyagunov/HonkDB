@@ -33,7 +33,7 @@ EXTRA = [
 ]  # fmt: skip
 EXTRA_PART = "SDKs, API and versions"
 # Pages with a text of their own in site/pages/. site_search.py has their titles.
-FIXED = ["download.html", "sdk.html", "tools.html", "404.html"]
+FIXED = ["download.html", "sdk.html", "tools.html", "status.html", "404.html"]
 # What these pages load or link to, and what another script makes.
 OTHER_FILES = {"index.html", "theme.js", "style.css", "docs.css", "docs.js", "img/icon.svg", "img/icon-180.png"}
 
@@ -51,9 +51,9 @@ ELEMENTS = {
     "aside": {"class"}, "a": {"aria-current", "class", "href", "rel"}, "div": {"class", "tabindex", "role", "aria-label"},
     "h1": {"id"}, "h2": {"id"}, "h3": {"id"}, "h4": {"id"}, "html": {"lang"}, "img": {"alt", "height", "src", "width"},
     "link": {"href", "rel", "type"}, "main": {"id"}, "meta": {"charset", "content", "http-equiv", "name"},
-    "nav": {"aria-label", "class"}, "p": {"class"}, "script": {"src", "type"}, "ul": {"class"}, "pre": {"class", "tabindex"}, "header": {"class"},
+    "nav": {"aria-label", "class"}, "p": {"class"}, "script": {"src", "type"}, "ul": {"class"}, "pre": {"class", "tabindex"}, "header": {"class"}, "span": {"data-live"},
     **dict.fromkeys(
-        "article body code details em footer head li ol section span strong summary table tbody td th thead title tr".split(), set()
+        "article body code details em footer head li ol section strong summary table tbody td th thead title tr".split(), set()
     ),
 }  # fmt: skip
 

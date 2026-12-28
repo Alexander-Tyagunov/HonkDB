@@ -1,6 +1,7 @@
 // Starts the scene when the page may move, and draws only when something changes.
 
 import { copyButtons } from "./copy.js";
+import "./live.js";
 
 const root = document.documentElement;
 const stage = document.querySelector(".stage");

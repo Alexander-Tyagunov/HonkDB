@@ -186,6 +186,23 @@ class Pages(unittest.TestCase):
             site_docs.check({"a.html": "<script></script>"})
 
 
+class Live(unittest.TestCase):
+    def test_a_newer_version_can_go_only_into_the_place_of_a_version(self):
+        packages = [
+            {"language": "java", "version": "0.1.0", "install": "com.honkdb:honkdb:0.1.0", "url": "https://central.sonatype.com/artifact/com.honkdb/honkdb"},
+            *RELEASE["packages"],
+        ]
+        files = {name: data.decode() for name, data in site_docs.pages(START, "", {**RELEASE, "packages": packages}).items() if name.endswith(".html")}
+        place = '<span data-live="java">0.1.0</span>'
+        self.assertIn(f"implementation(&quot;com.honkdb:honkdb:{place}&quot;)", files["sdk/java.html"])
+        self.assertIn(f"&lt;version&gt;{place}&lt;/version&gt;", files["sdk/java.html"])
+        self.assertIn(f"<code>com.honkdb:honkdb:{place}</code>", files["sdk.html"])
+        self.assertIn("<code>cargo add honkdb</code>", files["sdk.html"])
+        self.assertIn('<span data-live="rust">0.1.0</span>', files["status.html"])
+        # The files to download have checksums, so their version stays.
+        self.assertIn('Version 1.2.3 from 5 January 2027.<span data-live="newer 1.2.3"></span>', files["download.html"])
+
+
 class Names(unittest.TestCase):
     SMALL = {
         "index.html": b'<link href="s.css"><script src="m.js"></script><img srcset="img/p.webp 2x" alt="m.js"><a href="docs/x">s.css</a>',
@@ -264,7 +281,11 @@ class Search(unittest.TestCase):
         self.assertEqual(json.loads(site_search.BLOCK.search(files["index.html"].decode())[1])["@type"], "SoftwareApplication")
         rules = script.headers(files, "https://example.com").decode()
         self.assertIn('/docs/start.md\n  Link: <https://example.com/docs/start>; rel="canonical"\n', rules)
-        self.assertIn("/a/*\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n", rules)
+        forever = "\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n"
+        named = {f"/{name}" for name in files if name.startswith("a/")}
+        self.assertEqual(set(re.findall(f"^(.*){re.escape(forever)}", rules, re.M)), named)
+        # A rule for the folder would also keep the answer 404 for a year.
+        self.assertEqual(rules.count("*"), 1)
         for change in ('<script>x</script>', '<script src="https://example.net/x.js"></script>', '<img src="a/no.webp">'):
             with self.assertRaises(AssertionError):
                 script.check_public(files | {"index.html": files["index.html"].replace(b"</body>", change.encode() + b"</body>")})
