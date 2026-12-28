@@ -45,6 +45,7 @@ Nothing here publishes a file. It needs a Mac with an Apple processor, Docker, a
 5. When there is a key, run `scripts/release.sh sign KEY`, and then `scripts/release.sh verify target/release-VERSION release-signers`.
 6. After the release is public, write its commit and the checksums of the two archives for Linux into `packaging/docker/release.sha256`, and its version into
    `packaging/docker/compose.yaml` and [the guide for Docker](docker.md). Then the workflow **Docker image** can make the image from these files.
+   When the image is public and checked, `packaging/docker/copy-to-hub.sh DIGEST` copies it to Docker Hub, and `packaging/docker/docker-hub.md` is the text of the page there.
 7. If the file format has a new feature, add a file with it to `crates/honk-core/tests/old_features.rs`. Each later
    version must open it.
 
