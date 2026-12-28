@@ -91,7 +91,7 @@ HOST_FILES = {
     "_headers", "_redirects", "_routes.json", "_worker.js", "functions", "netlify", "netlify.toml", "vercel.json",
     "wrangler.json", "wrangler.jsonc", "wrangler.toml",
 }  # fmt: skip
-LINKS = {"https://github.com/Alexander-Tyagunov/HonkDB"}
+LINKS = {"https://github.com/Alexander-Tyagunov/HonkDB", *(address for *_, address in site_release.CLIENTS.values())}
 # Every file that a visitor loads needs a new SHA-256 here after a review of its change. The other checks read the page
 # with Python, and a browser can read the same page in another way. `check` compares orders.bin with the demo shop.
 HASHES = {
@@ -124,7 +124,7 @@ HASHES = {
     "img/step-3-light.webp": "04ebbd885a5bd08f0f457c5ae7782eaa1d870ba3220f5266b0992a3fad7b294a",
     "img/step-4-dark.webp": "42d2cf6de6c20e2e51ae854155f957e7fb5a5eac4479c5427b59f0a3640915dc",
     "img/step-4-light.webp": "a55f44af6a76bd54faf3e222422d0ab4dc6a0201e0f28b96d6f0dba3b35be25a",
-    "index.html": "f8738406b6a9965186eee709c61014a1477ef0da4b65513885e837612e1f9972",
+    "index.html": "b003c92848ec48cdb66d46f66d66dbf2eae2548ff3950f98489fc2fdeb3f1938",
     "main.js": "2946ae4615532f3e9c66967d5924d95263d63213de1c18a62144068581040b14",
     "pages/404.html": "1b3ea8dd276497ff5505ac13c9ec0274efe5ec7121ffde3bf8940488303cad9e",
     "pages/download.html": "2aacdf5e1b1e46625cc09e9178a14ee0488fb326117b463d8f4c2bcd2a7b9927",
@@ -132,7 +132,7 @@ HASHES = {
     "pages/sdk.html": "dc798800cae0559525ac7aa4a29d5195b75bc30b17ccbc34c0417d852af3cbf7",
     "pages/tools.html": "d238aebee5df380236ae20c3db666f35ee90884ea995944606970704809b2de4",
     "scene.js": "d21076b12cb0598409e315b0ac42735f0c2c652aa297c646276c9e1c5d3faabb",
-    "style.css": "c27e00bc6c13febbcd7133d9f0ab982cae8d007550122a4c8a2fe19086f44f5a",
+    "style.css": "d89b498da8ac1ac5ee0ba9b709de17b36b7feb16700fb34d0f8f7a943e947e16",
     "theme.js": "0c9b8f35c61d9e9cc1bbe01acfff11b85684e8ecdd53af0b65b55bead91a725b",
 }
 # The elements of the page after START, and the attributes that each of them may have.
@@ -319,6 +319,9 @@ def website(origin="", release=None):
     documents = site_docs.pages(START, origin, release)
     assert not documents.keys() & SERVED, "a document has the name of another file"
     files = {name: (SITE / name).read_bytes() for name in sorted(SERVED)} | documents
+    # The first page has these commands too, with their versions.
+    for package in release["packages"] if release else []:
+        assert f"<code>{package['install']}</code>".encode() in files["index.html"], f"index.html needs {package['install']}"
     return with_address(files, origin, release) if origin else files
 
 

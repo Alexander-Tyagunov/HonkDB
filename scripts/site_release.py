@@ -28,15 +28,16 @@ KINDS = {
     "app": "The app and the command", "command": "The command", "deb": "Package for Debian and Ubuntu",
     "rpm": "Package for Fedora and Red Hat",
 }  # fmt: skip
-# The clients: the name of the language and its repository. Then the only command and the only address that a page may
+# The clients: the name of the language, its repository, and the place of its package. Then the only command and the only address that a page may
 # have for it, because a mistake in the file of the release must not lead a visitor to the package of somebody else.
 CLIENTS = {
-    "python": ("Python", "honkdb-python", "pip install honkdb", "https://pypi.org/project/honkdb/"),
-    "javascript": ("JavaScript and TypeScript", "honkdb-js", "npm install honkdb", "https://www.npmjs.com/package/honkdb"),
-    "go": ("Go", "honkdb-go", "go get github.com/Alexander-Tyagunov/honkdb-go@v{version}",
+    "python": ("Python", "honkdb-python", "PyPI", "pip install honkdb", "https://pypi.org/project/honkdb/"),
+    "javascript": ("JavaScript and TypeScript", "honkdb-js", "npm", "npm install honkdb", "https://www.npmjs.com/package/honkdb"),
+    "go": ("Go", "honkdb-go", "pkg.go.dev", "go get github.com/Alexander-Tyagunov/honkdb-go@v{version}",
            "https://pkg.go.dev/github.com/Alexander-Tyagunov/honkdb-go"),
-    "java": ("Java", "honkdb-java", "com.honkdb:honkdb:{version}", "https://central.sonatype.com/artifact/com.honkdb/honkdb"),
-    "rust": ("Rust", "honkdb-rust", "cargo add honkdb", "https://crates.io/crates/honkdb"),
+    "java": ("Java", "honkdb-java", "Maven Central", "com.honkdb:honkdb:{version}",
+             "https://central.sonatype.com/artifact/com.honkdb/honkdb"),
+    "rust": ("Rust", "honkdb-rust", "crates.io", "cargo add honkdb", "https://crates.io/crates/honkdb"),
 }  # fmt: skip
 VERSION = re.compile(r"\d+\.\d+\.\d+(-[a-z0-9.]+)?")
 
@@ -65,7 +66,7 @@ def read(path):
     known = [package["language"] for package in release["packages"]]
     assert len(known) == len(set(known)), "a language has two packages"
     for package in release["packages"]:
-        _, _, command, address = CLIENTS[package["language"]]
+        _, _, _, command, address = CLIENTS[package["language"]]
         assert VERSION.fullmatch(package["version"]), f"the package for {package['language']} has no version"
         command = command.replace("{version}", package["version"])
         assert package["install"] == command, f"the command must be {command!r} and not {package['install']!r}"
@@ -108,21 +109,33 @@ def package(release, language):
     return next((p for p in release["packages"] if p["language"] == language), None) if release else None
 
 
+def commands(found):
+    """What a program needs, as the name of the tool and the text for it. Only Java has more than one tool."""
+    if found["language"] != "java":
+        return [("", found["install"])]
+    group, name, version = found["install"].split(":")
+    lines = ["<dependency>", f"  <groupId>{group}</groupId>", f"  <artifactId>{name}</artifactId>", f"  <version>{version}</version>",
+             "</dependency>"]  # fmt: skip
+    return [("Maven, in `pom.xml`:", "\n".join(lines)), ("Gradle, in `build.gradle.kts`:", f'implementation("{found["install"]}")')]
+
+
 def install(release, language):
     """How to install a client, for its page."""
-    name, repository, _, _ = CLIENTS[language]
+    name, repository, place, _, _ = CLIENTS[language]
     source = link(f"{CODE}/{repository}", repository)
     if found := package(release, language):
-        about = f"Version {found['version']}. {link(found['url'], 'The package')} and the source code, {source}."
-        return f'{code(found["install"])}<p class="as-text">{about}</p>'
+        about = f"Version {found['version']}, {link(found['url'], f'the package on {place}')}, and the source code, {source}."
+        parts = [(re.sub("`(.*?)`", r"<code>\1</code>", tool), text) for tool, text in commands(found)]
+        return "".join((f"<p>{tool}</p>" if tool else "") + code(text) for tool, text in parts) + f'<p class="as-text">{about}</p>'
     return f"<p>No package manager has the client for {name} yet. Its repository, {source}, shows how to build it.</p>"
 
 
 def install_text(release, language):
-    name, repository, _, _ = CLIENTS[language]
+    name, repository, place, _, _ = CLIENTS[language]
     source = f"[{repository}]({CODE}/{repository})"
     if found := package(release, language):
-        return f"```sh\n{found['install']}\n```\n\nVersion {found['version']}. [The package]({found['url']}) and the source code, {source}."
+        parts = "".join((f"{tool}\n\n" if tool else "") + f"```\n{text}\n```\n\n" for tool, text in commands(found))
+        return f"{parts}Version {found['version']}, [the package on {place}]({found['url']}), and the source code, {source}."
     return f"No package manager has the client for {name} yet. Its repository, {source}, shows how to build it."
 
 
@@ -152,4 +165,6 @@ def fill(text, release):
 
 def install_cell(release, language):
     found = package(release, language)
-    return f"<code>{html.escape(found['install'])}</code>" if found else "from its source code"
+    if not found:
+        return "from its source code"
+    return f"<code>{html.escape(found['install'])}</code> {link(found['url'], CLIENTS[language][2])}"

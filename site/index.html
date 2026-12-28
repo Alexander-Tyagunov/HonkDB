@@ -189,12 +189,14 @@
       <div class="words">
         <h2>Use it from your program</h2>
         <p><code>honk serve</code> shares one file with your team, your website and your agents. A person signs in with one password for all databases, and an app gets a token. A role can limit each of them to some collections or to their own records. <a href="docs/users.html">People and apps</a></p>
-        <p>There are clients for five languages. The page of each one has the command to install it.</p>
-        <p><a href="sdk.html">All SDKs</a></p>
+        <p>There are packages for five languages. To develop on your own computer, start a server with Docker:</p>
+        <pre class="command"><code>docker run -d --name honk -p 127.0.0.1:7600:7600 -v honk:/data ghcr.io/alexander-tyagunov/honkdb</code></pre>
+        <p class="actions"><a href="sdk.html">All SDKs</a> <a href="docs/docker.html">HonkDB in Docker</a></p>
       </div>
       <div class="langs">
         <details name="language" open>
           <summary>Python</summary>
+          <p class="get"><code>pip install honkdb</code></p>
           <pre class="command"><code tabindex="0">import os
 from decimal import Decimal
 
@@ -207,10 +209,11 @@ with honkdb.Client("http://127.0.0.1:7600", os.environ["HONK_TOKEN"]) as db:
     )
     for name, price in result:
         print(name, price)</code></pre>
-          <p><a href="sdk/python.html">Python client</a></p>
+          <p class="actions"><a href="sdk/python.html">Python client</a> <a href="https://pypi.org/project/honkdb/">Package on PyPI</a></p>
         </details>
         <details name="language">
           <summary>JavaScript and TypeScript</summary>
+          <p class="get"><code>npm install honkdb</code></p>
           <pre class="command"><code tabindex="0">import { Client, Param } from "honkdb";
 
 const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
@@ -220,10 +223,11 @@ const result = await db.query(
 );
 for (const [name, price] of result.rows) console.log(name, price);
 await db.close();</code></pre>
-          <p><a href="sdk/javascript.html">JavaScript and TypeScript client</a></p>
+          <p class="actions"><a href="sdk/javascript.html">JavaScript and TypeScript client</a> <a href="https://www.npmjs.com/package/honkdb">Package on npm</a></p>
         </details>
         <details name="language">
           <summary>Go</summary>
+          <p class="get"><code>go get github.com/Alexander-Tyagunov/honkdb-go@v0.1.0</code></p>
           <pre class="command"><code tabindex="0">db, err := honkdb.New("http://127.0.0.1:7600", os.Getenv("HONK_TOKEN"))
 if err != nil {
 	log.Fatal(err)
@@ -243,10 +247,11 @@ if err != nil {
 for _, row := range result.Rows {
 	fmt.Println(row[0], row[1])
 }</code></pre>
-          <p><a href="sdk/go.html">Go client</a></p>
+          <p class="actions"><a href="sdk/go.html">Go client</a> <a href="https://pkg.go.dev/github.com/Alexander-Tyagunov/honkdb-go">Package on pkg.go.dev</a></p>
         </details>
         <details name="language">
           <summary>Java</summary>
+          <p class="get"><code>com.honkdb:honkdb:0.1.0</code></p>
           <pre class="command"><code tabindex="0">try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {
     Result result = db.query("products | where price &gt; $least | sort -price | select name, price",
             Map.of("least", new BigDecimal("5.00")));
@@ -254,10 +259,11 @@ for _, row := range result.Rows {
         System.out.println(row.get(0) + " " + row.get(1));
     }
 }</code></pre>
-          <p><a href="sdk/java.html">Java client</a></p>
+          <p class="actions"><a href="sdk/java.html">Java client</a> <a href="https://central.sonatype.com/artifact/com.honkdb/honkdb">Package on Maven Central</a></p>
         </details>
         <details name="language">
           <summary>Rust</summary>
+          <p class="get"><code>cargo add honkdb</code></p>
           <pre class="command"><code tabindex="0">let db = Client::new(&amp;std::env::var("HONK_URL")?, &amp;std::env::var("HONK_TOKEN")?)?;
 let least: Decimal = "5.00".parse()?;
 let text = "products | where price &gt; $least | sort -price | select name, price";
@@ -267,7 +273,7 @@ for record in result.records()? {
         println!("{} {}", name.as_str().unwrap_or("?"), price.as_decimal().unwrap_or_default());
     }
 }</code></pre>
-          <p><a href="sdk/rust.html">Rust client</a></p>
+          <p class="actions"><a href="sdk/rust.html">Rust client</a> <a href="https://crates.io/crates/honkdb">Package on crates.io</a></p>
         </details>
       </div>
     </section>
