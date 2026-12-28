@@ -5,10 +5,12 @@
     scripts/site.py check HONK    compare the page with the demo shop, and site/ with the lists in this script
     scripts/site.py links            open each address of another site, and list the ones that do not answer
     scripts/site.py serve [PORT]     show the website on this computer, with the headers of site/_headers
-    scripts/site.py build FOLDER [ORIGIN [RELEASE]]
+    scripts/site.py build FOLDER [ORIGIN [RELEASE [PREVIOUS]]]
                                      write the complete website, with the documents, to a new folder. With its address,
                                      such as https://example.com, it also has what search engines and previews need.
-                                     RELEASE is the JSON file with the downloads, see scripts/site_release.py
+                                     RELEASE is the JSON file with the downloads, see scripts/site_release.py.
+                                     PREVIOUS is the folder of the website that is online now: the new one also has
+                                     the files that its pages load
 """
 
 import concurrent.futures
@@ -21,6 +23,7 @@ import http.server
 import io
 import json
 import pathlib
+import posixpath
 import re
 import subprocess
 import sys
@@ -32,7 +35,9 @@ from decimal import Decimal
 # A clean checkout must stay clean, see site/README.md.
 sys.dont_write_bytecode = True
 import site_docs  # noqa: E402
+import site_names  # noqa: E402
 import site_release  # noqa: E402
+import site_search  # noqa: E402
 
 if not __debug__:
     sys.exit("site.py cannot check anything here: `python3 -O` and PYTHONOPTIMIZE switch off its rules")
@@ -65,6 +70,10 @@ HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin",
     "Strict-Transport-Security": "max-age=31536000",
 }
+# A file in this folder never changes, because its name has a part of its SHA-256, see scripts/site_names.py.
+FOREVER = "public, max-age=31536000, immutable"
+# Cloudflare reads no more than 100 rules from _headers.
+MOST_RULES = 100
 # A visitor can load these files and no others.
 SERVED = {
     "index.html", "style.css", "docs.css", "boot.js", "main.js", "scene.js", "goose.js", "copy.js", "docs.js", "find.js",
@@ -115,7 +124,7 @@ HASHES = {
     "img/step-3-light.webp": "04ebbd885a5bd08f0f457c5ae7782eaa1d870ba3220f5266b0992a3fad7b294a",
     "img/step-4-dark.webp": "42d2cf6de6c20e2e51ae854155f957e7fb5a5eac4479c5427b59f0a3640915dc",
     "img/step-4-light.webp": "a55f44af6a76bd54faf3e222422d0ab4dc6a0201e0f28b96d6f0dba3b35be25a",
-    "index.html": "a7845447e5fab72f532de01dee2562f2f7f3853ffffd4991acb0a009ad71ed3a",
+    "index.html": "dfbcc74de6210b786e90b4e7ac614d1a7bac079e8541f7d80b0afb4033775425",
     "main.js": "f19395827e58237a287c98ffa127370abf4574462dcad72c89db0b1db1ec5e85",
     "pages/404.html": "1b3ea8dd276497ff5505ac13c9ec0274efe5ec7121ffde3bf8940488303cad9e",
     "pages/download.html": "aeff176725cf2023918944f1e4b8876ce4600a14b08e3545e0a13429fc57115e",
@@ -306,7 +315,7 @@ def website(origin="", release=None):
     documents = site_docs.pages(START, origin, release)
     assert not documents.keys() & SERVED, "a document has the name of another file"
     files = {name: (SITE / name).read_bytes() for name in sorted(SERVED)} | documents
-    return with_address(files, origin) if origin else files
+    return with_address(files, origin, release) if origin else files
 
 
 def without_ending(text):
@@ -316,38 +325,108 @@ def without_ending(text):
     return re.sub(r'(href="[^":#]+)\.html(?=["#])', r"\1", text)
 
 
-def with_address(files, origin):
-    """Adds what needs the complete address of a page: the preview in a chat, and the list for search engines."""
+def changed(*names):
+    """The day of the last commit that changed one of these files, or nothing outside of a repository."""
+    run = ["git", "-C", str(ROOT), "log", "-1", "--format=%cs", "--", *names]
+    return subprocess.run(run, capture_output=True, text=True, check=False).stdout.strip()
+
+
+def with_address(files, origin, release=None):
+    """Adds what needs the complete address of a page: the preview in a chat, and the facts for search engines. Each file
+    that a page loads gets its name for a long cache."""
     assert re.fullmatch(r"https://[a-z0-9-]+(\.[a-z0-9-]+)+", origin), "the address must look like https://example.com"
-    addresses = []
+    documents = {site_docs.file_of(page["page"]): page for page in site_docs.read()[1]}
+    sources = {name: page["source"] for name, page in documents.items()}
+    sources |= {"index.html": "site/index.html", "docs.html": "docs/README.md"}
+    sources |= {name: f"site/pages/{name}" for name in site_docs.FIXED}
+    rows = json.loads(files["docs/search.json"])
+    rows = [[address.replace(".html", "", 1), *rest] for address, *rest in rows]
+    files["docs/search.json"] = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()
+    # The browser finds these files only inside of the scripts before them, so it would load one after the other.
+    chains = {name: ["copy.js", "find.js"] for name in files} | {"index.html": ["copy.js", "scene.js", "goose.js"]}
+    urls = []
     for name in sorted(files):
         if not name.endswith(".html") or name == "404.html":
             continue
         text = without_ending(files[name].decode())
-        address = f"{origin}/{re.sub(r'(^|/)index$', r'\1', name.removesuffix('.html'))}"
-        addresses.append(address)
+        short = re.sub(r"(^|/)index$", r"\1", name.removesuffix(".html"))
+        address = f"{origin}/{short}"
         title = re.search("<title>(.*?)</title>", text)[1]
         about = re.search('<meta name="description" content="(.*?)">', text)[1]
         properties = {"type": "website", "site_name": "HonkDB", "title": title, "description": about, "url": address,
                       "image": f"{origin}/img/social.jpg", "image:width": 1200, "image:height": 630}  # fmt: skip
         lines = [f'<link rel="canonical" href="{address}">', '<meta name="twitter:card" content="summary_large_image">']
         lines += [f'<meta property="og:{key}" content="{value}">' for key, value in properties.items()]
-        files[name] = text.replace("</head>", "\n".join(lines) + "\n</head>", 1).encode()
+        if name == "index.html":
+            lines.append(site_search.product(origin, html.unescape(about), release and release["version"]))
+        elif name in documents:
+            above = ("SDKs", "sdk") if name.startswith("sdk/") else ("Documents", "docs")
+            lines.append(site_search.path_to(origin, [above, (documents[name]["title"], short)]))
+        text = text.replace("</head>", "\n".join(lines) + "\n</head>", 1)
+        way = "../" * name.count("/")
+        early = "".join(f'<link rel="modulepreload" href="{way}{script}">\n' for script in chains[name])
+        text = text.replace("<script src=", f"{early}<script src=", 1)
+        files[name] = text.encode()
+        # The downloads and the commands to install change with the release, and not with a commit.
+        dates = [changed(sources[name])]
+        if release and (name in {"download.html", "sdk.html"} or name.startswith("sdk/")):
+            dates.append(release["date"])
+        day = f"<lastmod>{max(dates)}</lastmod>" if all(dates) else ""
+        urls.append(f"<url><loc>{html.escape(address)}</loc>{day}</url>\n")
     files["404.html"] = without_ending(files["404.html"].decode()).encode()
-    rows = json.loads(files["docs/search.json"])
-    rows = [[address.replace(".html", "", 1), *rest] for address, *rest in rows]
-    files["docs/search.json"] = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()
-    urls = "".join(f"<url><loc>{html.escape(address)}</loc></url>\n" for address in addresses)
     schema = "http://www.sitemaps.org/schemas/sitemap/0.9"
-    files["sitemap.xml"] = f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="{schema}">\n{urls}</urlset>\n'.encode()
+    files["sitemap.xml"] = f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="{schema}">\n{"".join(urls)}</urlset>\n'.encode()
     files["robots.txt"] = f"User-agent: *\nAllow: /\nSitemap: {origin}/sitemap.xml\n".encode()
+    files, _ = site_names.rename(files)
+    check_public(files)
     return files
 
 
-def build(folder, origin="", release=None):
+def check_public(files):
+    """The finished pages. Each script is a file of the website, or a block of facts that no browser runs, and each file
+    that a page loads exists."""
+    for name, data in files.items():
+        if not name.endswith(".html"):
+            continue
+        text = data.decode()
+        scripts = re.sub(r'<script src="[^":<>]+"( type="module")?></script>', "", site_search.BLOCK.sub("", text))
+        assert "<script" not in scripts, f"{name} has another script"
+        for block in site_search.BLOCK.findall(text):
+            json.loads(block)
+        tags = re.findall(r"<(?:script|img|source|link)\b[^>]*>", text)
+        for address in re.findall(r'\b(?:src|href|srcset)="([^"]*)"', "".join(tags)):
+            address = address.split()[0]
+            if address.startswith("https://"):
+                continue
+            target = address[1:] if address.startswith("/") else posixpath.normpath(posixpath.join(posixpath.dirname(name), address))
+            assert target in files, f"{name} loads {address}, which does not exist"
+
+
+def headers(files, origin):
+    """The rules of _headers for the public website: the ones of site/_headers, the long cache, and for each page as
+    Markdown the address of the page that a search engine shows in place of it."""
+    rules = [(SITE / "_headers").read_text()]
+    if origin:
+        # Without the first line, Cloudflare adds the value to its own one.
+        rules.append(f"/{site_names.FOLDER}/*\n  ! Cache-Control\n  Cache-Control: {FOREVER}\n")
+        for name in sorted(files):
+            page = name.removesuffix(".md")
+            if page != name and f"{page}.html" in files:
+                rules.append(f'/{name}\n  Link: <{origin}/{page}>; rel="canonical"\n')
+    assert len(rules) <= MOST_RULES, f"_headers has {len(rules)} rules"
+    return "".join(rules).encode()
+
+
+def build(folder, origin="", release=None, previous=None):
     folder = pathlib.Path(folder)
     check_files()
-    files = website(origin, release and site_release.read(release)) | {"_headers": (SITE / "_headers").read_bytes()}
+    files = website(origin, release and site_release.read(release))
+    if previous:
+        old = pathlib.Path(previous)
+        old = {path.relative_to(old).as_posix(): path.read_bytes() for path in old.rglob("*") if path.is_file()}
+        assert "index.html" in old, f"{previous} is not a website"
+        files = site_names.with_previous(files, old)
+    files["_headers"] = headers(files, origin)
     # An old file in the folder would become public too.
     folder.mkdir(parents=True)
     for name, data in files.items():
@@ -410,7 +489,7 @@ def main():
             (SITE / "orders.bin").write_bytes(with_shop(honk, orders))
         case ["check", honk]:
             with_shop(honk, check)
-        case ["build", folder, *more] if len(more) < 3:
+        case ["build", folder, *more] if len(more) < 4:
             build(folder, *more)
         case ["links"]:
             sys.exit(links())
