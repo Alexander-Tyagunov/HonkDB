@@ -15,7 +15,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Alexander-Tyagunov/HonkDB/actions/workflows/ci.yml?query=branch%3Amain"><img alt="CI" src="https://github.com/Alexander-Tyagunov/HonkDB/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/Alexander-Tyagunov/HonkDB/releases/latest"><img src="https://img.shields.io/github/v/release/Alexander-Tyagunov/HonkDB?label=release&color=2f8f5b" alt="The newest release"></a>
   <a href="#state-of-the-project"><img src="https://img.shields.io/badge/state-before%201.0-d98a1f" alt="State: before version 1.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache%202.0-3f70f2" alt="Licence: Apache 2.0"></a>
@@ -264,7 +263,8 @@ against what, and what stays your task.
 | [`docs`](docs/README.md) | all documents. An agent reads them through [llms.txt](https://honkdb.com/llms.txt) |
 | [`fuzz`](fuzz) | fuzz targets for files, queries, imports, notes, patterns and pictures |
 
-[CONVENTIONS.md](CONVENTIONS.md) has the rules for the code. This runs the format, the linter and all tests:
+[CONVENTIONS.md](CONVENTIONS.md) has the rules for the code. The tests run on your own computer or on a machine in a cloud, and nothing
+runs them on GitHub. This runs the format, the linter and all tests:
 
 ```bash
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
