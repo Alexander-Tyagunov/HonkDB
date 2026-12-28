@@ -1,6 +1,6 @@
 # The programs in the image: our own build of the last release. Change this file after each release.
-# version: 0.3.0
-# commit: eda34e9a020fdd43ca47da07ce163c759bfaed3031632d5d54054a873652076f
-# time of the commit: 1798433687
-ff6fc306af9341de2225af25f4bbd4538635a59ef303e7921b59d3087f20ad7f  honkdb-0.3.0-linux-amd64.tar.gz
-838c7df2e8d869e2c58f8bdf3789eb3231fc9dd0c8ba9d888adfcf2a47eb057b  honkdb-0.3.0-linux-arm64.tar.gz
+# version: 0.4.0
+# commit: abedeb8914435cb1a217190ddb41792fff45ec3854cedfbf3a7c86e36934704c
+# time of the commit: 1798446111
+826f187feb1e99e5adeb648c62582bde807b51c9435981734b38274bdeb24287  honkdb-0.4.0-linux-amd64.tar.gz
+58f659cee42fc9325d2c6b2b8ce7f97ddde9e73c1dd3467a392ca465de4b0f59  honkdb-0.4.0-linux-arm64.tar.gz
