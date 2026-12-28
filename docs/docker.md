@@ -23,6 +23,10 @@ The answer is `ok`.
 **Keep `127.0.0.1` in the command.** The server in the container has no TLS: it runs with `--without-tls`, because only your computer can reach the
 port. With `-p 7600:7600`, other computers in your network could reach it too, and read each token and all data on the way.
 
+**On Linux, use Docker Engine 28.3.3 or later.** Before version 28.0, other computers in the same local network could reach a port that is published only at
+`127.0.0.1`. Versions 28.2.0 to 28.3.2 had this fault again after a reload of `firewalld`
+([CVE-2025-54388](https://nvd.nist.gov/vuln/detail/CVE-2025-54388)). `docker version` shows yours.
+
 To start with the data of a shop, about 100,000 records, run this before the first start:
 
 ```bash
