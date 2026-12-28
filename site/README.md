@@ -65,7 +65,7 @@ say how to build HonkDB. After a new release, build the website again with the n
 ## The live versions
 
 The pages have the versions of the day of the build. In the browser, `live.js` asks `/status.json` one time after the page is complete, and shows newer
-versions, also inside the commands for Go and Java. Without an answer, or with a wrong one, the texts of the page stay. The files on `download.html`
+versions, never older ones, also inside the commands for Go and Java. Without an answer, or with a wrong one, the texts of the page stay. The files on `download.html`
 never change this way, because their checksums need a review. The page only says that a newer version is out.
 
 `/status.json` comes from a small Worker of Cloudflare in `packaging/website/status`, and it is the only code on the host. Every 15 minutes it asks

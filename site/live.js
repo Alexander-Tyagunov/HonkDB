@@ -8,8 +8,8 @@ function isNewer(version, other) {
   return version.split(".").reduce((found, part, i) => found || part - old[i], 0) > 0;
 }
 
-/** The text for one place, and nothing when its own text must stay. */
-function words(place, found) {
+/** The new text for one place, and nothing when its text must stay. */
+function words(place, text, found) {
   const [name, built] = place.split(" ");
   const value = (key) => (key === "tests" ? /^(passing|failing)$/ : VERSION).test(found[key]?.value) ? found[key].value : null;
   if (name === "passing") return value("tests") === "passing" ? ", tests passing" : null;
@@ -22,7 +22,10 @@ function words(place, found) {
     const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeStyle: "short" });
     return times.length ? `Last check: ${day.format(Math.max(...times))}, in your time.` : null;
   }
-  return value(name);
+  if (name === "tests") return value(name);
+  // A source can be silent since a time before this page, so an older version never replaces the one of the page.
+  const version = value(name);
+  return version && isNewer(version, text) ? version : null;
 }
 
 async function show() {
@@ -33,7 +36,7 @@ async function show() {
     if (!answer.ok) return;
     const found = await answer.json();
     for (const place of places) {
-      const text = words(place.dataset.live, found);
+      const text = words(place.dataset.live, place.textContent, found);
       if (text) place.textContent = text;
     }
   } catch {
