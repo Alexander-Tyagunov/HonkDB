@@ -247,6 +247,7 @@ fn a_wrong_rule_is_refused_before_it_is_in_the_file() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "Windows lets no other handle read a file that is locked")]
 fn a_purge_runs_no_trigger_and_the_file_names_the_feature() {
     let test = shop("trigger-purge");
     let db = &test.db;

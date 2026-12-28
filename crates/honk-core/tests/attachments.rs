@@ -216,6 +216,7 @@ fn the_limits_and_the_rules_hold() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "Windows lets no other handle read a file that is locked")]
 fn only_a_database_with_a_file_field_needs_the_new_version() {
     let head = |test: &TestDb| std::fs::read(test.path("test.honk")).unwrap()[..8192].to_vec();
     let has = |bytes: &[u8]| bytes.windows(FEATURE.len()).any(|part| part == FEATURE);

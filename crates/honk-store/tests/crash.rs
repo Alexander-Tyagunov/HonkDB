@@ -146,6 +146,7 @@ fn a_second_open_is_refused() {
 /// A transaction can add pages at the end of the file and drop them before the commit. The file must
 /// then still have each page that its meta page counts, or the next open goes back a commit.
 #[test]
+#[cfg_attr(windows, ignore = "Windows lets no other handle read a file that is locked")]
 fn a_commit_survives_dropped_pages_at_the_end_of_the_file() {
     let db = TempDb::new("dropped-pages");
     let store = Store::create(db.path()).unwrap();

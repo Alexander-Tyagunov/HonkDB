@@ -113,6 +113,7 @@ fn a_value_that_does_not_fit_names_the_field() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "Windows lets no other handle read a file that is locked")]
 fn a_new_type_of_a_field_must_agree_with_the_defaults() {
     let test = TestDb::new("calculated-type");
     test.db

@@ -138,6 +138,8 @@ fn a_write_with_a_key_survives_a_crash_one_time() {
     let (_dir, db, token) = new_db("key");
     let (mut server, mut address) = start(&db, &[]);
     add_collection(&address, &token);
+    server.kill().unwrap();
+    server.wait().unwrap();
     let mut time = Duration::ZERO;
     // The kills before the first page of the write, those in the middle, and those after the answer.
     let mut seen = [0; 3];
@@ -152,7 +154,9 @@ fn a_write_with_a_key_survives_a_crash_one_time() {
         } else {
             ("POST /v1/load", format!("{{}}\n{}", lines.concat()))
         };
+        // Windows lets nobody read the file while a server has it.
         let before = fs::read(&db).unwrap();
+        (server, address) = start(&db, &[]);
         let first = thread::scope(|scope| {
             let begin = Instant::now();
             let client = scope.spawn(|| send_with(&address, &token, to, &key, &body));
@@ -182,12 +186,9 @@ fn a_write_with_a_key_survives_a_crash_one_time() {
         server.wait().unwrap();
         honk(&["check"], &db, &[]);
         assert_eq!(count(&db), (round + 1) * LINES, "round {round}, a replay: {is_replay}");
-        (server, address) = start(&db, &[]);
     }
     println!("kills before, in and after the write: {seen:?}");
     assert!(seen[1] >= 3, "too few kills in the middle of a write: {seen:?}");
-    server.kill().unwrap();
-    server.wait().unwrap();
 }
 
 /// The memory that the server uses now, in MiB.
@@ -197,6 +198,7 @@ fn memory(id: u32) -> u64 {
 
 /// One change can use many collections, and each one has 20 patterns.
 #[test]
+#[cfg_attr(windows, ignore = "it asks `ps` for the memory of the server")]
 fn the_patterns_of_many_collections_stay_in_the_memory() {
     const COLLECTIONS: usize = 12;
     let (dir, db, token) = new_db("patterns");
