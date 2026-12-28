@@ -53,20 +53,15 @@ honk query try.honk 'orders | agg count()'
 
 ## Before you use a newer version
 
-**Make a copy first, and keep it until you are sure that you stay with the new version.** A newer version opens the
-files of an older one. An older version refuses a file that uses something it does not know, and then only the copy
-from before helps. The copy does not have what you wrote after it.
+**A newer version opens the files of 0.4.0 and later with all their data:** the records, files, history, rules, notes and website
+content, also in an encrypted file and in a backup. Before each release, tests do this with files that the released programs wrote. If a
+change can ever not keep this, [the change log](../CHANGELOG.md) says so at the start of that version, with the steps to move the data.
 
-HonkDB 0.1.0 cannot open a database any more after one of these in 0.2.0:
+**Make a copy first all the same, and keep it until you are sure that you stay with the new version.** The way back is not always open: an older
+version refuses a file that uses something it does not know, and then only the copy from before helps. The copy does not have what you wrote
+after it.
 
-- **A write with an `Idempotency-Key`.** A program can send such a key to the server, see
-  [Parallel use](parallel-use.md#a-write-without-an-answer).
-- **A saved rule with an exponent**, such as `1.5e-7` in a trigger, a role, a schedule, a check, a default or a
-  calculated field. This stays so when you delete the rule. If you perhaps need 0.1.0 again, write such a number
-  without an exponent: `0.00000015`. An exponent in a query that you only run changes nothing in the file.
-
-**After the first rename of a field or a collection, or the first removal of a computed field,** 0.1.0 and also earlier builds of
-0.2.0 cannot open the database any more. The number is the same there, so compare the commit in `honk --version`.
+The versions before 0.4.0 were never public, and this is no promise for their files. Website content from before 0.4.0 must be made again.
 
 [The change log](../CHANGELOG.md) has the changes of each version.
 

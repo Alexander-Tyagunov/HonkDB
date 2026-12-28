@@ -4,8 +4,9 @@ This text and [openapi.yaml](openapi.yaml) are the contract between the server a
 the web app, the MCP server and your own programs. If the server does something else, the server has a
 defect.
 
-**State of this text.** The project is before its first release. *Fixed* means that the rule does not
-change any more. *Draft* means that the shape can still change. *Not built* means that this is only a plan, and
+**State of this text.** *Fixed* means that the rule does not change any more. *Draft* means that the shape of a request or an
+answer can still change. It is never about the saved data: a later version reads all of it, see
+[Before you use a newer version](../backup.md#before-you-use-a-newer-version). *Not built* means that this is only a plan, and
 that no server has it. The [conformance tests](../../tests/conformance/README.md) show what a server does now.
 
 | Section | State |

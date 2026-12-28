@@ -2,7 +2,8 @@
 
 This page goes from an empty memory to an app that remembers things about its users. [Memory](memory.md) has each rule and limit.
 
-**This part is a draft.** A HonkDB version without the memory cannot open a file that has one.
+**The commands and requests of this part are a draft.** The saved notes stay: each later version reads the notes of 0.4.0 and later. A HonkDB version
+without the memory cannot open a file that has one.
 
 ## Decide where a fact belongs
 

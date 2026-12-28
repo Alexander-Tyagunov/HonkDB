@@ -146,8 +146,9 @@ says what is proven about the search and what we only measured.
   to some collections or records. See [People and apps](https://honkdb.com/docs/users).
 - **Live views** show charts that update themselves to people without an account, at a port of their own. See
   [Live views](https://honkdb.com/docs/live-views).
-- **Website content** keeps the pages, pictures and versions of a website, and writes the site to a folder. The form of
-  this part can still change. See [Website content](https://honkdb.com/docs/website).
+- **Website content** keeps the pages, pictures and versions of a website, and writes the site to a folder. Its
+  operations can still change, but later versions keep the saved content. See
+  [Website content](https://honkdb.com/docs/website).
 - **With Docker**, one container serves a database while you develop on your computer. The image is on
   [Docker Hub](https://hub.docker.com/r/alextyagunov/honkdb), and the same image is on GitHub as
   [`ghcr.io/alexander-tyagunov/honkdb`](https://ghcr.io/alexander-tyagunov/honkdb). There is no default password, and
@@ -239,7 +240,8 @@ says what to do then. Try it with a copy of your data first.
 | Google Cloud | 0.2.0 and the update to 0.3.0 tried in December 2026, with sample data on one ARM machine with Debian 12. The server was open only through SSH |
 | AWS and Azure | the commands of the guides were compared with the official documents. Start with sample data |
 | Encryption of the file | **experimental**. Also use the encryption of the disk, and do not trust this alone with data that must stay secret |
-| Memory and website content | drafts, their form can change |
+| Files of earlier versions | each version from 0.4.0 on opens the files of 0.4.0 and later, with all their data. Tests check this with files that the released programs wrote |
+| Memory and website content | their commands and requests are drafts and can change. The saved data stays readable, as above |
 | Replication and automatic failover | not there. One machine holds the data, so keep [backups](https://honkdb.com/docs/backup) on another one |
 
 [Release-ready](docs/release-ready.md) lists each requirement with its proof and its state.
