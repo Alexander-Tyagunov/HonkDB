@@ -1,4 +1,4 @@
-# HonkDB 0.3.0
+# HonkDB 0.4.0
 
 > HonkDB is a small database in one file, for people, small businesses and agents. The command `honk` and the desktop app use the file directly, and `honk serve` gives it to other programs over HTTP and MCP.
 

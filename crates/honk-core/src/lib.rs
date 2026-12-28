@@ -86,7 +86,7 @@ pub use check::CheckReport;
 pub use choice::{Choices, Replace};
 pub use computed::Computed;
 pub use conditions::Check;
-pub use content::{Protection, Values};
+pub use content::{CONTENT_BLOCKS, CONTENT_USES, Protection, Values};
 pub use crypt::Secret;
 pub use database::{DEFAULT_CACHE, Database, Record, Snapshot};
 pub use decimal::Decimal;

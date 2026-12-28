@@ -190,7 +190,7 @@ fn a_document_has_limits_for_its_levels_and_blocks() {
     fails(write(&db, more(ids[0], "main")), "at most 10000 blocks");
     let outline = ask(&db, json!({ "ask": "outline", "path": "many" })).unwrap();
     assert_eq!(
-        (outline["blocks"].as_u64(), outline["left_out"].as_u64()),
+        (outline["block_count"].as_u64(), outline["left_out"].as_u64()),
         (Some(10_000), Some(9_800))
     );
     check(&db.read().unwrap()).unwrap();

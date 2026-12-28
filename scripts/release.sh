@@ -45,7 +45,7 @@ pack() {
             tar --no-recursion --owner=0 --group=0 --numeric-owner --mtime="@$time" -cf "$name.tar" -T "$name.list"
         else
             find "$name" -exec touch -t "$(date -r "$time" +%Y%m%d%H%M.%S)" {} +
-            COPYFILE_DISABLE=1 tar --no-xattrs --no-recursion --uid 0 --gid 0 --uname '' --gname '' -cf "$name.tar" -T "$name.list"
+            COPYFILE_DISABLE=1 tar --no-xattrs --no-read-sparse --no-recursion --uid 0 --gid 0 --uname '' --gname '' -cf "$name.tar" -T "$name.list"
         fi
         gzip -n "$name.tar"
         rm "$name.unsorted" "$name.list"
@@ -132,9 +132,14 @@ build() {
     test -z "$(git status --porcelain)" || fail "commit your changes first"
     rm -rf "$out"
     mkdir -p "$out"
-    # Python for Windows ends each line with another sign, and "join" compares the files.
-    scripts/parts-list.py honk-cli honk-app | tr -d '\r' >"$out/honkdb-$version-parts.cdx.json"
-    scripts/parts-list.py --licenses honk-cli honk-app | tr -d '\r' >"$out/THIRD-PARTY.txt"
+    # Python for Windows ends each line with another sign and writes another code than UTF-8, and "join" compares the
+    # files. Not "python | tr", because "sh" does not see an error of the first program.
+    export PYTHONUTF8=1
+    scripts/parts-list.py honk-cli honk-app >"$out/parts"
+    scripts/parts-list.py --licenses honk-cli honk-app >"$out/licenses"
+    tr -d '\r' <"$out/parts" >"$out/honkdb-$version-parts.cdx.json"
+    tr -d '\r' <"$out/licenses" >"$out/THIRD-PARTY.txt"
+    rm "$out/parts" "$out/licenses"
     test -s "$out/honkdb-$version-parts.cdx.json" && test -s "$out/THIRD-PARTY.txt" || fail "no list of the libraries"
     # All at one time. "wait" with a number gives the error of that build.
     builds=

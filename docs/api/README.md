@@ -236,10 +236,10 @@ program asked for it.
 | 400 | `invalid_request`: the request is not JSON, has an unknown member or a wrong header. `invalid_query`: the text of the query is wrong. `invalid_input`: another problem of the content. `unknown_name`: a collection, a field, a function or a parameter. `invalid_value`: a value does not fit its field or its type. `same_name` (draft): the new name is the name of today |
 | 401 | `unauthorized` |
 | 403 | `forbidden`: the role of the token does not permit this route, or the request has an `Origin`. `not_allowed`: the engine refuses this operation for this client. `owner_only` (draft): only an `admin` can do this [rename](#rename-a-field-or-a-collection) or send `reuse_names`. `wrong_signature` (draft): see [A signature](#a-signature) |
-| 404 | `not_found`: there is no such route. `record_not_found`: there is no such record or file, or the client cannot see it |
+| 404 | `not_found`: there is no such route. `no_content` (draft): there is no [website content](../website.md), or the client cannot see it. `record_not_found`: there is no such record or file, or the client cannot see it |
 | 405 | `method_not_allowed` |
 | 408 | `request_timeout`: the body did not arrive in time |
-| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `no_views` (draft); `already_used` and `role_in_use` (draft): see [People](#people); `cursor_expired` (not sent yet); `key_reused`; `record_changed` (draft); `note_exists` (draft); `roles_can_use` (draft); `name_retired` (draft); `saved_answer_unavailable` (draft): the write **is saved**, but the client gets no answer to it |
+| 409 | `id_exists`, `not_unique`, `broken_link`; `backup_running`, `no_backup_dir`; `no_views` (draft); `already_used` and `role_in_use` (draft): see [People](#people); `cursor_expired` (not sent yet); `key_reused`; `record_changed` (draft); `note_exists` (draft); `roles_can_use` (draft); `name_retired` (draft); `content_exists` (draft): see [Website content](../website.md#errors); `saved_answer_unavailable` (draft): the write **is saved**, but the client gets no answer to it |
 | 413 | `request_too_large` |
 | 421 | `wrong_host` |
 | 422 | `required`, `check_failed`; `query_too_large`, `query_timeout`, `result_too_large`; `write_too_large`; `too_many_renames` (draft) |

@@ -13,7 +13,7 @@ use serde_json::{Map, Value as Json};
 
 use crate::atoms::{self, escape};
 use crate::definition::{Kind, Setting, wrong};
-use crate::values::{Look, add_words, check_text};
+use crate::values::{DOCUMENT_HINT, Look, add_words, check_text};
 
 /// The most parts, and the most pieces of all parts together.
 const MAX_PIECES: usize = 5000;
@@ -153,7 +153,7 @@ fn check_piece(piece: &Json, setting: &Setting, look: &mut Look<'_>) -> Result<J
         }
         (None, Some(id)) => {
             let id = id.as_u64().filter(|id| *id > 0);
-            let id = id.ok_or_else(|| wrong("document is the id of a document"))?;
+            let id = id.ok_or_else(|| wrong("document is no document").hint(DOCUMENT_HINT))?;
             // A link can go to each type of document.
             let any = Setting { kind: Kind::Document, accepts: Vec::new(), ..setting.clone() };
             look(&any, id)?;
@@ -195,6 +195,20 @@ pub(crate) fn links(value: &Json, visit: &mut dyn FnMut(u64)) {
             visit(id);
         }
     });
+}
+
+/// The places of the documents in a value that nobody checked yet.
+pub(crate) fn change_links(value: &mut Json, visit: &mut dyn FnMut(&mut Json)) {
+    let mut change = |pieces: &mut Json| {
+        for piece in pieces.as_array_mut().into_iter().flatten() {
+            piece.get_mut("document").into_iter().for_each(&mut *visit);
+        }
+    };
+    for part in value.as_array_mut().into_iter().flatten() {
+        part.get_mut("text").into_iter().for_each(&mut change);
+        let items = part.get_mut("items").and_then(Json::as_array_mut);
+        items.into_iter().flatten().for_each(&mut change);
+    }
 }
 
 /// Writes a checked value as HTML. `address` gives the address of a document.

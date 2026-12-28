@@ -99,6 +99,7 @@ fn a_move_keeps_the_time_on_the_wall() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "Windows lets no other handle read a file that is locked")]
 fn the_file_names_the_feature_and_a_copy_keeps_the_values() {
     let test = visits("appointment-feature");
     let text = first_pages(&test);

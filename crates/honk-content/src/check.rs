@@ -9,9 +9,10 @@ use crate::path::check_path;
 use crate::place::{check_root, check_slot};
 use crate::render::Document;
 use crate::store::{
-    BLOCKS, DOCUMENTS, Draft, MAX_LEVELS, PUBLIC_FILES, PUBLISHED, Source, TYPES, Types, VERSIONS,
-    damaged, text_of,
+    BLOCKS, Block, DOCUMENTS, Draft, MAX_LEVELS, PUBLIC_FILES, PUBLISHED, Source, Types, USES,
+    VERSIONS, damaged, text_of,
 };
+use crate::uses::check_block;
 use crate::version::{Facts, PublicTypes, Version, facts, live};
 
 /// What the check found.
@@ -33,21 +34,27 @@ pub fn check(snapshot: &Snapshot) -> Result<Report> {
     }
     let mut from = snapshot;
     let from = &mut from;
+    let mut uses = 0;
     let mut types = Types::default();
-    for id in from.all(TYPES)? {
-        types.get(from, id)?;
-    }
+    crate::shared::check(&mut types, from)?;
     for id in from.all(DOCUMENTS)? {
         let draft = Draft::find(from, id)?.ok_or_else(|| damaged("a document is missing"))?;
         let Some(path) = &draft.path else { continue };
         check_path(path)?;
         report.documents += 1;
-        report.blocks += check_tree(&mut types, from, &draft)?;
+        for block in check_tree(&mut types, from, &draft)? {
+            report.blocks += 1;
+            let kind = types.get(from, block.kind)?.block;
+            uses += check_block(from, &kind.definition.settings, &block)?;
+        }
     }
     let all = from.all(BLOCKS)?.len();
     if all != report.blocks {
         let error = format!("{} blocks have no document", all.abs_diff(report.blocks));
         return Err(damaged(&error).into());
+    }
+    if from.all(USES)?.len() != uses {
+        return Err(damaged("a file has a use without a block").into());
     }
     let now = live(from)?;
     let mut done = HashSet::new();
@@ -83,7 +90,7 @@ pub fn check(snapshot: &Snapshot) -> Result<Report> {
     Ok(report)
 }
 
-fn check_tree(types: &mut Types, from: &mut impl Source, draft: &Draft) -> Result<usize> {
+fn check_tree(types: &mut Types, from: &mut impl Source, draft: &Draft) -> Result<Vec<Block>> {
     let blocks = draft.blocks(from)?;
     if blocks.len() > MAX_BLOCKS {
         return Err(damaged("a document has too many blocks").into());
@@ -127,7 +134,7 @@ fn check_tree(types: &mut Types, from: &mut impl Source, draft: &Draft) -> Resul
         )
         .map_err(|error| error.context(format_args!("block {}", block.id)))?;
     }
-    Ok(blocks.len())
+    Ok(blocks)
 }
 
 fn check_files(from: &mut impl Source, document: &Document) -> Result<()> {

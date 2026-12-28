@@ -6,12 +6,49 @@ The version numbers follow [semantic versioning](https://semver.org). Before 1.0
 The format of a file has its own number and its own list of features, see [docs/format.md](docs/format.md). A
 program never writes a file that it does not know, and `honk upgrade` keeps the earlier file.
 
-## 0.3.0
+## 0.4.0
+
+This is the first version with files to download. The versions below were never public.
+
+What to do after 0.3.0:
+
+- **Make a database with website content from an earlier version again.** No step changes it.
+- A question or a change without website content has the code `no_content` with the status 404, and not `invalid_input` with 400.
+- Each member in an answer about website content has one meaning now, and `openapi.yaml` describes the answer of each operation. These names changed:
+
+  | Answer | Before | Now |
+  |---|---|---|
+  | `outline` | `blocks` | `block_count` |
+  | `publish` | `documents` | `document_count` |
+  | `publish`, a line of `changes` | `blocks` | `block_count` for a new page, `changed_blocks` for a changed one |
+  | `publish`, a line of `changes` | `types` | `changed_types` |
+  | `erase_version` | `documents`, `types`, `media` | `document_count`, `type_count`, `media_count` |
+  | `restore_document` | `blocks` | `block_count` |
+
+New for websites:
+
+- A file that a draft uses cannot be deleted, and `restore_document` brings the files of the version back. Before, a restored page could go out with another picture.
+  The dry run of a publish lists each picture that changed.
+- `publish` has `remove`: a page leaves the site and keeps its draft. `documents` can be missing.
+- `add_document` has `as`, so new documents can link to each other in one request.
+- A setting can be a `group`: one object, for example a button with a label and an address.
+- [Shared settings](docs/website.md#shared-settings): several types can have the same settings with `use`. `set_settings` and `delete_settings` change them, and `{"ask": "settings"}` reads them.
+- An agent can publish and change types with `edit_content`. Before, the server answered with "a defect".
+- The names of colors can have `_`.
+- New codes: `no_content` and `content_exists`.
+
+New for the server:
+
+- A server on a computer with one or two processors has three places for queries, so one user cannot make the others wait. Each query there can use less memory.
+- On Windows, the server reads the file of the users for each request, so a right that somebody took away always ends at once. There is still no file for Windows.
+- Each `tar` can unpack the archives that a Mac built.
+
+## Not released: 0.3.0
 
 New for the installation:
 
 - [Docker for local development](docs/docker.md): the image `ghcr.io/alexander-tyagunov/honkdb` starts the server with one command and has a health check. It has the
-  program of the release 0.3.0. An image that you built before starts in another way: its command `serve` is now `start`, without an address.
+  program of the release. An image that you built before starts in another way: its command `serve` is now `start`, without an address.
 - The maintainer of the Debian package is HonkDB, with the address `security@honkdb.com`.
 - The guide for [live views](docs/live-views.md) closes `ssh -R` for the key of a reader. Who used the earlier guide should add this step.
 

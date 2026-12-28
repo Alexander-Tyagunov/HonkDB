@@ -257,7 +257,8 @@ impl Limits {
     /// of the one that runs. That one takes the place of a file too, so its memory counts. A change of
     /// the schema has a sixteenth, at most [`MAX_MEMORY`]. It never runs together with a load.
     pub fn new(memory: u64) -> Self {
-        let processors = available_parallelism().map_or(2, usize::from).clamp(2, 16);
+        // One place for an admin, one for a user, and one that this user cannot take from the others.
+        let processors = available_parallelism().map_or(3, usize::from).clamp(3, 16);
         let for_queries = memory / 2;
         let query_places = processors.min((for_queries / (64 * MIB)).max(1) as usize);
         let file = MAX_FILE as u64;

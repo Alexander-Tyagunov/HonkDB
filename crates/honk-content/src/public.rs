@@ -13,7 +13,7 @@ use crate::file::{OTHER, read_file};
 use crate::render::{Document, Picture, PublicBlock};
 use crate::store::{Draft, FILES, PUBLIC_FILES, Source, Types, damaged, missing, number_of};
 use crate::values;
-use crate::version::{BodyText, Facts, facts};
+use crate::version::{BodyText, Facts, facts, id_of};
 
 /// A document that a publish made from a draft.
 pub(crate) struct Made {
@@ -25,6 +25,15 @@ pub(crate) struct Made {
 }
 
 impl Made {
+    /// The files that are other ones than in the published document, without the ones of new or changed
+    /// blocks: a new file in the same record changes no block.
+    pub(crate) fn changed_files(&self, old: &BTreeMap<u64, Picture>) -> Vec<u64> {
+        let now = self.document.media().iter();
+        now.filter(|(id, file)| old.get(id).is_some_and(|old| old != *file))
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
     /// The files that go out as somebody uploaded them, except for the ones that the published document
     /// has already. HonkDB did not look into them, so a person should know about them.
     pub(crate) fn others(&self, old: Option<&str>, from: &mut impl Source) -> Result<Vec<Json>> {
@@ -133,10 +142,14 @@ fn picture(from: &mut impl Source, id: u64) -> Result<Ready> {
     let alt = name_of(values.get(2));
     let source = file.sha256_text();
     // The same file always gives the same public one, so a publish does not read all pictures again.
-    if let Some(known) =
-        from.ids(PUBLIC_FILES, "source", &Value::Str(source.as_str().into()))?.first()
-    {
-        let values = from.record(PUBLIC_FILES, *known)?.unwrap_or_default();
+    // A restore can bring back a public file, which is then its own source.
+    let known = from.ids(PUBLIC_FILES, "source", &Value::Str(source.as_str().into()))?;
+    let known = match known.first() {
+        Some(known) => Some(*known),
+        None => id_of(from, PUBLIC_FILES, &source)?,
+    };
+    if let Some(known) = known {
+        let values = from.record(PUBLIC_FILES, known)?.unwrap_or_default();
         let [sha256, _, Value::File(file), ending, width, height] = values.as_slice() else {
             return Err(damaged("a public file").into());
         };

@@ -52,8 +52,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A library in C writes the paths of its files into the program. The compiler of Windows cannot change them, so they
+      # must not be in the home folder.
       - name: Build
-        run: ONLY=windows scripts/release.sh build
+        run: |
+          export CARGO_HOME="$RUNNER_TEMP/cargo"
+          ONLY=windows scripts/release.sh build
       - name: Try the program from the archive
         run: |
           mkdir "$RUNNER_TEMP/try"
