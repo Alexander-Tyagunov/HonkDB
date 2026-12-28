@@ -257,6 +257,31 @@ fn a_file_with_two_meanings_refuses_all() {
     assert!(users.find(&secret).unwrap().is_none());
 }
 
+/// Two changes in one tick of the clock can give files of one size and one time.
+#[test]
+fn a_key_ends_also_when_size_and_time_stay_equal() {
+    let (_dir, db) = file();
+    let secret = add_app(&db, "a", Role::Read, None, None).unwrap();
+    let users = Users::of(&db);
+    assert!(users.find(&secret).unwrap().is_some());
+    let old = fs::metadata(path(&db)).unwrap();
+    let mut file: serde_json::Value =
+        serde_json::from_slice(&fs::read(path(&db)).unwrap()).unwrap();
+    file["users"][0]["keys"][0]["sha256"] = hash("another key").into();
+    let other = path(&db).with_extension("other");
+    fs::write(&other, serde_json::to_vec_pretty(&file).unwrap()).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&other)
+        .unwrap()
+        .set_modified(old.modified().unwrap())
+        .unwrap();
+    fs::rename(&other, path(&db)).unwrap();
+    let new = fs::metadata(path(&db)).unwrap();
+    assert_eq!((new.len(), new.modified().unwrap()), (old.len(), old.modified().unwrap()));
+    assert!(users.find(&secret).unwrap().is_none());
+}
+
 #[test]
 fn the_file_gets_the_day_of_the_last_use() {
     let (_dir, db) = file();
