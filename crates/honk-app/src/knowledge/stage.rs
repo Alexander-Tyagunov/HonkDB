@@ -33,13 +33,15 @@ impl Knowledge {
             self.light(ui, graph);
             self.draw(ui, camera, graph, snapshot);
             let place = Rect::from_min_size(area.min + Vec2::splat(14.0), vec2(WIDTH, 420.0));
-            ui.scope_builder(UiBuilder::new().max_rect(place), |ui| {
-                floating(ui, |ui| {
+            let panel = ui.scope_builder(UiBuilder::new().max_rect(place), |ui| {
+                let panel = floating(ui, |ui| {
                     ui.set_width(WIDTH - 22.0);
                     self.show_search(ui, graph);
                     self.show_answer(ui, graph, snapshot);
                 });
+                panel.response.rect
             });
+            self.panels = vec![panel.inner];
             self.show_key(ui, area, graph);
             let place = Rect::from_min_max(
                 pos2(area.right() - WIDTH - 14.0, area.top() + 14.0),

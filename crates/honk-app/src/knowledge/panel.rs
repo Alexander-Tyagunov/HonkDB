@@ -21,8 +21,8 @@ impl Knowledge {
         let mut next = None;
         let mut is_closed = false;
         let mut is_in_graph = false;
-        ui.scope_builder(UiBuilder::new().max_rect(place), |ui| {
-            floating(ui, |ui| {
+        let panel = ui.scope_builder(UiBuilder::new().max_rect(place), |ui| {
+            let panel = floating(ui, |ui| {
                 ui.set_width(place.width() - 22.0);
                 let kind = match shown.kind {
                     Kind::Cloud if shown.collection.is_some() => "Collection",
@@ -39,6 +39,8 @@ impl Knowledge {
                 });
                 let frame = Frame::new().inner_margin(Margin::symmetric(6, 0));
                 let most = place.height() - 74.0;
+                // The bar shows that there is more, also without the pointer.
+                ui.spacing_mut().scroll.dormant_handle_opacity = 0.6;
                 ScrollArea::vertical().max_height(most).show(ui, |ui| {
                     frame.show(ui, |ui| {
                         action = show_thing(ui, node, graph, snapshot);
@@ -60,7 +62,9 @@ impl Knowledge {
                     next = show_around(ui, node, graph, snapshot);
                 });
             });
+            panel.response.rect
         });
+        self.panels.push(panel.inner);
         if is_closed {
             self.selected = None;
         }

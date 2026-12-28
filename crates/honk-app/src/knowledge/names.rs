@@ -13,32 +13,6 @@ impl Knowledge {
     ) -> Vec<(Rect, usize)> {
         let painter = ui.painter().with_clip_rect(camera.area.intersect(ui.clip_rect()));
         let ink = palette(ui).ink;
-        let mut taken: Vec<(Rect, usize)> = Vec::new();
-        let mut show = |n: usize, text: String, font: FontId, ink: Color32| {
-            let node = &graph.nodes[n];
-            let (at, depth) = camera.project(node.at);
-            if depth < 0.1 || !camera.area.contains(at) {
-                return;
-            }
-            let ink = ink.gamma_multiply(light);
-            let text = painter.layout_no_wrap(text, font, ink);
-            let (size, away) = (text.size(), camera.size_at(node.radius, depth) + 5.0);
-            // Over the thing, or below it, or beside it.
-            let places = [
-                pos2(at.x - size.x / 2.0, at.y - away - size.y),
-                pos2(at.x - size.x / 2.0, at.y + away),
-                pos2(at.x + away, at.y - size.y / 2.0),
-                pos2(at.x - away - size.x, at.y - size.y / 2.0),
-            ];
-            let is_free =
-                |place: &Rect| !taken.iter().any(|(it, _)| it.expand(3.0).intersects(*place));
-            let places = places.into_iter().map(|at| Rect::from_min_size(at, size));
-            let Some(place) = places.into_iter().find(is_free) else { return };
-            taken.push((place, n));
-            let plate = place.expand2(vec2(5.0, 1.0));
-            painter.add(Shape::rect_filled(plate, 5.0, BLACK.gamma_multiply(0.6 * light)));
-            painter.galley(place.min, text, ink);
-        };
         // The most important ones first, because a later name does not cover an earlier one.
         let mut wanted: Vec<(usize, bool)> = Vec::new();
         wanted.extend(self.selected.map(|n| (n, true)));
@@ -53,6 +27,48 @@ impl Knowledge {
         }
         let mut seen = HashSet::new();
         wanted.retain(|(n, _)| seen.insert(*n));
+        // The things that the person looks at. A name goes across one of them only when it has no other place.
+        let seen_at = |n: &usize| {
+            let node = graph.nodes.get(*n).filter(|node| node.kind != Kind::Cloud)?;
+            let (at, depth) = camera.project(node.at);
+            let size = Vec2::splat(2.0 * camera.size_at(node.radius, depth));
+            (depth > 0.1).then(|| Rect::from_center_size(at, size))
+        };
+        let dots: Vec<Rect> = wanted.iter().take(NAMES).filter_map(|(n, _)| seen_at(n)).collect();
+        let inside = camera.area.shrink(6.0);
+        let mut taken: Vec<(Rect, usize)> = Vec::new();
+        let mut show = |n: usize, text: String, font: FontId, ink: Color32| {
+            let node = &graph.nodes[n];
+            let (at, depth) = camera.project(node.at);
+            if depth < 0.1 || !camera.area.contains(at) {
+                return;
+            }
+            let ink = ink.gamma_multiply(light);
+            let text = painter.layout_no_wrap(text, font, ink);
+            let (size, away) = (text.size(), camera.size_at(node.radius, depth) + 5.0);
+            // Over the thing, or below it, or beside it. The first two move away from the edge.
+            let (least, most) = (inside.left(), (inside.right() - size.x).max(inside.left()));
+            let middle = (at.x - size.x / 2.0).clamp(least, most);
+            let places = [
+                pos2(middle, at.y - away - size.y),
+                pos2(middle, at.y + away),
+                pos2(at.x + away, at.y - size.y / 2.0),
+                pos2(at.x - away - size.x, at.y - size.y / 2.0),
+            ];
+            let is_free = |place: &Rect| {
+                inside.contains_rect(*place)
+                    && !self.panels.iter().any(|it| it.expand(6.0).intersects(*place))
+                    && !taken.iter().any(|(it, _)| it.expand(3.0).intersects(*place))
+            };
+            let free = places.map(|at| Rect::from_min_size(at, size)).into_iter().filter(is_free);
+            let covered = |place: &Rect| dots.iter().filter(|dot| dot.intersects(*place)).count();
+            // Of the places that are as good, this takes the first one.
+            let Some(place) = free.min_by_key(covered) else { return };
+            taken.push((place, n));
+            let plate = place.expand2(vec2(5.0, 1.0));
+            painter.add(Shape::rect_filled(plate, 5.0, BLACK.gamma_multiply(0.6 * light)));
+            painter.galley(place.min, text, ink);
+        };
         let name = |n: usize| {
             let node = &graph.nodes[n];
             match (node.kind, &node.collection) {
