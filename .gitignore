@@ -1,0 +1,10 @@
+/target
+/check-logs
+/fuzz/target
+/fuzz/corpus
+/fuzz/artifacts
+*.honk
+!/crates/honk-core/tests/files/*.honk
+
+# Inputs that a fuzz target writes when it fails.
+/fuzz/crash-*

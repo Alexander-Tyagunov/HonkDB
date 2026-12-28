@@ -1,0 +1,23 @@
+#!/bin/sh
+set -e
+# off UNIT MARK stops a unit. The mark says that it was enabled: only then a new installation switches it on again.
+off() {
+    case $(systemctl is-enabled "$1" 2>/dev/null || true) in
+    enabled*)
+        touch "$2"
+        systemctl disable --now "$1"
+        ;;
+    masked*) systemctl stop "$1" || true ;;
+    *) systemctl stop "$1" ;;
+    esac
+}
+if test "$1" = remove && test -d /run/systemd/system; then
+    off honkdb-backup.timer /var/lib/honkdb-backup.enabled
+    # A backup that runs now ends here too.
+    systemctl stop honkdb-backup.service || true
+    off honkdb-views.socket /var/lib/honkdb-views.enabled
+    systemctl stop honkdb-views.service || true
+    off honkdb.service /var/lib/honkdb.enabled
+    # With this service, the key goes out of the memory.
+    off honkdb-key.service /var/lib/honkdb-key.enabled
+fi

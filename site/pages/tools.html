@@ -1,0 +1,54 @@
+<h1>Agents and tools</h1>
+<p class="lead">The ways into a HonkDB database for agents, people and scripts. For your own program, see <a href="sdk.html">SDKs</a>, and for the files, <a href="download.html">Download</a>.</p>
+
+<h2 id="mcp">The MCP server</h2>
+<p>An agent works with a database through the <a href="https://modelcontextprotocol.io" rel="noopener noreferrer">Model Context Protocol</a>. For an agent on the same computer, no server and no port are necessary. For Claude Code:</p>
+<pre class="code" tabindex="0"><code>claude mcp add shop -- honk mcp /path/to/shop.honk</code></pre>
+<p>Many other clients read a file with this form:</p>
+<pre class="code" tabindex="0"><code>{"mcpServers": {"shop": {"command": "honk", "args": ["mcp", "/path/to/shop.honk"]}}}</code></pre>
+<p>The agent can only read. To let it write, add <code>--allow-writes</code> before the path. <code>honk serve</code> has the same tools at <code>/mcp</code> for agents on other computers, with a token. There, an agent sees the notes only after an admin gives it <a href="docs/users.html#notes-of-agents">the right to them</a>.</p>
+<div class="wide-table" tabindex="0" role="region" aria-label="Tools of the MCP server"><table>
+<thead><tr><th>Tool</th><th>What an agent does with it</th></tr></thead>
+<tbody>
+<tr><td><code>describe</code></td><td>sees the collections, fields, links, rules and counts</td></tr>
+<tr><td><code>query</code></td><td>asks a question in HonkQuery, and gets citations with <code>cite</code></td></tr>
+<tr><td><code>read_file</code></td><td>reads a file or a picture of a record</td></tr>
+<tr><td><code>docs</code></td><td>searches in these documents and quotes a section</td></tr>
+<tr><td><code>recall</code></td><td>finds the notes that people and agents saved</td></tr>
+<tr><td><code>remember</code>, <code>forget</code></td><td>saves or deletes a note, with the right to write</td></tr>
+<tr><td><code>content</code>, <code>edit_content</code></td><td>reads and changes the pages of a website, when the database has some</td></tr>
+<tr><td><code>write</code></td><td>changes records, all of them or none, after a dry run if it wants</td></tr>
+<tr><td><code>history</code></td><td>sees who changed what, and why</td></tr>
+</tbody></table></div>
+<p><a href="docs/mcp.html">The MCP server</a> has the arguments, the rights and the limits.</p>
+
+<h2 id="agents">Documents for agents</h2>
+<p>An agent reads the same text as you, without the page around it. Give it one of these addresses:</p>
+<ul>
+<li><a href="llms.txt">llms.txt</a> is the list of all pages, with one sentence for each.</li>
+<li><a href="llms-full.txt">llms-full.txt</a> has all pages in one file, about @FULL@.</li>
+<li>Each page exists as Markdown: write <code>.md</code> in place of <code>.html</code>, as in <a href="docs/query-guide.md">query-guide.md</a>.</li>
+<li><a href="docs/docs.json">docs.json</a> has each section with a fixed address, for a program that searches and quotes.</li>
+</ul>
+<p>With HonkDB on the computer, an agent needs no website. The tool <code>docs</code> and this command have the documents of the version that runs:</p>
+<pre class="code" tabindex="0"><code>honk docs query-guide#follow-a-link</code></pre>
+
+<h2 id="apps">Apps for people</h2>
+<ul>
+<li><strong>The desktop app</strong> opens a file on your computer. It imports, asks, draws charts and shows the history. See <a href="docs/start.html">Start</a>.</li>
+<li><strong>Web view</strong> shows the same database in your browser, on the same computer. See <a href="docs/web-start.html">the first steps</a>.</li>
+<li><strong>Live views</strong> are charts as web pages that update themselves, for readers without an account. See <a href="docs/live-views.html">Live views</a>.</li>
+</ul>
+
+<h2 id="websites">Content for a website</h2>
+<p>A database can hold the pages, blocks, pictures and versions of a website. A person or an agent changes a draft, and <code>honk content publish</code> writes the finished site to a folder. This part is a draft: names and forms can change before a release. See <a href="docs/website.html">Website content</a>.</p>
+
+<h2 id="command">The command</h2>
+<p><code>honk</code> does all of it in a terminal: import, query, backup, users and the server. <code>honk shell</code> is the place to try queries. See <a href="docs/commands.html">Commands</a>.</p>
+
+<h2 id="cloud">In a cloud</h2>
+<ul>
+<li><a href="docs/deploy-gcp.html">Google Cloud</a>: one command. It made a machine there on 27 December 2026, with sample data.</li>
+<li><a href="docs/deploy-aws.html">AWS</a>: one command. Nobody has run it on AWS yet.</li>
+<li><a href="docs/deploy-azure.html">Azure</a>: a guide with each step. Nobody has tried it on Azure yet.</li>
+</ul>

@@ -1,0 +1,26 @@
+<h1>SDKs</h1>
+<p class="lead">An SDK connects your program to <a href="docs/server.html">the server</a>. Each one sends a value of your program apart from the text of the query, checks the certificate of the server, and does not send a write again by itself.</p>
+<div class="wide-table" tabindex="0" role="region" aria-label="SDKs"><table>
+<thead><tr><th>Language</th><th>Install</th><th>Needs</th><th>Source code</th></tr></thead>
+<tbody>
+<tr><td><a href="sdk/python.html">Python</a></td><td>@PACKAGE PYTHON@</td><td>Python 3.11 or later, no other package</td><td><a href="https://github.com/Alexander-Tyagunov/honkdb-python" rel="noopener noreferrer">honkdb-python</a></td></tr>
+<tr><td><a href="sdk/javascript.html">JavaScript and TypeScript</a></td><td>@PACKAGE JAVASCRIPT@</td><td>Node.js 22.24, 24.24 or 26.15.1, or a later patch of these. Not for a browser</td><td><a href="https://github.com/Alexander-Tyagunov/honkdb-js" rel="noopener noreferrer">honkdb-js</a></td></tr>
+<tr><td><a href="sdk/go.html">Go</a></td><td>@PACKAGE GO@</td><td>Go 1.26.12 or a later 1.26, or 1.27.5 or later</td><td><a href="https://github.com/Alexander-Tyagunov/honkdb-go" rel="noopener noreferrer">honkdb-go</a></td></tr>
+<tr><td><a href="sdk/java.html">Java</a></td><td>@PACKAGE JAVA@</td><td>Java 17 or later</td><td><a href="https://github.com/Alexander-Tyagunov/honkdb-java" rel="noopener noreferrer">honkdb-java</a></td></tr>
+<tr><td><a href="sdk/rust.html">Rust</a></td><td>@PACKAGE RUST@</td><td>Rust 1.85 or later, and a C compiler</td><td><a href="https://github.com/Alexander-Tyagunov/honkdb-rust" rel="noopener noreferrer">honkdb-rust</a></td></tr>
+</tbody></table></div>
+<h2 id="first">The first query</h2>
+<p>Start the server with the demo shop, and make a token for your program:</p>
+<pre class="code" tabindex="0"><code>honk demo shop.honk
+honk user add shop.honk my-app --role read
+honk serve shop.honk</code></pre>
+<p>The second command shows the token one time. <a href="docs/server.html#tokens">Tokens</a> says how to keep it. Then this program in Python prints the three most expensive products:</p>
+<pre class="code" tabindex="0"><code>import os
+import honkdb
+
+with honkdb.Client("http://127.0.0.1:7600", os.environ["HONK_TOKEN"]) as db:
+    for name, price in db.query("products | sort -price | take 3 | select name, price"):
+        print(name, price)</code></pre>
+<p>The page of each language has its rules for tokens, connections, errors and changes at the same time.</p>
+<h2 id="api">Another language</h2>
+<p>Use <a href="docs/api.html">the HTTP API</a>. Its description for programs is <a href="docs/openapi.yaml">openapi.yaml</a>. All five clients pass the same list of test cases, which is part of the source code of HonkDB.</p>

@@ -1,0 +1,104 @@
+[package]
+name = "honk-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# The fuzzer needs a nightly compiler, so it is not a part of the workspace.
+[workspace]
+
+[dependencies]
+cfb = "0.17"
+libfuzzer-sys = "0.4"
+honk-content = { path = "../crates/honk-content" }
+honk-core = { path = "../crates/honk-core" }
+honk-import = { path = "../crates/honk-import" }
+honk-meaning = { path = "../crates/honk-meaning" }
+honk-store = { path = "../crates/honk-store" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zip = { version = "9.1", default-features = false, features = ["deflate"] }
+
+[profile.release]
+debug = 1
+overflow-checks = true
+
+[[bin]]
+name = "file"
+path = "fuzz_targets/file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "query"
+path = "fuzz_targets/query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "import"
+path = "fuzz_targets/import.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "changes"
+path = "fuzz_targets/changes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ids"
+path = "fuzz_targets/ids.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "encrypted"
+path = "fuzz_targets/encrypted.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "excel"
+path = "fuzz_targets/excel.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "recipe"
+path = "fuzz_targets/recipe.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pattern"
+path = "fuzz_targets/pattern.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "image"
+path = "fuzz_targets/image.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "notes"
+path = "fuzz_targets/notes.rs"
+test = false
+doc = false
+bench = false

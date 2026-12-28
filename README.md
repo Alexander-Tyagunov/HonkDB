@@ -1,0 +1,257 @@
+<p align="center">
+  <a href="https://honkdb.com"><img src="assets/banner.webp" width="880" alt="The HonkDB goose runs over a field of dots. Beside it: a database in one file, for people, small businesses and agents"></a>
+</p>
+
+# HonkDB
+
+<p align="center">
+  <a href="https://honkdb.com"><b>Website</b></a> ·
+  <a href="https://honkdb.com/download"><b>Download</b></a> ·
+  <a href="https://honkdb.com/docs/start"><b>Start</b></a> ·
+  <a href="https://honkdb.com/docs"><b>Documents</b></a> ·
+  <a href="https://honkdb.com/sdk"><b>SDKs</b></a> ·
+  <a href="https://honkdb.com/docs/mcp"><b>Agents</b></a> ·
+  <a href="https://honkdb.com/docs/security"><b>Security</b></a>
+</p>
+
+<p align="center">
+  <a href="#state-of-the-project"><img src="https://img.shields.io/badge/state-before%201.0-d98a1f" alt="State: before version 1.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache%202.0-3f70f2" alt="Licence: Apache 2.0"></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-1.89%20or%20later-9c6b43" alt="Rust 1.89 or later"></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/unsafe-forbidden-262b42" alt="Unsafe code is forbidden in the workspace"></a>
+</p>
+
+HonkDB keeps your customers, orders and bills together in one file, and answers questions about them. You can use it
+as a desktop app, from the command line, from your own program, or through an AI agent. For one computer, there is no
+server to install and nothing to configure.
+
+![The records of a shop in the desktop app, with one order open](docs/screenshots/records.png)
+
+| You want to | Use | Read |
+| --- | --- | --- |
+| look at data, change it, import a spreadsheet and see charts | the desktop app | [Start](https://honkdb.com/docs/start) |
+| work in a terminal or a script | the command `honk` | [Commands](https://honkdb.com/docs/commands) |
+| let an agent read your data | `honk mcp` | [The MCP server](https://honkdb.com/docs/mcp) |
+| share the data with programs and other computers | `honk serve` | [The server](https://honkdb.com/docs/server) |
+| let people work in a browser | `honk web` | [The web app](https://honkdb.com/docs/web) |
+| use it from your program | an [SDK](#sdks) | [SDKs](https://honkdb.com/sdk) |
+
+## Try it
+
+[honkdb.com/download](https://honkdb.com/download) lists the files of each release with their checksums. To build
+HonkDB from the source code, you need [Rust](https://rustup.rs). The first build takes some minutes:
+
+```bash
+git clone https://github.com/Alexander-Tyagunov/HonkDB.git && cd HonkDB
+```
+
+Start the app, and select **Create a demo shop**:
+
+```bash
+cargo run --release -p honk-app
+```
+
+Or install the command and make the same shop, with about 100,000 records:
+
+```bash
+cargo install --locked --path crates/honk-cli
+```
+
+```bash
+honk demo shop.honk
+```
+
+[Start](docs/start.md) takes about ten minutes, from two small tables to a connected agent.
+
+## Ask a question
+
+A query reads from left to right. Each `|` gives the rows to the next step. The dot in `customer.country` goes from an
+order to its customer, so you write no join:
+
+```text
+orders | where status = "paid" | group customer.country | agg revenue = sum(total) | sort -revenue | take 3
+```
+
+| customer.country | revenue |
+| --- | ---: |
+| US | 474289.73 |
+| UK | 308034.44 |
+| DE | 296076.36 |
+
+This is the answer from the demo shop. HonkDB took the paid orders from an index and read 7,825 of the 31,500 orders.
+The app shows the number of rows after each step, and a click on a step shows its rows.
+
+![A query and its steps in the desktop app](docs/screenshots/query.png)
+
+The language is HonkQuery. [Learn HonkQuery](https://honkdb.com/docs/query-guide) starts with the first query, and
+[the reference](https://honkdb.com/docs/query-reference) has each step, operator and function.
+
+## Import and see charts
+
+Drop an Excel, CSV or JSON file on the window. HonkDB finds the tabs, the names and the types, and suggests which tab
+goes to which collection. It cleans dates, money and names on the way, and keeps the steps as a recipe for the next
+file. All of the file is saved, or nothing. See [Import and export](https://honkdb.com/docs/import).
+
+![The import of a workbook with three tabs](docs/screenshots/import.png)
+
+**Charts** draws the charts of a collection without any setup, flat or as blocks in 3D:
+
+| Flat | Blocks |
+| --- | --- |
+| ![Charts of the orders](docs/screenshots/charts.png) | ![The same chart as blocks in 3D](docs/screenshots/blocks.png) |
+
+## Connect an agent
+
+For Claude Code, with the complete path of your file:
+
+```bash
+claude mcp add shop -- honk mcp /path/to/shop.honk
+```
+
+The agent can only read until you add `--allow-writes`. A wrong name in a query comes back with a hint that the agent
+can use:
+
+```json
+{"error":{"code":"unknown_name","message":"unknown field 'statsu'","hint":"did you mean 'status'?","start":15,"end":21}}
+```
+
+**What the agent reads goes to the service that runs its model.** [The MCP server](https://honkdb.com/docs/mcp) has the
+tools, the rights and the limits.
+
+**Memory.** A person or an agent saves a rule beside the records that it explains, and the next agent finds it. The form
+of this part can still change:
+
+```bash
+honk memory remember shop.honk 'refund rule' 'We refund an order for 14 days after the delivery.' --about orders --also 'money back, return' --pinned
+```
+
+```bash
+honk memory recall shop.honk 'can a customer get the money back?'
+```
+
+[Memory](https://honkdb.com/docs/memory) explains the notes, and [the mathematics of a recall](docs/memory-search.md)
+says what is proven about the search and what we only measured.
+
+## Share it
+
+`honk serve shop.honk` gives one file to many programs and agents over HTTP and MCP. It listens only on
+`127.0.0.1:7600` until you choose another address, which needs TLS.
+
+- **People** sign in with one password for all their databases, and **apps** get a token. A role can limit each of them
+  to some collections or records. See [People and apps](https://honkdb.com/docs/users).
+- **Live views** show charts that update themselves to people without an account, at a port of their own. See
+  [Live views](https://honkdb.com/docs/live-views).
+- **Website content** keeps the pages, pictures and versions of a website, and writes the site to a folder. The form of
+  this part can still change. See [Website content](https://honkdb.com/docs/website).
+- **In a cloud**, there are guides for [Google Cloud](https://honkdb.com/docs/deploy-gcp),
+  [AWS](https://honkdb.com/docs/deploy-aws) and [Azure](https://honkdb.com/docs/deploy-azure).
+  [The table below](#state-of-the-project) says which ones were tried.
+
+## SDKs
+
+Each SDK is a client for `honk serve`. It sends a value apart from the text of the query, and checks the certificate of
+the server.
+
+| Language | Needs | Repository | Page |
+| --- | --- | --- | --- |
+| Python | Python 3.11 or later | [honkdb-python](https://github.com/Alexander-Tyagunov/honkdb-python) | [honkdb.com/sdk/python](https://honkdb.com/sdk/python) |
+| JavaScript and TypeScript | Node.js 22.24, 24.24 or 26.15.1, or a later patch of these. Not for a browser | [honkdb-js](https://github.com/Alexander-Tyagunov/honkdb-js) | [honkdb.com/sdk/javascript](https://honkdb.com/sdk/javascript) |
+| Go | Go 1.26.12 or a later 1.26, or 1.27.5 or later | [honkdb-go](https://github.com/Alexander-Tyagunov/honkdb-go) | [honkdb.com/sdk/go](https://honkdb.com/sdk/go) |
+| Java | Java 17 or later | [honkdb-java](https://github.com/Alexander-Tyagunov/honkdb-java) | [honkdb.com/sdk/java](https://honkdb.com/sdk/java) |
+| Rust | Rust 1.85 or later, and a C compiler | [honkdb-rust](https://github.com/Alexander-Tyagunov/honkdb-rust) | [honkdb.com/sdk/rust](https://honkdb.com/sdk/rust) |
+
+For another language, use [the HTTP API](https://honkdb.com/docs/api). Its description for programs is
+[openapi.yaml](docs/api/openapi.yaml).
+
+## Keep your data safe
+
+| Task | Command |
+| --- | --- |
+| Copy the database and check all of the copy | `honk backup shop.honk copy.honk` |
+| Go back to a copy, after a check of it | `honk restore copy.honk shop.honk --replace` |
+| Look for damage in the complete file | `honk check shop.honk` |
+| See who changed what | `honk history shop.honk` |
+| Take change 12 back | `honk undo shop.honk 12` |
+
+One program at a time can open a file, so close the app before you use a command. The history is not a backup:
+[Back up and restore](https://honkdb.com/docs/backup) has the steps.
+
+## How it works
+
+```mermaid
+flowchart LR
+    app["Desktop app"] --> core
+    cli["honk"] --> core
+    mcp["honk mcp"] --> core
+    sdk["SDKs, agents, web app"] --> serve["honk serve"] --> core
+    core["Collections, links, indexes, HonkQuery"] --> store["B+tree, commits, snapshots"] --> file[("shop.honk")]
+```
+
+- **A commit.** The writer never changes a page that a reader can reach. It writes new pages, syncs, writes one of two
+  meta pages, and syncs again. After a crash, the file has the last complete commit or the one before it.
+- **The test of this.** A simulation cuts the power at each step, with lost, torn and reordered writes, and opens the
+  file again.
+- **Readers** work on one snapshot and do not wait for the writer. There is one writer at a time.
+- **The storage** uses only the standard library of Rust. All crates of this repository forbid `unsafe` code.
+
+[File format](docs/format.md) has each byte of the file, and
+[Parallel use and crashes](https://honkdb.com/docs/parallel-use) says when a write is safe.
+
+### Speed
+
+| Task | Time | Conditions |
+| --- | ---: | --- |
+| Read a record by its id | 0.3 µs | in the process, demo shop, Mac with Apple silicon |
+| Add up 31,500 orders | 2 ms | the same |
+| Read a record by its id through the server | 0.14&nbsp;ms | median, same machine, in a Linux container |
+| Open a file of 10 GB | 0.6 ms | with 1 GB of memory, in a container, the file was in use just before |
+
+These are measurements on one computer, and not a guarantee for yours. `scripts/check-all.sh speed` repeats the first
+two, `scripts/check-all.sh large` the last one, and `crates/honk-cli/tests/load.rs` the third one.
+[Release-ready](docs/release-ready.md#6-speed) has all numbers with their limits.
+
+## State of the project
+
+HonkDB is before version 1.0, so the API, the commands and the file format can still change. [Changes](CHANGELOG.md)
+says what to do then. Try it with a copy of your data first.
+
+| Part | State |
+| --- | --- |
+| macOS on Apple silicon | all tests ran on a real Mac |
+| Linux on ARM and x86-64 | all tests ran in containers, x86-64 in emulation |
+| Windows | **not tested** |
+| Google Cloud | tried with sample data in December 2026 |
+| AWS and Azure | the guides are there, and **nobody has tried them in an account** |
+| Encryption of the file | **experimental**. No cryptographer has reviewed it |
+| Memory and website content | drafts, their form can change |
+| Replication and automatic failover | not there. One machine holds the data, so keep [backups](https://honkdb.com/docs/backup) on another one |
+
+[Release-ready](docs/release-ready.md) lists each requirement with its proof and its state.
+[Limits](https://honkdb.com/docs/limits) has the largest file, record and query, each with its test.
+
+## Security
+
+Write to security@honkdb.com, and do not open a public issue. [SECURITY.md](SECURITY.md) says what HonkDB protects,
+against what, and what stays your task.
+
+## Work on HonkDB
+
+| Folder | What is in it |
+| --- | --- |
+| [`crates/honk-store`](crates/honk-store) | pages, B+tree, commits and snapshots |
+| [`crates/honk-core`](crates/honk-core) | collections, records, links, indexes, HonkQuery and the memory |
+| [`crates/honk-import`](crates/honk-import) | the import of Excel, CSV and JSON, and the demo shop |
+| [`crates/honk-app`](crates/honk-app) | the desktop app |
+| [`crates/honk-cli`](crates/honk-cli) | the command `honk`, the server, the web app and the MCP server |
+| [`docs`](docs/README.md) | all documents. An agent reads them through [llms.txt](https://honkdb.com/llms.txt) |
+| [`fuzz`](fuzz) | fuzz targets for files, queries, imports, notes, patterns and pictures |
+
+[CONVENTIONS.md](CONVENTIONS.md) has the rules for the code. This runs the format, the linter and all tests:
+
+```bash
+cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+```
+
+## Licence
+
+[Apache 2.0](LICENSE)

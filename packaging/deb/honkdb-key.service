@@ -1,0 +1,50 @@
+[Unit]
+Description=Load the key of the HonkDB database
+Documentation=https://github.com/Alexander-Tyagunov/HonkDB
+Wants=network-online.target
+After=network-online.target
+Before=honkdb.service
+# With a condition, the server would start without the key.
+AssertPathExists=/etc/honkdb/key.conf
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=10min
+User=honkdb-key
+# The server reads the key through this group, but cannot change it.
+Group=honkdb
+UMask=0077
+# systemd deletes this folder when the service stops.
+RuntimeDirectory=honkdb-key
+RuntimeDirectoryMode=0750
+# Only root can open /etc/honkdb. systemd gives this file to the service.
+LoadCredential=key.conf:/etc/honkdb/key.conf
+Environment=HOME=/tmp
+ExecStart=/usr/lib/honkdb/key
+InaccessiblePaths=/var/lib/honkdb /var/lib/honkdb-backup -/etc/honkdb
+
+# A program from a snap does not run with these limits.
+CapabilityBoundingSet=
+LockPersonality=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+
+[Install]
+# After "systemctl enable", the server does not start without the key.
+RequiredBy=honkdb.service

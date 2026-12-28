@@ -1,0 +1,40 @@
+[package]
+name = "honk-app"
+description = "The HonkDB desktop app: browse, query, import and analyze"
+version.workspace = true
+edition.workspace = true
+# egui needs a newer compiler than the engine.
+rust-version = "1.95"
+license.workspace = true
+publish = false
+repository.workspace = true
+
+[dependencies]
+honk-core.workspace = true
+honk-import.workspace = true
+honk-docs.workspace = true
+honk-meaning.workspace = true
+honk-plot.workspace = true
+honk-views.workspace = true
+anyhow.workspace = true
+bytemuck.workspace = true
+eframe.workspace = true
+egui-phosphor.workspace = true
+jiff = { workspace = true, features = ["tz-system", "tzdb-bundle-always"] }
+egui_extras.workspace = true
+rfd.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+honk-store.workspace = true
+rust_xlsxwriter.workspace = true
+egui_kittest.workspace = true
+
+# The tests use the false `ssh` of honk-cli.
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { workspace = true, features = ["pty"] }
+
+[lints]
+workspace = true

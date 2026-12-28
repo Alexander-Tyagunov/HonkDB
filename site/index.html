@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HonkDB, a database in one file</title>
+<meta name="description" content="HonkDB is a small, fast database for people, small businesses and AI agents. It keeps your data in one file and needs no server.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#111110" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F6F5F3" media="(prefers-color-scheme: light)">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="img/icon-180.png">
+<link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="boot.js"></script>
+<script src="main.js" type="module"></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip the animation</a>
+<header class="top">
+  <a class="name" href="#top"><img src="img/icon.svg" width="32" height="32" alt="">HonkDB</a>
+  <nav aria-label="Main">
+    <a href="download.html">Download</a>
+    <a href="docs.html">Docs</a>
+    <a href="sdk.html">SDKs</a>
+    <a href="tools.html">Agents</a>
+    <a href="#cloud">Cloud</a>
+  </nav>
+</header>
+<main id="top">
+  <div class="stage">
+    <div class="view" aria-hidden="true"><canvas></canvas><div class="tags"></div></div>
+    <section class="step hero">
+      <div class="words">
+        <h1>A database in one file</h1>
+        <p>Keep your customers, orders and bills together, and ask questions about them. You can use HonkDB as an app, from the command line, or through an AI agent. There is no server to set up.</p>
+        <p class="actions"><a class="press" href="download.html">Download</a> <a href="#orders">See how a question works</a></p>
+      </div>
+      <picture class="photo">
+        <source srcset="img/step-0-dark.webp" media="(prefers-color-scheme: dark)">
+        <img src="img/step-0-light.webp" width="1600" height="1000" loading="lazy" alt="The HonkDB goose, with raised wings and a blue bandana, is a cloud of small dots in front of mountains of dots.">
+      </picture>
+    </section>
+    <section class="step" id="orders">
+      <div class="words">
+        <h2>Each dot is one order</h2>
+        <p>These are the 31,500 orders of the demo shop that comes with HonkDB. A higher dot is an order with a larger total. Which country brings in the most money?</p>
+        <ol class="query">
+          <li class="new"><code>orders</code> <span>31,500 rows</span></li>
+        </ol>
+      </div>
+      <picture class="photo">
+        <source srcset="img/step-1-dark.webp" media="(prefers-color-scheme: dark)">
+        <img src="img/step-1-light.webp" width="1600" height="1000" loading="lazy" alt="Mountains of 31,500 dots, one for each order.">
+      </picture>
+    </section>
+    <section class="step">
+      <div class="words">
+        <h2>Keep the paid ones</h2>
+        <p>A question is a line of short steps, and each one hands its rows to the next. This step keeps the orders with the status paid and drops the others.</p>
+        <ol class="query">
+          <li><code>orders</code> <span>31,500 rows</span></li>
+          <li class="new"><code>| where status = "paid"</code> <span>7,825 rows</span></li>
+        </ol>
+      </div>
+      <picture class="photo">
+        <source srcset="img/step-2-dark.webp" media="(prefers-color-scheme: dark)">
+        <img src="img/step-2-light.webp" width="1600" height="1000" loading="lazy" alt="Most dots are gone. The 7,825 paid orders still show the mountains.">
+      </picture>
+    </section>
+    <section class="step">
+      <div class="words">
+        <h2>Add them up by country</h2>
+        <p>The country is stored with the customer. The dot in <code>customer.country</code> goes from the order to its customer, so you write no join.</p>
+        <ol class="query">
+          <li><code>orders</code> <span>31,500 rows</span></li>
+          <li><code>| where status = "paid"</code> <span>7,825 rows</span></li>
+          <li class="new"><code>| group customer.country | agg revenue = sum(total)</code> <span>8 rows</span></li>
+        </ol>
+      </div>
+      <picture class="photo">
+        <source srcset="img/step-3-dark.webp" media="(prefers-color-scheme: dark)">
+        <img src="img/step-3-light.webp" width="1600" height="1000" loading="lazy" alt="The paid orders stand as eight round columns of dots, one for each country.">
+      </picture>
+    </section>
+    <section class="step answer">
+      <div class="words">
+        <h2>The US brought in the most</h2>
+        <p>474,289.73 from 2,211 paid orders. To find that, HonkDB used an index on the status and never read the other 23,675 orders.</p>
+        <ol class="query">
+          <li><code>orders</code> <span>31,500 rows</span></li>
+          <li><code>| where status = "paid"</code> <span>7,825 rows</span></li>
+          <li><code>| group customer.country | agg revenue = sum(total)</code> <span>8 rows</span></li>
+          <li class="new"><code>| sort -revenue</code> <span>8 rows</span></li>
+        </ol>
+        <table class="for-readers">
+          <caption>Revenue of paid orders by country</caption>
+          <tbody>
+            <tr><th scope="row">US</th> <td>474,289.73</td></tr>
+            <tr><th scope="row">UK</th> <td>308,034.44</td></tr>
+            <tr><th scope="row">DE</th> <td>296,076.36</td></tr>
+            <tr><th scope="row">FR</th> <td>197,275.39</td></tr>
+            <tr><th scope="row">SE</th> <td>107,420.86</td></tr>
+            <tr><th scope="row">ES</th> <td>105,379.41</td></tr>
+            <tr><th scope="row">JP</th> <td>100,876.33</td></tr>
+            <tr><th scope="row">BR</th> <td>96,381.48</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <picture class="photo">
+        <source srcset="img/step-4-dark.webp" media="(prefers-color-scheme: dark)">
+        <img src="img/step-4-light.webp" width="1600" height="1000" loading="lazy" alt="Eight columns from high to low. The first one, for the US, is red.">
+      </picture>
+    </section>
+  </div>
+
+  <div class="after" id="content">
+    <section class="pair">
+      <div class="words">
+        <h2>Bring your spreadsheet</h2>
+        <p>Drop an Excel, CSV or JSON file on the window. HonkDB finds the tabs that hold data, the row with the column names, and the type of each column. It suggests where each tab should go.</p>
+        <p>You can change every step before you import. If one row fails, nothing is saved, and the error names the tab and the row. Next month, use the same steps for the new file.</p>
+        <p><a href="docs/import.html">Import and export</a></p>
+      </div>
+      <img src="img/app-import.webp" width="1600" height="806" loading="lazy" alt="The import page of the app. It shows the tab Bills 2026 of an Excel file, with a type for each column and a list of cleaning steps.">
+    </section>
+    <section class="pair wide">
+      <div class="words">
+        <h2>Charts are already there</h2>
+        <p>A collection is a table, such as customers or orders. Open one and select Charts. The app draws the charts that fit its columns, and writes above each one what it shows. Click a bar to see its records.</p>
+      </div>
+      <picture>
+        <source srcset="img/app-charts-dark.webp" media="(prefers-color-scheme: dark)">
+        <img src="img/app-charts-light.webp" width="1600" height="1049" loading="lazy" alt="A chart in the app with the title: Shipped leads, with its peak in Nov 2026. The bars are gray, and the highest one is red.">
+      </picture>
+    </section>
+
+    <section class="agents" id="agents">
+      <div class="words">
+        <h2>Agents ask the same way you do</h2>
+        <p>One command connects Claude Code or another agent that supports MCP. The agent sees the collections, their links and the query language, HonkQuery. It can only read until you allow it to write.</p>
+        <pre class="command"><code>claude mcp add shop -- honk mcp /path/to/my.honk</code></pre>
+        <p>An agent that makes a typing error gets a hint it can act on. This is a real answer from the demo shop.</p>
+        <p><a href="docs/mcp.html">The MCP server</a> has the tools, the rights and the limits.</p>
+      </div>
+      <dl class="talk">
+        <dt>The agent asks</dt>
+        <dd><code>orders | where <mark>statsu</mark> = "paid"</code></dd>
+        <dt>HonkDB answers</dt>
+        <dd><code>unknown field 'statsu'</code> <code>did you mean 'status'?</code></dd>
+        <dt>The agent asks again</dt>
+        <dd><code>orders | where status = "paid" | agg n = count()</code></dd>
+        <dt>HonkDB answers</dt>
+        <dd><code>7825</code></dd>
+      </dl>
+    </section>
+
+    <section class="know">
+      <div class="words">
+        <h2>What one agent learns, the next one knows</h2>
+        <p>Notes live in the database file, beside the records that they explain. A person or an agent writes a rule once, and each agent that asks later gets it. The search compares words and, for English, the meaning. The numbers for the meaning are made on your computer, so no text leaves it for that. The memory is a draft: its form can still change.</p>
+      </div>
+      <div class="three">
+        <div>
+          <h3>Remember</h3>
+          <p>The owner saves a rule about the orders.</p>
+          <pre class="command"><code>honk memory remember shop.honk 'refund rule' 'We refund an order for 14 days after the delivery.' --about orders --also 'money back, return' --pinned</code></pre>
+          <p><a href="docs/memory-guide.html">Give an app and its agents a memory</a></p>
+        </div>
+        <div>
+          <h3>Cite</h3>
+          <p>An agent that says "order 17 is shipped" can name the record, its fields and the time. Paste the citation into the app, and the record opens.</p>
+          <pre class="command"><code>[orders 17](#record/orders/17?fields=status,total&amp;at=2026-12-27T18:45:02.032Z&amp;change=4)</code></pre>
+          <p><a href="docs/mcp.html#cite-a-record-or-a-query">Cite a record or a query</a></p>
+        </div>
+        <div>
+          <h3>Take back</h3>
+          <p>The history shows who changed a record, when and why. It keeps the values from before for 90 days, or for a time that you choose.</p>
+          <pre class="command"><code>{"change":5,"by":"agent","reason":"Customer returned it within 14 days","before":{"status":"shipped"},"after":{"status":"refunded"}}</code></pre>
+          <p><a href="docs/server.html#history-and-undo">History and undo</a></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="sdks" id="sdks">
+      <div class="words">
+        <h2>Use it from your program</h2>
+        <p><code>honk serve</code> shares one file with your team, your website and your agents. A person signs in with one password for all databases, and an app gets a token. A role can limit each of them to some collections or to their own records. <a href="docs/users.html">People and apps</a></p>
+        <p>There are clients for five languages. The page of each one has the command to install it.</p>
+        <p><a href="sdk.html">All SDKs</a></p>
+      </div>
+      <div class="langs">
+        <details name="language" open>
+          <summary>Python</summary>
+          <pre class="command"><code tabindex="0">import os
+from decimal import Decimal
+
+import honkdb
+
+with honkdb.Client("http://127.0.0.1:7600", os.environ["HONK_TOKEN"]) as db:
+    result = db.query(
+        "products | where price &gt; $least | sort -price | take 3 | select name, price",
+        {"least": Decimal("5.00")},
+    )
+    for name, price in result:
+        print(name, price)</code></pre>
+          <p><a href="sdk/python.html">Python client</a></p>
+        </details>
+        <details name="language">
+          <summary>JavaScript and TypeScript</summary>
+          <pre class="command"><code tabindex="0">import { Client, Param } from "honkdb";
+
+const db = new Client("http://127.0.0.1:7600", process.env.HONK_TOKEN);
+const result = await db.query(
+  "products | where price &gt; $least | sort -price | take 3 | select name, price",
+  { least: new Param("decimal", "5.00") },
+);
+for (const [name, price] of result.rows) console.log(name, price);
+await db.close();</code></pre>
+          <p><a href="sdk/javascript.html">JavaScript and TypeScript client</a></p>
+        </details>
+        <details name="language">
+          <summary>Go</summary>
+          <pre class="command"><code tabindex="0">db, err := honkdb.New("http://127.0.0.1:7600", os.Getenv("HONK_TOKEN"))
+if err != nil {
+	log.Fatal(err)
+}
+defer db.Close()
+least, err := honkdb.ParseDecimal("5.00")
+if err != nil {
+	log.Fatal(err)
+}
+result, err := db.Query(context.Background(), honkdb.Query{
+	Text:   "products | where price &gt; $least | sort -price | select name, price",
+	Params: map[string]any{"least": least},
+})
+if err != nil {
+	log.Fatal(err)
+}
+for _, row := range result.Rows {
+	fmt.Println(row[0], row[1])
+}</code></pre>
+          <p><a href="sdk/go.html">Go client</a></p>
+        </details>
+        <details name="language">
+          <summary>Java</summary>
+          <pre class="command"><code tabindex="0">try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {
+    Result result = db.query("products | where price &gt; $least | sort -price | select name, price",
+            Map.of("least", new BigDecimal("5.00")));
+    for (List&lt;Object&gt; row : result.rows()) {
+        System.out.println(row.get(0) + " " + row.get(1));
+    }
+}</code></pre>
+          <p><a href="sdk/java.html">Java client</a></p>
+        </details>
+        <details name="language">
+          <summary>Rust</summary>
+          <pre class="command"><code tabindex="0">let db = Client::new(&amp;std::env::var("HONK_URL")?, &amp;std::env::var("HONK_TOKEN")?)?;
+let least: Decimal = "5.00".parse()?;
+let text = "products | where price &gt; $least | sort -price | select name, price";
+let result = db.query(&amp;Query::new(text).param("least", least))?;
+for record in result.records()? {
+    if let (Some(name), Some(price)) = (record.get("name"), record.get("price")) {
+        println!("{} {}", name.as_str().unwrap_or("?"), price.as_decimal().unwrap_or_default());
+    }
+}</code></pre>
+          <p><a href="sdk/rust.html">Rust client</a></p>
+        </details>
+      </div>
+    </section>
+
+    <section class="cloud" id="cloud">
+      <div class="words">
+        <h2>Put it in your cloud</h2>
+        <p>One command makes a machine, a separate disk, a private network and a backup each hour. It first shows what it will make, and starts only after you write the name of the database. Nobody can reach the database from the internet.</p>
+        <p>The machine costs money from the first hour. The command is part of the <a href="https://github.com/Alexander-Tyagunov/HonkDB">source code</a>, so start with a copy of it.</p>
+      </div>
+      <ol class="ways">
+        <li><h3>Google Cloud</h3><p>The command made a machine there on 27 December 2026, with sample data.</p>
+          <pre class="command"><code>packaging/cloud/create-gcp.sh shop target/release-*/honkdb_*_arm64.deb --project MY-PROJECT --plan</code></pre>
+          <p><a href="docs/deploy-gcp.html">Guide for Google Cloud</a></p></li>
+        <li><h3>AWS</h3><p>Nobody has run this one on AWS yet. Start with sample data.</p>
+          <pre class="command"><code>packaging/cloud/create-aws.sh shop target/release-*/honkdb_*_arm64.deb --region us-east-1 --plan</code></pre>
+          <p><a href="docs/deploy-aws.html">Guide for AWS</a></p></li>
+        <li><h3>Azure</h3><p>There is no command for Azure. The guide has each step, and nobody has tried it on Azure yet.</p>
+          <p><a href="docs/deploy-azure.html">Guide for Azure</a></p></li>
+        <li><h3>Let an agent do it</h3><p>Open your agent in the folder of the source code and give it this text.</p>
+          <pre class="command"><code>Read docs/deploy.md and docs/deploy-gcp.md. Build the package, run create-gcp.sh with --plan, and show me the plan with its cost. Do not make anything in my account before I say yes.</code></pre></li>
+      </ol>
+    </section>
+
+    <section class="speed" id="speed">
+      <div class="words">
+        <h2>How fast it is</h2>
+        <p>We measured these on a Mac with Apple silicon, two of them in a Linux container on it. The tests are in the source code, so you can repeat them with a copy of it.</p>
+      </div>
+      <table>
+        <thead><tr><th scope="col">Task</th><th scope="col">Time</th><th scope="col">Conditions</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Read one record by its number</th><td>0.3 µs</td><td>Inside a Rust program, demo shop</td></tr>
+          <tr><th scope="row">Add up 31,500 orders</th><td>2 ms</td><td>Inside a Rust program, demo shop</td></tr>
+          <tr><th scope="row">Read one record through the server</th><td>0.14 ms</td><td>Median, same machine, in a container</td></tr>
+          <tr><th scope="row">Open a 10 GB database</th><td>0.6 ms</td><td>1 GB of memory, in a container, file used just before</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="pair text">
+      <div class="words">
+        <h2>If the power goes out</h2>
+        <p>A change is on the disk before HonkDB says that it is saved. A test simulates a power cut at each step of a save and then opens the file again. The file must hold the last complete save or the one before it.</p>
+        <p><a href="docs/parallel-use.html">Parallel use and crashes</a></p>
+      </div>
+      <div class="words">
+        <h2>If you need the old state</h2>
+        <p><code>honk backup</code> copies the database while others write to it, and reads the copy again before it gives the file its name. A restore checks the copy first, and replaces a database only when you say so.</p>
+        <p><a href="docs/backup.html">Back up and restore</a></p>
+      </div>
+    </section>
+
+    <section class="limits">
+      <div class="words">
+        <h2>What is missing today</h2>
+        <p>HonkDB is young. Before version 1.0, a new version can change commands, names and the answers of the server. <a href="docs/changes.html">Changes</a> says what to do.</p>
+        <p>Before you store real data, read <a href="#security">what HonkDB does not protect</a>.</p>
+      </div>
+      <ul>
+        <li>Apple has not checked the app, so a Mac asks you before its first start. <a href="download.html">Download</a> has the files for each system.</li>
+        <li>One program at a time can open a file. To share it, use the server.</li>
+        <li>One machine holds the data. If its disk is lost, so is everything since your last backup.</li>
+        <li>The page <a href="docs/limits.html">Limits</a> has the largest file, record, query and import, each with its test.</li>
+      </ul>
+    </section>
+
+    <section class="limits" id="security">
+      <div class="words">
+        <h2>What HonkDB does not protect</h2>
+        <p>These are the main limits. The page <a href="docs/security.html">Security</a> has the full list.</p>
+      </div>
+      <ul>
+        <li>The file is not encrypted unless you choose it. The encryption is experimental, because no cryptography specialist has reviewed it. Use the disk encryption of your computer too.</li>
+        <li>Users and roles work only through the server. A person who has the file itself can read all of it if it is not encrypted, and can change it.</li>
+        <li>A file from another person can have triggers and scheduled actions that change your records. <code>honk describe</code> shows them.</li>
+        <li>An agent can obey text that somebody wrote into a record. Let it write only when you trust the data.</li>
+        <li>What an agent reads goes to the company that runs its model.</li>
+        <li>HonkDB does not look for viruses in the files that you store.</li>
+        <li>A deleted record stays in the history for a time. <code>honk purge</code> removes it from the history, but not from your backups.</li>
+      </ul>
+    </section>
+
+    <section class="start" id="start">
+      <img src="img/goose.webp" width="720" height="655" loading="lazy" alt="">
+      <div class="words">
+        <h2>Try the demo shop</h2>
+        <p>The app has a shop with 31,500 orders, so you can ask questions before you bring your own data.</p>
+        <ol>
+          <li><p><a href="download.html">Download</a> HonkDB. Start the app, then select <strong>Create a demo shop</strong>. In a terminal, this command makes the same shop.</p><pre class="command"><code>honk demo shop.honk</code></pre></li>
+          <li><p>Select <strong>Ask a query</strong> and paste the question from this page.</p><pre class="command"><code>orders | where status = "paid" | group customer.country | agg revenue = sum(total) | sort -revenue</code></pre></li>
+          <li><p>Go on with your own data: <a href="docs/start.html">Start</a> takes about ten minutes.</p></li>
+        </ol>
+      </div>
+    </section>
+  </div>
+</main>
+<footer>
+  <div class="foot">
+    <nav aria-label="Learn"><p>Learn</p><ul>
+      <li><a href="docs/start.html">Start</a></li>
+      <li><a href="docs/install.html">Install</a></li>
+      <li><a href="docs/query-guide.html">Learn HonkQuery</a></li>
+      <li><a href="docs.html">All documents</a></li></ul></nav>
+    <nav aria-label="Build"><p>Build</p><ul>
+      <li><a href="sdk.html">SDKs</a></li>
+      <li><a href="docs/api.html">HTTP API</a></li>
+      <li><a href="tools.html">Agents and tools</a></li>
+      <li><a href="docs/deploy.html">Install in a cloud</a></li></ul></nav>
+    <nav aria-label="Get it"><p>Get it</p><ul>
+      <li><a href="download.html">Download</a></li>
+      <li><a href="docs/changes.html">Changes</a></li>
+      <li><a href="https://github.com/Alexander-Tyagunov/HonkDB">Source code</a></li></ul></nav>
+    <nav aria-label="For agents"><p>For agents</p><ul>
+      <li><a href="llms.txt">llms.txt</a></li>
+      <li><a href="llms-full.txt">llms-full.txt</a></li>
+      <li><a href="docs/docs.json">docs.json</a></li></ul></nav>
+    <nav aria-label="Before you rely on it"><p>Before you rely on it</p><ul>
+      <li><a href="docs/security.html">Security</a></li>
+      <li><a href="docs/limits.html">Limits</a></li></ul></nav>
+  </div>
+  <p>HonkDB has the Apache 2.0 licence. This website sets no cookies and loads nothing from other sites. If you select the button below, your browser stores your choice.</p>
+  <button class="motion" type="button">Show still pictures</button>
+</footer>
+</body>
+</html>

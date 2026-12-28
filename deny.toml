@@ -1,0 +1,65 @@
+# The policy for dependencies. Run `cargo deny check`.
+
+[graph]
+all-features = true
+
+[advisories]
+unmaintained = "all"
+# A new advisory stops the build. Each exception needs a reason and an end date. On that date, remove
+# the library or decide again.
+ignore = [
+    { id = "RUSTSEC-2026-0370", reason = "until 2027-03-31. zvariant: no known defect, Linux accessibility of egui" },
+    { id = "RUSTSEC-2026-0371", reason = "until 2027-03-31. zbus_names: no known defect, Linux accessibility of egui" },
+    { id = "RUSTSEC-2026-0372", reason = "until 2027-03-31. zvariant_derive: no known defect, as zvariant" },
+    { id = "RUSTSEC-2026-0724", reason = "until 2027-03-31. zbus: a local program can cut the Linux app off from the screen reader, and reaches no data. accesskit_unix needs zbus 5" },
+]
+
+[licenses]
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "MIT",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+# The MCP library as a client, with OAuth or with a program that it starts is not for a server.
+deny = [
+    { crate = "oauth2", reason = "the server has its own tokens" },
+    { crate = "reqwest", reason = "the program never opens a connection to another server" },
+    { crate = "process-wrap", reason = "the program starts no MCP server" },
+]
+
+[[bans.features]]
+crate = "rmcp"
+exact = true
+allow = [
+    "base64",
+    "schemars",
+    "server",
+    "server-side-http",
+    "tower",
+    "transport-async-rw",
+    "transport-streamable-http-server",
+    "transport-streamable-http-server-session",
+    "transport-worker",
+    "uuid",
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

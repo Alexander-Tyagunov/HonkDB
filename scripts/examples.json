@@ -1,0 +1,15 @@
+[
+  {"page": "docs/tasks.md", "command": "honk demo shop.honk"},
+  {"page": "docs/tasks.md", "command": "honk query shop.honk 'orders | where placed >= today() - 30 | group status | agg count(), sum(total)'"},
+  {"page": "docs/tasks.md", "command": "honk query shop.honk 'orders | group month = month(placed) | agg revenue = sum(total) | sort -month | take 3'"},
+  {"page": "docs/tasks.md", "command": "honk query shop.honk 'items | group product.name | agg sold = sum(quantity) | sort -sold | take 3'"},
+  {"page": "docs/tasks.md", "command": "honk query shop.honk 'customers | where not has(orders) | select name, email'"},
+  {"page": "docs/tasks.md", "command": "honk export shop.honk 'orders | where status = \"paid\" | select id, customer.name, total' --output paid.xlsx"},
+  {"page": "docs/tasks.md", "command": "honk export shop.honk customers --output customers.xlsx"},
+  {"page": "docs/tasks.md", "command": "honk backup shop.honk before-change.honk"},
+  {"page": "docs/tasks.md", "command": "honk import shop.honk customers.xlsx --into customers --update-by id"},
+  {"page": "docs/tasks.md", "command": "honk history shop.honk customers 1"},
+  {"page": "docs/tasks.md", "command": "honk query shop.honk 'customers as of change 2 | where id = 1'"},
+  {"page": "docs/tasks.md", "command": "honk history shop.honk --limit 5"},
+  {"page": "docs/tasks.md", "command": "honk check shop.honk"}
+]
