@@ -11,6 +11,10 @@ on:
         description: What to build
         type: choice
         options: [windows, linux, macos]
+      commit:
+        description: For windows, the full hash of another commit to test and build, such as that of a release
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -33,6 +37,7 @@ jobs:
         run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       # Without the desktop app, which is not in the files for Windows.
       - name: Test
@@ -51,7 +56,36 @@ jobs:
         run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
+      # Git Bash on this computer has no "shasum" and no "unzip". They are outside the source code, so that the script of an
+      # earlier commit can use them too.
+      - name: Make the two tools that the scripts need
+        run: |
+          tools=$(cygpath -u "$RUNNER_TEMP")/tools
+          mkdir "$tools"
+          cat >"$tools/shasum" <<'END'
+          #!/bin/sh
+          test "$1 $2" = "-a 256" || exit 2
+          shift 2
+          exec sha256sum "$@"
+          END
+          cat >"$tools/unzip" <<'END'
+          #!/usr/bin/env python3
+          import fnmatch, sys, zipfile
+          match sys.argv[1:]:
+              case ["-p", archive, pattern]:
+                  with zipfile.ZipFile(archive) as file:
+                      [name] = fnmatch.filter(file.namelist(), pattern)
+                      sys.stdout.buffer.write(file.read(name))
+              case ["-q", archive, "-d", folder]:
+                  zipfile.ZipFile(archive).extractall(folder)
+              case _:
+                  sys.exit("unzip: unknown options")
+          END
+          chmod +x "$tools/shasum" "$tools/unzip"
+          echo "abc" | "$tools/shasum" -a 256 | grep -q ^edeaaff3f1774ad2
+          cygpath -w "$tools" >>"$GITHUB_PATH"
       # A library in C writes the paths of its files into the program. The compiler of Windows cannot change them, so they
       # must not be in the home folder.
       - name: Build
@@ -62,7 +96,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/try"
           unzip -q target/release-*/honkdb-*-windows-x86_64.zip -d "$RUNNER_TEMP/try"
-          packaging/windows/try.sh "$RUNNER_TEMP"/try/honkdb-*/honk.exe "$GITHUB_SHA"
+          packaging/windows/try.sh "$RUNNER_TEMP"/try/honkdb-*/honk.exe "$(git rev-parse HEAD)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
