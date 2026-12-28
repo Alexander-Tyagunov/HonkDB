@@ -1,7 +1,8 @@
 # Docker for local development
 
-The image `ghcr.io/alexander-tyagunov/honkdb` starts a HonkDB server on your computer with one command, for Intel, AMD and ARM processors. It has the
-program of the release. Use it to try the server or to develop a program with it.
+The image [`alextyagunov/honkdb`](https://hub.docker.com/r/alextyagunov/honkdb) on Docker Hub starts a HonkDB server on your computer with one command,
+for Intel, AMD and ARM processors. It has the program of the release. Use it to try the server or to develop a program with it.
+`ghcr.io/alexander-tyagunov/honkdb` on GitHub is the same image.
 
 **Docker is not the way for production.** Install the server on the machine as a service: see [Ubuntu and Debian](install.md#ubuntu-and-debian), and
 [Install in a cloud](deploy.md). The package there has the backups, the key of an encrypted database and the updates, and this image has none of them.
@@ -9,7 +10,7 @@ program of the release. Use it to try the server or to develop a program with it
 ## Start it
 
 ```bash
-docker run -d --name honk -p 127.0.0.1:7600:7600 -v honk:/data ghcr.io/alexander-tyagunov/honkdb
+docker run -d --name honk -p 127.0.0.1:7600:7600 -v honk:/data alextyagunov/honkdb
 ```
 
 The first start makes an empty database, `main.honk`, in the volume `honk`. Later starts use it again. The server is at `http://127.0.0.1:7600`:
@@ -30,7 +31,7 @@ port. With `-p 7600:7600`, other computers in your network could reach it too, a
 To start with the data of a shop, about 100,000 records, run this before the first start:
 
 ```bash
-docker run --rm -v honk:/data ghcr.io/alexander-tyagunov/honkdb demo /data/main.honk
+docker run --rm -v honk:/data alextyagunov/honkdb demo /data/main.honk
 ```
 
 ## Give your program a token
@@ -66,7 +67,7 @@ file system that it cannot change, no capabilities, and at most 1 GB of memory. 
 ```yaml
 services:
   honk:
-    image: ghcr.io/alexander-tyagunov/honkdb:0.4.0
+    image: alextyagunov/honkdb:0.4.0
     ports:
       - "127.0.0.1:7600:7600"
     volumes:
@@ -119,7 +120,7 @@ docker stop --timeout 40 honk
 ```
 
 ```bash
-docker run --rm -v honk:/data ghcr.io/alexander-tyagunov/honkdb content create /data/main.honk
+docker run --rm -v honk:/data alextyagunov/honkdb content create /data/main.honk
 ```
 
 ```bash
@@ -139,8 +140,8 @@ desktop app can open the copy. They cannot open the database in the container.
 | `docker rm -f honk` | removes the container. The volume keeps the data and the tokens |
 | `docker volume rm honk` | **deletes the database and its tokens for ever** |
 
-For a new version, run `docker pull ghcr.io/alexander-tyagunov/honkdb`, remove the container and start it again. In a project, write the number of the version, such as
-`ghcr.io/alexander-tyagunov/honkdb:0.4.0`, so that an update comes only when you want it.
+For a new version, run `docker pull alextyagunov/honkdb`, remove the container and start it again. In a project, write the number of the version, such as
+`alextyagunov/honkdb:0.4.0`, so that an update comes only when you want it.
 
 ## What to know
 
@@ -149,7 +150,7 @@ For a new version, run `docker pull ghcr.io/alexander-tyagunov/honkdb`, remove t
   it, because a lock or a sync can fail there without an error. On Linux, a folder works when it belongs to the user from
   `--user "$(id -u):$(id -g)"`.
 - One database has one server. A second container with the same volume stops with an error, and changes nothing.
-- Options of [`honk serve`](server.md) go after the word `start`, for example `… ghcr.io/alexander-tyagunov/honkdb start --rate 0`. Other words are a command of `honk`, such as
+- Options of [`honk serve`](server.md) go after the word `start`, for example `… alextyagunov/honkdb start --rate 0`. Other words are a command of `honk`, such as
   `--version`.
 - The health check asks `http://127.0.0.1:7600/readyz` in the container. With TLS, it cannot work, so add `--no-healthcheck`.
 - People cannot join with [a key ring](users.md#your-key-ring), because this needs TLS or a socket. Use tokens.
@@ -169,4 +170,4 @@ docker build --build-arg HONK_COMMIT="$(git rev-parse HEAD)" -t honkdb .
 ```
 
 The build cannot see the repository, so it gets the commit as an argument. `docker run --rm honkdb --version` shows it. Without the argument, it shows `unknown`.
-Then use `honkdb` in place of `ghcr.io/alexander-tyagunov/honkdb` in the commands on this page. `packaging/docker/test.sh honkdb` tests the image, and removes what it made.
+Then use `honkdb` in place of `alextyagunov/honkdb` in the commands on this page. `packaging/docker/test.sh honkdb` tests the image, and removes what it made.

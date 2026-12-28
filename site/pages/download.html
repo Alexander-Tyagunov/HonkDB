@@ -24,8 +24,8 @@ sudo apt install ./@DEB@</code></pre>
 @IF DOCKER@
 <h2 id="docker">Docker, for local development</h2>
 <p>This starts the server on your own computer, with an Intel, AMD or ARM processor, and keeps the data in a volume:</p>
-<pre class="code" tabindex="0"><code>docker run -d --name honk -p 127.0.0.1:7600:7600 -v honk:/data ghcr.io/alexander-tyagunov/honkdb</code></pre>
-<p>There is no default password. <a href="docs/docker.html">Docker for local development</a> shows how to make a token for your program, and has an example for Docker Compose. For production, install the Linux package on the machine.</p>
+<pre class="code" tabindex="0"><code>docker run -d --name honk -p 127.0.0.1:7600:7600 -v honk:/data alextyagunov/honkdb</code></pre>
+<p>The image is <a href="https://hub.docker.com/r/alextyagunov/honkdb" rel="noopener noreferrer">alextyagunov/honkdb</a> on Docker Hub. There is no default password. <a href="docs/docker.html">Docker for local development</a> shows how to make a token for your program, and has an example for Docker Compose. For production, install the Linux package on the machine.</p>
 @END@
 @IF WINDOWS@
 <h2 id="windows">Windows</h2>

@@ -69,9 +69,9 @@ versions, never older ones, also inside the commands for Go and Java. Without an
 never change this way, because their checksums need a review. The page only says that a newer version is out.
 
 `/status.json` comes from a small Worker of Cloudflare in `packaging/website/status`, and it is the only code on the host. Every 15 minutes it asks
-GitHub, the image registry and the five package registries, and it keeps the last good answers:
+GitHub, Docker Hub and the five package registries, and it keeps the last good answers:
 
-- The sources get at most 864 requests a day, for any number of visitors, because a visitor only reads the stored answers. The address of a visitor goes
+- The sources get at most 768 requests a day, for any number of visitors, because a visitor only reads the stored answers. The address of a visitor goes
   to none of them.
 - A source that does not answer changes only its own value: the last one stays, a version for 7 days and the result of the tests for 6 hours. Then
   the pages show their own text.

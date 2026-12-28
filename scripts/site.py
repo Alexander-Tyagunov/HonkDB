@@ -91,7 +91,8 @@ HOST_FILES = {
     "_headers", "_redirects", "_routes.json", "_worker.js", "functions", "netlify", "netlify.toml", "vercel.json",
     "wrangler.json", "wrangler.jsonc", "wrangler.toml",
 }  # fmt: skip
-LINKS = {"https://github.com/Alexander-Tyagunov/HonkDB", *(address for *_, address in site_release.CLIENTS.values())}
+LINKS = {"https://github.com/Alexander-Tyagunov/HonkDB", "https://hub.docker.com/r/alextyagunov/honkdb",
+         *(address for *_, address in site_release.CLIENTS.values())}
 # Every file that a visitor loads needs a new SHA-256 here after a review of its change. The other checks read the page
 # with Python, and a browser can read the same page in another way. `check` compares orders.bin with the demo shop.
 HASHES = {
@@ -124,14 +125,14 @@ HASHES = {
     "img/step-3-light.webp": "04ebbd885a5bd08f0f457c5ae7782eaa1d870ba3220f5266b0992a3fad7b294a",
     "img/step-4-dark.webp": "42d2cf6de6c20e2e51ae854155f957e7fb5a5eac4479c5427b59f0a3640915dc",
     "img/step-4-light.webp": "a55f44af6a76bd54faf3e222422d0ab4dc6a0201e0f28b96d6f0dba3b35be25a",
-    "index.html": "c97843dd99be378eaf9c94230132fb8bd3591a4505a711f0810225924eca95ab",
+    "index.html": "6add40bba40bb5a5f9d350ea9dde40fcd3388d65e745787535c89a4d5e8d6245",
     "live.js": "06384aff35ffc65c37ac8edc69ac01f79503467c9464c3c8bd88fe7d722a564b",
     "main.js": "aa0be3a4f23eb7d79a8e56fed0dfb5d1c85cac9a1ef6701513b2921d677e171d",
     "pages/404.html": "1b3ea8dd276497ff5505ac13c9ec0274efe5ec7121ffde3bf8940488303cad9e",
-    "pages/download.html": "1580bfa9171269d94a0338e312970ca3266bbc04e711e2e612b5efaae03ff1ef",
+    "pages/download.html": "890d1e04209890b563dd5d94e923089701d392a308db8da9eacc15425d94275b",
     "pages/footer.html": "c635cca760185bb71eb3066c0b6bb5120e600d8ee8de24ecdb74fdcb58b0cbb5",
     "pages/sdk.html": "dc798800cae0559525ac7aa4a29d5195b75bc30b17ccbc34c0417d852af3cbf7",
-    "pages/status.html": "9795735b8092355535e57c1a8f2109f1868eec35e7a73243efc60847035a278a",
+    "pages/status.html": "dede37d4c3041799157b3822eb1d610819a9ceab4d248785d15e5a373284a0b8",
     "pages/tools.html": "d238aebee5df380236ae20c3db666f35ee90884ea995944606970704809b2de4",
     "scene.js": "d21076b12cb0598409e315b0ac42735f0c2c652aa297c646276c9e1c5d3faabb",
     "style.css": "1184f17b0367ef5807371b682752b655d4ef3e796314dd5fc666ad0b7fee7444",

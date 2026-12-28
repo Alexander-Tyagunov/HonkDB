@@ -6,13 +6,12 @@
 // worker.test.js compares both functions with a simple model, also with sources that fail.
 
 const REPOSITORY = "https://github.com/Alexander-Tyagunov/HonkDB";
-const IMAGE = "alexander-tyagunov/honkdb";
 const HOUR = 3_600_000;
 const WEEK = 7 * 24 * HOUR;
 const MOST_BYTES = 500_000;
 const PATIENCE = 10_000; // milliseconds for one source
 export const RUNS_A_DAY = 96; // the cron of wrangler.jsonc
-export const REQUESTS = 9; // one for each source, and one for the token of the image
+export const REQUESTS = 8; // one for each source
 
 /** The numbers of a version such as 0.4.0, and nothing for a preview or another text. */
 export function version(text) {
@@ -37,12 +36,6 @@ async function text(answer) {
   return new TextDecoder().decode(await new Blob(parts).arrayBuffer());
 }
 
-async function image(ask) {
-  const { token } = JSON.parse(await text(await ask(`https://ghcr.io/token?scope=repository:${IMAGE}:pull`)));
-  const tags = await text(await ask(`https://ghcr.io/v2/${IMAGE}/tags/list?n=1000`, { Authorization: `Bearer ${token}` }));
-  return newest(JSON.parse(tags).tags);
-}
-
 // How to read each value, and how long it may stay without a new answer. These addresses need no account.
 export const SOURCES = {
   release: [WEEK, async (ask) => {
@@ -54,7 +47,10 @@ export const SOURCES = {
     const badge = await text(await ask(`${REPOSITORY}/actions/workflows/ci.yml/badge.svg?branch=main`));
     return /<title>[^<]* - (passing|failing)<\/title>/.exec(badge)?.[1] ?? null;
   }],
-  docker: [WEEK, image],
+  docker: [WEEK, async (ask) => {
+    const found = await text(await ask("https://hub.docker.com/v2/repositories/alextyagunov/honkdb/tags?page_size=100"));
+    return newest(JSON.parse(found).results.map((tag) => tag.name));
+  }],
   python: [WEEK, async (ask) => version(JSON.parse(await text(await ask("https://pypi.org/pypi/honkdb/json"))).info.version)],
   javascript: [WEEK, async (ask) => version(JSON.parse(await text(await ask("https://registry.npmjs.org/honkdb/latest"))).version)],
   go: [WEEK, async (ask) => {
@@ -73,8 +69,8 @@ export const SOURCES = {
 
 function askWith(fetcher) {
   // A redirect is an answer here: the one of GitHub names the newest release, and no other source may lead elsewhere.
-  return (address, headers = {}) =>
-    fetcher(address, { headers: { "User-Agent": "honkdb.com status", ...headers }, redirect: "manual", signal: AbortSignal.timeout(PATIENCE) });
+  return (address) =>
+    fetcher(address, { headers: { "User-Agent": "honkdb.com status" }, redirect: "manual", signal: AbortSignal.timeout(PATIENCE) });
 }
 
 /** The answers after one more round. A value changes only with a good answer of its own source. */

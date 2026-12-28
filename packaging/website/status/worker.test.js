@@ -10,8 +10,8 @@ const AT = "https://github.com/Alexander-Tyagunov/HonkDB";
 const good = (v, tests = "passing") => ({
   [`${AT}/releases/latest`]: () => new Response(null, { status: 302, headers: { Location: `${AT}/releases/tag/v${v}` } }),
   [`${AT}/actions/workflows/ci.yml/badge.svg?branch=main`]: () => new Response(`<svg><title>CI - ${tests}</title></svg>`),
-  "https://ghcr.io/token?scope=repository:alexander-tyagunov/honkdb:pull": () => Response.json({ token: "t" }),
-  "https://ghcr.io/v2/alexander-tyagunov/honkdb/tags/list?n=1000": () => Response.json({ tags: ["0.0.9", v, "latest", "0.0.10"] }),
+  "https://hub.docker.com/v2/repositories/alextyagunov/honkdb/tags?page_size=100": () =>
+    Response.json({ results: ["0.0.9", v, "latest", "0.0.10"].map((name) => ({ name })) }),
   "https://pypi.org/pypi/honkdb/json": () => Response.json({ info: { version: v } }),
   "https://registry.npmjs.org/honkdb/latest": () => Response.json({ version: v }),
   "https://proxy.golang.org/github.com/!alexander-!tyagunov/honkdb-go/@latest": () => Response.json({ Version: `v${v}` }),
@@ -40,7 +40,7 @@ test("a wrong answer never becomes a value", async () => {
     () => new Response("", { status: 429 }), () => new Response("<html>"), () => Response.json({}), () => Response.json(null),
     () => { throw new Error("no way to the host"); }, () => new Response("x".repeat(600_000)),
     () => new Response(null, { status: 302, headers: { Location: "https://example.com/releases/tag/v9.9.9" } }),
-    () => Response.json({ version: "<b>1</b>", info: { version: "1.0.0-beta" }, Version: "v1", tags: ["edge"], vers: "2" }),
+    () => Response.json({ version: "<b>1</b>", info: { version: "1.0.0-beta" }, Version: "v1", results: [{ name: "edge" }], vers: "2" }),
   ];
   for (const answer of wrong) {
     const all = Object.fromEntries(Object.keys(good("1.0.0")).map((address) => [address, answer]));
@@ -54,7 +54,7 @@ test("any mix of failures gives the same as a list of all good answers", async (
   const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
   const step = 15 * 60_000;
   const names = Object.keys(SOURCES);
-  const address = Object.keys(good("0.0.0")).filter((key) => !key.includes("token")); // in the order of SOURCES
+  const address = Object.keys(good("0.0.0")); // in the order of SOURCES
   const history = []; // the slow model: every good answer, never removed
   let stored = null, down = {};
   for (let i = 1; i <= 3000; i++) {
