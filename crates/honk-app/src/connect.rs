@@ -292,7 +292,9 @@ impl Connect {
         let mut enter = false;
         let mut field = |ui: &mut Ui, name: &str, input: TextEdit<'_>, width: f32| {
             let label = ui.label(muted(name));
-            let response = ui.add(input.desired_width(width)).labelled_by(label.id);
+            // The list of the key ring comes later, above the fields. Without a name, the field loses the focus then.
+            let input = input.id_salt(name).desired_width(width);
+            let response = ui.add(input).labelled_by(label.id);
             enter |= response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             response
         };

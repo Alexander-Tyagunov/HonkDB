@@ -337,6 +337,10 @@ fn the_key_ring_opens_all_its_databases_with_one_password() {
     remote.click("Connect to a cloud database");
     let (ada, bo) = (format!("{here}, as ada"), format!("{here}, as bo"));
     remote.wait(&bo);
+    // The list came after the fields, and the first one still takes a paste.
+    remote.shop.ui.event(Event::Paste(PLACE.into()));
+    remote.shop.ui.run_steps(2);
+    assert!(remote.shop.has_input(PLACE));
     remote.click(&ada);
     remote.wait("Password of your key ring");
     remote.write("Password of your key ring", "not the password");
