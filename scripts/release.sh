@@ -34,16 +34,22 @@ pack() {
     folder=$out/$name
     mkdir -p "$folder"
     cp "$@" LICENSE README.md CHANGELOG.md SECURITY.md "$out/THIRD-PARTY.txt" "$folder"
-    # No name of the person who builds, and one time for all files. The two kinds of tar have other options for this.
+    # No name of the person who builds, one time and one order for all files. The two kinds of tar have other
+    # options for this. Not "tar | gzip", because "sh" does not see an error of the first program.
     time=$(git log -1 --format=%ct "$commit")
-    if tar --version | grep -q GNU; then
-        (cd "$out" && tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$time" -cf - "$name" |
-            gzip -n >"$name.tar.gz")
-    else
-        find "$folder" -exec touch -t "$(date -r "$time" +%Y%m%d%H%M.%S)" {} +
-        (cd "$out" && COPYFILE_DISABLE=1 tar --uid 0 --gid 0 --uname '' --gname '' -cf - "$name" |
-            gzip -n >"$name.tar.gz")
-    fi
+    (
+        cd "$out"
+        find "$name" >"$name.unsorted"
+        LC_ALL=C sort "$name.unsorted" >"$name.list"
+        if tar --version | grep -q GNU; then
+            tar --no-recursion --owner=0 --group=0 --numeric-owner --mtime="@$time" -cf "$name.tar" -T "$name.list"
+        else
+            find "$name" -exec touch -t "$(date -r "$time" +%Y%m%d%H%M.%S)" {} +
+            COPYFILE_DISABLE=1 tar --no-recursion --uid 0 --gid 0 --uname '' --gname '' -cf "$name.tar" -T "$name.list"
+        fi
+        gzip -n "$name.tar"
+        rm "$name.unsorted" "$name.list"
+    )
     rm -r "$folder"
 }
 
@@ -192,14 +198,22 @@ join() {
     commit=
     for folder in "$@"; do
         (cd "$folder" && shasum -a 256 -c SHA256SUMS) || fail "a file in $folder is wrong"
+        # A file without a checksum would get a new one here, and nobody would see that it is not from the build.
+        for file in "$folder"/*; do
+            name=$(basename "$file")
+            case $name in SHA256SUMS | SHA256SUMS.sig) continue ;; esac
+            awk -v name="$name" 'substr($0, 67) == name { found = 1 } END { exit !found }' "$folder/SHA256SUMS" ||
+                fail "$file is not in SHA256SUMS"
+        done
         this=$(sed -n 's/^commit: //p' "$folder/BUILD.txt")
+        test -n "$this" || fail "$folder/BUILD.txt has no commit"
         test "$this" = "${commit:-$this}" || fail "$folder is from another commit"
         commit=$this
         for file in "$folder"/*; do
             name=$(basename "$file")
             case $name in
             BUILD.txt) { cat "$file" && echo; } >>"$record" ;;
-            SHA256SUMS*) ;;
+            SHA256SUMS | SHA256SUMS.sig) ;;
             *)
                 # The list of the libraries is in each folder, and it must be the same.
                 test ! -e "$out/$name" || cmp "$file" "$out/$name" || fail "two different files $name"

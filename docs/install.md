@@ -93,7 +93,7 @@ database that the older version refuses.
 
 ## Windows
 
-**This is new, and few people have used it.** The file has only the command `honk`. The desktop app, the web app, live views and
+**This is new. Only automatic tests used it on Windows, and no person has used it on a PC yet.** The file has only the command `honk`. The desktop app, the web app, live views and
 `honk login` are for macOS and Linux. It is for Windows on Intel and AMD (`x86_64`).
 
 1. Compare the checksum in PowerShell with the line of the file in `SHA256SUMS`:
@@ -112,7 +112,7 @@ Get-FileHash honkdb-VERSION-windows-x86_64.zip
 
 Windows can warn you at the first start, because the program has no signature of its author. Continue only when the checksum is right.
 
-There is no service for Windows, so use `honk serve` there only to try it.
+There is no service for Windows, so use `honk serve` there only to try it, with sample data.
 The program does not look at the rights of a file there, so keep each database in a folder that only you can open.
 
 ## Ubuntu and Debian
