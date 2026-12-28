@@ -6,6 +6,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::process::Command;
+use std::sync::Mutex;
 
 use super::*;
 use crate::known::{Known, List};
@@ -470,9 +471,14 @@ fn a_change_without_an_answer_is_not_sent_again() {
 
 #[test]
 fn the_form_gives_a_name_and_a_color_and_has_a_guide() {
+    static OPENED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
     let mut remote = Remote::new("app-named");
     let file = remote.shop.dir.join("databases.json");
-    let programs = remote.shop.ui.state().programs.clone();
+    let mut programs = remote.shop.ui.state().programs.clone();
+    programs.browser = |page| {
+        OPENED.lock().unwrap().push(page.to_owned());
+        Ok(())
+    };
     remote.shop.ui = harness(App::new(None).with_list(List::at(file.clone())), Theme::Light);
     remote.shop.ui.state_mut().programs = programs.clone();
     remote.shop.ui.run_steps(5);
@@ -484,10 +490,15 @@ fn the_form_gives_a_name_and_a_color_and_has_a_guide() {
     remote.shop.ui.run_steps(2);
     remote.shop.ui.key_down(Key::Enter);
     remote.shop.ui.step();
-    let opened: Vec<String> =
-        remote.shop.ui.output().platform_output.commands.iter().filter_map(opened_url).collect();
     remote.shop.ui.key_up(Key::Enter);
-    assert_eq!(opened, ["https://honkdb.com/docs/server#in-the-desktop-app"]);
+    let end = Instant::now() + Duration::from_secs(20);
+    while OPENED.lock().unwrap().is_empty() {
+        assert!(Instant::now() < end, "the guide opens in the browser");
+        std::thread::sleep(Duration::from_millis(5));
+        remote.shop.ui.run_steps(2);
+    }
+    let guide = Path::new("https://honkdb.com/docs/server#in-the-desktop-app");
+    assert_eq!(*OPENED.lock().unwrap(), [guide]);
 
     remote.write("Computer", PLACE);
     remote.write("Token", &remote.token("write"));
@@ -528,13 +539,6 @@ fn the_form_gives_a_name_and_a_color_and_has_a_guide() {
     assert!(remote.shop.has("Database bob@db.example.com, my website, red"));
     let labels = fs::read_to_string(remote.shop.dir.join("labels.json")).unwrap();
     assert!(labels.contains("bob@") && !labels.contains("anna@"), "{labels}");
-}
-
-fn opened_url(command: &eframe::egui::OutputCommand) -> Option<String> {
-    match command {
-        eframe::egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
-        _ => None,
-    }
 }
 
 /// Writes the pictures of a connected app into `target/screenshots`.
