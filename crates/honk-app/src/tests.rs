@@ -41,6 +41,7 @@ mod edits;
 mod faults;
 mod help;
 mod knowledge;
+mod labels;
 mod language;
 mod large;
 #[cfg(unix)]

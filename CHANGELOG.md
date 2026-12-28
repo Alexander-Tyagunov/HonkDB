@@ -6,6 +6,14 @@ The version numbers follow [semantic versioning](https://semver.org). Before 1.0
 The format of a file has its own number and its own list of features, see [docs/format.md](docs/format.md). A
 program never writes a file that it does not know, and `honk upgrade` keeps the earlier file.
 
+## 0.4.1
+
+- The desktop app can give each database a name and a color, for example "my website" in green: in the form for a cloud database, and later with
+  **Name and color** in its menu. They stay on your computer, and the real address stays at the top left. The list of 0.4.0 stays as it is, so
+  both versions can use it.
+- The form **Connect to a cloud database** has a question mark. It opens [the guide](docs/server.md#in-the-desktop-app), which now has all steps from the
+  address to the token.
+
 ## 0.4.0
 
 This is the first version with files to download. The versions below were never public.

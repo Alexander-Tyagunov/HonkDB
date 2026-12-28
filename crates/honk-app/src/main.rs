@@ -28,6 +28,7 @@ mod indexes;
 mod insights;
 mod knowledge;
 mod known;
+mod label;
 mod lanes;
 mod live;
 mod markdown;

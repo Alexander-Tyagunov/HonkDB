@@ -79,6 +79,8 @@ The web app has the same colors, in `app.css`.
   pointer, in **Export this chart** and in the records behind it.
 - **The choices of a field** have a dot in front of their name, in the order of the list: amber, green, blue, gray. The
   name is always there, so the color is never the only sign.
+- **The color of a database** is one of six colors of the groups, in a dot next to its name. A person chooses it, and the word for it is in the form, under the
+  pointer and for a screen reader.
 - **Groups** use eight colors in a fixed order: blue, amber, green, coral, violet, pink, olive, teal.
   A script checked the order for color blindness on both themes.
 - **Points in 3D** cross each other, so each pair of colors must differ. Only the first three do.

@@ -10,6 +10,7 @@ use crate::cloud::Place;
 use crate::data::Database;
 use crate::entry::{self, Entry, Screen, absolute, known};
 use crate::known::{Known, List};
+use crate::label::{All, Label};
 use crate::notes::{NoteForm, Spot};
 use crate::share::{self, Picture};
 use crate::shot;
@@ -20,6 +21,8 @@ use crate::tree::{self, Pick, Tree};
 use crate::values::Values;
 use crate::web_view::{Closed, Programs, WebView};
 use crate::workspace::Workspace;
+
+mod label;
 
 /// How long a message stays, in seconds.
 const NOTICE_TIME: f64 = 4.0;
@@ -36,6 +39,9 @@ pub struct App {
     shown: Option<usize>,
     start: Start,
     list: List,
+    /// The names and colors that are saved.
+    labels: All,
+    labelling: Option<label::Labelling>,
     /// The theme that is saved.
     theme: ThemePreference,
     last_key: u64,
@@ -104,6 +110,8 @@ impl App {
             shown: None,
             start: Start::default(),
             list: List::default(),
+            labels: All::new(),
+            labelling: None,
             theme: ThemePreference::System,
             last_key: 0,
             notice: None,
@@ -135,6 +143,10 @@ impl App {
     pub fn with_list(mut self, list: List) -> Self {
         self.list = list;
         self.theme = self.list.theme();
+        match self.list.labels().read() {
+            Ok(labels) => self.labels = labels,
+            Err(error) => self.notice = Some((error, WARNING_TIME)),
+        }
         let own = std::mem::take(&mut self.databases);
         match self.list.read() {
             Ok(all) => {
@@ -159,7 +171,8 @@ impl App {
     /// Shows this database. One that is in the list already keeps its place there.
     fn add(&mut self, known: Known, screen: Screen) {
         self.last_key += 1;
-        let entry = Entry { key: self.last_key, known, screen, is_expanded: true };
+        let label = self.labels.get(&known.key()).cloned().unwrap_or_default();
+        let entry = Entry { key: self.last_key, known, label, screen, is_expanded: true };
         let at = self.databases.iter().position(|one| one.known.is_same(&entry.known));
         let at = at.unwrap_or(self.databases.len());
         if at < self.databases.len() {
@@ -188,7 +201,7 @@ impl App {
         if matches!(entry.screen, Screen::Closed) {
             entry.screen = Screen::Opening(Box::new(match &entry.known {
                 Known::File(path) => Start::of_file(ui, path.clone()),
-                Known::Cloud(place) => Start::connect_again(place.clone()),
+                Known::Cloud(place) => Start::connect_again(place.clone(), entry.label.clone()),
             }));
             entry.is_expanded = true;
         }
@@ -237,7 +250,7 @@ impl App {
             {
                 self.start = Start::default();
                 match done {
-                    Done::Open(db, path) => self.add_open(ui, db, &path),
+                    Done::Open(db, path, label) => self.add_open(ui, db, &path, label),
                     Done::Files(paths) => {
                         for path in paths {
                             self.open_file(ui, &path);
@@ -246,6 +259,7 @@ impl App {
                 }
             }
         }
+        self.show_labelling(ui);
         self.save_picture(ui);
         // A message could be in the picture of a chart.
         if !shot::is_on(ui.ctx()) {
@@ -255,7 +269,7 @@ impl App {
 
     /// Adds a database that is open. It takes the place of an earlier connection to the same one, but not
     /// the edits there that are not saved.
-    fn add_open(&mut self, ui: &Ui, db: Database, path: &Path) {
+    fn add_open(&mut self, ui: &Ui, db: Database, path: &Path, label: Option<Label>) {
         let known = known(&db, path);
         if let Some(at) = self.databases.iter().position(|one| one.known.is_same(&known)) {
             self.close(at);
@@ -265,7 +279,7 @@ impl App {
         }
         self.add(known, Screen::Closed);
         if let Some(at) = self.shown {
-            self.opened(ui, at, db, path);
+            self.opened(ui, at, db, path, label);
         }
     }
 
@@ -288,8 +302,8 @@ impl App {
         });
         if let Some(closed) = closed {
             self.web_view_closed(ui, at, closed);
-        } else if let Some(Done::Open(db, path)) = done {
-            self.opened(ui, at, db, &path);
+        } else if let Some(Done::Open(db, path, label)) = done {
+            self.opened(ui, at, db, &path, label);
         } else if let Screen::Opening(start) = &self.databases[at].screen
             && start.is_over()
         {
@@ -303,8 +317,8 @@ impl App {
         for at in 0..self.databases.len() {
             match &mut self.databases[at].screen {
                 Screen::Opening(start) => {
-                    if let Some(Done::Open(db, path)) = start.poll() {
-                        self.opened(ui, at, db, &path);
+                    if let Some(Done::Open(db, path, label)) = start.poll() {
+                        self.opened(ui, at, db, &path, label);
                     }
                 }
                 Screen::WebView(web_view) => {
@@ -317,7 +331,8 @@ impl App {
         }
     }
 
-    fn opened(&mut self, ui: &Ui, at: usize, db: Database, path: &Path) {
+    /// `label` is there when the person gave another one with the address.
+    fn opened(&mut self, ui: &Ui, at: usize, db: Database, path: &Path, label: Option<Label>) {
         if db.file().is_some_and(honk_core::Database::is_recovered) {
             self.tell(ui, RECOVERED, WARNING_TIME);
         }
@@ -326,9 +341,18 @@ impl App {
         let known = known(&db, path);
         let old = std::mem::replace(&mut entry.known, known.clone());
         entry.screen = Screen::Open(Box::new(Workspace::new(db, path)));
-        let removed = if old.is_same(&known) { Ok(()) } else { self.list.remove(&old) };
+        let is_same = old.is_same(&known);
+        // The person saw the label next to the address that they corrected, so it goes with the address.
+        let label = label.or_else(|| (!is_same).then(|| entry.label.clone()));
+        let removed = if is_same { Ok(()) } else { self.list.remove(&old) };
         if let Err(error) = removed.and_then(|()| self.list.add(&known)) {
             self.tell(ui, error, WARNING_TIME);
+        }
+        if !is_same {
+            self.labels.remove(&old.key());
+        }
+        if let Some(label) = label {
+            self.set_label(ui, at, &label);
         }
     }
 
@@ -352,7 +376,8 @@ impl App {
             Action::Database(pick) => self.pick(ui, pick),
             Action::Close => self.close(at),
             Action::Reconnect(place) => {
-                entry.screen = Screen::Opening(Box::new(Start::connect_again(place)));
+                entry.screen =
+                    Screen::Opening(Box::new(Start::connect_again(place, entry.label.clone())));
             }
             Action::Reload => workspace.reload(),
             Action::WebView if workspace.is_encrypted() => self.tell(ui, NO_WEB_VIEW, NOTICE_TIME),
@@ -393,6 +418,7 @@ impl App {
             | Pick::Expand(key)
             | Pick::Collection(key, _)
             | Pick::Close(key)
+            | Pick::Label(key)
             | Pick::Forget(key) => *key,
         };
         // It is gone when an earlier action of this frame removed it.
@@ -410,6 +436,7 @@ impl App {
                 }
             }
             Pick::Close(_) => self.close(at),
+            Pick::Label(_) => self.ask_label(at),
             Pick::Forget(_) => self.forget(ui, at),
             Pick::Add | Pick::NewCollection => {}
         }
@@ -427,7 +454,13 @@ impl App {
             Some(shown) if shown > at => Some(shown - 1),
             shown => shown,
         };
-        if let Err(error) = self.list.remove(&entry.known) {
+        let removed = self.list.remove(&entry.known).and_then(|()| {
+            if self.labels.remove(&entry.known.key()).is_none() {
+                return Ok(());
+            }
+            self.list.labels().save(&entry.known, &Label::default(), || self.list.read())
+        });
+        if let Err(error) = removed {
             self.tell(ui, error, WARNING_TIME);
         }
     }

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::cited::with_codes;
 use crate::data::Database;
 use crate::known::Known;
+use crate::label::Label;
 use crate::start::Start;
 use crate::tree::{self, Listed, Tree};
 use crate::web_view::WebView;
@@ -17,6 +18,7 @@ pub struct Entry {
     /// when the places in the list change.
     pub key: u64,
     pub known: Known,
+    pub label: Label,
     pub screen: Screen,
     pub is_expanded: bool,
 }
@@ -31,11 +33,16 @@ pub enum Screen {
 }
 
 impl Entry {
-    fn listed(&self, is_shown: bool) -> Listed {
+    /// The complete path or address.
+    pub fn place(&self) -> String {
         let place = match &self.known {
             Known::File(path) => path.display().to_string(),
             Known::Cloud(place) => place.shown(),
         };
+        with_codes(&place).unwrap_or(place)
+    }
+
+    fn listed(&self, is_shown: bool) -> Listed {
         let mut snapshot = None;
         let state = match &self.screen {
             Screen::Closed => tree::State::Closed,
@@ -51,7 +58,8 @@ impl Entry {
         Listed {
             key: self.key,
             name: self.name(false),
-            place: with_codes(&place).unwrap_or(place),
+            label: self.label.clone(),
+            place: self.place(),
             is_cloud: matches!(self.known, Known::Cloud(_)),
             state,
             is_expanded: self.is_expanded,
@@ -59,8 +67,18 @@ impl Entry {
         }
     }
 
-    /// The name of the file or the server, with its folder or its user when another one has the same name.
+    /// The name that the person gave, or else the one of the file or the server. When another database has the same
+    /// name, the place is with it.
     fn name(&self, with_folder: bool) -> String {
+        match (self.label.name.as_str(), with_folder) {
+            ("", _) => self.own_name(with_folder),
+            (name, false) => name.to_owned(),
+            (name, true) => format!("{name}, {}", self.place()),
+        }
+    }
+
+    /// The name of the file or the server, with its folder or its user when another one has the same name.
+    fn own_name(&self, with_folder: bool) -> String {
         let name = match &self.known {
             // Two people of the key ring can use one server.
             Known::Cloud(place) if with_folder && place.login.is_some() => place.shown(),

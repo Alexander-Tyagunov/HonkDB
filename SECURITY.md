@@ -308,7 +308,9 @@ start page, with its own origin, and it is the only one that knows the password 
 - **The administrator of that computer sees all that you send to the server**, with the token. Use a token with only the rights
   that you need, and remove it when you do not trust the computer any more.
 
-The desktop app uses the same connection. It has no code for a network, and starts `honk app-link` for it:
+### A cloud database in the desktop app
+
+The desktop app uses the connection of the section before. It has no code for a network, and starts `honk app-link` for it:
 
 - **The app starts only the `honk` next to it**, by its full path and never through `PATH`. Both must have the same version.
 - **Only a program that holds both ends can use the link.** It is the input and the output of `honk app-link`, which must be pipes. There
@@ -334,6 +336,12 @@ The desktop app uses the same connection. It has no code for a network, and star
   a file with one, and a list with another field is an error. Only the person can read the file (mode 600). An address from it gets the
   same check as one that a person types, and the app connects to nothing and opens no file before a click. **Limit:** a program of the same person can change the
   list, and also the databases themselves.
+- **A name or a color never replaces the place of a database.** A person gives them, and they are only in `labels.json` next to the list, with the same rights
+  (mode 600) and no field for a secret. The server does not get them. The address or the file name stays at the top left, and the questions before a save and a delete
+  use only the address. Two equal names show their places, and a character that nobody can see becomes a code. A damaged file with names stops no database.
+  **Limit:** in the list on the left side, the address of a named database is only under the pointer. A program of the same person can change the names.
+- **The question mark in the form for a cloud database opens one fixed address**, `https://honkdb.com/docs/server`, in the browser. Nothing from the form goes with it, and
+  nothing opens before a click.
 - **A very large answer does not stop the window.** It has at most 100,000 rows and 2,000 columns, and a line in a table shows at most
   500 characters of a value.
 - **The values for a query go apart from its text.** So a value under **Values and time zone** cannot change what the query does.
