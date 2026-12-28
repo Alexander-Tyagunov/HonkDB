@@ -8,6 +8,7 @@ Read and obey [CONVENTIONS.md](CONVENTIONS.md) before you change code.
 - `crates/honk-store`: pages, B+tree, commits, snapshots. Uses only `std`.
 - `crates/honk-core`: collections, records, links, indexes, HonkQuery.
 - `crates/honk-meaning`: the small language model that turns a text into numbers, without dependencies.
+- `crates/honk-content`: the content of a website: types, blocks, versions and the pages. The rules are in `docs/website.md`.
 - `crates/honk-import`: CSV and JSON import, and the demo data.
 - `crates/honk-docs`: the documents inside the two programs, with their addresses, a search and citations.
 - `crates/honk-app`: the desktop app (egui).

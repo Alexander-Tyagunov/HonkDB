@@ -11,6 +11,7 @@ use std::process::{Output, Stdio};
 use std::sync::atomic::Ordering;
 
 use common::shop::{HOST, Shop, false_server, text, until};
+use common::typed::{RING, Secure};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value as Json, json};
 
@@ -291,16 +292,33 @@ fn a_change_goes_out_one_time_and_nobody_says_that_it_is_not_saved() {
 
 #[test]
 fn an_admin_sets_triggers_schedules_and_roles_as_in_a_file() {
-    let shop = Shop::new("rules", &[]);
+    let home = Secure::new("rules");
+    home.join_admin();
+    let shop = &home.shop;
+    // The admin is a person, because the token of an app cannot sign. All others are apps.
+    let run = |who: &str, args: &[&str]| match who {
+        "admin" => home.types(args, &[RING]),
+        _ => run(shop, who, &[args, &["--server-cert", "cert"]].concat()),
+    };
+    let good = |who: &str, args: &[&str]| {
+        let output = run(who, args);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        text(&output.stdout)
+    };
+    let bad = |who: &str, args: &[&str]| {
+        let output = run(who, args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {output:?}");
+        text(&output.stdout) + &text(&output.stderr)
+    };
     fs::copy(shop.dir.join("db"), shop.dir.join("copy")).unwrap();
     let both = |args: &[&str]| {
-        let there = good(&shop, "admin", &[&[args[0], HOST], &args[1..]].concat());
+        let there = good("admin", &[&[args[0], HOST], &args[1..]].concat());
         let here = shop.command(&[&[args[0], "copy"], &args[1..]].concat()).output().unwrap();
         assert_eq!(there, text(&here.stdout), "{args:?}: {here:?}");
         there
     };
     // Only a change on another computer asks. The old rule of a role needs a connection first.
-    let said = bad(&shop, "admin", &["role", HOST, "sales", "read orders"]);
+    let said = bad("admin", &["role", HOST, "sales", "read orders"]);
     assert!(said.contains("now: no role\n  new: read orders\n") && said.contains(HOST), "{said}");
     for args in [
         &["trigger", HOST, "orders", "x", "on insert do delete orders where true"][..],
@@ -319,15 +337,16 @@ fn an_admin_sets_triggers_schedules_and_roles_as_in_a_file() {
         "every month on 3 at 04:05 do update orders where true set total = 1",
         "--yes",
     ]);
-    let run = bad(&shop, "admin", &["schedule", HOST, "all", "--run"]);
-    assert!(run.contains("all records") && run.contains("--yes"), "{run}");
+    let run = bad("admin", &["schedule", HOST, "all", "--run"]);
+    assert!(run.contains("all records") && run.contains("nothing was changed"), "{run}");
     assert_eq!(both(&["schedule", "all", "--run", "--yes"]), "all: 3 writes\n");
     both(&["schedule", "all", "--remove"]);
     let late = "every month on 3 at 04:05 do delete orders where id = 1";
     let shown = both(&["schedule", "late", late]);
     assert!(shown.starts_with(&format!("late: {late}\n  next run: ")), "{shown}");
     assert_eq!(both(&["schedule", "late", "--run"]), "late: 1 writes\n");
-    assert_eq!(rows(&shop, "orders | agg count()"), json!([["2"]]));
+    let left = good("read", &["query", HOST, "orders | agg count()"]);
+    assert!(left.contains("[[\"2\"]]"), "{left}");
     both(&["role", "sales", "read orders", "--yes"]);
     let shown = both(&["role", "own", "write orders where name = me()", "--yes"]);
     assert_eq!(shown, "sales: read orders\nown: write orders where name = me()\n");
@@ -340,24 +359,23 @@ fn an_admin_sets_triggers_schedules_and_roles_as_in_a_file() {
     }
 
     // Others see the triggers and scheduled actions, and cannot save them.
-    let read = good(&shop, "read", &["trigger", HOST]);
+    let read = good("read", &["trigger", HOST]);
     assert_eq!(read, format!("orders pay: {pay}\n"));
-    assert!(good(&shop, "write", &["schedule", HOST]).contains("late: "));
-    let said = bad(&shop, "write", &["role", HOST]);
+    assert!(good("write", &["schedule", HOST]).contains("late: "));
+    let said = bad("write", &["role", HOST]);
     assert!(said.ends_with("cannot see the roles. Use a token with the role admin\n"), "{said}");
     for args in [
         &["trigger", HOST, "orders", "pay", "--remove"][..],
         &["schedule", HOST, "late", "--remove"],
         &["schedule", HOST, "late", "--run"],
     ] {
-        assert!(bad(&shop, "write", args).contains("only the owner"), "{args:?}");
+        assert!(bad("write", args).contains("only the owner"), "{args:?}");
     }
     let remove = ["role", HOST, "own", "--remove", "--yes"];
-    assert!(bad(&shop, "write", &remove).contains("cannot see the roles"));
+    assert!(bad("write", &remove).contains("cannot see the roles"));
     assert!(
-        bad(&shop, "admin", &["role", HOST, "x", "--remove", "--yes"])
-            .contains("there is no role 'x'")
+        bad("admin", &["role", HOST, "x", "--remove", "--yes"]).contains("there is no role 'x'")
     );
-    assert_eq!(good(&shop, "read", &["trigger", HOST]), read);
+    assert_eq!(good("read", &["trigger", HOST]), read);
     shop.is_clean();
 }

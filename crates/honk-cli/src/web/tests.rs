@@ -31,8 +31,10 @@ use super::upload::{Files, Turn};
 use super::upstream::Upstream;
 use super::{MEMORY, serve};
 use crate::token::{self, hex};
+use crate::users;
 
 mod answers;
+mod databases;
 #[path = "../../tests/common/dir.rs"]
 pub mod dir;
 mod ends;

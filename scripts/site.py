@@ -65,11 +65,11 @@ HEADERS = {
 }
 # A visitor can load these files and no others.
 SERVED = {
-    "index.html", "style.css", "docs.css", "boot.js", "main.js", "scene.js", "mascot.js", "copy.js", "docs.js", "find.js",
-    "orders.bin",
+    "index.html", "style.css", "docs.css", "boot.js", "main.js", "scene.js", "goose.js", "copy.js", "docs.js", "find.js",
+    "orders.bin", "goose.bin", "goose.json",
     "fonts/LICENSE-Inter.txt", "fonts/LICENSE-JetBrainsMono.txt", "fonts/inter.woff2", "fonts/jetbrains-mono.woff2",
     "img/app-charts-dark.webp", "img/app-charts-light.webp", "img/app-import.webp", "img/icon.svg", "img/icon-180.png",
-    "img/mascot.svg", "img/social.jpg",
+    "img/goose.webp", "img/social.jpg",
     *(f"img/step-{step}-{scheme}.webp" for step in range(5) for scheme in ("dark", "light")),
 }  # fmt: skip
 # Parts of the pages that site_docs.py makes.
@@ -93,15 +93,18 @@ HASHES = {
     "fonts/LICENSE-JetBrainsMono.txt": "30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad",
     "fonts/inter.woff2": "d3b6f532913682f824f05db7eea6be0124d2d192ccb04c12174a8ded4e2255a8",
     "fonts/jetbrains-mono.woff2": "8d2c67e2dfa949b65f72f18959834057fb74c6db58e08c5147fad0429270ac31",
+    "goose.bin": "4c67bad27074cbc6b0a8fc3365860d32259d523d03618e988efcf04bc80d95e7",
+    "goose.js": "45a100ffd07d94890d9a44f0a5801970fda535b3e95801edc55575a8148ad3f4",
+    "goose.json": "d9a86858e082831f738235409999c9522af0e81d8a8b79f347f0f5b68328c63f",
     "img/app-charts-dark.webp": "01bb8610ecc05fda33aa72699f870c66b66c0c74fed8ec08552d9c86f50482f9",
     "img/app-charts-light.webp": "8e86b2397d879b65db3bcd5c3afcbf590e8e4cb43a33a7ea02ac87e09a94fd74",
     "img/app-import.webp": "0f3ab701e30b1475117101a1498def949316a42a6a0730c205dd5f6c1767dfaa",
-    "img/icon-180.png": "8d4ecff5e1a7e3c56fd7ae3a26f0020a9e6dda306adb726d4e1eff5a606d6c53",
-    "img/icon.svg": "1f71ded3d223afd9e4e03a972de83431cb3307f1542bf0655bbc74515570a5b8",
-    "img/mascot.svg": "e167c4c1a2bc0c4968da6ea2245ba9fc7b558f986b449fdf811a710cde93238a",
-    "img/social.jpg": "7e698f02923c9f708558e88ef8e32ff7a802ac65cbc6be973e889f3f9f0c2ad7",
-    "img/step-0-dark.webp": "050e515de712f7bbe609f2ef68067f3b22a798af7f227553597e0310b8d78ff3",
-    "img/step-0-light.webp": "547efd949d840d857a2daa6dda2e3ee464649886f18001c3b9d48fc7a299f47b",
+    "img/goose.webp": "d4f7065ceb3917329ec1131a501012875692f821c652099da8cdb63639b1229d",
+    "img/icon-180.png": "303df52bf4d9bbd55d6adddf05b3bbf79e9cc08f44e28fcc85c4a1dba556279c",
+    "img/icon.svg": "268bad9790975b5fae71c7e7d1a2f1f124f5f02f804acbc84b68d6f52cae739c",
+    "img/social.jpg": "18547de9ec2b3ef22067b5647283545a93486c24b9d0d3db32d46a0503ab1eb6",
+    "img/step-0-dark.webp": "3ec623a3ee6d5002ffca67653fb07ed5c8b1c9c8f431510d7264bbcb7eb9d4d0",
+    "img/step-0-light.webp": "53a8db59f02ef9766d43c349692f8c8c745e7bdd173938feff980cb7e4cb8367",
     "img/step-1-dark.webp": "abec10ba1c696794f53a46260edccaf96ada8b16e8fb7674891eb2a2a5537bc5",
     "img/step-1-light.webp": "3bc8850400151a13acf96c0d41f593c7d87ed21ae0385e8fdf3aaba47744a99b",
     "img/step-2-dark.webp": "99516184711a66e0414db6d446a5dcfea6129d0e0435289f02eb043434c7f45c",
@@ -110,13 +113,12 @@ HASHES = {
     "img/step-3-light.webp": "04ebbd885a5bd08f0f457c5ae7782eaa1d870ba3220f5266b0992a3fad7b294a",
     "img/step-4-dark.webp": "42d2cf6de6c20e2e51ae854155f957e7fb5a5eac4479c5427b59f0a3640915dc",
     "img/step-4-light.webp": "a55f44af6a76bd54faf3e222422d0ab4dc6a0201e0f28b96d6f0dba3b35be25a",
-    "index.html": "a6c2bfa5c305e2ed42acc9faa24d4d85cd60b53d0539e48e32935fe8542f05ac",
-    "mascot.js": "690fc898dfc7b47a20e5773ea4cfc8b8b88db047b6f1374ce087b2d5b33f4c76",
-    "main.js": "177118beea8a2307db3862ad0733568051a34dc6047baad6d23d2427f66b8ac8",
+    "index.html": "a7971ac394111634e7edb75cd280e68cadb9e5c27f63d06953c581ec7f351664",
+    "main.js": "f19395827e58237a287c98ffa127370abf4574462dcad72c89db0b1db1ec5e85",
     "pages/404.html": "e0c9cbc191f6c5484f78dcff301acbe7ec5c11bc1b971150bca9c75d5ae22659",
     "pages/footer.html": "7d8a33f278463ba461c2dd25a32874a11011820a351790fd8be6b9cb6554b2d2",
     "pages/tools.html": "ce41ced6fdf32f65308cf967051f24692194573cdb70c999d7b8567255858ed8",
-    "scene.js": "d1c6d1a8bb43d4d4cf9f5eea6ced545887b76a3fd325204a11d84dd8d252b34f",
+    "scene.js": "d21076b12cb0598409e315b0ac42735f0c2c652aa297c646276c9e1c5d3faabb",
     "style.css": "c3fdce34a2e5d467ed4d9ccf9e40cd9e9ec14beab7db4f3a229516bbde906799",
 }
 # The elements of the page after START, and the attributes that each of them may have.
@@ -287,7 +289,8 @@ def check(query):
     own, others = (foot.search(text)[0] for text in ((SITE / "index.html").read_text("utf-8"), site_docs.footer("")))
     assert own == others, "the links at the end of index.html differ from pages/footer.html"
 
-    first = ["index.html", "style.css", "boot.js", "main.js", "copy.js", "scene.js", "mascot.js", "orders.bin"]
+    first = ["index.html", "style.css", "boot.js", "main.js", "copy.js", "scene.js", "goose.js", "orders.bin"]
+    first += ["goose.bin", "goose.json"]
     size = sum(len(gzip.compress((SITE / name).read_bytes())) for name in first)
     size += sum(font.stat().st_size for font in SITE.glob("fonts/*.woff2"))
     assert size < BUDGET, f"the first view needs {size:,} bytes"

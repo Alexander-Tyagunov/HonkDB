@@ -6,8 +6,9 @@ we do not claim that this one is.
 
 ## Report a problem
 
-Open a private report with **Security > Report a vulnerability** on the GitHub page of this
-repository. Please do not open a public issue. Add the file or the query that causes the problem.
+Write to security@honkdb.com, or open a private report with **Security > Report a vulnerability** on
+the GitHub page of this repository. Please do not open a public issue. Say what happens and how to
+repeat it. If a file or a query causes the problem, add it, but remove private data first.
 
 ## What an attacker can control
 
@@ -21,6 +22,7 @@ repository. Please do not open a public issue. Add the file or the query that ca
 | Exported data | A text that Excel runs as a formula | In CSV, a text that starts with `=`, `+`, `-` or `@` gets a `'` before it, also after spaces or invisible signs, and also for the signs of full width such as `=` with the number U+FF1D. A program that splits a CSV file at semicolons or tabs can still make a formula from the middle of a text: quotes around the text prevent it only in the first column. In Excel, all texts have the type text, so this format is the safe one for data from others. The file is only for its owner. The command never replaces a file, and the app only after the question of the system. |
 | A pattern (regular expression) | Endless work, full memory | The search has no way back in the text. Its size, memory and time have limits: see [patterns](#patterns) |
 | An exported chart | Numbers that a person did not want to share, a file that runs code, full memory from long names | The dialog lists the fields that leave the database, and says that the rights of HonkDB do not protect the file. For a scatter plot, the 3D view of single records and a plot of the lowest or highest values, it says for each type of file that the values of single records are in it. The points of such a file have the order of their shown values, so they do not tell the order of the records. The file has only what the chart shows: the small groups inside of "Other" have no names in it, the numbers are rounded, and exact numbers are a separate choice. A plot of one number shows all its digits, so each of its files has them. In CSV, each text that starts with `=`, `+`, `-`, `@`, a tab or a line break gets a `'` before it, also when it has only digits, when spaces or invisible signs are before the sign, or when the sign has its wide form. A text with a semicolon or a tab has quotes around it, which help only in the first column, as for records. An SVG file has only shapes and escaped text: no script, no link and no address. A web page has the same, a table and one style sheet. Its policy forbids all other content (`default-src 'none'` and the hash of the style sheet), and the code to put it into a website gives a frame without rights (`sandbox=""`). The page of a 3D view also has one script, so that a reader can turn it. Its policy permits only the hashes of this script and of the style sheet. The numbers are in one block of JSON without a less-than sign, the script puts each text on the page as text, and the frame permits only scripts (`sandbox="allow-scripts"`), so it cannot reach the website around it. The page of the 3D view of single records has the values of each point: rounded numbers, exact dates and the name of its group. It has no id and no hidden axis. The dialog says that a person cannot take back a shared page. A PNG file has only the pixels of the chart, and the app waits while a dialog or a hint is over it. No file says who made it, or where: no name, path or address in its metadata. Each name in a file has at most 200 characters, with `…` in place of its end, and no invisible sign that changes the direction of a text or that no script needs. Two names that look equal, also when they differ only in invisible signs, get a number or the id of their record. A file has at most 8 MiB, and that of single records 64 MiB: the work stops there with a message. |
+| The content of a website | A script on a page, a changed file outside of the site | See [website content](#website-content) |
 | An agent over MCP | Unwanted changes, too much data | Read-only without `--allow-writes`, or without a token with the role `write`. At most 1000 rows, 40,000 bytes in an answer (a picture can have 4.7 MB), 256 MiB of memory and 30 seconds for each call. One client can make 10 calls a second, with bursts of up to 60, and use only a part of the places for queries. `honk mcp` opens no network port. [docs/mcp.md](docs/mcp.md) has all limits. |
 | An agent that writes | Wrong changes, hidden traces | The history shows each change with the name of the token and the values before it, and the owner can take it back. An agent cannot remove a part of the history without an `admin` token, and `honk mcp` never lets it. |
 | A trigger | Hidden or endless writes, a server that waits | It is HonkQuery with writes to this database: no files, no network, no loop. It does not start itself. One write starts at most 8 of them, which change at most 10,000 records in 1 second with 64 MiB of memory. All triggers of one request have 5 seconds. Over a limit, nothing is saved. Only the owner or a token with the role `admin` can save one; `describe` shows all of them, and an answer lists those that ran. |
@@ -33,6 +35,22 @@ repository. Please do not open a public issue. Add the file or the query that ca
 The workspace forbids `unsafe` code. The storage engine uses only the Rust standard library.
 Release builds stop on an integer overflow. On Unix, only the owner can read a new database or
 export. The app has no browser engine, does not use the network and never executes the content of a file.
+
+### Website content
+
+- A value of a block is always text. The program escapes all of them, and the elements and attributes are a fixed list without `script`, `style`, `iframe`, `svg` and forms. So no value can make an element,
+  an attribute or a script. `crates/honk-content/tests/render.rs` makes pages with hostile values and reads them with a strict parser of its own.
+- A link has `https`, `http`, `mailto` or `tel`, or is a path, and never a user name before the host. A picture on a page is always a file of the site. A choice or a number can be a part of a class, and a text cannot.
+- A small request can ask for a very large page: a default counts for each block, and a template goes through each item of a list. So before a page is made, the program adds the costs of all documents on it: at most
+  10,000 blocks, 4 MiB of HTML, 2,000,000 steps of work and 16 MiB of values in memory. The values of a draft have the same limit at each write. The loops also stop when the time of the request is over or the client is gone.
+  `crates/honk-content/tests/limits.rs` sends such requests.
+- Pictures go out without the data of the camera, such as the place of a photo, and without a small picture for a preview, which can show what somebody cut away. Private settings never go out. HonkDB does not look into the pixels: a program can hide data there.
+- Another file goes out as it is, and always with the ending `bin`, so a host gives it out as `application/octet-stream`. No name, type or setting can choose another ending, so an uploaded page does not run on the address of the site. It goes out only from
+  a setting of the type `file`, and the dry run of a publish names each new one. A file that starts as a picture or a film is refused there, also a damaged one, because it can have the data of a camera. The host must send `nosniff`, and a page with
+  its own scripts needs another host name, see [Other files](docs/website.md#other-files).
+- **Who can write types decides how each page looks, and can name script files of the site in `head`.** Give this right as carefully as the right to publish.
+- `honk content publish` opens each file from the folder around it and follows no link there. A name has only `a-z`, `0-9`, `-` and a known ending, also when a server or the list in the folder sends another one. The command changes and removes only files
+  from its own list. The complete site has at most 1,000 MB without `--max-size`. A server that somebody took over can still send false pages.
 
 ### Patterns
 
@@ -64,9 +82,10 @@ Only `honk serve`, `honk web`, `honk frames` and `honk views` use the network. [
 - The limit of connections does not protect a port from programs on the same computer: they have more than one address, so they can
   take all connections of the port without a token. The port then gives no answer until they end. A socket has 64 connections that no port can take.
   Nobody has tested this with many addresses of other computers yet. Do that before you open a server to a network that you do not trust.
-- Each request except `/healthz` and `/readyz` needs a token with a role. A token has 256 random
+- Each request except `/healthz`, `/readyz` and `/v1/join` needs a token of a [user](#people-and-apps) with a role. A token has 256 random
   bits, an end date, and only its SHA-256 is in a file. The server looks for the hash, so the time of
-  an answer tells nothing about a token. A removed token stops at its next request. An address that
+  an answer tells nothing about a token. A removed token stops at its next request. A write that waited for others looks at its rights again
+  before it starts, and a long request each second. An address that
   sends many wrong tokens must wait, and the log has one line for many of them.
 - TLS 1.2 and 1.3 come from `rustls` with `aws-lc-rs`. A client that supports it gets a key exchange
   that a quantum computer cannot break (X25519MLKEM768).
@@ -93,6 +112,41 @@ Only `honk serve`, `honk web`, `honk frames` and `honk views` use the network. [
   can still change the database and the copies on the same machine, but the service closes the addresses where a machine in a cloud gets its login, and it cannot open the token of
   the backup. The backup sends its token only while the server says that it has its port, so another program there does not get it. `--backup-group-read` works only with a folder that others cannot open. The backup moves each copy to a folder of its own, checks there that it is a normal file, and gives it a name. All
   programs on the machine share its identity in the cloud, see [the limits](docs/install.md#back-up-each-hour).
+
+### People and apps
+
+`DB.users` has the people and the apps, and only the user of the server can read it. [People and apps](docs/users.md) shows the commands.
+
+- **There is no default password.** A new database has no user. The owner of the file makes the first admin, who joins with a one-time password of
+  120 random bits. The file has only its SHA-256. It works one time, for 24 hours, and only to join. Many wrong ones must wait. When somebody else used it first, the
+  person gets an error that says so, and the log of the server has the first use.
+- **The server never gets the password of a person.** The password opens the key ring on the computer of the person: Argon2id, then AES-256-GCM for each key. A database that
+  somebody took over learns no password and no key for another database.
+- **A one-time password goes only to a server that proved itself**, with the certificate from `--server-cert` or with the user behind a socket. `http://` is refused.
+- **A stolen token cannot give rights.** A change of users, roles, triggers and scheduled actions needs an Ed25519 signature of a person who is an admin. The
+  signature covers the method, the address, the body, the server and a value that works one time for two minutes. An app has no such key.
+- **Somebody can always manage the users.** The program refuses the change that takes away the last admin without a last day. The look and the change are one step
+  under the lock of the file.
+- **A file that is damaged, or has two meanings, refuses all users.** Two users cannot have names that differ only in upper and lower case.
+- **The right to the notes of agents is separate, and nobody has it at first**, except an admin. Without it, the memory has no name in the schema, in an error, in a query or
+  in the history.
+- **A schema that no program could open again is never saved.** Before each save of a changed schema, the engine checks all of it, as after the next start. So a fault in one
+  operation is an error, and not a database that nobody can open.
+- **A file of the users that is locked or that nobody can write does not stop the others.** One thread saves the days of all users, and after an error it waits a minute.
+- **Wrong passwords for the key ring wait**, for all programs of the computer together. This does not stop an attacker who copied the file: there, only the password and Argon2id
+  protect it. `honk login password` makes a copy useless, because the servers get new keys.
+
+A client without the right to the notes, and one with a role of the database, can still learn that others work: `state` in an answer is another one after each change of
+the database. The number of a change, which clients without a role get, also counts the changes of the notes. A client with the role `write` can guess the name of the
+memory: a new collection cannot get it, with the same error as for an old name of another collection. It also cannot take back a change that has notes and records
+together, and the error does not tell why.
+
+**What we compare with a model.** `serve/tests/steps.rs` runs 1,500 random requests of admins, people, apps and removed users, and compares the list and the
+rights of each key that ever existed with a small model after each one. `serve/tests/twins.rs` sends the same requests on each address to two databases that differ only in hidden
+data, and each answer must be the same. Both are tests and not proofs of the program.
+
+**Not protected:** a program with the rights of your user can read the keys while the key ring is open. `root` on the computer of the server can change `DB.users`.
+A copy of `DB.users` from an earlier time brings back removed users.
 
 ### The web app
 
@@ -167,10 +221,40 @@ Only `honk serve`, `honk web`, `honk frames` and `honk views` use the network. [
 - **Limit: `http://` has no proof.** Another user of the computer can take the port while the server is stopped, and gets the token. The command says
   so each time, also with `--token-file`. Use a socket when other people have an account.
 - **A token never goes to a network without a check.** `http://` and `https://` accept only `127.0.0.1` and `localhost`, which the command does not
-  look up. Another name, a user or a password in the address is an error, and no error repeats the address.
+  look up. Another name or a password in the address is an error, and no error repeats the address.
+- **The user in `https://NAME@127.0.0.1` stays here.** It only selects the entry of the key ring, and a wrong name stops before a request. The
+  key ring is refused over `http://`.
 - **A change to another database carries nothing over.** `.open` and `.new` close the first one and start the program again, so the second one
-  asks for its own token and key.
+  asks for its own password, token or key.
 - **The shell gives no right.** `.create`, `.add` and `.rename` are operations of `/v1/write`, and the server checks the token for each.
+
+### Several databases in the Web view
+
+`honk web-view` with several databases starts one process for each database, with its own web app. The command itself opens no database. It has the
+start page, with its own origin, and it is the only one that knows the password.
+
+- **One sign-in, and one session for each database.** The start page gives the page of a database a code, and only the process of this database can
+  use it. The code has 256 random bits, works one time and for 30 seconds, and only in the tab that asked: that tab holds a secret, and the
+  start page saw only its SHA-256. A code that somebody else reads or puts into an address opens nothing.
+- **The start page sends a browser only to addresses from its own list.** The page that asks names a number and never an address.
+- **Attempts have limits.** One sign-in gets at most 10 codes in a minute, and one in a second for each database. There are
+  at most 10 sign-ins at one time.
+- **A sign-out ends all sessions of the sign-in**, before its answer. A process that does not confirm the end in 2 seconds is killed. The end of the time does
+  the same: 30 minutes without a request on all pages, or 12 hours after the sign-in.
+- **The page of a database cannot give itself the right to export.** After 15 minutes, the person must allow it on the start page, for one database. A script in
+  the page of a database cannot select that button, because the start page is another origin and no page can show it in a frame.
+- **The messages between the processes have a strict form and a limit of size.** The command kills a process that sends something else.
+- **Limit: a false page can ask for a password.** The browser shows the address, and a random label tells a person nothing. The password is in no
+  message to a database, works only for this command and ends with it.
+- **A page reaches only its own database.** Each page has its own origin with 128 random bits in its name, and each process knows only its own
+  sessions and its own database server. So a stolen session, a script in a page or a mistake in one process does not open another database.
+- **This does not hold against a program that runs in one of the processes.** All of them have the same user of the system, so such a program can read
+  the other files too. A sandbox for each process does not exist yet.
+- **The list has only names and addresses.** The page of each database can read it after the sign-in, so a stolen session shows the names of the other databases.
+  An address gives no access. Each process accepts only addresses of the exact form that a web app here has, and it stops after a list that is not correct.
+- **The page asks again before it goes to another database.** After the end of a database, another program can take its port.
+- **No process stays alone.** The input of each one is a pipe from the command. The system closes it when the command ends, also after `kill -9`, and then the
+  process stops. The command kills a process that does not stop after 15 seconds.
 
 ### A database on another computer
 
@@ -187,7 +271,8 @@ Only `honk serve`, `honk web`, `honk frames` and `honk views` use the network. [
 - **The operation `run` gives no new right.** It is for a client that can write all records. A client with a role of the database is
   refused before the server reads the action. The tools for agents and the web app do not have it. It has the limits of a scheduled
   action, is the only change of its request, and its text is in no log.
-- **Only an `admin` token saves a trigger, a scheduled action or a role, or runs a scheduled action.** The operations for one entry
+- **Only a person with the role `admin` saves a trigger, a scheduled action or a role, or runs a scheduled action.** The token of the admin is
+  not enough, see [People and apps](#people-and-apps). The operations for one entry
   have the rules of the ones for a complete list, and a request without a rule removes nothing. The command shows the old and the new rule of a
   role before it saves, and the server refuses the change when the role has another rule by then. The tools for agents and the web app do not have them.
 - **The address cannot become an option or a command.** The parts have only letters, digits, dots, `-` and `_`, and start with a letter or a
@@ -476,7 +561,7 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
 A live view is one chart that people without an account can read, see [the guide](docs/live-views.md). `honk serve` makes its page with `--views`, and
 [another program](#the-port-for-live-views) shows it.
 
-- **Only a permitted token publishes, changes or stops a view:** an `admin` token, or one that the owner permitted with `honk token publish` on the
+- **Only a permitted token publishes, changes or stops a view:** an `admin` token, or one that the owner permitted with `honk user publish` on the
   computer of the database. A `write` token alone cannot do it, and an agent has no tool for it. A token with a role of the database cannot even see the list.
 - **A view ends with the right of its token.** The server looks each 5 seconds. A removed token, an old one and one without the right stop their views, and
   the page is gone. When the server cannot read the list of views or the tokens, it takes all
@@ -543,7 +628,7 @@ a file, a dry run or an error text, and the client cannot read the history, the 
 the triggers. The answer to its write has no number of the change and does not name a trigger.
 
 A role whose rule does not work with the schema permits nothing. It never counts as no role, or as a role without a condition. Each request of its
-clients gets the same error before the server reads a name or a record. A role that is gone gives this error too. `honk token add` makes no token for a
+clients gets the same error before the server reads a name or a record. A role that is gone gives this error too. `honk user add` makes no token for a
 role that does not work when it can open the file. When it cannot, or when the role is not there, it says so. The other clients work. The owner sees the
 role and the reason in the log, in `honk check` and in `honk describe`, and can correct or remove it.
 
@@ -592,7 +677,7 @@ A client with a role can still learn this:
 - What a trigger writes into the records of the client. Triggers and scheduled actions have the rights
   of the database.
 
-The name of a token is the result of `me()`. Only the owner of the file can make a token.
+The name of a user is the result of `me()`. Only the owner of the file and an admin can make a user.
 
 It does not stop an attack that fills your network. Let only the addresses in that you need. With less than
 512 MiB of memory, there is one place for queries and one for files, so one client can still delay the
@@ -666,7 +751,6 @@ Independent readers looked at [the server](docs/reviews/server.md) and at
 - **The server trusts the clock of the computer.** When the clock is set back, a token whose last day is over works again until the clock is right.
   When it jumps forward, scheduled actions run early, so one that deletes old records can delete newer ones, and the history loses its old changes too
   soon. This is an open point for a later version.
-- **An export checks its token only at the start.** When you remove the token, an export that runs already goes on to its end. This is an open point too.
 - **The history is not a proof.** A person who can write the file can change the history too.
 - A program with the rights of your user, and a fault in the operating system or in the graphics
   driver, are out of scope.

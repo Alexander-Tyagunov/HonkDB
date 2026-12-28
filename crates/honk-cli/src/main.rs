@@ -2,6 +2,7 @@
 
 mod backup;
 mod changes;
+mod content;
 mod describe;
 #[cfg(test)]
 mod documents;
@@ -27,6 +28,7 @@ mod owner;
 mod pattern;
 mod pool;
 mod remote;
+mod ring;
 mod serve;
 mod shell;
 mod switch;
@@ -37,6 +39,7 @@ mod term;
 #[path = "../../test_dir.rs"]
 mod test_dir;
 mod token;
+mod users;
 mod values;
 #[cfg(unix)]
 mod views;
@@ -177,6 +180,9 @@ enum Command {
     /// Find, save and delete notes that people and agents keep in the database
     #[command(subcommand)]
     Memory(memory::Command),
+    /// Keep the content of a website in the database, and write the site to a folder
+    #[command(subcommand)]
+    Content(content::Command),
     /// Show who changed what and when, as JSON
     History(owner::HistoryArgs),
     /// Take back a change. Its number is in the history
@@ -267,9 +273,19 @@ enum Command {
     /// Encrypt a database, and make or change its password or key file
     #[command(subcommand)]
     Key(key::Command),
-    /// Make, show and remove the tokens for `honk serve`
+    /// Join a database on another computer, and keep its keys in a key ring with one password
+    #[cfg(unix)]
     #[command(subcommand)]
-    Token(token::Command),
+    Login(ring::commands::Command),
+    /// Works only on macOS and Linux
+    #[cfg(not(unix))]
+    Login {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        words: Vec<String>,
+    },
+    /// Add, show, change and remove the users of `honk serve`
+    #[command(subcommand)]
+    User(users::Command),
 }
 
 impl Command {
@@ -290,11 +306,13 @@ impl Command {
             Self::Field(command) => is_remote(command.db()),
             Self::Collection(command) => is_remote(command.db()),
             Self::Memory(command) => is_remote(command.db()),
+            Self::Content(command) => is_remote(command.db()),
             Self::File(command) => is_remote(command.db()),
             Self::Schema(owner::SchemaCommand::Apply { db, .. }) => is_remote(db),
             Self::History(args) => is_remote(&args.db),
+            Self::User(command) => is_remote(command.db()),
             #[cfg(unix)]
-            Self::WebView(args) => is_remote(&args.db),
+            Self::WebView(args) => args.dbs.iter().all(|db| is_remote(db)),
             #[cfg(unix)]
             Self::AppLink(_) => true,
             _ => false,
@@ -311,7 +329,8 @@ fn main() -> ExitCode {
         && !matches!(
             command,
             Command::Key(key::Command::New { .. })
-                | Command::Token(_)
+                | Command::User(_)
+                | Command::Login { .. }
                 | Command::Web(_)
                 | Command::WebAccount(_)
                 | Command::WebFile { .. }
@@ -319,13 +338,18 @@ fn main() -> ExitCode {
                 | Command::Views { .. }
         );
     #[cfg(unix)]
-    let needs_key = needs_key && !matches!(command, Command::SshGuard(_));
+    let needs_key = needs_key
+        && match &command {
+            Command::SshGuard(_) => false,
+            Command::WebView(args) => !args.is_many(),
+            _ => true,
+        };
     let loaded = match (needs_key, is_remote) {
         (true, _) => key.load(is_new),
         (_, true) => key.refuse(),
         _ => Ok(()),
     };
-    match loaded.and_then(|()| run(command)) {
+    match loaded.and_then(|()| run(command, &key)) {
         Ok(code) => code,
         // The reader closed the pipe, for example `honk export ... | head`.
         Err(error) if is_broken_pipe(&error) => ExitCode::SUCCESS,
@@ -341,7 +365,8 @@ fn is_broken_pipe(error: &anyhow::Error) -> bool {
     error.downcast_ref::<io::Error>().is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe)
 }
 
-fn run(command: Command) -> Result<ExitCode> {
+#[cfg_attr(not(unix), allow(unused_variables, reason = "honk web-view does not work there"))]
+fn run(command: Command, key: &key::KeyArgs) -> Result<ExitCode> {
     match command {
         Command::New { db } => {
             create(&db)?;
@@ -378,7 +403,7 @@ fn run(command: Command) -> Result<ExitCode> {
             }
             let params = params.map(|text| serde_json::from_str(&text)).transpose();
             let params = params.context("--params is not a JSON object")?.unwrap_or_default();
-            let view = open(&db)?.read_as(access.access().as_ref())?;
+            let view = open(&db)?.read_for(&access.sight())?;
             return print_answer(answer(&view, &query, max_rows, zone.as_deref(), &params));
         }
         Command::Pattern(args) => return pattern::run(args),
@@ -397,6 +422,7 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Collection(command) => command.run(open)?,
         Command::Schema(command) => command.run(open)?,
         Command::Memory(command) => command.run(open)?,
+        Command::Content(command) => command.run(open)?,
         Command::History(command) => command.run(open)?,
         Command::Undo { db, change, remote } => {
             owner::undo(&mut Target::open(&db, &remote, open)?, change)?;
@@ -418,7 +444,10 @@ fn run(command: Command) -> Result<ExitCode> {
             let next = match target.address() {
                 Some(address) => {
                     let name = address.name();
-                    term::line(format_args!("Connected to {name}. A change is saved at once."))?;
+                    let user = target.login().map(|user| format!(" as {user}")).unwrap_or_default();
+                    term::line(format_args!(
+                        "Connected to {name}{user}. A change is saved at once."
+                    ))?;
                     shell::run(&mut target, &name, &format!("{name}> "))?
                 }
                 None => shell::run(&mut target, &db.display().to_string(), "honk> ")?,
@@ -429,17 +458,21 @@ fn run(command: Command) -> Result<ExitCode> {
             }
         }
         Command::Mcp { db, allow_writes, web_address, access } => {
-            mcp::run(open(&db)?, db, allow_writes, access.access(), web_address)?;
+            mcp::run(open(&db)?, db, allow_writes, access.sight(), web_address)?;
         }
         Command::Serve(args) => {
             serve::run(args, open_with_cache)?;
         }
         Command::Key(command) => key::run(command)?,
-        Command::Token(command) => token::run(command)?,
+        Command::User(command) => users::run(command)?,
+        #[cfg(unix)]
+        Command::Login(command) => ring::commands::run(command)?,
+        #[cfg(not(unix))]
+        Command::Login { .. } => bail!("honk login works only on macOS and Linux"),
         Command::Web(args) => web::run(args)?,
         Command::WebAccount(command) => web::accounts::run(command)?,
         #[cfg(unix)]
-        Command::WebView(args) => return web_view::run(&args, open_with_cache),
+        Command::WebView(args) => return web_view::run(&args, key, open_with_cache),
         #[cfg(not(unix))]
         Command::WebView { .. } => bail!("honk web-view works only on macOS and Linux"),
         #[cfg(unix)]
@@ -504,7 +537,15 @@ fn check(path: &Path) -> Result<()> {
         report.free_pages,
         start.elapsed().as_secs_f64()
     ))?;
-    let broken = db.read()?.catalog().broken_roles();
+    let view = db.read()?;
+    if view.catalog().has_content() {
+        let content = honk_content::check(&view)?;
+        term::line(format_args!(
+            "the website content is right: {} documents with {} blocks, and {} versions",
+            content.documents, content.blocks, content.versions
+        ))?;
+    }
+    let broken = view.catalog().broken_roles();
     for role in &broken {
         term::line(format_args!("does not work: {}", role.reason))?;
     }

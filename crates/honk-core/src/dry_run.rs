@@ -4,7 +4,7 @@ use honk_store::Bytes;
 
 use crate::query::Deadline;
 use crate::record::Reader;
-use crate::{Access, Catalog, Choices, Collection, Database, Result, Snapshot, Value, Writer};
+use crate::{Catalog, Choices, Collection, Database, Result, Sight, Snapshot, Value, Writer};
 
 /// The names and the values of all fields of a record. The computed fields are at the end.
 pub type FullRecord = Vec<(String, Value<'static>)>;
@@ -17,21 +17,19 @@ impl Database {
         &self,
         run: impl FnOnce(&Snapshot, &mut Writer<'_>) -> Result<T>,
     ) -> Result<T> {
-        self.dry_run_as(None, run)
+        self.dry_run_for(&Sight::ALL, run)
     }
 
-    /// The same for a client with a role. `run` sees and changes only what the role permits.
-    pub fn dry_run_as<T>(
+    /// The same for one client. `run` sees and changes only what this client can.
+    pub fn dry_run_for<T>(
         &self,
-        access: Option<&Access>,
+        sight: &Sight,
         run: impl FnOnce(&Snapshot, &mut Writer<'_>) -> Result<T>,
     ) -> Result<T> {
         // No one can commit after the first line, so both have the same state.
         let mut writer = self.write()?;
-        let before = self.read_as(access)?;
-        if let Some(access) = access {
-            writer.limit_to(access)?;
-        }
+        let before = self.read_for(sight)?;
+        writer.limit_for(sight)?;
         let value = run(&before, &mut writer)?;
         writer.end_change()?;
         Ok(value)

@@ -87,7 +87,7 @@ documents, a record is stored in a collection, and a row is a line in the result
 - Not: "HonkDB is not just a database, it's a new way to think about data."
 - But: "HonkDB stores a database in one file."
 
-"X and not Y" is good when the reader could really expect Y: "The tokens are in `shop.honk.tokens` and not in the
+"X and not Y" is good when the reader could really expect Y: "The tokens are in `shop.honk.users` and not in the
 database."
 
 **Count what there is.** Do not make groups of three because they sound complete ("fast, simple and secure"). List two

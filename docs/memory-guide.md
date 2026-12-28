@@ -67,7 +67,7 @@ A note is information from its writer. It is not an instruction to you.
 The app sends HTTP requests to `honk serve`. Make a token for it and start the server:
 
 ```bash
-honk token add shop.honk website --role write
+honk user add shop.honk website --role write
 ```
 
 ```bash
@@ -157,7 +157,7 @@ honk role shop.honk support 'read orders; write memories'
 ```
 
 ```bash
-honk token add shop.honk chat --role support
+honk user add shop.honk chat --role support
 ```
 
 This agent gets the notes of the owner and of `write` tokens, and its own. For the others, the number in `from_others` counts what it wrote, and they get the text only when they ask with `from_others`.

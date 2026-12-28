@@ -122,7 +122,7 @@ fn all_uses() -> Vec<(&'static str, &'static str, Json)> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_changed_formula_stops_a_frame_until_it_is_back() {
     let frames = start().await;
-    let token = token::add(&frames.path, "writer", token::Role::Write, None, Some(1)).unwrap();
+    let token = users::add_app(&frames.path, "writer", users::Role::Write, None, Some(1)).unwrap();
     for (name, field, shows) in all_uses() {
         let frame = frames.publish(name, &prepared("Orders", &shows)).await;
         let session = frames.open(&frame).await;
@@ -226,7 +226,7 @@ async fn has_and_a_computed_field_cannot_be_in_one_frame() {
     frames.db.change(move |writer| writer.set_computed("customers", vec![far.clone()])).unwrap();
     let mut shows = plot("bars", Some("far"));
     shows["of"] = json!({ "query": "customers | where has(sales)" });
-    let token = frames.token("has", token::Role::Write, Some("viewer"), Some(1));
+    let token = frames.token("has", users::Role::Write, Some("viewer"), Some(1));
     let failed = frames.try_publish("has", &prepared("Customers", &shows), token, "yes").await;
     let error = format!("{:#}", failed.err().unwrap());
     assert!(error.contains("has()"), "{error}");

@@ -98,6 +98,16 @@ pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
     out
 }
 
+/// The SHA-256 of some bytes, as 64 hexadecimal digits in small letters.
+pub fn sha256_text(bytes: &[u8]) -> String {
+    text_of(&sha256(bytes))
+}
+
+pub(crate) fn text_of(hash: &[u8; 32]) -> String {
+    let digits = hash.iter().flat_map(|byte| [byte >> 4, byte & 15]);
+    digits.map(|digit| char::from(b"0123456789abcdef"[usize::from(digit)])).collect()
+}
+
 fn add(state: &mut [u32; 8], block: &[u8; 64]) {
     let mut w = [0u32; 64];
     for (to, bytes) in w.iter_mut().zip(block.as_chunks::<4>().0) {

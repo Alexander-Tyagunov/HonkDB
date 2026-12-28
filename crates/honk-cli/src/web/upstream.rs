@@ -22,6 +22,7 @@ use super::identity::{Server, Stream};
 use super::memory::{Full, Memory, Room};
 use super::secret::ServerToken;
 use crate::files::{FILE_EXPECTED, FILE_NAME, Place, encode};
+use crate::serve::confirm::HEADER as SIGNATURE;
 use crate::serve::limits::MAX_RESPONSE;
 use crate::token::{hex, random};
 
@@ -62,6 +63,9 @@ pub enum Call {
     /// Finds notes of the memory.
     #[cfg(unix)]
     Recall,
+    /// Reads the website content.
+    #[cfg(unix)]
+    Content,
     /// The limits of the server, and the rights of the token.
     Info,
     Schema,
@@ -80,6 +84,19 @@ pub enum Call {
     ChangeViews {
         is_dry: bool,
     },
+    /// The computer of a person joins with a one-time password. It has no token yet.
+    #[cfg(unix)]
+    Join,
+    /// A value to sign.
+    #[cfg(unix)]
+    Sign,
+    /// New keys for this computer.
+    #[cfg(unix)]
+    Renew,
+    #[cfg(unix)]
+    Users,
+    #[cfg(unix)]
+    ChangeUsers,
     /// The two calls of [`Upstream::file`] and [`Upstream::save_file`].
     GetFile,
     PutFile,
@@ -91,7 +108,9 @@ struct Head<'h> {
     /// The place of a file, when the call has one. It is not in an error or in the log.
     place: Option<&'h Place>,
     new: Option<NewFile<'h>>,
-    token: &'h ServerToken,
+    token: Option<&'h ServerToken>,
+    /// The signature of a person for this request.
+    signature: Option<&'h str>,
 }
 
 /// A new file, without its content.
@@ -116,7 +135,7 @@ pub enum Replaces<'f> {
 }
 
 impl Call {
-    fn address(self) -> (&'static str, &'static str) {
+    pub fn address(self) -> (&'static str, &'static str) {
         match self {
             Self::Describe => ("GET", "/v1/describe"),
             Self::Query => ("POST", "/v1/query"),
@@ -125,6 +144,8 @@ impl Call {
             Self::History => ("POST", "/v1/history"),
             #[cfg(unix)]
             Self::Recall => ("POST", "/v1/recall"),
+            #[cfg(unix)]
+            Self::Content => ("POST", "/v1/content"),
             Self::Info => ("GET", "/v1/info"),
             Self::Schema => ("GET", "/v1/schema"),
             #[cfg(unix)]
@@ -133,6 +154,16 @@ impl Call {
             Self::Export => ("POST", "/v1/export"),
             Self::Views => ("GET", "/v1/views"),
             Self::ChangeViews { .. } => ("POST", "/v1/views"),
+            #[cfg(unix)]
+            Self::Join => ("POST", "/v1/join"),
+            #[cfg(unix)]
+            Self::Sign => ("POST", "/v1/sign"),
+            #[cfg(unix)]
+            Self::Renew => ("POST", "/v1/renew"),
+            #[cfg(unix)]
+            Self::Users => ("GET", "/v1/users"),
+            #[cfg(unix)]
+            Self::ChangeUsers => ("POST", "/v1/users"),
             // The place comes after these.
             Self::GetFile => ("GET", "/v1/file"),
             Self::PutFile => ("PUT", "/v1/file"),
@@ -141,6 +172,10 @@ impl Call {
 
     /// Nobody may send it two times on its own.
     pub fn is_write(self) -> bool {
+        #[cfg(unix)]
+        if matches!(self, Self::Renew | Self::ChangeUsers) {
+            return true;
+        }
         matches!(
             self,
             Self::Write { .. }
@@ -152,6 +187,11 @@ impl Call {
 
     /// The server can have saved something when its answer does not arrive.
     pub fn can_save(self) -> bool {
+        #[cfg(unix)]
+        if self == Self::Renew {
+            // The key ring knows how to find out.
+            return false;
+        }
         self.is_write()
             && !matches!(self, Self::Write { is_dry: true } | Self::Load { is_dry: true })
     }
@@ -230,7 +270,21 @@ impl Upstream {
         room: Room<'_>,
         may_go: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Answer>> {
-        let head = Head { call, place: None, new: None, token };
+        let head = Head { call, place: None, new: None, token: Some(token), signature: None };
+        self.send_with(&head, body, room, may_go).await
+    }
+
+    /// The same with the signature of a person, or without a token for [`Call::Join`].
+    #[cfg(unix)]
+    pub async fn send_signed(
+        &self,
+        call: Call,
+        (token, signature): (Option<&ServerToken>, Option<&str>),
+        body: &[u8],
+        room: Room<'_>,
+        may_go: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<Answer>> {
+        let head = Head { call, place: None, new: None, token, signature };
         self.send_with(&head, body, room, may_go).await
     }
 
@@ -242,7 +296,8 @@ impl Upstream {
         memory: &Memory,
         may_go: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Answer>> {
-        let head = Head { call: Call::GetFile, place: Some(place), new: None, token };
+        let (place, token) = (Some(place), Some(token));
+        let head = Head { call: Call::GetFile, place, new: None, token, signature: None };
         self.send_with(&head, b"", memory.room(0), may_go).await
     }
 
@@ -255,7 +310,8 @@ impl Upstream {
         memory: &Memory,
         may_go: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Answer>> {
-        let head = Head { call: Call::PutFile, place: Some(place), new: Some(new), token };
+        let (place, new, token) = (Some(place), Some(new), Some(token));
+        let head = Head { call: Call::PutFile, place, new, token, signature: None };
         self.send_with(&head, content, memory.room(0), may_go).await
     }
 
@@ -296,7 +352,8 @@ impl Upstream {
         }
         let work = async {
             let check = hex(&random::<16>()?);
-            let head = Head { call: Call::Export, place: None, new: None, token };
+            let (call, token) = (Call::Export, Some(token));
+            let head = Head { call, place: None, new: None, token, signature: None };
             self.write(&mut stream, &head, &check, body).await?;
             let (head, rest) = read_head(&mut stream, &check, MOST).await?;
             match head.length {
@@ -341,11 +398,17 @@ impl Upstream {
             }
             kind = new.kind.unwrap_or(kind);
         }
+        if let Some(signature) = head.signature {
+            more += &format!("{SIGNATURE}: {signature}\r\n");
+        }
+        let token = head
+            .token
+            .map(|token| Zeroizing::new(format!("Authorization: Bearer {}\r\n", token.expose())));
         let head = Zeroizing::new(format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\n\
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\n{}\
              Honk-Request-Check: {check}\r\nContent-Type: {}\r\n{}Content-Length: {}\r\n\r\n",
             self.server.host(),
-            head.token.expose(),
+            token.as_deref().map_or("", String::as_str),
             kind,
             more,
             body.len()

@@ -3,8 +3,8 @@
 use std::sync::atomic::Ordering;
 
 use honk_core::{
-    Database, ErrorCode, InputError, NewNote, RecordRef, Result, SavedNote, Timestamp, Vector,
-    Writer,
+    Database, ErrorCode, InputError, NewNote, NoteRight, RecordRef, Result, SavedNote, Timestamp,
+    Vector, Writer,
 };
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
@@ -57,8 +57,8 @@ impl Changes {
             return Ok(false);
         }
         // The first note of the owner makes the memory.
-        let can_make = author.access.is_none() && author.is_owner;
-        if !can_make && !db.read_as(author.access.as_ref())?.can_remember() {
+        let has_right = author.sight.access.is_none() && author.sight.notes == NoteRight::Write;
+        if !(author.is_owner && has_right) && !db.read_for(&author.sight)?.can_remember() {
             return Ok(false);
         }
         if count > MAX_VECTORS && !self.has_no_limits {

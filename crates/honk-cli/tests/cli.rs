@@ -339,7 +339,7 @@ fn the_owner_changes_the_schema_with_a_file() {
     fs::write(dir.join("changes.json"), format!(r#"{{"changes": [{index}]}}"#)).unwrap();
 
     // Nothing happens while a server has the file.
-    honk(&dir, &["token", "add", "a.honk", "test", "--role", "read"]);
+    honk(&dir, &["user", "add", "a.honk", "test", "--role", "read"]);
     let serve = ["serve", "a.honk", "--listen", "127.0.0.1:0"];
     let server = common::honk().current_dir(&dir).args(serve).stderr(Stdio::piped()).spawn();
     let mut server = common::Server(server.unwrap());
@@ -403,9 +403,11 @@ fn the_owner_sets_a_role_and_looks_at_the_data_with_it() {
     assert_eq!(answers[0]["result"]["isError"], false, "{answers:?}");
     assert_eq!(answers[1]["result"]["isError"], true, "{answers:?}");
 
-    let token = ["token", "add", "a.honk", "anna@example.com", "--role", "own"];
+    let token = ["user", "add", "a.honk", "anna@example.com", "--role", "own"];
     assert!(honk(&dir, &token).contains("hnk_"));
-    assert!(honk(&dir, &["token", "list", "a.honk"]).contains("own"));
+    assert!(honk(&dir, &["user", "list", "a.honk"]).contains("own"));
+    assert!(refused(&dir, &["role", "a.honk", "own", "--remove"]).contains("anna@example.com"));
+    honk(&dir, &["user", "remove", "a.honk", "anna@example.com"]);
     assert_eq!(honk(&dir, &["role", "a.honk", "own", "--remove"]), "");
 }
 

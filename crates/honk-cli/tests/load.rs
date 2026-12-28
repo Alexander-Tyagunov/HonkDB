@@ -43,7 +43,7 @@ fn load(name: &str, short: Duration, time: Duration, clients: u64, heavy_clients
     let dir = TestDir::new(name);
     let db = dir.join("shop.honk");
     honk(&["demo"], &db, &[]);
-    let token = honk(&["token", "add"], &db, &["load", "--role", "admin"]);
+    let token = honk(&["user", "add"], &db, &["load", "--role", "admin"]);
     let (mut server, address) = start(&db);
     let client = || Client::connect(&address, token.trim());
 
@@ -103,7 +103,7 @@ fn many_values(name: &str, clients: usize) {
     let db = dir.join("shop.honk");
     honk(&["demo"], &db, &[]);
     let tokens: Vec<_> = (0..4)
-        .map(|n| honk(&["token", "add"], &db, &[&format!("t{n}"), "--role", "write"]))
+        .map(|n| honk(&["user", "add"], &db, &[&format!("t{n}"), "--role", "write"]))
         .collect();
     let list = |n: usize| format!("[{}1]", "1,".repeat(n - 1));
     let query = |a: usize, b: usize| {

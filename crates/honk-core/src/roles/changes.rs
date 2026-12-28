@@ -113,6 +113,7 @@ impl Writer<'_> {
 
     /// Compares the next changes of the schema with the one of now.
     pub(crate) fn note_checked_schema(&mut self) -> Result<()> {
+        self.check_content_schema()?;
         let names = self.working_since_check()?;
         self.change.working_roles.extend(names);
         self.checked_schema = Arc::new(self.catalog.clone());

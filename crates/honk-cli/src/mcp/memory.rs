@@ -87,7 +87,7 @@ pub fn remember(
         let record = args.get("record").and_then(values::id::of);
         let request =
             notes::Request { about: text("about"), record, space: text("space"), ..request };
-        request.find(&db.read_as(author.access.as_ref())?)
+        request.find(&db.read_for(&author.sight)?)
     };
     let saved = match changes.save_as(db, author.clone(), FORM) {
         Ok(saved) => saved,

@@ -157,7 +157,7 @@ export class Charts {
   }
 
   #empty() {
-    return make("div", { className: "empty wide" }, make("img", { src: "/mascot.svg", alt: "", width: 200, height: 200 }),
+    return make("div", { className: "empty wide" }, make("img", { src: "/mascot.png", alt: "", width: 200, height: 163 }),
       make("h2", { textContent: "Nothing to chart yet" }),
       make("p", { textContent: "Charts need a field with dates, numbers, links or categories." }));
   }

@@ -26,18 +26,22 @@ function showPictures(reason) {
 }
 
 async function start() {
-  const [{ makeScene }, bytes] = await Promise.all([
+  const load = async (name) => {
+    const answer = await fetch(name);
+    if (!answer.ok) throw new Error(`${name}: ${answer.status}`);
+    return answer;
+  };
+  const [{ makeScene }, bytes, model, facts] = await Promise.all([
     import("./scene.js"),
-    fetch("orders.bin").then((answer) => {
-      if (!answer.ok) throw new Error(`orders.bin: ${answer.status}`);
-      return answer.arrayBuffer();
-    }),
+    load("orders.bin").then((answer) => answer.arrayBuffer()),
+    load("goose.bin").then((answer) => answer.arrayBuffer()),
+    load("goose.json").then((answer) => answer.json()),
   ]);
-  const scene = await makeScene(canvas, new Uint8Array(bytes));
+  const scene = await makeScene(canvas, new Uint8Array(bytes), model, facts);
   if (!scene) throw new Error("no fast WebGL 2");
 
   const state = {
-    step: 0, rise: 0, surface: 0, wave: 1, claw: 0, time: 0,
+    step: 0, rise: 0, surface: 0, wave: 1, honk: 0, time: 0,
     turn: [0, 0], look: [0, 0], touch: [0, 0, 0], shift: [0, 0], room: 1, width: 0, height: 0,
     theme: readTheme(),
   };
@@ -104,7 +108,7 @@ async function start() {
     const up = Math.min(Math.max((opening - 0.35) / 1.5, 0), 1);
     state.surface = 1 + 2.2 * (up - 1) ** 3 + 1.2 * (up - 1) ** 2;
     const hello = Math.min(Math.max((age - 1.7) / 1.6, 0), 1);
-    state.claw = Math.sin(hello * Math.PI * 4) * (1 - hello) * 0.3;
+    state.honk = Math.max(Math.sin(hello * Math.PI * 4), 0); // it honks twice
 
     aim.awake = Math.max(aim.awake - seconds, 0);
     const lively = state.step < 1 && (age < CALM || aim.awake > 0);

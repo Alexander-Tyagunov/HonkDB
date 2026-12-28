@@ -23,7 +23,7 @@ export class Scene {
 
   constructor() {
     this.canvas = make("canvas", {});
-    this.element = make("div", { className: "scene" }, this.canvas, make("img", { src: "/mascot.svg", alt: "" }));
+    this.element = make("div", { className: "scene" }, this.canvas, make("img", { src: "/mascot.png", alt: "" }));
     this.element.setAttribute("aria-hidden", "true");
     try {
       this.light = new Light(this.canvas);

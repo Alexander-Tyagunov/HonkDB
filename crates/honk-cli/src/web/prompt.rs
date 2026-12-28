@@ -26,23 +26,40 @@ pub fn secret(text: &str, other: &str) -> Result<Zeroizing<String>> {
     Ok(text)
 }
 
+/// The same for a process whose standard input belongs to another process, see [`crate::web_view`].
+#[cfg(unix)]
+pub fn secret_at_terminal(text: &str, other: &str) -> Result<Zeroizing<String>> {
+    let Ok(terminal) = std::fs::File::open("/dev/tty") else {
+        bail!("there is no terminal. {other}");
+    };
+    let [text] = ask(terminal, [text])?;
+    Ok(text)
+}
+
 #[cfg(unix)]
 fn hidden<const N: usize>(texts: [&str; N], other: &str) -> Result<[Zeroizing<String>; N]> {
     use std::io::{self, IsTerminal};
+    use std::os::fd::AsFd;
 
     if !io::stdin().is_terminal() {
         bail!("there is no terminal. {other}");
     }
+    ask(io::stdin().as_fd().try_clone_to_owned()?.into(), texts)
+}
+
+#[cfg(unix)]
+fn ask<const N: usize>(from: std::fs::File, texts: [&str; N]) -> Result<[Zeroizing<String>; N]> {
+    let from = std::sync::Arc::new(from);
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(async {
         // From now on, a signal does not end the program before the terminal is as usual.
         let stop = terminal::stop()?;
         tokio::pin!(stop);
-        let _hidden = terminal::Hidden::new()?;
+        let _hidden = terminal::Hidden::new(&from)?;
         let mut lines = std::array::from_fn(|_| Zeroizing::new(String::new()));
         for (text, line) in texts.iter().zip(&mut lines) {
             *line = tokio::select! {
-                line = terminal::read_line(text) => line?,
+                line = terminal::read_line(&from, text) => line?,
                 () = &mut stop => bail!("stopped, nothing changed"),
             };
         }
@@ -52,30 +69,33 @@ fn hidden<const N: usize>(texts: [&str; N], other: &str) -> Result<[Zeroizing<St
 
 #[cfg(unix)]
 mod terminal {
-    use std::io::{self, BufRead, Read};
+    use std::fs::File;
+    use std::io::{self, ErrorKind, Read};
+    use std::sync::Arc;
 
-    use anyhow::Result;
+    use anyhow::{Context, Result};
     use rustix::process::Signal;
     use rustix::termios::{LocalModes, OptionalActions, Termios, tcgetattr, tcsetattr};
     use tokio::signal::unix::{SignalKind, signal};
     use zeroize::Zeroizing;
 
     /// More bytes are not a password.
-    const MOST: u64 = 4096;
+    const MOST: usize = 4096;
 
     /// The terminal shows no typed text until the drop.
     pub struct Hidden {
+        terminal: Arc<File>,
         usual: Termios,
     }
 
     impl Hidden {
-        pub fn new() -> io::Result<Self> {
-            let usual = tcgetattr(io::stdin())?;
+        pub fn new(terminal: &Arc<File>) -> io::Result<Self> {
+            let usual = tcgetattr(terminal)?;
             let mut hidden = usual.clone();
             hidden.local_modes.remove(LocalModes::ECHO);
             hidden.local_modes.insert(LocalModes::ECHONL);
-            let result = Self { usual };
-            tcsetattr(io::stdin(), OptionalActions::Flush, &hidden)?;
+            let result = Self { terminal: Arc::clone(terminal), usual };
+            tcsetattr(terminal, OptionalActions::Flush, &hidden)?;
             Ok(result)
         }
     }
@@ -83,7 +103,7 @@ mod terminal {
     impl Drop for Hidden {
         fn drop(&mut self) {
             // `Flush` also throws away a half of a password, which the shell would get.
-            let _ = tcsetattr(io::stdin(), OptionalActions::Flush, &self.usual);
+            let _ = tcsetattr(&self.terminal, OptionalActions::Flush, &self.usual);
         }
     }
 
@@ -111,18 +131,34 @@ mod terminal {
         })
     }
 
-    pub async fn read_line(text: &str) -> Result<Zeroizing<String>> {
+    pub async fn read_line(terminal: &Arc<File>, text: &str) -> Result<Zeroizing<String>> {
         eprint!("{text}: ");
+        let terminal = Arc::clone(terminal);
         let (send, receive) = tokio::sync::oneshot::channel();
         // Not a thread of the runtime: its end would wait for this one after a signal.
         std::thread::spawn(move || {
-            let mut line = Zeroizing::new(String::with_capacity(MOST as usize));
-            let read = io::stdin().lock().take(MOST).read_line(&mut line);
-            while line.ends_with(['\r', '\n']) {
-                line.pop();
-            }
-            let _ = send.send(read.map(|_| line));
+            let _ = send.send(line(&terminal));
         });
-        Ok(receive.await??)
+        receive.await?
+    }
+
+    /// Without a buffer, which would keep the secret.
+    fn line(mut terminal: &File) -> Result<Zeroizing<String>> {
+        let mut line = Zeroizing::new(Vec::with_capacity(MOST));
+        let mut byte = Zeroizing::new([0]);
+        while line.len() < MOST {
+            match terminal.read(&mut *byte) {
+                Ok(0) => break,
+                Ok(_) if byte[0] == b'\n' => break,
+                Ok(_) => line.push(byte[0]),
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        while line.ends_with(b"\r") {
+            line.pop();
+        }
+        let text = std::str::from_utf8(&line).ok().context("this is not a text")?;
+        Ok(Zeroizing::new(text.to_owned()))
     }
 }

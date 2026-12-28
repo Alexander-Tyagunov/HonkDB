@@ -114,9 +114,17 @@ textarea { resize: vertical; }
   mask: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent), linear-gradient(#000 82%, transparent);
   mask-composite: intersect;
 }
-.scene img { position: absolute; bottom: 0; left: 50%; width: 170px; height: 170px; translate: -50%; }
+.scene img { position: absolute; bottom: 0; left: 50%; width: 170px; height: auto; translate: -50%; }
 .gate h1 { font-size: 20px; text-align: center; }
 form.sign-in button { justify-content: center; margin-top: 4px; }
+/* The start page of several databases. A long name of a file gets more lines, because its end can be the part that differs. */
+.home-mark { justify-self: center; width: 88px; height: 88px; }
+.home-list { display: grid; gap: 6px; max-height: 50vh; overflow: auto; }
+.home-list button { width: 100%; padding: 10px 14px; background: var(--quiet); overflow-wrap: anywhere; text-align: left; white-space: normal; }
+.home-list button:hover:enabled { background: var(--lit); }
+.home-list .count { margin-left: auto; color: var(--cooked); font-size: 12px; font-weight: 400; white-space: nowrap; }
+.home-list ~ #sign-out { justify-self: center; margin-top: 8px; background: none; color: var(--muted); }
+.gate > div > button { justify-content: center; }
 #error, .problem { color: var(--cooked); overflow-wrap: anywhere; }
 .problem { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 0; }
 .problem .hint { color: var(--ink); }
@@ -134,6 +142,10 @@ form.sign-in button { justify-content: center; margin-top: 4px; }
 .side button .icon { color: var(--muted); }
 .side button:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
 .side button span:not(.count) { overflow: hidden; text-overflow: ellipsis; }
+.side .databases { flex: none; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.side .databases ul { max-height: 24vh; }
+.side .databases .here { display: block; overflow: hidden; padding: 5px 10px; border: 1px solid transparent; font-weight: 550; text-overflow: ellipsis; }
+.side .databases .stopped { padding: 5px 10px; color: var(--cooked); font-size: 12px; overflow-wrap: anywhere; }
 .side .count, .side kbd { margin-left: auto; color: var(--muted); font: inherit; font-size: 11.5px; font-weight: 400; }
 .side button[aria-current] { background: color-mix(in srgb, var(--ink) 9%, transparent); font-weight: 550; }
 .side .foot { padding-top: 8px; color: var(--muted); }
@@ -649,7 +661,7 @@ dialog.wide dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; 
 @media (max-width: 800px) {
   .workspace { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
   .side { max-height: 38vh; padding: 12px; overflow: auto; }
-  .side ul { flex: none; overflow: visible; }
+  .side ul, .side .databases ul { flex: none; max-height: none; overflow: visible; }
   .stage { margin: 0 8px 8px; padding: 12px 12px 0; }
   .charts { grid-template-columns: minmax(0, 1fr); }
   .help { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 12px; }

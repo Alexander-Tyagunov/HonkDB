@@ -11,7 +11,8 @@ const LONGEST = 512;
 const WAIT = 10 * 60 * 1000;
 const LARGEST_ID = 2n ** 63n - 2n;
 
-/** The citation from the address, until a workspace takes it. Nothing stores it. */
+/** The citation from the address, until a workspace takes it. Only on the way over the start page, the storage of this
+ * tab has it. */
 let waiting = null;
 
 function decoded(text) {
@@ -48,9 +49,17 @@ export function takeCitation() {
   const { hash, pathname } = location;
   if (!hash.startsWith(MARK)) return false;
   history.replaceState(null, "", pathname);
-  waiting = { citation: read(hash), since: clocks() };
+  keepCitation(hash);
   return true;
 }
+
+/** The text of a citation waits for the workspace. */
+export function keepCitation(text) {
+  waiting = { text, citation: read(text), since: clocks() };
+}
+
+/** The text of the citation that waits, or an empty one. */
+export const citationText = () => (waiting?.citation && elapsed(waiting.since) < WAIT ? waiting.text : "");
 
 /** The citation that waits: null for a wrong one, and undefined without one. It works one time. */
 export function waitingCitation() {

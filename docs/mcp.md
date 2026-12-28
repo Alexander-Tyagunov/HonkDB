@@ -58,6 +58,8 @@ Give an agent the smallest right that is sufficient:
 | `recall` | `text`, `topic`, `about`, `record`, `ids`, `space`, `pinned`, `from_others`, `limit`, `max_bytes` | notes of the [memory](#memory) |
 | `remember` | `topic` and `text`; `also`, `about`, `space`, `source`, `pinned`, `until`, `links`, `cites`, `record`, `replaces`, `reason` | the id and the version of the note, and notes with a similar topic |
 | `forget` | `id` and `version`; `reason` | the note is deleted. The history keeps it |
+| `content` | `ask`, and what the question needs | the blocks, types and versions of a [website](website.md#read-the-content). Only with website content in the database |
+| `edit_content` | `changes`, `dry_run`, `reason` | the changes of the [website](website.md#change-a-draft) are saved, or none. It needs the right to write |
 | `write` | `changes`, `dry_run`, `reason` | all changes are saved, or none. With `dry_run`, it shows the records before and after |
 | `history` | `limit`, `before`, or `collection` and `id`, or `change` | who changed what |
 

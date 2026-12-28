@@ -51,8 +51,8 @@ REFUSED = [
     "honk check a/b.honk", "honk check '/etc/passwd'", "honk check '~/shop.honk'", "honk check ..",
     "honk check .", "honk check -", "honk export shop.honk orders --output /tmp/a.csv",
     # Commands and options that are not in the list.
-    "honk", "honk serve shop.honk", "honk mcp shop.honk", "honk token add shop.honk claude",
-    "honk token remove shop.honk claude", "honk purge shop.honk users 7", "honk upgrade shop.honk",
+    "honk", "honk serve shop.honk", "honk mcp shop.honk", "honk user add shop.honk claude",
+    "honk user remove shop.honk claude", "honk purge shop.honk users 7", "honk upgrade shop.honk",
     "honk restore a.honk b.honk --replace", "honk repair shop.honk --remove",
     "honk key new honk.key", "honk history shop.honk --keep none",
     "honk check shop.honk --key-file honk.key", "honk check shop.honk --help",

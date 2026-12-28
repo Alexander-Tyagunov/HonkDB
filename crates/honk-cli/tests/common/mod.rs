@@ -6,6 +6,8 @@
 pub mod dir;
 #[cfg(unix)]
 pub mod shop;
+#[cfg(unix)]
+pub mod typed;
 
 #[path = "../../../test_dir.rs"]
 mod test_dir;

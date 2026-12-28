@@ -1,9 +1,10 @@
 //! The memory over HTTP and MCP: the answers, the rights, and a text that wants to be an instruction.
 
 use super::*;
+use crate::users::{Grant, Knowledge, Rights};
 
 /// Calls a tool. Returns the text of the answer, and `true` for an error.
-async fn call(server: &Server, token: &str, tool: &str, args: &Json) -> (Json, bool) {
+pub async fn call(server: &Server, token: &str, tool: &str, args: &Json) -> (Json, bool) {
     let call = rpc("tools/call", &json!({ "name": tool, "arguments": args }));
     let head = format!("Authorization: Bearer {token}\r\n");
     let (status, body) =
@@ -16,7 +17,7 @@ async fn call(server: &Server, token: &str, tool: &str, args: &Json) -> (Json, b
     (answer, body["result"]["isError"] == true)
 }
 
-async fn write(server: &Server, role: Role, changes: Json) -> (u16, Json) {
+pub async fn write(server: &Server, role: Role, changes: Json) -> (u16, Json) {
     let body = json!({ "changes": changes }).to_string();
     let (status, body) = server.send(role, "POST", "/v1/write", &body).await;
     (status, serde_json::from_str(&body).unwrap())
@@ -28,8 +29,20 @@ async fn recall(server: &Server, role: Role, wanted: Json) -> (u16, Json) {
 }
 
 /// A server with an empty memory.
+/// The usual tokens for a complete database have no right to the notes.
+fn permit_notes(server: &Server) {
+    let path = server.dir.join("shop.honk");
+    for (name, role, knowledge) in
+        [("Read", Role::Read, Knowledge::Use), ("Write", Role::Write, Knowledge::Add)]
+    {
+        let rights = Rights { grant: Grant::All(role), knowledge };
+        users::set_rights(&path, name, rights).unwrap();
+    }
+}
+
 async fn with_memory() -> Server {
     let server = Server::start().await;
+    permit_notes(&server);
     let create = json!([{ "op": "create_memory" }]);
     let (status, error) = write(&server, Role::Write, create.clone()).await;
     assert_eq!((status, &error["error"]["code"]), (403, &json!("not_allowed")), "{error}");
@@ -40,6 +53,7 @@ async fn with_memory() -> Server {
 /// A server with the collections `items` and `papers`, and a role that sees only `items`.
 async fn shop(rule: &str) -> (Server, String) {
     let server = Server::start().await;
+    permit_notes(&server);
     let (status, body) = write(
         &server,
         Role::Admin,
@@ -55,7 +69,7 @@ async fn shop(rule: &str) -> (Server, String) {
     .await;
     assert_eq!(status, 200, "{body}");
     let path = server.dir.join("shop.honk");
-    let token = token::add(&path, "anna", Role::Write, Some("sales"), Some(1)).unwrap();
+    let token = users::add_app(&path, "anna", Role::Write, Some("sales"), Some(1)).unwrap();
     (server, token)
 }
 
@@ -129,6 +143,7 @@ async fn a_dry_run_saves_no_note_and_a_repeated_write_does_nothing() {
 #[tokio::test]
 async fn an_agent_can_use_the_memory() {
     let server = Server::start().await;
+    permit_notes(&server);
     let (reader, writer) = (server.tokens[0].clone(), server.tokens[1].clone());
     let tools = async |token: &str| {
         let head = format!("Authorization: Bearer {token}\r\n");

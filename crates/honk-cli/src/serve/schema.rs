@@ -1,11 +1,12 @@
 //! `/v1/schema`: the structure of the database for a program. `/v1/describe` is for a reader.
 
 use aws_lc_rs::hmac;
-use honk_core::{Collection, Field, Snapshot, Type, Value, Zone};
+use honk_core::{Collection, Field, Protection, Snapshot, Type, Value, Zone};
 use serde_json::{Map, Value as Json, json};
 
 use crate::mcp::Client;
-use crate::token::{self, Role};
+use crate::token;
+use crate::users::Role;
 
 /// The answer has only what the snapshot shows, so a role sees nothing of the other collections. `key`
 /// is the secret of this start of the server.
@@ -22,14 +23,14 @@ pub(super) fn text(
         "caller": {
             "name": client.author.name,
             "role": client.role,
-            "database_role": client.author.access.as_ref().map(|access| &access.role),
+            "database_role": client.author.sight.access.as_ref().map(|access| &access.role),
         },
     });
     // A client with a role does not see the memory in the collections.
-    if client.role >= Role::Write && view.can_remember() {
+    if client.role.permits(Role::Write) && view.can_remember() {
         answer["caller"]["can_remember"] = true.into();
     }
-    if client.author.access.is_none() {
+    if client.author.sight.access.is_none() {
         answer["history"] = catalog.history.map_or(Json::Null, |kept| json!({ "days": kept.days }));
     }
     let collections = catalog.collections.iter().map(|of| collection(view, client, of, zone));
@@ -63,8 +64,9 @@ fn collection(
     of: &Collection,
     zone: Zone,
 ) -> honk_core::Result<Json> {
-    // Only remember and forget write notes.
-    let can_write = client.role >= Role::Write && view.can_write_to(of) && !of.memory;
+    // Only remember and forget write notes, and only the operations for content write its trees.
+    let is_kept = of.memory || of.content == Some(Protection::Records);
+    let can_write = client.role.permits(Role::Write) && view.can_write_to(of) && !is_kept;
     let fields = of.fields.iter().map(|of| field(of, zone));
     let columns = view.catalog().computed_columns(of)?;
     let computed = of.computed.iter().zip(columns).map(|(computed, column)| {

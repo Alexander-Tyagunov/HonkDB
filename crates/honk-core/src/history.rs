@@ -25,7 +25,9 @@ use crate::roles::{Limits, WrittenLink};
 use crate::rule_time::RuleTime;
 use crate::triggers::Triggers;
 use crate::work::ChangeWork;
-use crate::{Catalog, Collection, Database, Result, Secret, Timestamp, Type, Value, Writer, keys};
+use crate::{
+    Catalog, Collection, Database, NoteRight, Result, Secret, Timestamp, Type, Value, Writer, keys,
+};
 
 pub(crate) const CHANGES_TREE: &str = "changes";
 pub(crate) const LOG_KEY: &[u8] = b"history";
@@ -139,6 +141,8 @@ pub(crate) struct OpenChange {
     pub(crate) gives_back: bool,
     /// An operation of the memory writes now, so a note is not a normal record.
     pub(crate) writes_note: bool,
+    /// The position of the collection that an operation of the website content writes now.
+    pub(crate) content: Option<usize>,
     pub(crate) triggers: Triggers,
     pub(crate) rule_time: RuleTime,
     pub(crate) work: ChangeWork,
@@ -474,6 +478,8 @@ impl Writer<'_> {
             self.write_run(c)?;
         }
         let change = std::mem::take(&mut self.change);
+        // The next change of this transaction can be of another client.
+        self.catalog.notes = NoteRight::Write;
         if self.catalog.history.is_none() || !(change.schema || change.records > 0) {
             return Ok(());
         }

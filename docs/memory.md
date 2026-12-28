@@ -142,13 +142,15 @@ somebody asks it. You set up nothing, and **no text leaves the computer**. The m
 
 | Client | Writes | Gets from a recall |
 | --- | --- | --- |
-| the owner, or a token with the role `admin` | all notes | the notes of `admin` and `write` |
-| a token with the role `write`, or `honk mcp --allow-writes` | notes of `write`, and not those of `admin` | the notes of `admin` and `write` |
-| a token with the role `read`, or `honk mcp` | nothing | the notes of `admin` and `write` |
-| a token with a role of the database | its own notes, when the rule has `write memories` | the notes of `admin`, `write` and its own role, when the rule has `memories` |
+| the owner, or a user with the role `admin` | all notes | the notes of `admin` and `write` |
+| a user with `--role write --knowledge add`, or `honk mcp --allow-writes` | notes of `write`, and not those of `admin` | the notes of `admin` and `write` |
+| a user with `--role write` or `read` and `--knowledge use`, or `honk mcp` | nothing | the notes of `admin` and `write` |
+| a user with `--role write` or `read` alone | nothing | nothing. For this user, the database has no memory |
+| a user with a role of the database | its own notes, when the rule has `write memories` | the notes of `admin`, `write` and its own role, when the rule has `memories` |
 
 - `from_others` in an answer counts the notes that fit and that clients with a role of the database wrote. To see them, ask with `from_others`. So a text of such
   a client does not come to an agent with `write` or `admin` by itself.
+- An admin gives the right with [`honk user add` or `honk user change`](users.md#notes-of-agents).
 - **An `admin` gets the notes of the `write` tokens without asking.** A `write` token can change all data, so give it only to programs that you trust as much. Each note shows its `role`.
 - A client with a role never gets a note of another role, and not the number of them.
 - `describe` shows only notes of the owner, and the number of the others. An agent reads it before its work, so nobody else can put a text there.
@@ -156,7 +158,7 @@ somebody asks it. You set up nothing, and **no text leaves the computer**. The m
   The engine looks only at `about` and `record`: a note without it can name what the role hides, and the role gets it.
 - A role that is made again with the same name gets the notes of the earlier one.
 - Only the owner can [rename](fields.md#rename-a-field-or-a-collection) the memory, and nobody can rename its fields. After a rename of any collection, the notes about it have the new name.
-- A client without a role can read all notes with [a query](honkquery.md), also those of `from_others`.
+- A client with the right to the notes and without a role of the database can read all notes with [a query](honkquery.md), also those of `from_others`.
 - A rule can also select notes: `read orders; write memories where by = me()`.
 - `space` is an order for the notes, and **not a protection**: a client can name each space. For notes that a client must not see, use a role.
   An answer can have the id of a linked note in another space.

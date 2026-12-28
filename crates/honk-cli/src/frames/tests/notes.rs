@@ -32,7 +32,7 @@ async fn a_frame_works_beside_the_notes_and_never_shows_them() {
     shows["of"]["collection"] = "memories".into();
     query["of"] = json!({ "query": "memories" });
     for (name, shows) in [("collection", shows), ("query", query)] {
-        let token = frames.token(name, token::Role::Read, Some("viewer"), Some(1));
+        let token = frames.token(name, users::Role::Read, Some("viewer"), Some(1));
         let tried = frames.try_publish(name, &prepared("Notes", &shows), token, "yes").await;
         let error = format!("{:#}", tried.err().unwrap());
         assert!(error.contains("unknown collection 'memories'"), "{name}: {error}");

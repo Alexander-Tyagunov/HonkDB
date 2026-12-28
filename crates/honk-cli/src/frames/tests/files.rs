@@ -101,7 +101,7 @@ fn a_name_never_leaves_the_folder() {
 #[tokio::test(flavor = "multi_thread")]
 async fn hostile_names_in_a_prepared_file_never_reach_a_query() {
     let frames = Frames::start().await;
-    let token = frames.token("names", token::Role::Write, Some("viewer"), Some(1));
+    let token = frames.token("names", users::Role::Write, Some("viewer"), Some(1));
     let (plot, records) = (prepared("Orders", &bars()), prepared("Orders", &records()));
     let paths = [
         (&plot, "/shows/of/collection"),

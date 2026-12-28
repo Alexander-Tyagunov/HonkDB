@@ -2,8 +2,6 @@
 // the session ends or while nobody looks at the page. See exports.mjs and pictures.mjs.
 
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import { after, afterEach, before, test } from "node:test";
 
 import { chrome, end, PASSWORD, shop, sleep, web } from "./chrome.mjs";
@@ -100,15 +98,10 @@ test("WEB-09: after a sign-out that the page does not know, no file comes out", 
 });
 
 test("WEB-09: after a change of the role, no file comes out", async () => {
-  const tokens = path.join(data.dir, "shop.honk.tokens");
   for (const [name, person] of [["Preview", "dora"], ["Download", "emil"]]) {
     const page = await signIn(person);
     const { file } = await start(page, name);
-    const text = fs.readFileSync(tokens, "utf8");
-    const next = text.replace(new RegExp(`("name":\\s*"${person}",\\s*"role":\\s*)"write"`), '$1"read"');
-    assert.notEqual(next, text);
-    fs.writeFileSync(`${tokens}.next`, next, { mode: 0o600 });
-    fs.renameSync(`${tokens}.next`, tokens);
+    data.run(["user", "change", "shop.honk", person, "--role", "read"]);
     // The server looks at the account and its token at most every five seconds.
     await sleep(5100);
     assert.ok(await page.run(() => Boolean(document.querySelector(".workspace"))), "the page knows nothing yet");

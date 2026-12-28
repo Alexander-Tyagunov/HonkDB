@@ -12,8 +12,9 @@ python3 scripts/site.py serve
   people who ask their system for less motion, and for computers with little memory, few cores or no WebGL 2.
 - `main.js` moves the scene with the scroll. It draws only when something changes. After 40 slow frames it lowers
   the quality, and after three times it shows the pictures.
-- `scene.js` draws the dots. `mascot.js` makes the mascot of dots from the shapes of
-  `assets/mascot/night-rider.svg`.
+- `scene.js` draws the dots. `goose.js` reads the goose: 11,800 points on the surface of a 3D model from `goose.bin`, and
+  the colors and the moving parts from `goose.json`. `goose.bin` also has a coarse mesh just inside the points. The scene
+  draws the distance of that mesh into a texture first, and then hides each dot that is behind it.
 - `orders.bin` has the total, the status and the country of the 31,500 orders of `honk demo`. So each dot is a
   real order of the demo shop. Its height in the mountains is its total: the orders and the places are both sorted,
   so the largest order gets the highest place. The height of a column is the revenue of the country.
@@ -38,6 +39,20 @@ For agents, the folder has `llms.txt`, `llms-full.txt`, `docs/docs.json` and eac
 `PRIVATE` in `scripts/site_docs.py` holds the start of the addresses that visitors cannot open. The pages show their
 text without a link. Empty this line when the repositories are public. Then correct the sentences in `index.html` and
 `pages/tools.html` that say that something is private or has no release.
+
+## Make the goose again
+
+The scripts are in `assets/mascot/goose/`. `goose.py` is the model, `export.py` makes `goose.bin` and `goose.json`,
+`flat.py` draws `img/icon.svg` as `app-icon-tiny.svg`, and `hero.py` renders the picture for `img/goose.webp`.
+They need Blender as a Python package, and nothing in the product uses them. With Python 3.13 and these versions,
+`export.py` makes exactly the files in `site/`:
+
+```bash
+pip install bpy==5.3.1 scipy==1.18.1 pillow==13.0.0
+python3 assets/mascot/goose/export.py site
+```
+
+`export.py` also writes two pictures for a look at the result. Do not add them to `site/`.
 
 ## The host must send the headers
 

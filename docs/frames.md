@@ -22,7 +22,7 @@ Use a normal user for all commands here. `honk frames` refuses to run as root.
    ```
 
    ```bash
-   ( umask 077; honk token add shop.honk order-chart --role chart --days 90 > chart.token )
+   ( umask 077; honk user add shop.honk order-chart --role chart --days 90 > chart.token )
    ```
 
 2. Start the database server with a socket, as the same user:
@@ -75,7 +75,7 @@ single records can be prepared only in the app.
 The frames are in `.honk/frames` in your home folder, or in the folder of `--folder`. Only your user can open it.
 They are not in the database and not in its backups.
 
-After a stop, remove the token too, with `honk token remove`.
+After a stop, remove the token too, with `honk user remove`.
 
 ## What the website must do
 

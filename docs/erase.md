@@ -541,20 +541,20 @@ honk schedule shop.honk
 If you change or remove one, run `honk upgrade` and make a new backup again, as at the end of step 9.
 
 The tokens of the server are not in the database, but in a file beside it. Under another name, no old token works.
-**When the new file has the old name, the tokens in `shop.honk.tokens` work again.** So delete that file before you
+**When the new file has the old name, the tokens in `shop.honk.users` work again.** So delete that file before you
 start the server and make new [tokens](server.md#tokens), or look at the old ones and remove each one that nobody may
 use:
 
 ```bash
-honk token list shop.honk
+honk user list shop.honk
 ```
 
 ```bash
-honk token remove shop.honk website
+honk user remove shop.honk website
 ```
 
 **The accounts of the web app work again in the same way.** They are in the file `shop.honk.web-accounts`, and each
-one has a token with the same name in `shop.honk.tokens`. So `honk token list` also shows the role and the last
+one has a token with the same name in `shop.honk.users`. So `honk user list` also shows the role and the last
 day of each account. Look at the accounts, and remove each one that nobody may use. This also removes its token:
 
 ```bash

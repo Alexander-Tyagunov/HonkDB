@@ -8,6 +8,7 @@ use crate::add_fields::SOME_RULE;
 use crate::catalog::validate_new_name;
 use crate::conditions::MAX_TEXT;
 use crate::error::{ErrorCode, InputError};
+use crate::memory::check_free;
 use crate::query::{FormulaKind, Resolved};
 use crate::triggers::MAX_RULE;
 use crate::{Catalog, Error, Result, Type, Writer};
@@ -114,11 +115,11 @@ impl Writer<'_> {
             return Err(error.code(ErrorCode::OwnerOnly).into());
         }
         check_other(collection, to)?;
-        validate_new_name(to)?;
-        if self.catalog.position(to).is_ok() {
-            return Err(InputError::new(format!("collection '{to}' exists already")).into());
+        if !self.catalog.collections[c].memory {
+            check_free(to)?;
         }
-        self.check_not_retired(None, to, Some(collection))?;
+        validate_new_name(to)?;
+        self.check_new_collection(to, Some(collection))?;
 
         let mut after = self.catalog.clone();
         to.clone_into(&mut after.collections[c].name);
@@ -339,4 +340,30 @@ fn check_other(old: &str, new: &str) -> Input<()> {
         return Err(InputError::new(error).code(ErrorCode::SameName));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Database;
+    use crate::test_dir::TestDir;
+
+    /// Each operation refuses such a schema. This is for a fault in one of them.
+    #[test]
+    fn a_schema_that_nobody_could_open_is_never_saved() {
+        let dir = TestDir::new("schema-refused");
+        let db = Database::create(dir.join("db")).unwrap();
+        db.change(|w| {
+            w.create_collection("a", Vec::new())?;
+            w.create_collection("b", Vec::new())
+        })
+        .unwrap();
+        let result = db.change(|w| {
+            w.catalog.collections[1].name = "a".into();
+            w.change_schema();
+            Ok(())
+        });
+        assert!(result.unwrap_err().to_string().contains("two collections are the same"));
+        db.check().unwrap();
+        assert!(db.read().unwrap().catalog().collection("b").is_ok());
+    }
 }

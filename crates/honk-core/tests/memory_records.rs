@@ -7,7 +7,8 @@ mod common;
 mod notes;
 
 use honk_core::{
-    By, Database, ErrorCode, Field, Found, NewNote, Recall, Recalled, RecordRef, Role, Type, Value,
+    By, Database, ErrorCode, Field, Found, NewNote, NoteRight, Recall, Recalled, RecordRef, Role,
+    Sight, Type, Value,
 };
 use notes::*;
 
@@ -211,6 +212,47 @@ fn a_purge_finds_the_notes_of_a_record_that_is_gone() {
     let again = test.db.change(|w| w.purge("orders", 1));
     assert_eq!(code(again), ErrorCode::RecordNotFound);
     assert_eq!(OWNER.topics(&test.db, everything()), ["habit"]);
+    test.db.check().unwrap();
+}
+
+/// The notes about a record go away with it, and a client that must not know them learns nothing.
+#[test]
+fn a_purge_without_the_right_to_the_notes_removes_them_too() {
+    let test = shop("a_purge_without_the_right_to_the_notes_removes_them_too");
+    orders(&test.db, 3);
+    for id in 1..3 {
+        OWNER.remember(&test.db, of(id, "habit", "zebedee pays late")).unwrap();
+    }
+    let sight = Sight { access: None, notes: NoteRight::None };
+    let purge = |id| {
+        let sight = sight.clone();
+        test.db.change(move |w| {
+            w.limit_for(&sight)?;
+            w.purge("orders", id)?;
+            // The right is the same as before.
+            assert_eq!(code(w.remember(&note("a", "b"), true)), ErrorCode::NotAllowed);
+            Ok(())
+        })
+    };
+    let old = test.db.read().unwrap();
+    for _ in 0..2 {
+        assert_eq!(old.recall(&ask("zebedee")).unwrap().notes.len(), 2);
+    }
+    purge(1).unwrap();
+    assert_eq!(OWNER.recall(&test.db, ask("zebedee")).notes.len(), 1);
+    let states = test.db.read().unwrap().record_history("memories", 1, 9).unwrap();
+    assert!(!format!("{states:?}").contains("zebedee"), "{states:?}");
+    // The record is gone and its note is not: the error is the same as without a note.
+    test.db.change(|w| w.set_history(None)).unwrap();
+    test.db.change(|w| w.delete("orders", 2)).unwrap();
+    let error = |id| purge(id).unwrap_err().to_string().replace(&id.to_string(), "N");
+    assert_eq!(error(2), error(9));
+    // It starts at a record, and gets the same as in a database without notes.
+    let view = test.db.read_for(&sight).unwrap();
+    for record in [3, 9] {
+        let wanted = Recall { about: Some("orders".into()), record: Some(record), ..everything() };
+        assert_eq!(view.recall(&wanted).unwrap(), Recalled::default());
+    }
     test.db.check().unwrap();
 }
 

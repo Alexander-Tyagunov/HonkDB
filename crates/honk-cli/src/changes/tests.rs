@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
-use honk_core::Value;
+use honk_core::{Access, Value};
 use serde_json::json;
 
 use super::*;
@@ -23,7 +23,14 @@ fn items() -> (Database, TestDir) {
 }
 
 fn author() -> Author {
-    Author { name: "test".into(), is_owner: true, access: None, stops: Vec::new() }
+    Author {
+        name: "test".into(),
+        is_owner: true,
+        can_set_rules: true,
+        sight: Sight::ALL,
+        stops: Vec::new(),
+        has_rights: None,
+    }
 }
 
 fn parse(changes: &Json) -> Changes {
@@ -182,12 +189,13 @@ fn a_request_has_a_limit_for_the_notes_that_need_a_vector() {
     assert!(db.read().unwrap().memory().is_none());
     // Without the right to write notes, a client gets no work done.
     let access = Some(Access { role: "guest".into(), user: "g".into() });
+    let sight = Sight { access, ..Sight::ALL };
     db.change(|writer| {
         writer.create_memory(None)?;
         writer.set_roles(vec![Role { name: "guest".into(), rule: "read items, memories".into() }])
     })
     .unwrap();
-    let guest = Author { is_owner: false, access, ..author() };
+    let guest = Author { is_owner: false, sight, ..author() };
     let started = Instant::now();
     let Err(Error::Input(error)) = notes(21, &"word ".repeat(500)).save(&db, guest) else {
         panic!("a guest cannot write")

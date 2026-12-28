@@ -4,7 +4,7 @@
 use super::*;
 use crate::repair::tests::save_catalog;
 use crate::test_dir::TestDir;
-use crate::{Check, Computed, Database, Error, Field, QueryOptions, Zone};
+use crate::{Check, Computed, Database, Error, Field, NoteRight, QueryOptions, Zone};
 
 const GONE: &str = "read orders where secret_field = 1";
 
@@ -82,12 +82,16 @@ fn a_broken_role_closes_only_its_own_clients() {
         let broken = access("broken");
         errors.push(input(db.read_as(Some(&broken))));
         errors.push(input(db.change(|w| w.limit_to(&access("broken")))));
-        errors.push(input(db.dry_run_as(Some(&broken), |_, _| Ok(()))));
+        errors.push(input(
+            db.dry_run_for(&Sight { access: Some(broken), notes: NoteRight::None }, |_, _| Ok(())),
+        ));
         // A client of a role that is not there gets it too, so it does not learn which of both it is.
         let missing = access("missing");
         errors.push(input(db.read_as(Some(&missing))));
         errors.push(input(db.change(|w| w.limit_to(&access("missing")))));
-        errors.push(input(db.dry_run_as(Some(&missing), |_, _| Ok(()))));
+        errors.push(input(
+            db.dry_run_for(&Sight { access: Some(missing), notes: NoteRight::None }, |_, _| Ok(())),
+        ));
 
         // The owner sees the name and the reason, and a client with a role sees neither.
         let snapshot = db.read().unwrap();

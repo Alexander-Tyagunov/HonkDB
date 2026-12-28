@@ -127,7 +127,7 @@ chmod 644 /tmp/notes.csv
 t "example data" as honkdb honk import "$db" /tmp/notes.csv --into notes
 systemctl start $unit
 t "the server runs again" runs
-(umask 077 && as honkdb honk token add "$db" test --role read >/root/token)
+(umask 077 && as honkdb honk user add "$db" test --role read >/root/token)
 (umask 077 && printf 'Authorization: Bearer %s\n' "$(cat /root/token)" >/root/header)
 echo 'Authorization: Bearer hnk_0' >/root/wrong
 t "with the token, the answer has the data" data_is_there
@@ -185,7 +185,7 @@ systemctl daemon-reload
 
 echo "== other users"
 t "another user cannot read the database" no as nobody cat "$db"
-t "another user cannot make a token" no sh -c "cd / && runuser -u nobody -- honk token add '$db' other >/dev/null"
+t "another user cannot make a token" no sh -c "cd / && runuser -u nobody -- honk user add '$db' other >/dev/null"
 
 echo "== a crash"
 old=$(pid)
@@ -375,7 +375,7 @@ install -d -o honkdb-backup -m 700 $cloud
 mkdir -p /etc/systemd/system/honkdb-backup.service.d
 printf '[Service]\nReadWritePaths=%s\n' $cloud >/etc/systemd/system/honkdb-backup.service.d/test.conf
 systemctl daemon-reload
-(umask 077 && printf 'Authorization: Bearer %s\n' "$(as honkdb honk token add "$db" backup --role admin --no-end)" >$conf/backup.header)
+(umask 077 && printf 'Authorization: Bearer %s\n' "$(as honkdb honk user add "$db" backup --role backup --no-end)" >$conf/backup.header)
 # These run as the backup, within the limits of its service.
 cat >$conf/backup.conf <<'E'
 yes_no() { if "$@" >/dev/null 2>&1; then echo yes; else echo no; fi; }
@@ -402,7 +402,7 @@ for line in "uploaded $copy" "sees the server: no" "home: /tmp yes" "database: n
 done
 systemctl restart $unit
 t "the server runs" runs
-(umask 077 && as honkdb honk token add "$db" watch --role admin | sed 's/^/Authorization: Bearer /' >/root/watch)
+(umask 077 && as honkdb honk user add "$db" watch --role backup | sed 's/^/Authorization: Bearer /' >/root/watch)
 t "after a new start, it still knows the time of the backup" sh -c \
     "curl -q -s --noproxy '*' -H @/root/watch $at/metrics | grep -q '^honk_last_backup_timestamp_seconds [1-9]'"
 

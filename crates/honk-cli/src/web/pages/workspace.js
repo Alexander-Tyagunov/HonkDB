@@ -9,6 +9,7 @@ import { Charts } from "./charts.js";
 import { PlotScreen } from "./plot.js";
 import { Import } from "./import.js";
 import { LiveViews } from "./views.js";
+import { databaseList } from "./databases.js";
 import { askCollection, canMake } from "./collection.js";
 import { askNewPassword } from "./password.js";
 import { Scene } from "./scene.js";
@@ -50,7 +51,7 @@ export class Workspace {
   };
 
   /** `leave()` signs out. `renew(message)` asks for a sign-in after a new password. */
-  constructor(name, leave, renew) {
+  constructor(name, leave, renew, isLed = false) {
     this.name = name;
     const go = button({ name: "search", text: "Go to", title: "Finds a collection by its name." },
       () => this.#find());
@@ -69,16 +70,19 @@ export class Workspace {
       () => this.#leave(() => this.#help(HELP.get(this.#screen?.constructor))));
     // The schema says what this account can do.
     this.fresh.hidden = this.bring.hidden = this.live.hidden = true;
-    this.list = make("ul", {});
+    this.list = make("ul", { className: "collections" });
+    this.databases = databaseList((go) => this.#leave(go), this.#abort.signal);
     this.zone = make("p", { className: "zone" });
     const out = button({ text: "Sign out", id: "sign-out" }, () => this.#leave(leave));
     this.side = make("nav", { className: "side" },
       make("p", { className: "brand" }, make("img", { src: "/mark.svg", alt: "", width: 28, height: 28 }), "HonkDB"),
-      go, this.ask, this.past, this.live, this.bring,
+      this.databases.element, go, this.ask, this.past, this.live, this.bring,
       make("div", { className: "line" }, make("h2", { textContent: "Collections" }), this.fresh), this.list,
       make("div", { className: "foot" }, this.help, this.zone,
         make("div", { className: "line" }, make("p", { id: "who", textContent: `Signed in as ${name}` }),
-          menu("Your account", button({ text: "Change password" }, () => this.#leave(() => askNewPassword(name, renew))), out))));
+          menu("Your account",
+            // The start page of `honk web-view` has no password that a person can change.
+            ...(isLed ? [] : [button({ text: "Change password" }, () => this.#leave(() => askNewPassword(name, renew)))]), out))));
     this.side.setAttribute("aria-label", "Collections and screens");
     this.title = make("h1", { id: "title" });
     this.tabs = make("div", { className: "tabs", hidden: true });
@@ -124,6 +128,7 @@ export class Workspace {
     // Another page is there now, so no screen starts here any more.
     if (this.#abort.signal.aborted) return;
     this.#drawSide();
+    this.databases.load();
     const [first] = this.#schema.collections;
     const address = wantedHelp();
     if (address !== null) return this.#help(address);

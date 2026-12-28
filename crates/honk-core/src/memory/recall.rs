@@ -18,7 +18,7 @@ use super::{Note, OWNER, RecordRef};
 use crate::database::damaged_schema;
 use crate::error::{ErrorCode, InputError};
 use crate::query::Deadline;
-use crate::{Collection, Result, Snapshot, keys};
+use crate::{Collection, NoteRight, Result, Snapshot, keys};
 
 /// How many notes a client gets when it gives no number. Studies of agents found that more texts
 /// make an answer worse, and that they give an attacker more places.
@@ -142,7 +142,7 @@ impl Snapshot {
     pub fn can_remember(&self) -> bool {
         match &self.limits {
             Some(limits) => limits.can_write_notes().is_ok(),
-            None => self.catalog().memory().is_some(),
+            None => self.catalog().notes == NoteRight::Write && self.catalog().memory().is_some(),
         }
     }
 
