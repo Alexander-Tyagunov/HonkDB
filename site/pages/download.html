@@ -21,9 +21,16 @@
 sudo apt install ./@DEB@</code></pre>
 <p><a href="docs/install.html#ubuntu-and-debian">Install</a> says what the package puts where, and how to remove it. For a server on the internet, read <a href="docs/deploy.html">Install in a cloud</a>.</p>
 @END@
+@IF DOCKER@
+<h2 id="docker">Docker, for local development</h2>
+<p>This starts the server on your own computer, with an Intel, AMD or ARM processor, and keeps the data in a volume:</p>
+<pre class="code" tabindex="0"><code>docker run -d --name honk -p 127.0.0.1:7600:7600 -v honk:/data ghcr.io/alexander-tyagunov/honkdb</code></pre>
+<p>There is no default password. <a href="docs/docker.html">Docker for local development</a> shows how to make a token for your program, and has an example for Docker Compose. For production, install the Linux package on the machine.</p>
+@END@
 @IF WINDOWS@
 <h2 id="windows">Windows</h2>
 @FILES WINDOWS@
+<p><strong>This is new. Only automatic tests used it on Windows, and no person has used it on a PC yet.</strong> It has only the command, without the desktop app and the web app. Try it with sample data. <a href="docs/install.html#windows">Install</a> has the steps.</p>
 @END@
 @IF UNSIGNED WINDOWS@
 <p>Windows can warn you at the first start, because the file has no signature. First <a href="#check">check the file</a>.</p>
@@ -41,9 +48,9 @@ sudo apt install ./@DEB@</code></pre>
 cd HonkDB
 cargo install --locked --path crates/honk-cli
 cargo run --release -p honk-app</code></pre>
-<p>The third line installs the command, and the last one starts the app. For Docker, see <a href="docs/server.html#docker-for-local-development">the server</a>.</p>
+<p>The third line installs the command, and the last one starts the app.</p>
 @IF NO WINDOWS@
-<p>There is no file for Windows, and the app is not tested there.</p>
+<p>There is no file for Windows yet. Automatic tests of the command found faults there.</p>
 @END@
 <h2 id="next">After the installation</h2>
 <ul>

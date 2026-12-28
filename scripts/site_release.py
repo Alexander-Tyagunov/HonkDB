@@ -7,7 +7,7 @@ release.json`. Without the file, the pages say how to build HonkDB. This is the 
     {"version": "0.3.0", "date": "2026-12-28",
      "files": [{"system": "mac", "chip": "arm64", "kind": "app", "name": "...", "url": "https://...", "bytes": 1,
                 "sha256": "...", "signed": false}],
-     "sums": "https://...", "notes": "https://...",
+     "sums": "https://...", "notes": "https://...", "docker": true,
      "packages": [{"language": "python", "version": "0.1.0", "install": "pip install honkdb", "url": "https://..."}]}
 """
 
@@ -61,6 +61,7 @@ def read(path):
     assert sums and len(sums) == len(set(sums)), "there is no file, or two files have the same checksum"
     assert release["sums"] == f"{FILES_AT}download/v{release['version']}/SHA256SUMS", "sums has a wrong address"
     assert release["notes"] == f"{FILES_AT}tag/v{release['version']}", "notes has a wrong address"
+    assert type(release["docker"]) is bool, "docker must say if everybody can load the image"
     known = [package["language"] for package in release["packages"]]
     assert len(known) == len(set(known)), "a language has two packages"
     for package in release["packages"]:
@@ -132,6 +133,7 @@ def fill(text, release):
     has = {
         "RELEASE": release, "NO RELEASE": not release, **{name.upper(): name in systems for name in SYSTEMS},
         **{f"UNSIGNED {name.upper()}": name in systems - signed for name in SYSTEMS}, "NO WINDOWS": "windows" not in systems,
+        "DOCKER": release and release["docker"],
     }  # fmt: skip
     text = re.sub(r"@IF ([A-Z ]+)@\n(.*?)@END@\n", lambda m: m[2] if has[m[1]] else "", text, flags=re.S)
     values = {f"@PACKAGE {language.upper()}@": install_cell(release, language) for language in CLIENTS}

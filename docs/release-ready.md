@@ -168,7 +168,7 @@ The guides have the sources.
 
 | # | Gate | Must | Status |
 |---|---|---|---|
-| Q1 | T | All checks pass on Linux, macOS and Windows | part: local only, see below. Nothing ran on Windows |
+| Q1 | T | All checks pass on Linux, macOS and Windows | part: local only, see below. On Windows, 10 tests failed |
 | Q2 | R | Guides: start, HonkQuery, file format, server, backup, security, limits | done: [start](start.md), [HonkQuery](honkquery.md), [format](format.md), [server](server.md), [backup](backup.md), [security](../SECURITY.md), [limits](limits.md) |
 | Q3 | R | Each limit has a number and a test (record size, key size, fields, collections, file size, readers) | done: [limits.md](limits.md) names the test of each one |
 | Q4 | R | Examples in the documents run in a test | done: queries, triggers, schedules, the options of each `honk` command and the requests to the server |
@@ -184,7 +184,7 @@ start it before each push.
 | macOS, ARM | yes | yes | Real hardware and a real disk. Also fuzzing, speed and power cuts |
 | Linux, ARM | yes | yes | In Docker on the Mac |
 | Linux, x86-64 | yes | yes | In Docker on the Mac, in emulation |
-| Windows, x86-64 | yes, for `windows-gnu` | **no** | **Nothing ran since the server exists.** File locks, syncs, the replacement of an open file and the rights of files can behave in another way |
+| Windows, x86-64 | yes, for `windows-gnu` | **no** | **1,093 tests passed and 10 failed on December 28, 2026, at `a4d7af9f`, without the desktop app.** File locks, syncs, the replacement of an open file and the rights of files can behave in another way |
 
 ## Order of the work
 

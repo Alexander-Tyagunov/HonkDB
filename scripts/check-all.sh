@@ -13,7 +13,7 @@
 # windows   clippy for Windows. It runs nothing, so file locks and syncs there are not tested
 # large     a file of LARGE_GB (10) on a machine with 1 GB of memory. It needs that space in Docker
 # site      the numbers and the safety of the website in site/
-# image     the Docker image of the server: start, stop and check without rights
+# image     the Docker image of the server, with packaging/docker/test.sh
 #
 # It removes what it makes, except target/, the inputs in fuzz/corpus and its output, which it keeps in
 # check-logs/ in a file with the name of the commit.
@@ -115,38 +115,17 @@ large() {
 
 image() {
     name=honk-check-$$
-    clean() {
-        docker rm -f "$name"
-        docker volume rm "$name"
-        docker rmi "$name"
-    }
-    trap 'clean >/dev/null 2>&1 || true' EXIT
-    run() {
-        docker run --read-only --cap-drop ALL --security-opt no-new-privileges -v "$name:/data" "$@"
-    }
+    trap 'docker rmi "$name" >/dev/null 2>&1 || true' EXIT
     # A changed file is not in the commit, so the image then has no commit.
     commit=
     if test -z "$(git status --porcelain)"; then commit=$(git rev-parse HEAD); fi
     docker build -q --build-arg HONK_COMMIT="$commit" -t "$name" .
-    run --rm "$name" --version | grep -F "(${commit:-unknown})"
-    if run --rm "$name"; then
-        echo "it must not start on all addresses without TLS"
-        exit 1
-    fi
-    run --rm "$name" demo /data/main.honk
-    run -d --name "$name" -p 127.0.0.1::7600 "$name" \
-        serve /data/main.honk --listen 0.0.0.0:7600 --without-tls
-    address=$(docker port "$name" 7600/tcp)
-    curl -q --noproxy '*' --fail --silent --retry 10 --retry-all-errors --retry-delay 1 \
-        "http://$address/readyz"
-    docker stop --timeout 40 "$name"
-    test "$(docker inspect "$name" --format '{{.State.ExitCode}}')" = 0
-    run --rm "$name" check /data/main.honk
+    docker run --rm "$name" --version | grep -F "(${commit:-unknown})"
+    packaging/docker/test.sh "$name"
     # Docker on a Mac gives a folder of the Mac as a network disk, and the server must refuse it.
     if test "$(uname)" = Darwin; then
         folder=$(mktemp -d "$PWD/target/shared.XXXXXX")
-        docker run --rm -v "$folder:/data" "$name" new /data/main.honk
-        answer=$(docker run --rm -v "$folder:/data" "$name" serve /data/main.honk 2>&1 || true)
+        answer=$(docker run --rm -v "$folder:/data" "$name" 2>&1 || true)
         rm -r "$folder"
         echo "$answer"
         case $answer in *"where a lock or a sync may not work"*) ;; *) exit 1 ;; esac

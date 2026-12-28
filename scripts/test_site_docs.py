@@ -26,7 +26,7 @@ def file(name, system, chip, kind, number):
 
 
 RELEASE = {
-    "version": "1.2.3", "date": "2027-01-05", "sums": f"{AT}/download/v1.2.3/SHA256SUMS", "notes": f"{AT}/tag/v1.2.3",
+    "version": "1.2.3", "date": "2027-01-05", "sums": f"{AT}/download/v1.2.3/SHA256SUMS", "notes": f"{AT}/tag/v1.2.3", "docker": False,
     "files": [file("honk.dmg", "mac", "arm64", "app", 1), file("honk_amd64.deb", "linux", "x86_64", "deb", 2)],
     "packages": [{"language": "rust", "version": "0.1.0", "install": "cargo add honkdb", "url": "https://crates.io/crates/honkdb"}],
 }  # fmt: skip
@@ -52,6 +52,17 @@ class Release(unittest.TestCase):
             self.assertIn(b"cargo add honkdb", files[name], name)
         self.assertIn(b"No package manager has the client for Go", files["sdk/go.html"])
 
+    def test_the_file_for_windows_has_its_warning(self):
+        windows = file("honk.zip", "windows", "x86_64", "command", 3)
+        page = site_docs.pages(START, "", self.read(lambda release: release["files"].append(windows)))["download.html"].decode()
+        self.assertIn("no person has used it on a PC yet", page)
+        self.assertNotIn("no file for Windows", page)
+
+    def test_the_image_is_there_only_when_it_is_public(self):
+        for public in (True, False):
+            page = site_docs.pages(START, "", self.read(lambda r, public=public: r.update(docker=public)))["download.html"]
+            self.assertEqual(b"docker run" in page, public)
+
     def test_without_a_release_the_page_says_how_to_build(self):
         page = site_docs.pages(START)["download.html"].decode()
         self.assertIn("no files yet", page)
@@ -69,7 +80,7 @@ class Release(unittest.TestCase):
             return lambda release: (release[at][0] if at else release).__setitem__(key, value)
 
         wrong = [
-            put("", "version", "1.2"), put("", "sums", "https://example.com/SHA256SUMS"), put("", "date", "yesterday"),
+            put("", "version", "1.2"), put("", "sums", "https://example.com/SHA256SUMS"), put("", "date", "yesterday"), put("", "docker", "yes"),
             put("files", "url", "https://example.com/honk.dmg"), put("files", "url", f"{AT}/download/v1.2.2/honk.dmg"),
             put("files", "sha256", "0" * 63), put("files", "sha256", f"{2:064x}"), put("files", "bytes", "1"),
             put("files", "name", '"><script>'), put("files", "system", "beos"), put("files", "signed", None),

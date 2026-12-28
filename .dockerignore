@@ -7,3 +7,4 @@
 !docs/agent/docs.json
 !assets/mascot/app-icon-tiny.svg
 !assets/mascot/goose-1024.png
+!packaging/docker/start.rs

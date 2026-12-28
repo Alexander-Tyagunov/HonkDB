@@ -28,5 +28,6 @@
  "install#the-admin-panel": "install#the-web-view",
  "security#charts-as-files": "security#live-views",
  "security#several-databases-in-the-web-view": "security#the-start-page-of-the-web-view",
- "server#the-container": "server#docker-for-local-development"
+ "server#docker-for-local-development": "docker",
+ "server#the-container": "docker"
 }
