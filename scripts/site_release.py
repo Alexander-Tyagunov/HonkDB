@@ -4,7 +4,7 @@ file.
 The numbers come from a JSON file that the release makes, and never from a person: `site.py build FOLDER ORIGIN
 release.json`. Without the file, the pages say how to build HonkDB. This is the form of the file:
 
-    {"version": "0.3.0", "date": "2026-12-28",
+    {"version": "0.4.0", "date": "2026-12-28",
      "files": [{"system": "mac", "chip": "arm64", "kind": "app", "name": "...", "url": "https://...", "bytes": 1,
                 "sha256": "...", "signed": false}],
      "sums": "https://...", "notes": "https://...", "docker": true,
@@ -45,7 +45,7 @@ def read(path):
     """The release, after a check of each value. A wrong address or checksum on this page would be a danger to visitors."""
     with open(path, encoding="utf-8") as file:
         release = json.load(file)
-    assert VERSION.fullmatch(release["version"]), "the version must look like 0.3.0"
+    assert VERSION.fullmatch(release["version"]), "the version must look like 0.4.0"
     datetime.date.fromisoformat(release["date"])
     names = set()
     for file in release["files"]:
