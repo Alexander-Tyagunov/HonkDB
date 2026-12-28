@@ -28,14 +28,16 @@ KINDS = {
     "app": "The app and the command", "command": "The command", "deb": "Package for Debian and Ubuntu",
     "rpm": "Package for Fedora and Red Hat",
 }  # fmt: skip
-# The clients: the name of the language, its repository, and the hosts that may have the package.
+# The clients: the name of the language and its repository. Then the only command and the only address that a page may
+# have for it, because a mistake in the file of the release must not lead a visitor to the package of somebody else.
 CLIENTS = {
-    "python": ("Python", "honkdb-python", "https://pypi.org/project/"),
-    "javascript": ("JavaScript and TypeScript", "honkdb-js", "https://www.npmjs.com/package/"),
-    "go": ("Go", "honkdb-go", "https://pkg.go.dev/"),
-    "java": ("Java", "honkdb-java", "https://central.sonatype.com/artifact/"),
-    "rust": ("Rust", "honkdb-rust", "https://crates.io/crates/"),
-}
+    "python": ("Python", "honkdb-python", "pip install honkdb", "https://pypi.org/project/honkdb/"),
+    "javascript": ("JavaScript and TypeScript", "honkdb-js", "npm install honkdb", "https://www.npmjs.com/package/honkdb"),
+    "go": ("Go", "honkdb-go", "go get github.com/Alexander-Tyagunov/honkdb-go@v{version}",
+           "https://pkg.go.dev/github.com/Alexander-Tyagunov/honkdb-go"),
+    "java": ("Java", "honkdb-java", "com.honkdb:honkdb:{version}", "https://central.sonatype.com/artifact/com.honkdb/honkdb"),
+    "rust": ("Rust", "honkdb-rust", "cargo add honkdb", "https://crates.io/crates/honkdb"),
+}  # fmt: skip
 VERSION = re.compile(r"\d+\.\d+\.\d+(-[a-z0-9.]+)?")
 
 
@@ -57,17 +59,16 @@ def read(path):
         assert file["chip"] in CHIPS[file["system"]] and file["kind"] in KINDS, f"{name} has an unknown system, chip or kind"
     sums = [file["sha256"] for file in release["files"]]
     assert sums and len(sums) == len(set(sums)), "there is no file, or two files have the same checksum"
-    for key in ("sums", "notes"):
-        assert release[key].startswith(FILES_AT) and re.fullmatch(r"[\w:/.+-]+", release[key]), f"{key} has a wrong address"
+    assert release["sums"] == f"{FILES_AT}download/v{release['version']}/SHA256SUMS", "sums has a wrong address"
+    assert release["notes"] == f"{FILES_AT}tag/v{release['version']}", "notes has a wrong address"
     known = [package["language"] for package in release["packages"]]
     assert len(known) == len(set(known)), "a language has two packages"
     for package in release["packages"]:
-        language, address = package["language"], package["url"]
-        _, repository, host = CLIENTS[language]
-        assert VERSION.fullmatch(package["version"]), f"the package for {language} has no version"
-        assert address.startswith((host, f"{CODE}/{repository}")), f"the package for {language} has the address {address}"
-        assert re.fullmatch(r"[\w:/.@+-]+", address), f"the package for {language} has the address {address}"
-        assert re.fullmatch(r"[ -~]{3,200}", package["install"]) and not re.search(r"[|;&$`<>]", package["install"]), language
+        _, _, command, address = CLIENTS[package["language"]]
+        assert VERSION.fullmatch(package["version"]), f"the package for {package['language']} has no version"
+        command = command.replace("{version}", package["version"])
+        assert package["install"] == command, f"the command must be {command!r} and not {package['install']!r}"
+        assert package["url"] == address, f"the package must be at {address} and not at {package['url']}"
     return release
 
 
@@ -108,7 +109,7 @@ def package(release, language):
 
 def install(release, language):
     """How to install a client, for its page."""
-    name, repository, _ = CLIENTS[language]
+    name, repository, _, _ = CLIENTS[language]
     source = link(f"{CODE}/{repository}", repository)
     if found := package(release, language):
         about = f"Version {found['version']}. {link(found['url'], 'The package')} and the source code, {source}."
@@ -117,7 +118,7 @@ def install(release, language):
 
 
 def install_text(release, language):
-    name, repository, _ = CLIENTS[language]
+    name, repository, _, _ = CLIENTS[language]
     source = f"[{repository}]({CODE}/{repository})"
     if found := package(release, language):
         return f"```sh\n{found['install']}\n```\n\nVersion {found['version']}. [The package]({found['url']}) and the source code, {source}."

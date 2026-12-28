@@ -57,6 +57,13 @@ class Release(unittest.TestCase):
         self.assertIn("no files yet", page)
         self.assertNotRegex(page, "SHA-256|Open Anyway|releases/download")
 
+    def test_the_command_of_a_client_has_its_version(self):
+        go = {"language": "go", "version": "0.1.0", "url": "https://pkg.go.dev/github.com/Alexander-Tyagunov/honkdb-go"}
+        command = "go get github.com/Alexander-Tyagunov/honkdb-go@v"
+        self.read(lambda release: release["packages"].append(go | {"install": f"{command}0.1.0"}))
+        with self.assertRaisesRegex(AssertionError, "the command must be"):
+            self.read(lambda release: release["packages"].append(go | {"install": f"{command}0.1.1"}))
+
     def test_a_wrong_release_is_refused(self):
         def put(at, key, value):
             return lambda release: (release[at][0] if at else release).__setitem__(key, value)
@@ -66,7 +73,10 @@ class Release(unittest.TestCase):
             put("files", "url", "https://example.com/honk.dmg"), put("files", "url", f"{AT}/download/v1.2.2/honk.dmg"),
             put("files", "sha256", "0" * 63), put("files", "sha256", f"{2:064x}"), put("files", "bytes", "1"),
             put("files", "name", '"><script>'), put("files", "system", "beos"), put("files", "signed", None),
-            put("packages", "install", "curl x | sh"), put("packages", "url", "https://crates.example/honkdb"),
+            put("packages", "install", "curl x | sh"), put("packages", "install", "cargo add honkdb-other"),
+            put("packages", "url", "https://crates.example/honkdb"), put("packages", "url", "https://crates.io/crates/other"),
+            put("packages", "language", "python"), put("packages", "version", "new"),
+            put("", "sums", f"{AT}/download/v1.2.2/SHA256SUMS"), put("", "notes", f"{AT}/tag/v1.2.2"),
             lambda release: release["files"].clear(),
         ]  # fmt: skip
         for i, change in enumerate(wrong):
