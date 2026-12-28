@@ -16,6 +16,7 @@
 
 <p align="center">
   <a href="https://github.com/Alexander-Tyagunov/HonkDB/actions/workflows/ci.yml?query=branch%3Amain"><img alt="CI" src="https://github.com/Alexander-Tyagunov/HonkDB/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/Alexander-Tyagunov/HonkDB/releases/latest"><img src="https://img.shields.io/github/v/release/Alexander-Tyagunov/HonkDB?label=release&color=2f8f5b" alt="The newest release"></a>
   <a href="#state-of-the-project"><img src="https://img.shields.io/badge/state-before%201.0-d98a1f" alt="State: before version 1.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache%202.0-3f70f2" alt="Licence: Apache 2.0"></a>
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-1.89%20or%20later-9c6b43" alt="Rust 1.89 or later"></a>
@@ -39,8 +40,11 @@ server to install and nothing to configure.
 
 ## Try it
 
-[honkdb.com/download](https://honkdb.com/download) lists the files of each release with their checksums. To build
-HonkDB from the source code, you need [Rust](https://rustup.rs). The first build takes some minutes:
+[honkdb.com/download](https://honkdb.com/download) has the desktop app for macOS on Apple silicon, and the command `honk`
+for macOS, Linux and Windows, with their checksums. For a server on your own computer, there is also a
+[Docker image](#share-it).
+
+To build HonkDB from the source code, you need [Rust](https://rustup.rs). The first build takes some minutes:
 
 ```bash
 git clone https://github.com/Alexander-Tyagunov/HonkDB.git && cd HonkDB
@@ -144,9 +148,9 @@ says what is proven about the search and what we only measured.
   [Live views](https://honkdb.com/docs/live-views).
 - **Website content** keeps the pages, pictures and versions of a website, and writes the site to a folder. The form of
   this part can still change. See [Website content](https://honkdb.com/docs/website).
-- **With Docker**, one container serves a database while you develop on your computer. There is no default password, and
-  the guide shows how to make a token. For real use, install the Linux package as a service. See
-  [Docker for local development](https://honkdb.com/docs/docker).
+- **With Docker**, one container of the [public image](https://ghcr.io/alexander-tyagunov/honkdb) serves a database
+  while you develop on your computer. There is no default password, and the guide shows how to make a token. For real
+  use, install the Linux package as a service. See [Docker for local development](https://honkdb.com/docs/docker).
 
   ```bash
   docker run -d --name honk -p 127.0.0.1:7600:7600 -v honk:/data ghcr.io/alexander-tyagunov/honkdb
@@ -161,13 +165,13 @@ says what is proven about the search and what we only measured.
 Each SDK is a client for `honk serve`. It sends a value apart from the text of the query, and checks the certificate of
 the server.
 
-| Language | Needs | Repository | Page |
+| Language | Install | Needs | Links |
 | --- | --- | --- | --- |
-| Python | Python 3.11 or later | [honkdb-python](https://github.com/Alexander-Tyagunov/honkdb-python) | [honkdb.com/sdk/python](https://honkdb.com/sdk/python) |
-| JavaScript and TypeScript | Node.js 22.24, 24.24 or 26.15.1, or a later patch of these. Not for a browser | [honkdb-js](https://github.com/Alexander-Tyagunov/honkdb-js) | [honkdb.com/sdk/javascript](https://honkdb.com/sdk/javascript) |
-| Go | Go 1.26.12 or a later 1.26, or 1.27.5 or later | [honkdb-go](https://github.com/Alexander-Tyagunov/honkdb-go) | [honkdb.com/sdk/go](https://honkdb.com/sdk/go) |
-| Java | Java 17 or later | [honkdb-java](https://github.com/Alexander-Tyagunov/honkdb-java) | [honkdb.com/sdk/java](https://honkdb.com/sdk/java) |
-| Rust | Rust 1.85 or later, and a C compiler | [honkdb-rust](https://github.com/Alexander-Tyagunov/honkdb-rust) | [honkdb.com/sdk/rust](https://honkdb.com/sdk/rust) |
+| Python | `pip install honkdb` | Python 3.11 or later | [PyPI](https://pypi.org/project/honkdb/), [code](https://github.com/Alexander-Tyagunov/honkdb-python), [page](https://honkdb.com/sdk/python) |
+| JavaScript and TypeScript | `npm install honkdb` | Node.js 22.24, 24.24 or 26.15.1, or a later patch of these. Not for a browser | [npm](https://www.npmjs.com/package/honkdb), [code](https://github.com/Alexander-Tyagunov/honkdb-js), [page](https://honkdb.com/sdk/javascript) |
+| Go | `go get github.com/Alexander-Tyagunov/honkdb-go` | Go 1.26.12 or a later 1.26, or 1.27.5 or later | [pkg.go.dev](https://pkg.go.dev/github.com/Alexander-Tyagunov/honkdb-go), [code](https://github.com/Alexander-Tyagunov/honkdb-go), [page](https://honkdb.com/sdk/go) |
+| Java | `com.honkdb:honkdb:0.1.0` for Maven and Gradle | Java 17 or later | [Maven Central](https://central.sonatype.com/artifact/com.honkdb/honkdb), [code](https://github.com/Alexander-Tyagunov/honkdb-java), [page](https://honkdb.com/sdk/java) |
+| Rust | `cargo add honkdb` | Rust 1.85 or later, and a C compiler | [crates.io](https://crates.io/crates/honkdb), [code](https://github.com/Alexander-Tyagunov/honkdb-rust), [page](https://honkdb.com/sdk/rust) |
 
 For another language, use [the HTTP API](https://honkdb.com/docs/api). Its description for programs is
 [openapi.yaml](docs/api/openapi.yaml).
