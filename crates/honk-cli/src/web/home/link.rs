@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use tokio::sync::oneshot;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::message::{self, Down, Found, Given, Up};
 use crate::log;
@@ -71,8 +71,10 @@ impl Link {
     /// Reads what the start page says until its end. After a line that is not correct, nobody can trust the
     /// next ones, so this process must stop then.
     pub fn read(&self, mut input: impl BufRead) -> Result<()> {
+        // It can have a token, so it has its full size from the start, and gets empty after each message.
+        let mut line = Zeroizing::new(Vec::with_capacity(MOST_LINE + 1));
         loop {
-            let mut line = Vec::new();
+            line.zeroize();
             input.by_ref().take(MOST_LINE as u64 + 1).read_until(b'\n', &mut line)?;
             if line.is_empty() {
                 return Ok(());
@@ -202,7 +204,7 @@ impl Link {
 /// A start page that does not read gets nothing more. It then stops this process, because an answer is
 /// missing.
 fn tell(out: &SyncSender<String>, message: &Up) {
-    let sent = message::line(message).map(|line| out.try_send(line).is_ok());
+    let sent = message::line(message).map(|line| out.try_send(line.to_string()).is_ok());
     if !sent.unwrap_or(false) {
         log::error("the start page does not read");
     }

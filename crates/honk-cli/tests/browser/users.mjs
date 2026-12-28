@@ -1,6 +1,7 @@
 // The users of a database on the start page of `honk web-view`, in Chrome.
 
 import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
 import { after, afterEach, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
 
@@ -139,6 +140,41 @@ test("a person gets a one-time password, and an admin is only for the command", 
   });
   assert.ok(tries.every((text) => /Only the command honk user|no such role/.test(text)), tries.join("\n"));
   assert.match(list("third.honk"), /chief {2}admin/);
+});
+
+test("a change of one thing does not give back another right", async () => {
+  data.run(["user", "add", "office.honk", "app", "--role", "write", "--knowledge", "use"]);
+  data.run(["role", "office.honk", "app_access", "read orders"]);
+  data.run(["user", "add", "office.honk", "old", "--role", "app_access"]);
+  const page = await open("shop.honk", "office.honk");
+
+  // Somebody takes the rights away while the form is open.
+  await press(page, "app", "Change");
+  data.run(["user", "change", "office.honk", "app", "--role", "read", "--knowledge", "none"]);
+  await choose(page, "days", "30");
+  await save(page);
+  assert.match(list(), /app {2}read {2}/);
+  assert.doesNotMatch(list(), /app {2}.*can use notes/);
+
+  // A user whose role is missing has no access, and keeps none.
+  const users = `${data.dir}/office.honk.users`;
+  writeFileSync(users, readFileSync(users, "utf8").replace('"app_access"', '"app_access_2"'));
+  await page.click("#back");
+  await page.wait(".home-list");
+  await page.click(".home-list li:nth-child(2) button.link");
+  await page.wait("#add");
+  await press(page, "old", "Change");
+  assert.match(await page.run(() => document.querySelector("#role option:checked").textContent), /^As now/);
+  await choose(page, "days", "30");
+  await save(page);
+  assert.match(list(), /old {2}app_access_2 {2}/);
+
+  // A new role takes neither the name of a role nor the one that a user still has.
+  await press(page, "app", "Change");
+  await choose(page, "role", "some collections");
+  await choose(page, "right-orders", "read");
+  await save(page);
+  assert.match(list(), /app {2}app_access_3 {2}/);
 });
 
 test("the page of a database leads to its users, and cannot change them", async () => {

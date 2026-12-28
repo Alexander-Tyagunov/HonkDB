@@ -91,7 +91,8 @@ uses the rights of an admin, and asks for the password again for each change. Th
 [token](server.md#tokens) with the role `read` or `write`, or with a role of the database. It refuses an `admin` token, and the history shows the name of the token.
 [Use it from your computer over SSH](server.md#use-it-from-your-computer-over-ssh) has the options.
 
-The token is only in the memory of the command. A token of the key ring goes out of this memory when you sign out. The private folder has the password of this start, which
+The token is only in the memory of the command. The command forgets a token of the key ring when you sign out, but parts of
+its memory can keep a copy until the command ends. The private folder has the password of this start, which
 opens nothing after the end of the command, and the folder goes away also after `kill -9`.
 
 When the SSH connection ends, the command ends. A change that waited for its answer at that moment can be saved or not: look

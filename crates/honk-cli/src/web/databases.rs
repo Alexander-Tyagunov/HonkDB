@@ -169,7 +169,7 @@ mod tests {
             [("\"here\":1", "\"here\":-1"), ("\"here\"", "\"more\":1,\"here\""), ("}\n", "}")]
         {
             let bad = text.replace(from, to);
-            assert!(bad != text && Down::read(bad.as_bytes()).is_err(), "{bad}");
+            assert!(bad != *text && Down::read(bad.as_bytes()).is_err(), "{bad}");
         }
     }
 

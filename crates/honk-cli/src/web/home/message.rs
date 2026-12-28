@@ -184,8 +184,12 @@ impl Up {
     }
 }
 
-pub fn line(message: &impl Serialize) -> anyhow::Result<String> {
-    Ok(format!("{}\n", serde_json::to_string(message)?))
+/// A line can have a token, and one that grows would leave copies. A longer one never has a token.
+pub fn line(message: &impl Serialize) -> anyhow::Result<Zeroizing<String>> {
+    let mut line = Zeroizing::new(Vec::with_capacity(1024));
+    serde_json::to_writer(&mut *line, message)?;
+    line.push(b'\n');
+    Ok(Zeroizing::new(std::str::from_utf8(&line)?.to_owned()))
 }
 
 fn read<T: DeserializeOwned>(line: &[u8], most: usize) -> anyhow::Result<T> {
@@ -241,7 +245,7 @@ mod tests {
             Down::Roles { ask: 1 },
             Down::AddRole { ask: 1, name: "a".into(), rule: "read shop".into() },
         ] {
-            let text = line(&down).unwrap();
+            let text = line(&down).unwrap().to_string();
             assert_eq!(Down::read(text.as_bytes()).unwrap(), down);
             assert!(Up::read(text.as_bytes()).is_err() || text.starts_with("{\"used\""), "{text}");
         }
@@ -255,7 +259,7 @@ mod tests {
             Up::Roles { ask: 1, found: Ok(Found { memory: Some(ID.into()), ..Found::default() }) },
             Up::RoleAdded { ask: 1, done: Err(ID.into()) },
         ] {
-            let text = line(&up).unwrap();
+            let text = line(&up).unwrap().to_string();
             assert_eq!(Up::read(text.as_bytes()).unwrap(), up);
             for bad in [
                 text.trim_end().to_owned(),

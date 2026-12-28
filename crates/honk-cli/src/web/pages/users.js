@@ -35,10 +35,10 @@ function ruleOf(choices) {
   return parts.map(([right, names]) => `${right} ${names.join(", ")}`).join("; ") || null;
 }
 
-/** A name for the new role that no other one has. */
-function freeName(user, roles) {
+/** A name for the new role. `taken` also has the missing roles of users: such a user would get the new one. */
+function freeName(user, taken) {
   const start = `${user.replace(/[^A-Za-z0-9]+/g, "_").replace(/^([^A-Za-z]|$)/, "user_$1").slice(0, 40)}_access`;
-  const isTaken = (name) => roles.some((role) => role.name === name);
+  const isTaken = (name) => taken.some((other) => other.toLowerCase() === name.toLowerCase());
   let name = start;
   for (let number = 2; isTaken(name); number++) name = `${start}_${number}`;
   return name;
@@ -49,9 +49,11 @@ function rights(found, user) {
   const { roles, collections, memory } = found;
   const own = roles.filter((role) => !role.is_broken).map((role) => [role.name, `Role ${role.name}: ${role.rule}`]);
   const now = user?.role ?? user?.database_role;
+  // A role that is missing or does not work gives no access. Only a choice of the person may change this.
+  if (now && !ROLES[now] && !own.some(([name]) => name === now)) own.unshift([now, `As now: role ${now}, which does not work`]);
   const all = [["read", ROLES.read], ["write", ROLES.write], ...(collections.length || memory ? [[SOME, "Only some collections"]] : []),
     ["backup", ROLES.backup], ...own];
-  const role = select("role", all, all.some(([value]) => value === now) ? now : "read");
+  const role = select("role", all, now ?? "read");
   const choices = [...collections, ...(memory ? [memory] : [])].map((name) => {
     const choice = select(`right-${name}`, [["none", "No access"], ["read", "Reads"], ["write", "Reads and writes"]]);
     choice.dataset.name = name;
@@ -72,6 +74,11 @@ function rights(found, user) {
   draw();
   return {
     parts: [...field("Access", role), some, notesLine],
+    /** For a user that is there, `null` is as it is now, also when somebody else changed it in the meantime. */
+    changes() {
+      const { rule, role, knowledge } = this.read();
+      return { rule, role: role === now ? null : role, knowledge: knowledge === user.knowledge ? null : knowledge };
+    },
     read() {
       const rule = role.value === SOME ? ruleOf(choices) : null;
       if (role.value === SOME && !rule) throw Object.assign(new Error("Select at least one collection."), { status: 400 });
@@ -128,7 +135,8 @@ export async function showUsers({ at, name, put, back, reason }) {
     return async (user, { rule, role }) => {
       if (!rule) return role;
       if (made?.rule !== rule) {
-        const name = freeName(user, made ? [...roles, made] : roles);
+        const taken = [...roles, ...(made ? [made] : [])].map(({ name }) => name);
+        const name = freeName(user, [...taken, ...users.map((user) => user.database_role).filter(Boolean)]);
         await call("/api/add-role", { ...place, name, rule, ...signed() });
         made = { name, rule };
       }
@@ -189,10 +197,12 @@ export async function showUsers({ at, name, put, back, reason }) {
       ["365", "In one year"], ["", "Never"]]);
     const roleOf = roleMaker();
     form(`Change ${user.name}`, [...part.parts, ...field("Stops", days)], "Save", async () => {
-      const wish = part.read();
+      const wish = part.changes();
+      if (!wish.role && !wish.knowledge && days.value === "keep") return again();
       const role = await roleOf(user.name, wish);
-      const isSome = ![...Object.keys(ROLES)].includes(role);
-      await change({ op: "change", name: user.name, role, knowledge: isSome ? null : wish.knowledge,
+      // The rule of a role decides about the notes.
+      const isOwn = !ROLES[role ?? user.role];
+      await change({ op: "change", name: user.name, role, knowledge: isOwn ? null : wish.knowledge,
         days: Number(days.value) || null, no_end: days.value === "" });
       await again();
     });
