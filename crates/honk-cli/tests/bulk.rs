@@ -133,6 +133,8 @@ fn a_crash_leaves_all_of_a_load_or_nothing() {
 fn a_write_with_a_key_survives_a_crash_one_time() {
     /// So many records make the write long enough to stop it in the middle.
     const LINES: usize = 500;
+    /// So many rounds spread their kills over the whole write.
+    const SPREAD: usize = 24;
     /// The most rounds until there are enough kills in the middle.
     const MOST: usize = 120;
     let (_dir, db, token) = new_db("key");
@@ -143,8 +145,13 @@ fn a_write_with_a_key_survives_a_crash_one_time() {
     let mut time = Duration::ZERO;
     // The kills before the first page of the write, those in the middle, and those after the answer.
     let mut seen = [0; 3];
+    // After the spread, the time of a kill and its last step, in seconds, for each of the two paths.
+    let mut aims = [(0.0_f64, 0.0_f64); 2];
     for round in 0..MOST {
-        if round >= 24 && seen[1] >= 3 {
+        if round == SPREAD {
+            aims = [(time.as_secs_f64(), time.as_secs_f64() / 4.0); 2];
+        }
+        if round >= SPREAD && seen[1] >= 3 {
             break;
         }
         let key = format!("Idempotency-Key: a-key-only-for-this-test-{round}\r\n");
@@ -166,7 +173,11 @@ fn a_write_with_a_key_survives_a_crash_one_time() {
                 time = begin.elapsed();
                 answer
             } else {
-                thread::sleep(time * (round as u32 % 24) / 20);
+                thread::sleep(if round < SPREAD {
+                    time * round as u32 / 20
+                } else {
+                    Duration::from_secs_f64(aims[round % 2].0)
+                });
                 server.kill().unwrap();
                 client.join().unwrap()
             };
@@ -181,7 +192,16 @@ fn a_write_with_a_key_survives_a_crash_one_time() {
         assert!(answer.starts_with("HTTP/1.1 200"), "round {round}: {answer}");
         let is_replay = answer.to_lowercase().contains("honk-replayed: yes");
         assert!(is_replay || !is_answered, "round {round}: {answer}");
-        seen[if is_answered { 2 } else { usize::from(has_begun) }] += 1;
+        let place = if is_answered { 2 } else { usize::from(has_begun) };
+        seen[place] += 1;
+        // One measured time is wrong on a busy computer. So a kill that was too early makes the next one
+        // later, and the other way round. The step grows in one direction and halves at each turn.
+        if round >= SPREAD && place != 1 {
+            let (wait, step) = &mut aims[round % 2];
+            let is_same = (*step > 0.0) == (place == 0);
+            *step *= if is_same { 1.5 } else { -0.5 };
+            *wait = (*wait + *step).max(0.0);
+        }
         server.kill().unwrap();
         server.wait().unwrap();
         honk(&["check"], &db, &[]);

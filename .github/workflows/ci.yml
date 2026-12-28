@@ -1,16 +1,13 @@
 name: CI
 
-# Runs cost money while the repository is private, so they start only by hand until it is public. Then put this under
-# "on", and switch the workflow on at Actions > CI:
-#
-#   push:
-#     branches: [main]
-#   pull_request:
-#   schedule:
-#     # Each day, because a new advisory can be about a version that did not change.
-#     - cron: "17 5 * * *"
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Each day, because a new advisory can be about a version that did not change.
+    - cron: "17 5 * * *"
 
 permissions:
   contents: read
@@ -43,8 +40,12 @@ jobs:
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The tests of the charts draw pictures, and this computer has no graphics card. Mesa draws with the processor.
+      - name: Install a graphics driver
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends mesa-vulkan-drivers
       - name: Test
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Build the fuzz targets, which are not in the workspace
         if: matrix.os == 'ubuntu-latest'
         run: cargo check --locked --manifest-path fuzz/Cargo.toml
