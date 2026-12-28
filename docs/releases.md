@@ -39,13 +39,14 @@ Nothing here publishes a file. It needs a Mac with an Apple processor, Docker, a
 1. Look at the `git clone` in `docs/deploy.md` and `docs/start.md`: the branch `main` must have this version.
 2. Write the changes in [CHANGELOG.md](../CHANGELOG.md), and set the version in `Cargo.toml`.
 3. Run `scripts/check-all.sh all`, and the fuzzing with `FUZZ_SECONDS=600`. Its test `old_releases` opens the files of each earlier release.
-   If one does not open with all its data, do not release.
+   If one does not open with all its data, do not release. Run all of this on your own computer or on a machine in a cloud: nothing runs the tests on GitHub.
 4. Run `scripts/release.sh build`. The files are in `target/release-VERSION`. On several computers, `ONLY=linux-amd64` or another part makes some of the
-   files. The workflow **Release files** on GitHub does the same. Then
-   `scripts/release.sh join FOLDER...` makes one release from the folders. The file for [Windows](install.md#windows) goes into a release only when the job `windows-tests` passed on the same commit.
+   files. Then `scripts/release.sh join FOLDER...` makes one release from the folders. The file for [Windows](install.md#windows) goes into a release only when
+   `cargo test --workspace --exclude honk-app --locked` passed on a computer with Windows, on the same commit.
 5. When there is a key, run `scripts/release.sh sign KEY`, and then `scripts/release.sh verify target/release-VERSION release-signers`.
 6. After the release is public, write its commit and the checksums of the two archives for Linux into `packaging/docker/release.sha256`, and its version into
-   `packaging/docker/compose.yaml` and [the guide for Docker](docker.md). Then the workflow **Docker image** can make the image from these files.
+   `packaging/docker/compose.yaml` and [the guide for Docker](docker.md). Then `packaging/docker/load-release.sh` loads these files, `packaging/docker/build.sh` makes the image, and
+   `packaging/docker/test.sh` tests it.
    When the image is public and checked, `packaging/docker/copy-to-hub.sh DIGEST` copies it to Docker Hub, and `packaging/docker/docker-hub.md` is the text of the page there.
 7. Also after the release is public, make its files for the tests, with the program from the public files and not with a new build.
    First [check the download](#check-a-download) with `SHA256SUMS`, because the script runs it. Then:
