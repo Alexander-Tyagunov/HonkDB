@@ -109,8 +109,7 @@ about 7 days or more in total, before or after that start.
 An error of the second try tells only about the second try: the first one can be saved. A database that you restored
 from a backup does not have the later keys, so a repeated write can be saved a second time there.
 
-**After the first write with a key, HonkDB 0.1.0 cannot open the database any more.** See
-[Before you use a newer version](backup.md#before-you-use-a-newer-version). The contract has
+The contract has
 [all rules for the key](api/README.md#the-key-for-a-safe-write), and the server page has
 [the meaning of each status](server.md#writes).
 

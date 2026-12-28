@@ -38,15 +38,17 @@ Nothing here publishes a file. It needs a Mac with an Apple processor, Docker, a
 
 1. Look at the `git clone` in `docs/deploy.md` and `docs/start.md`: the branch `main` must have this version.
 2. Write the changes in [CHANGELOG.md](../CHANGELOG.md), and set the version in `Cargo.toml`.
-3. Run `scripts/check-all.sh all`, and the fuzzing with `FUZZ_SECONDS=600`.
+3. Run `scripts/check-all.sh all`, and the fuzzing with `FUZZ_SECONDS=600`. Its test `old_releases` opens the files of each earlier release.
+   If one does not open with all its data, do not release.
 4. Run `scripts/release.sh build`. The files are in `target/release-VERSION`. On several computers, `ONLY=linux-amd64` or another part makes some of the
    files. The workflow **Release files** on GitHub does the same. Then
    `scripts/release.sh join FOLDER...` makes one release from the folders. The file for [Windows](install.md#windows) goes into a release only when the job `windows-tests` passed on the same commit.
 5. When there is a key, run `scripts/release.sh sign KEY`, and then `scripts/release.sh verify target/release-VERSION release-signers`.
 6. After the release is public, write its commit and the checksums of the two archives for Linux into `packaging/docker/release.sha256`, and its version into
    `packaging/docker/compose.yaml` and [the guide for Docker](docker.md). Then the workflow **Docker image** can make the image from these files.
-7. If the file format has a new feature, add a file with it to `crates/honk-core/tests/old_features.rs`. Each later
-   version must open it.
+7. Also after the release is public, make its files for the tests, with the program from the public files and not with a new build:
+   `scripts/old_files.py HONK crates/honk-core/tests/files`. Add the version to `RELEASES` in `crates/honk-cli/tests/old_releases.rs`. When the
+   version has a new feature or a new kind of content, first add it to the script, and to the test. Never replace the files of an earlier release.
 
 Another person can do step 4 for the same commit. The programs for Linux then have the same checksums in
 `BUILD.txt`, which shows that nobody changed them on the way.

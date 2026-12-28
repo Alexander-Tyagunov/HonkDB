@@ -71,6 +71,33 @@ A program that knows version 2 also reads and writes version 1, and a version 1 
 feature needs version 2. `honk upgrade` never changes a file: it writes each key again into a new
 file, checks all of it, and gives the earlier file the name `.before-upgrade`.
 
+### Files of released versions
+
+Each version opens the files of 0.4.0 and of each later release with all their data. `honk-cli/tests/old_releases.rs` checks this with files that
+the released programs wrote. Two parts of the format are strict today, so a change there needs these steps. **Nothing of this is built, because no version needs it yet.**
+
+**A new field of the memory, or of a collection for website content.** The program compares the fields of the memory with one list, and reads a record of the
+website content as a fixed number of values. With a longer list alone, a new version refuses each older file. So:
+
+1. Keep the list of each released version, and add the new one. A new field stands at the end and is not required. A file must have exactly one of these lists.
+2. Read a missing value as null. A record that ends early already has null in the remaining fields, so no old record changes.
+3. An open changes nothing. The first write that needs the new field adds it to the schema in the same commit, and sets a new required feature, such as `memory_2`. An older
+   program then names this feature, and does not call the file damaged. Without such a write, the older program can still open the file.
+4. Never change the type, the place or the meaning of a field that a release had. Use a new field.
+
+**A stricter rule for the types of blocks.** A type is checked when somebody saves it, and also at each read of a draft or a version. With a stricter check in
+both places, a new version cannot read a site that an older one saved. So:
+
+1. Split the check. A **read** accepts each definition that a released version could save. Only `set_type` and `set_settings` use the new rule.
+2. A saved type that breaks the new rule continues to work: its drafts can change, and its versions stay. `set_type` tells what to correct when somebody saves it again.
+3. `honk check` lists such types as a note, and not as damage.
+4. Never write a published version again. Its SHA-256 belongs to its bytes.
+5. When the rule stops an attack, the read must be safe too: the page leaves out the unsafe part, and the rest stays readable. The change log then says what is missing.
+
+The same is true for the limits, such as 10,000 blocks: a lower one is only for new writes.
+
+For each of these changes, add a file with the old form to the tests before the change, and see that the test fails without these steps.
+
 ## Encrypted files
 
 An encrypted file starts with two copies of the envelope. Page `n` of the engine, thus also its two meta
@@ -316,7 +343,7 @@ first one in `schema` can still have states, which no program shows.
 
 `"memory": true` in the schema marks the collection with the notes, see [Memory](memory.md). There is at most one, and it needs the feature `memory`, because an older
 program would let each client write who wrote a note. Its fields are always these, in this order: `topic`, `text`, `also`, `about`, `space`,
-`source`, `pinned`, `until`, `by`, `role`, `version`, `created`, `updated`, `links`, `model` and `vector`. A file with other fields, with checks, triggers or computed fields there, or with a link to it, does not open.
+`source`, `pinned`, `until`, `by`, `role`, `version`, `created`, `updated`, `links`, `model`, `vector`, `record` and `cites`. A file with other fields, with checks, triggers or computed fields there, or with a link to it, does not open.
 
 `about` is the number of a collection, as in the names of the trees, and not its name. A note with a number that no collection has is not in
 an answer. `links` has the ids of other notes, with one space between two of them. An id without a note does not count. `vector` has one character for each number: the numbers are divided by the largest one, multiplied by 16 and rounded. The 33 characters of ASCII from the blank to `~` that are no letter and no digit stand for -16 to 16, in their order. So nobody can write a readable text there. `model` is the name of its model. `role` is `admin`, `write` or the name of a role. `topic` has small letters and one space between two words, and an index.

@@ -6,8 +6,8 @@ database file, beside the records that they explain.
 A note is about one record, about a collection, or about the complete database. An agent finds the notes that fit its question, and gets the pinned ones
 together with the schema.
 
-**This part is a draft.** Only the owner makes the memory. This marks the file, and then a HonkDB version without the memory cannot open
-it. A file without a memory does not change, and its agents do not see the tools for notes.
+**The commands and requests of this part are a draft**, and a new version can change them. The saved notes stay: each later version reads the notes of 0.4.0 and later.
+Only the owner makes the memory. This marks the file, and then a HonkDB version without the memory cannot open it. A file without a memory does not change, and its agents do not see the tools for notes.
 
 ## Save and find a note
 

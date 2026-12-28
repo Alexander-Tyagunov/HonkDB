@@ -42,6 +42,15 @@ use its priority order: ownership, errors, memory and unsafe code come first.
   page reuse, run it with `HONK_MORE=20` in a release build. Then break the rule that you changed
   and see that the test fails.
 
+## Files of released versions
+
+- Each version opens the files of 0.4.0 and of each later release with all their data: also the memory, website
+  content, encrypted files, backups and `DB.users`. `crates/honk-cli/tests/old_releases.rs` checks it.
+- Never replace a file in `crates/honk-core/tests/files`, and never change what a test expects from one, to make a change pass.
+- A change that cannot keep this needs approval from the owner, and a tested way to move the data. Before you add
+  a field to the memory or the website content, or make a rule for block types stricter, read
+  [how to do it](docs/format.md#files-of-released-versions).
+
 ## Security
 
 - Each file, query, import and MCP call can come from an attacker. [SECURITY.md](SECURITY.md) has the
