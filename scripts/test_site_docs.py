@@ -52,6 +52,12 @@ class Release(unittest.TestCase):
             self.assertIn(b"cargo add honkdb", files[name], name)
         self.assertIn(b"No package manager has the client for Go", files["sdk/go.html"])
 
+    def test_the_file_for_windows_has_its_warning(self):
+        windows = file("honk.zip", "windows", "x86_64", "command", 3)
+        page = site_docs.pages(START, "", self.read(lambda release: release["files"].append(windows)))["download.html"].decode()
+        self.assertIn("no person has used it on a PC yet", page)
+        self.assertNotIn("no file for Windows", page)
+
     def test_without_a_release_the_page_says_how_to_build(self):
         page = site_docs.pages(START)["download.html"].decode()
         self.assertIn("no files yet", page)
