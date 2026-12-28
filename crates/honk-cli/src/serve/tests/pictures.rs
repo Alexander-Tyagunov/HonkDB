@@ -266,7 +266,9 @@ async fn a_token_that_goes_away_during_the_wait_gets_no_picture() {
     let stays = calls.pop().unwrap().await.unwrap();
     let removed = calls.pop().unwrap().await.unwrap();
     assert!(is_picture(&stays), "{stays:.300}");
-    assert!(error(&removed).contains("not valid any more"), "{removed}");
+    // The server looks at the rights also during the wait, and then it cancels the call.
+    let is_known = |part: &&str| error(&removed).contains(part);
+    assert!(["not valid any more", "cancelled this call"].iter().any(is_known), "{removed}");
     Arc::into_inner(server).unwrap().stop().await;
 }
 
