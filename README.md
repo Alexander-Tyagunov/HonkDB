@@ -146,6 +146,11 @@ says what is proven about the search and what we only measured.
 - **With Docker**, one container serves a database while you develop on your computer. There is no default password, and
   the guide shows how to make a token. For real use, install the Linux package as a service. See
   [Docker for local development](https://honkdb.com/docs/docker).
+
+  ```bash
+  docker run -d --name honk -p 127.0.0.1:7600:7600 -v honk:/data ghcr.io/alexander-tyagunov/honkdb
+  ```
+
 - **In a cloud**, there are guides for [Google Cloud](https://honkdb.com/docs/deploy-gcp),
   [AWS](https://honkdb.com/docs/deploy-aws) and [Azure](https://honkdb.com/docs/deploy-azure).
   [The table below](#state-of-the-project) says what ran where.
