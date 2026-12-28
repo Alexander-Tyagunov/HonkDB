@@ -5,52 +5,81 @@ use std::collections::HashMap;
 use honk_core::{InputError, Result, Value, Writer};
 use serde_json::{Value as Json, json};
 
-use crate::definition::{BlockType, wrong};
+use crate::definition::{BlockType, MAX_DEFINITION, wrong};
 use crate::draft::{Batch, changed, known, to_text};
 use crate::operation::{DeleteType, SetType};
 use crate::place::check_slot;
+use crate::public::in_place;
+use crate::shared::expand;
 use crate::store::{BLOCKS, Block, Source, StoredType, TYPES};
+use crate::uses::can_use_files;
 use crate::values;
 
 /// The most problems that an error lists.
 const MAX_SHOWN: usize = 5;
 
+/// The text of a definition and its hash. The order of the parts is always the same, so the same definition
+/// has the same hash.
+fn hash(block: &BlockType) -> Result<(String, String)> {
+    let text = to_text(&block.definition)?;
+    let sha256 = honk_core::sha256_text(text.as_bytes());
+    Ok((text, sha256))
+}
+
 impl Batch {
     pub(crate) fn set_type(&mut self, writer: &mut Writer<'_>, new: &SetType) -> Result<Json> {
-        let block = BlockType::new(&new.name, &new.definition)?;
-        // This order of the parts is always the same, so the same definition has the same hash.
-        let text = to_text(&block.definition)?;
-        let sha256 = honk_core::sha256_text(text.as_bytes());
-        let answer =
-            |is_changed: bool| json!({ "type": new.name, "sha256": sha256, "changed": is_changed });
+        let mut definition = BlockType::read(&new.name, &new.definition)?;
+        expand(writer, &mut definition).map_err(|error| in_place(error, "use"))?;
+        let block = BlockType::of(&new.name, definition)?;
         let old = self.types.find(writer, &new.name)?;
         if let Some(old) = &old {
-            if old.sha256 == sha256 {
-                return Ok(answer(false));
-            }
-            if new.expected.as_ref() != Some(&old.sha256) {
+            let is_same = old.sha256 == hash(&block)?.1;
+            if !is_same && new.expected.as_ref() != Some(&old.sha256) {
                 let error = format!("the type '{}' is another one than you read", new.name);
                 let hint = "read the type, and send its sha256 in expected";
                 return Err(changed(&error).hint(hint).into());
             }
-            self.check_uses(writer, old, &block)?;
         } else if new.expected.is_some() {
             return Err(changed(&format!("there is no type '{}' any more", new.name)).into());
         }
+        self.save_type(writer, old.as_ref(), &block)
+    }
+
+    /// Saves a checked type in the place of the old one. All blocks of the type must fit it.
+    pub(crate) fn save_type(
+        &mut self,
+        writer: &mut Writer<'_>,
+        old: Option<&StoredType>,
+        block: &BlockType,
+    ) -> Result<Json> {
+        let (text, sha256) = hash(block)?;
+        let answer = |is_changed: bool| json!({ "type": block.name, "sha256": sha256, "changed": is_changed });
+        if old.is_some_and(|old| old.sha256 == sha256) {
+            return Ok(answer(false));
+        }
+        if text.len() > MAX_DEFINITION {
+            let error =
+                format!("the type '{}' has more than {} KB", block.name, MAX_DEFINITION >> 10);
+            return Err(wrong(error).into());
+        }
         let values = [
-            Value::Str(new.name.as_str().into()),
+            Value::Str(block.name.as_str().into()),
             Value::Str(sha256.as_str().into()),
             Value::Json(text.into()),
         ];
-        writer.write_content(TYPES, |w| match &old {
-            Some(old) => {
-                let changes: Vec<_> = values.into_iter().enumerate().skip(1).collect();
-                w.update(TYPES, old.id, &changes)
-            }
-            None => w.insert(TYPES, None, &values).map(drop),
-        })?;
-        if let Some(old) = &old {
-            self.types.forget(old.id);
+        let Some(old) = old else {
+            writer.write_content(TYPES, |w| w.insert(TYPES, None, &values))?;
+            return Ok(answer(true));
+        };
+        self.check_uses(writer, old, block)?;
+        let changes: Vec<_> = values.into_iter().enumerate().skip(1).collect();
+        writer.write_content(TYPES, |w| w.update(TYPES, old.id, &changes))?;
+        self.types.forget(old.id);
+        let (before, settings) = (&old.block.definition.settings, &block.definition.settings);
+        // With the same settings, each block has the same files as before.
+        if before != settings && (can_use_files(before) || can_use_files(settings)) {
+            let ids = writer.ids(BLOCKS, "type", &Value::Int(old.id.cast_signed()))?;
+            self.save_uses(writer, settings, &ids)?;
         }
         Ok(answer(true))
     }

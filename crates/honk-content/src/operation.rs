@@ -6,8 +6,11 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
 
+use crate::definition::Setting;
 use crate::name::BlockId;
-use crate::store::{BLOCKS, DOCUMENTS, FACTS, FILES, PUBLIC_FILES, PUBLISHED, TYPES, VERSIONS};
+use crate::store::{
+    BLOCKS, DOCUMENTS, FACTS, FILES, PUBLIC_FILES, PUBLISHED, SETTINGS, TYPES, VERSIONS,
+};
 
 /// Makes or changes a type.
 #[derive(Clone, Debug, Deserialize)]
@@ -29,6 +32,29 @@ pub struct DeleteType {
     /// The name of the type.
     pub name: String,
     /// The SHA-256 of the definition that the client read.
+    pub expected: String,
+}
+
+/// Makes or changes shared settings, and all types that use them.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetSettings {
+    /// The name for the `use` of a type.
+    pub name: String,
+    /// The settings, as in a definition.
+    pub settings: Vec<Setting>,
+    /// For settings that exist: the SHA-256 that the client read.
+    #[serde(default)]
+    pub expected: Option<String>,
+}
+
+/// Removes shared settings that no type uses.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteSettings {
+    /// Their name.
+    pub name: String,
+    /// The SHA-256 that the client read.
     pub expected: String,
 }
 
@@ -56,6 +82,9 @@ pub struct NewBlock {
 pub struct AddDocument {
     /// Its place on the site, such as `blog/first`, or `index` for the first page.
     pub path: String,
+    /// A name for later operations of the request: a setting can have it in place of the id.
+    #[serde(default, rename = "as")]
+    pub name: Option<String>,
     /// The first block. Its type must be one for documents.
     pub block: NewBlock,
 }
@@ -166,7 +195,11 @@ pub struct RestoreDocument {
 pub struct Publish {
     /// The ids of the documents that go out. All others stay as visitors see them now. A deleted
     /// document goes away.
+    #[serde(default)]
     pub documents: Vec<u64>,
+    /// The ids of the documents that leave the site. Their drafts stay as they are.
+    #[serde(default)]
+    pub remove: Vec<u64>,
     /// The id of the version that visitors see now, or null for the first one.
     pub expected: Option<u64>,
     /// The SHA-256 of the new version, from a dry run. Without it, only a dry run is possible.
@@ -209,6 +242,8 @@ macro_rules! from_parts {
 from_parts!(
     SetType,
     DeleteType,
+    SetSettings,
+    DeleteSettings,
     AddDocument,
     MoveDocument,
     DeleteDocument,
@@ -229,6 +264,8 @@ from_parts!(
 pub enum Operation {
     SetType(SetType),
     DeleteType(DeleteType),
+    SetSettings(SetSettings),
+    DeleteSettings(DeleteSettings),
     AddDocument(AddDocument),
     MoveDocument(MoveDocument),
     DeleteDocument(DeleteDocument),
@@ -249,6 +286,8 @@ impl Operation {
         match self {
             Self::SetType(_)
             | Self::DeleteType(_)
+            | Self::SetSettings(_)
+            | Self::DeleteSettings(_)
             | Self::Publish(_)
             | Self::GoBack(_)
             | Self::EraseVersion(_) => true,
@@ -279,6 +318,7 @@ impl Operation {
         match self {
             Self::Publish(_) => &[TYPES, DOCUMENTS, BLOCKS, FILES, VERSIONS, PUBLISHED, FACTS],
             Self::RestoreDocument(_) => &[TYPES, DOCUMENTS, BLOCKS, VERSIONS, PUBLISHED, FACTS],
+            Self::SetSettings(_) | Self::DeleteSettings(_) => &[SETTINGS, TYPES, DOCUMENTS, BLOCKS],
             Self::GoBack(_) => &[VERSIONS],
             Self::EraseVersion(_) => &[VERSIONS, PUBLISHED, FACTS, PUBLIC_FILES],
             _ => &[TYPES, DOCUMENTS, BLOCKS],

@@ -23,8 +23,13 @@ async fn site() -> Server {
     let (status, error) = write(&server, Role::Write, create.clone()).await;
     assert_eq!((status, &error["error"]["code"]), (403, &json!("not_allowed")), "{error}");
     let missing = read(&server, Role::Read, json!({ "ask": "documents" })).await;
-    assert_eq!(missing.0, 400, "{}", missing.1);
-    assert_eq!(write(&server, Role::Admin, create).await.0, 200);
+    assert_eq!((missing.0, &missing.1["error"]["code"]), (404, &json!("no_content")));
+    assert_eq!(write(&server, Role::Admin, create.clone()).await.0, 200);
+    // Only a client that can make the content learns that it is there.
+    let (status, error) = write(&server, Role::Write, create.clone()).await;
+    assert_eq!((status, &error["error"]["code"]), (403, &json!("not_allowed")), "{error}");
+    let (status, error) = write(&server, Role::Admin, create).await;
+    assert_eq!((status, &error["error"]["code"]), (409, &json!("content_exists")), "{error}");
     let types = json!([
         { "op": "set_type", "name": "page", "definition": {
             "document": true, "slots": [{ "name": "main" }],
@@ -167,6 +172,42 @@ async fn a_role_gives_each_client_only_its_part() {
     server.stop().await;
 }
 
+/// Shared settings change types, so they have the same right as a type.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_an_admin_changes_shared_settings() {
+    let server = site().await;
+    let set = |most: u64, expected: Json| {
+        json!([{ "op": "set_settings", "name": "space", "expected": expected,
+            "settings": [{ "name": "top", "type": "number", "max": most, "default": 1 }] }])
+    };
+    let first = write(&server, Role::Admin, set(5, Json::Null)).await.1["content"][0].clone();
+    let sha256 = &first["sha256"];
+    let change = set(9, sha256.clone());
+    let delete = json!([{ "op": "delete_settings", "name": "space", "expected": sha256 }]);
+    for operation in [&change, &delete] {
+        let (status, error) = write(&server, Role::Write, operation.clone()).await;
+        assert_eq!((status, &error["error"]["code"]), (403, &json!("not_allowed")), "{error}");
+        let body = json!({ "changes": operation, "dry_run": true }).to_string();
+        assert_eq!(server.send(Role::Write, "POST", "/v1/write", &body).await.0, 200);
+        assert!(write(&server, Role::Read, operation.clone()).await.0 >= 400);
+    }
+    let uses = json!([{ "op": "set_type", "name": "box", "definition": { "use": ["space"] } }]);
+    assert_eq!(write(&server, Role::Admin, uses).await.0, 200);
+    let (status, done) = write(&server, Role::Admin, change).await;
+    assert_eq!((status, &done["content"][0]["types"][0]["type"]), (200, &json!("box")), "{done}");
+    let (status, error) = write(&server, Role::Admin, set(8, sha256.clone())).await;
+    assert_eq!((status, &error["error"]["code"]), (409, &json!("record_changed")), "{error}");
+    let (_, list) = read(&server, Role::Read, json!({ "ask": "settings" })).await;
+    assert_eq!(list["settings"][0]["used_by"], json!(["box"]), "{list}");
+
+    // An agent has the same operations with its own tool.
+    let old = list["settings"][0]["sha256"].clone();
+    let change = json!({ "changes": set(7, old), "dry_run": true });
+    let (done, is_error) = call(&server, &server.tokens[1], "edit_content", &change).await;
+    assert!(!is_error && done["content"][0]["changed"] == true, "{done}");
+    server.stop().await;
+}
+
 /// A publisher can write all collections of a version, but nothing brings back what is erased.
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_owner_can_erase_a_version() {
@@ -268,6 +309,14 @@ async fn an_agent_has_two_tools_for_the_website_and_cannot_erase() {
     assert!(tools.contains("\"content\"") && !tools.contains("\"edit_content\""), "{tools}");
     let (_, tools) = server.send(Role::Write, "POST", "/mcp", &list).await;
     assert!(tools.contains("\"edit_content\""), "{tools}");
+    // A write waits for others, so it must not be on a thread for queries.
+    let (_, all) = server.send(Role::Admin, "POST", "/mcp", &list).await;
+    let all: Json = serde_json::from_str(&all).unwrap();
+    for tool in all["result"]["tools"].as_array().unwrap() {
+        let is_read = tool["annotations"]["readOnlyHint"].as_bool().unwrap();
+        let name = tool["name"].as_str().unwrap();
+        assert_ne!(crate::mcp::tools::is_write(name), is_read, "{name}");
+    }
     let secret = &server.tokens[1];
     let (text, _) = call(&server, secret, "describe", &json!({})).await;
     let text = text.as_str().unwrap();
@@ -287,6 +336,10 @@ async fn an_agent_has_two_tools_for_the_website_and_cannot_erase() {
     assert!(!is_error && done["content"][0].is_object(), "{done}");
     let (old, is_error) = call(&server, secret, "edit_content", &change).await;
     assert!(is_error && old["error"]["code"] == "record_changed", "{old}");
+    let publish = json!({ "changes": [{ "op": "publish", "documents": [1], "expected": null }],
+        "dry_run": true });
+    let (dry, is_error) = call(&server, secret, "edit_content", &publish).await;
+    assert!(!is_error && dry["content"][0]["changes"][0]["change"] == "new", "{dry}");
     let erase = json!({ "changes": [{ "op": "erase_version", "version": 1 }] });
     let (error, is_error) = call(&server, secret, "edit_content", &erase).await;
     assert!(is_error && error.to_string().contains("not for agents"), "{error}");

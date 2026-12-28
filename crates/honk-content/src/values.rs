@@ -16,6 +16,10 @@ const MAX_ITEMS: usize = 1000;
 /// The largest number, so that each program can read it without a loss.
 const MAX_NUMBER: f64 = 9_007_199_254_740_991.0;
 
+/// For a value that is no document.
+pub(crate) const DOCUMENT_HINT: &str =
+    "write its id, or the name that an earlier add_document of this request gave with \"as\"";
+
 /// Looks for the picture or the document with an id. It gets the setting, because that says which ones
 /// are permitted.
 pub(crate) type Look<'a> = dyn FnMut(&Setting, u64) -> Result<(), InputError> + 'a;
@@ -114,6 +118,9 @@ pub(crate) fn check_value(
         Kind::Length => atom(atoms::length, "write it as 1.5rem, 20px or 50%"),
         Kind::Media | Kind::File | Kind::Document => {
             let Some(id) = value.as_u64().filter(|id| *id > 0) else {
+                if setting.kind == Kind::Document {
+                    return refuse(DOCUMENT_HINT);
+                }
                 return refuse(&format!("write the id of the {}", setting.kind.name()));
             };
             look(setting, id)?;
@@ -136,6 +143,10 @@ pub(crate) fn check_value(
             }
             Ok(Json::Array(out))
         }
+        Kind::Group => match value.as_object() {
+            Some(group) => check(&setting.items, group, look).map(Json::Object),
+            None => refuse("write it as an object with its settings, as in {\"url\": \"/about\"}"),
+        },
         Kind::Data => Ok(value.clone()),
     }
 }
@@ -164,10 +175,8 @@ pub(crate) fn words(settings: &[Setting], values: &Map<String, Json>, out: &mut 
         match setting.kind {
             Kind::Text => add_words(value.as_str().unwrap_or_default(), out),
             Kind::Rich => rich::words(value, out),
-            Kind::List => {
-                for item in value.as_array().into_iter().flatten().filter_map(Json::as_object) {
-                    words(&setting.items, item, out);
-                }
+            Kind::List | Kind::Group => {
+                objects(value).for_each(|object| words(&setting.items, object, out));
             }
             _ => {}
         }
@@ -196,9 +205,42 @@ pub(crate) fn references(
                 }
             }
             Kind::Rich => rich::links(value, &mut |id| visit(Kind::Document, id)),
-            Kind::List => {
-                for item in value.as_array().into_iter().flatten().filter_map(Json::as_object) {
-                    references(&setting.items, item, visit);
+            Kind::List | Kind::Group => {
+                objects(value).for_each(|object| references(&setting.items, object, visit));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The objects with settings in a value: each item of a list, or the one of a group.
+fn objects(value: &Json) -> impl Iterator<Item = &Map<String, Json>> {
+    let items = match value {
+        Json::Array(items) => items.as_slice(),
+        one => std::slice::from_ref(one),
+    };
+    items.iter().filter_map(Json::as_object)
+}
+
+/// Lets `visit` change each picture and each document in the values, before a check of them. A value can
+/// still have a wrong form, and stays then.
+pub(crate) fn change_references(
+    settings: &[Setting],
+    values: &mut Map<String, Json>,
+    visit: &mut dyn FnMut(Kind, &mut Json),
+) {
+    for setting in settings {
+        let Some(value) = values.get_mut(&setting.name) else { continue };
+        match setting.kind {
+            Kind::Media | Kind::File | Kind::Document => visit(setting.kind, value),
+            Kind::Rich => rich::change_links(value, &mut |link| visit(Kind::Document, link)),
+            Kind::List | Kind::Group => {
+                let items = match value {
+                    Json::Array(items) => items.as_mut_slice(),
+                    one => std::slice::from_mut(one),
+                };
+                for object in items.iter_mut().filter_map(Json::as_object_mut) {
+                    change_references(&setting.items, object, visit);
                 }
             }
             _ => {}

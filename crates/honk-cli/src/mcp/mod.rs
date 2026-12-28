@@ -11,7 +11,7 @@ mod memory;
 mod picture;
 mod quota;
 mod split;
-mod tools;
+pub mod tools;
 
 use std::path::PathBuf;
 use std::sync::Arc;

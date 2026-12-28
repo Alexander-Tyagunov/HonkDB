@@ -24,6 +24,11 @@ pub enum Protection {
     Records,
 }
 
+/// The collection with the files of each block, see [`Writer::change_content_uses`].
+pub const CONTENT_USES: &str = "content_uses";
+/// The collection with the blocks.
+pub const CONTENT_BLOCKS: &str = "content_blocks";
+
 /// The values of a record, in the order of the fields.
 pub type Values = Vec<Value<'static>>;
 
@@ -41,13 +46,7 @@ impl Writer<'_> {
         fields: Vec<Field>,
         protection: Protection,
     ) -> Result<()> {
-        self.refuse_role("make the website content")?;
-        if !self.is_owner() {
-            return Err(InputError::new("only the owner can make the website content")
-                .code(ErrorCode::OwnerOnly)
-                .hint("use honk content create, or a token with the role admin")
-                .into());
-        }
+        self.check_content_owner()?;
         self.create_collection(name, fields)?;
         self.txn.use_feature(Feature::Content)?;
         if let Some(collection) = self.catalog.collections.last_mut() {
@@ -55,6 +54,18 @@ impl Writer<'_> {
         }
         self.change_schema();
         Ok(())
+    }
+
+    /// Fails for each client that is not the owner of the database: only the owner can make or upgrade the
+    /// website content.
+    pub fn check_content_owner(&self) -> Result<()> {
+        self.refuse_role("make the website content")?;
+        if self.is_owner() {
+            return Ok(());
+        }
+        let error = InputError::new("only the owner can make the website content");
+        let hint = "use honk content create, or a token with the role admin";
+        Err(error.code(ErrorCode::OwnerOnly).hint(hint).into())
     }
 
     /// Runs writes to a collection of the content. A client with a role needs the right to read and to
@@ -70,6 +81,32 @@ impl Writer<'_> {
             return Err(InputError::new(format!("{collection} is no website content")).into());
         }
         self.check_content_right(collection, true)?;
+        self.write_as_engine(c, write)
+    }
+
+    /// Changes the list of the files that a block uses: removes records of it, and adds one for each new
+    /// file. The list only repeats what the block says, so the right to write all blocks is enough. This
+    /// function can write nothing else.
+    pub fn change_content_uses(&mut self, block: u64, gone: &[u64], new: &[u64]) -> Result<()> {
+        let c = self.catalog.position(CONTENT_USES)?;
+        if self.catalog.collections[c].content != Some(Protection::Records) {
+            return Err(InputError::new(format!("{CONTENT_USES} is no website content")).into());
+        }
+        self.check_content_right(CONTENT_BLOCKS, true)?;
+        self.write_as_engine(c, |w| {
+            gone.iter().try_for_each(|id| w.delete(CONTENT_USES, *id))?;
+            new.iter().try_for_each(|file| {
+                let values = [Value::Int(block.cast_signed()), Value::Int(file.cast_signed())];
+                w.insert(CONTENT_USES, None, &values).map(drop)
+            })
+        })
+    }
+
+    fn write_as_engine<T>(
+        &mut self,
+        c: usize,
+        write: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
         // The right is there, so the engine writes and not the client. Otherwise the client could not
         // change a block that it added a moment ago.
         let limits = self.change.limits.take();

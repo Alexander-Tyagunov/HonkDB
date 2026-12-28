@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use honk_content::{
-    Ask, Batch, FACTS, FILES, Operation, PUBLIC_FILES, PUBLISHED, answer, check, create_in,
+    Ask, Batch, FACTS, FILES, Operation, PUBLIC_FILES, PUBLISHED, USES, answer, check, create_in,
 };
 use honk_core::{Database, File, QueryOptions, Result, Value};
 use serde_json::{Value as Json, json};
@@ -20,7 +20,9 @@ use test_dir::TestDir;
 
 #[path = "model/model.rs"]
 mod model;
-use model::{Flat, Model, Node, first_types, is_document, text_type};
+use model::{
+    Flat, Media, Model, Node, complete, extra, first_types, is_document, settings_of, text_type,
+};
 
 struct Random(u64);
 
@@ -77,14 +79,20 @@ fn flat(blocks: &Json) -> Flat {
     blocks.as_array().unwrap().iter().map(one).collect()
 }
 
-fn png(n: u64) -> Vec<u8> {
+fn png(media: &Media) -> Vec<u8> {
+    let n = media.size;
+    let secret = if media.secret == 0 { String::new() } else { format!("secret {}", media.secret) };
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
     let size = [(n as u32 + 1).to_be_bytes(), 5_u32.to_be_bytes()].concat();
     for (name, body) in [
         (b"IHDR", &[&size[..], &[8, 6, 0, 0, 0]].concat()[..]),
+        (b"tEXt", secret.as_bytes()),
         (b"IDAT", b"pixels"),
         (b"IEND", b""),
     ] {
+        if name == b"tEXt" && body.is_empty() {
+            continue;
+        }
         out.extend((body.len() as u32).to_be_bytes());
         out.extend(name);
         out.extend(body);
@@ -98,21 +106,27 @@ impl Test {
         let db = Database::create_with_history(dir.join("a.honk")).unwrap();
         create_in(&db).unwrap();
         let types = first_types();
+        let shared = BTreeMap::from([("extra".to_owned(), extra(0))]);
         let mut writer = db.write().unwrap();
         let mut batch = Batch::new("test", false);
+        let new = json!({ "op": "set_settings", "name": "extra", "settings": extra(0) });
+        batch.run(&mut writer, &serde_json::from_value(new).unwrap()).unwrap();
         for name in ["text", "part", "show", "columns", "page"] {
             let new = json!({ "op": "set_type", "name": name, "definition": types[name] });
             batch.run(&mut writer, &serde_json::from_value(new).unwrap()).unwrap();
         }
         writer.commit().unwrap();
         let model = Model {
-            types,
+            types: complete(&types, &shared).unwrap(),
+            own: types,
+            shared,
             docs: BTreeMap::new(),
             media: BTreeMap::new(),
             versions: BTreeMap::new(),
             live: None,
             now: 1,
             names: BTreeMap::new(),
+            doc_names: BTreeMap::new(),
             before: BTreeMap::new(),
         };
         Self { db, model, random: Random(seed), clients: vec![Client::default(); 3] }
@@ -140,6 +154,9 @@ impl Test {
                 .collect();
             if self.random.below(8) > 0 {
                 out["document"] = self.random.one(&parts).into();
+                if self.random.below(4) == 0 {
+                    out["document"] = self.name();
+                }
             }
             return out;
         }
@@ -151,13 +168,34 @@ impl Test {
             if self.random.below(3) == 0 {
                 out["note"] = format!("note {}", self.random.below(100)).into();
             }
-            if self.random.below(4) == 0 {
-                let media: Vec<u64> = self.model.media.keys().copied().collect();
-                out["picture"] = self.random.one(&media).into();
+            let media: Vec<u64> = self.model.media.keys().copied().collect();
+            for name in ["picture", "sketch"] {
+                if self.random.below(4) == 0 {
+                    out[name] = self.random.one(&media).into();
+                }
             }
-            if self.random.below(4) == 0 && self.model.types["text"] != text_type(0) {
-                out["more"] = self.random.below(9).into();
+        }
+        let known = self.model.types.get(kind).map_or(Vec::new(), |t| settings_of(t).to_vec());
+        let is_there = |name: &str| known.iter().any(|setting| setting["name"] == name);
+        if self.random.below(4) == 0 && is_there("more") {
+            out["more"] = (1 + self.random.below(9)).into();
+        }
+        if self.random.below(3) == 0 && (is_there("box") || self.random.below(30) == 0) {
+            let media: Vec<u64> = self.model.media.keys().copied().collect();
+            let mut group = json!({});
+            if self.random.below(2) == 0 {
+                group["picture"] = self.random.one(&media).into();
             }
+            if self.random.below(2) == 0 {
+                group["label"] = "ß".repeat(self.random.below(12)).into();
+            }
+            if self.random.below(3) == 0 {
+                group["hint"] = format!("hint {}", self.random.below(100)).into();
+            }
+            if self.random.below(8) == 0 {
+                group["size"] = self.random.below(9).into();
+            }
+            out["box"] = group;
         }
         out
     }
@@ -235,7 +273,7 @@ impl Test {
         let seen = revision(Some(doc));
         let of_block = self.model.doc_of(block).ok();
         let seen_block = revision(of_block);
-        match self.random.below(20) {
+        match self.random.below(22) {
             0..2 => {
                 let kind = ["page", "page", "part", "text"][self.random.below(4)];
                 let mut root = json!({ "type": kind, "settings": self.settings(kind) });
@@ -243,7 +281,11 @@ impl Test {
                     root["slots"]["main"] =
                         (0..self.random.below(4)).map(|_| self.block(2)).collect();
                 }
-                json!({ "op": "add_document", "path": path, "block": root })
+                let mut new = json!({ "op": "add_document", "path": path, "block": root });
+                if self.random.below(2) == 0 {
+                    new["as"] = self.name();
+                }
+                new
             }
             2 => json!({ "op": "move_document", "document": doc, "path": path, "seen": seen }),
             3 if self.random.below(2) == 0 => {
@@ -265,12 +307,21 @@ impl Test {
                 json!({ "op": "move_block", "block": block, "seen": seen_block, "at": self.at() })
             }
             16 => json!({ "op": "delete_block", "block": block, "seen": seen_block }),
-            17 => json!({ "op": "restore_document", "document": doc,
+            17 | 18 => json!({ "op": "restore_document", "document": doc,
                 "version": self.random.one(&versions), "seen": seen }),
-            18 => {
+            19 => {
                 let types = ask(&self.db, json!({ "ask": "types", "names": ["text"] })).unwrap();
                 json!({ "op": "set_type", "name": "text",
-                    "definition": text_type(self.random.below(3)), "expected": types["types"][0]["sha256"] })
+                    "definition": text_type(self.random.below(3) > 0), "expected": types["types"][0]["sha256"] })
+            }
+            20 => {
+                let all = ask(&self.db, json!({ "ask": "settings" })).unwrap();
+                let sha256 = all["settings"][0]["sha256"].clone();
+                if self.random.below(6) == 0 && sha256.is_string() {
+                    return json!({ "op": "delete_settings", "name": "extra", "expected": sha256 });
+                }
+                json!({ "op": "set_settings", "name": "extra",
+                    "settings": extra(self.random.below(10)), "expected": sha256 })
             }
             _ if self.random.below(2) == 0 => {
                 json!({ "op": "go_back", "version": self.random.one(&versions),
@@ -285,6 +336,7 @@ impl Test {
         let mut model = self.model.clone();
         model.docs.values_mut().for_each(|doc| doc.before = doc.changed);
         model.names.clear();
+        model.doc_names.clear();
         let start = model.now + 1;
         let mut writer = self.db.write().unwrap();
         let mut batch = Batch::new("test", false);
@@ -312,6 +364,11 @@ impl Test {
             list = docs.into_iter().collect();
         }
         let mut change = json!({ "op": "publish", "documents": list, "expected": self.model.live });
+        if self.random.below(3) == 0 {
+            let live = self.model.live.map(|live| &self.model.versions[&live]);
+            let live: Vec<u64> = live.map_or(Vec::new(), |live| live.keys().copied().collect());
+            change["remove"] = [self.random.one(&live)].as_slice().into();
+        }
         let operation = serde_json::from_value(change.clone()).unwrap();
         let mut writer = self.db.write().unwrap();
         let dry = Batch::new("test", true).run(&mut writer, &operation);
@@ -393,6 +450,22 @@ impl Test {
     }
 
     fn compare(&self) {
+        let snapshot = self.db.read().unwrap();
+        let ids = snapshot.all_content_ids(USES).unwrap();
+        let uses: Vec<_> = ids
+            .iter()
+            .map(|id| match snapshot.content_record(USES, *id).unwrap().unwrap()[..] {
+                [Value::Int(block), Value::Int(file)] => (block as u64, file as u64),
+                _ => panic!("a use without a link"),
+            })
+            .collect();
+        assert_eq!(uses.len(), self.model.uses().len());
+        assert_eq!(uses.into_iter().collect::<BTreeSet<_>>(), self.model.uses());
+        for (name, definition) in &self.model.types {
+            let read = ask(&self.db, json!({ "ask": "types", "names": [name] })).unwrap();
+            let read = settings_of(&read["types"][0]["definition"]);
+            assert_eq!(read, settings_of(definition), "{name}");
+        }
         let mut documents = Vec::new();
         for (id, doc) in &self.model.docs {
             let read = ask(&self.db, json!({ "ask": "draft", "document": id }));
@@ -436,6 +509,13 @@ impl Test {
                 let page = json!({ "ask": "pages", "version": id, "path": public.path });
                 let page = ask(&self.db, page).unwrap()["pages"][0].clone();
                 assert_eq!(flat(&page["blocks"]), public.blocks);
+                for (id, file) in &public.files {
+                    let real = &page["media"][id.to_string()];
+                    assert_eq!(
+                        (&real["width"], &real["alt"]),
+                        (&json!(file.size + 1), &json!(file.alt))
+                    );
+                }
                 let body = (&public.blocks, &public.types, &public.files);
                 if !bodies.contains(&body) {
                     bodies.push(body);
@@ -445,7 +525,7 @@ impl Test {
                 {
                     types.push(definition);
                 }
-                files.extend(public.files.values());
+                files.extend(public.files.values().map(|file| file.size));
             }
         }
         let count = |name| snapshot.count(snapshot.catalog().collection(name).unwrap()).unwrap();
@@ -456,22 +536,52 @@ impl Test {
 
     fn change_media(&mut self) {
         let mut writer = self.db.write().unwrap();
-        let content = png(self.random.below(6) as u64);
-        let file = || Value::File(Box::new(File::new("a.png", None, content.clone()).unwrap()));
+        let content = Media {
+            size: self.random.below(4),
+            secret: 1 + self.random.below(3),
+            alt: ["", "", "A"][self.random.below(3)].to_owned(),
+        };
+        let file = || Value::File(Box::new(File::new("a.png", None, png(&content)).unwrap()));
         let ids: Vec<u64> = self.model.media.keys().copied().collect();
-        match self.random.below(4) {
-            0 if !ids.is_empty() => {
+        let alt = || match content.alt.as_str() {
+            "" => Value::Null,
+            alt => Value::Str(alt.to_owned().into()),
+        };
+        match self.random.below(9) {
+            0..3 if !ids.is_empty() => {
                 let id = ids[self.random.below(ids.len())];
                 writer.delete(FILES, id).unwrap();
-                self.model.media.remove(&id);
+                let is_used = self.model.uses().iter().any(|(_, file)| *file == id);
+                let result = writer.commit();
+                assert_eq!(result.is_err(), is_used, "{result:?}");
+                if !is_used {
+                    self.model.media.remove(&id);
+                }
+                return;
             }
-            1 if !ids.is_empty() => {
+            3 => {
+                // The check finds a use that is missing.
+                let uses = writer.all_content_ids(USES).unwrap();
+                if uses.is_empty() {
+                    return;
+                }
+                let id = uses[self.random.below(uses.len())];
+                let record = writer.content_record(USES, id).unwrap().unwrap();
+                writer.write_content(USES, |w| w.delete(USES, id)).unwrap();
+                writer.commit().unwrap();
+                assert!(check(&self.db.read().unwrap()).is_err());
+                let mut writer = self.db.write().unwrap();
+                writer.write_content(USES, |w| w.insert(USES, None, &record)).unwrap();
+                writer.commit().unwrap();
+                return;
+            }
+            4..7 if !ids.is_empty() => {
                 let id = ids[self.random.below(ids.len())];
-                writer.update(FILES, id, &[(1, file())]).unwrap();
+                writer.update(FILES, id, &[(1, file()), (2, alt())]).unwrap();
                 self.model.media.insert(id, content);
             }
             _ if ids.len() < 5 => {
-                let id = writer.insert(FILES, None, &[Value::Null, file(), Value::Null]).unwrap();
+                let id = writer.insert(FILES, None, &[Value::Null, file(), alt()]).unwrap();
                 self.model.media.insert(id, content);
             }
             _ => {}
@@ -499,12 +609,15 @@ impl Test {
                 let mut operations: Vec<_> = (0..count).map(|_| self.operation(&client)).collect();
                 // A second one would need the SHA-256 of the first.
                 let mut has_type = false;
-                operations
-                    .retain(|op| op["op"] != "set_type" || !std::mem::replace(&mut has_type, true));
+                operations.retain(|op| {
+                    let is_type = ["set_type", "set_settings", "delete_settings"];
+                    !is_type.iter().any(|name| op["op"] == *name)
+                        || !std::mem::replace(&mut has_type, true)
+                });
                 self.request(&client, operations)
             };
             counts[usize::from(is_publish) * 2 + usize::from(is_done)] += 1;
-            if self.random.below(15) == 0 {
+            if self.random.below(7) == 0 {
                 self.change_media();
             }
             if step % 5 == 0 {

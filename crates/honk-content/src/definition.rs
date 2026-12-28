@@ -18,8 +18,10 @@ pub const MAX_DEFINITION: usize = 64 << 10;
 const MAX_SETTINGS: usize = 200;
 const MAX_SLOTS: usize = 20;
 const MAX_CHOICES: usize = 100;
+/// The most shared settings of a type, by their name.
+const MAX_USES: usize = 20;
 const MAX_NAME: usize = 40;
-/// The most lists in each other.
+/// The most lists and groups in each other.
 pub(crate) const MAX_LISTS: usize = 4;
 
 fn is_false(value: &bool) -> bool {
@@ -40,6 +42,9 @@ pub struct Definition {
     /// The values of a block.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<Setting>,
+    /// The names of the shared settings that the type has too, see [`crate::shared`].
+    #[serde(default, rename = "use", skip_serializing_if = "Vec::is_empty")]
+    pub uses: Vec<String>,
     /// The places for other blocks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slots: Vec<Slot>,
@@ -86,12 +91,15 @@ pub struct Setting {
     /// a color with its numbers. A template writes the name as `var(--coral)`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub names: Vec<String>,
-    /// The settings of each item of a list.
+    /// The settings of each item of a list, or of a group.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<Setting>,
     /// For a document: the types that it can have.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub accepts: Vec<String>,
+    /// The name of the shared settings that it comes from. HonkDB writes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
 }
 
 /// The type of a setting.
@@ -122,8 +130,10 @@ pub enum Kind {
     File,
     /// The id of another document of the site.
     Document,
-    /// A list of groups of settings.
+    /// A list of objects, each with the same settings.
     List,
+    /// One object with its own settings. It has the same rules as a list with exactly one item.
+    Group,
     /// Any JSON, for the own code of the website. A template cannot use it.
     Data,
 }
@@ -145,6 +155,7 @@ impl Kind {
             Self::File => "file",
             Self::Document => "document",
             Self::List => "list",
+            Self::Group => "group",
             Self::Data => "data",
         }
     }
@@ -231,14 +242,24 @@ pub struct BlockType {
 impl BlockType {
     /// Reads and checks a definition.
     pub fn new(name: &str, json: &Json) -> Result<Self, InputError> {
+        Self::of(name, Self::read(name, json)?)
+    }
+
+    /// Reads a definition before its check.
+    pub(crate) fn read(name: &str, json: &Json) -> Result<Definition, InputError> {
         check_name("type", name)?;
         let context = |error: InputError| error.context(format_args!("type '{name}'"));
         if json.to_string().len() > MAX_DEFINITION {
             let error = format!("a definition has at most {} KB", MAX_DEFINITION >> 10);
             return Err(context(wrong(error)));
         }
-        let definition = Definition::deserialize(json)
-            .map_err(|error| context(wrong(cut(&error.to_string()).into_owned())))?;
+        Definition::deserialize(json)
+            .map_err(|error| context(wrong(cut(&error.to_string()).into_owned())))
+    }
+
+    /// Checks a definition.
+    pub(crate) fn of(name: &str, definition: Definition) -> Result<Self, InputError> {
+        let context = |error: InputError| error.context(format_args!("type '{name}'"));
         definition.check().map_err(context)?;
         let template = definition.template.as_ref();
         let template = template.map(|json| Template::new(json, &definition)).transpose();
@@ -258,6 +279,10 @@ impl BlockType {
 impl Definition {
     fn check(&self) -> Result<(), InputError> {
         let mut count = 0;
+        if self.uses.len() > MAX_USES {
+            return Err(wrong(format!("a type uses at most {MAX_USES} shared settings")));
+        }
+        check_different("name in use", self.uses.iter())?;
         check_settings(&self.settings, 0, &mut count)?;
         if self.slots.len() > MAX_SLOTS {
             return Err(wrong(format!("a type has at most {MAX_SLOTS} slots")));
@@ -318,6 +343,17 @@ pub(crate) fn find<'a>(settings: &'a [Setting], name: &str) -> Result<&'a Settin
     })
 }
 
+/// Checks shared settings alone. Together with the ones of a type, they are checked again.
+pub(crate) fn check_shared(settings: &[Setting]) -> Result<(), InputError> {
+    if settings.is_empty() {
+        return Err(wrong("shared settings need at least one setting"));
+    }
+    if settings.iter().any(|setting| setting.from.is_some()) {
+        return Err(wrong("shared settings cannot come from other ones").hint("leave 'from' out"));
+    }
+    check_settings(settings, 0, &mut 0)
+}
+
 fn check_settings(settings: &[Setting], lists: usize, count: &mut usize) -> Result<(), InputError> {
     *count += settings.len();
     if *count > MAX_SETTINGS {
@@ -326,6 +362,9 @@ fn check_settings(settings: &[Setting], lists: usize, count: &mut usize) -> Resu
     check_different("setting", settings.iter().map(|setting| &setting.name))?;
     for setting in settings {
         check_name("setting", &setting.name)?;
+        if lists > 0 && setting.from.is_some() {
+            return Err(wrong("shared settings cannot be in a list or a group"));
+        }
         setting
             .check(lists, count)
             .map_err(|error| error.context(format_args!("setting '{}'", setting.name)))?;
@@ -348,7 +387,7 @@ impl Setting {
         only(self.max.is_some(), "max", &[Kind::Number, Kind::Text, Kind::List])?;
         only(!self.choices.is_empty(), "choices", &[Kind::Choice])?;
         only(!self.names.is_empty(), "names", &[Kind::Color])?;
-        only(!self.items.is_empty(), "items", &[Kind::List])?;
+        only(!self.items.is_empty(), "items", &[Kind::List, Kind::Group])?;
         only(!self.accepts.is_empty(), "accepts", &[Kind::Document])?;
         if self.kind != Kind::Number && self.max.is_some() && self.most().is_none() {
             return Err(wrong("max must be a whole number of 1 or more"));
@@ -380,21 +419,29 @@ impl Setting {
                 }
                 check_different("name", self.names.iter())?;
                 // The name becomes the one of a variable in the style of a page.
-                let is_good = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-';
+                let is_good = |c: u8| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_')
+                };
                 for name in &self.names {
                     let has_letter = name.starts_with(|c: char| c.is_ascii_lowercase());
                     if !has_letter || name.len() > MAX_NAME || !name.bytes().all(is_good) {
                         let error = format!("'{}' is not a valid name for a color", cut(name));
-                        return Err(wrong(error).hint("use a-z, 0-9 and -, and a letter first"));
+                        return Err(wrong(error).hint("use a-z, 0-9, - and _, and a letter first"));
                     }
                 }
             }
-            Kind::List => {
+            Kind::List | Kind::Group => {
                 if self.items.is_empty() {
-                    return Err(wrong("a list needs 'items', the settings of each item"));
+                    return Err(wrong(format!("a {name} needs 'items', its settings")));
                 }
                 if lists == MAX_LISTS {
-                    return Err(wrong(format!("at most {MAX_LISTS} lists can be in each other")));
+                    let error =
+                        format!("at most {MAX_LISTS} lists and groups can be in each other");
+                    return Err(wrong(error));
+                }
+                if self.kind == Kind::Group && self.name == "item" {
+                    // In a template, `item.url` is a value of the current item.
+                    return Err(wrong("a group cannot have the name 'item'"));
                 }
                 check_settings(&self.items, lists + 1, count)?;
             }
@@ -431,6 +478,7 @@ pub(crate) fn public(settings: &[Setting], values: &Map<String, Json>) -> Map<St
                 let items = items.iter().filter_map(Json::as_object);
                 items.map(|item| Json::Object(public(&setting.items, item))).collect()
             }
+            (Kind::Group, Json::Object(group)) => Json::Object(public(&setting.items, group)),
             _ => value.clone(),
         };
         out.insert(setting.name.clone(), value);

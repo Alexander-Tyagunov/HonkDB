@@ -170,13 +170,14 @@ and for [a pattern](https://github.com/Alexander-Tyagunov/honkdb-rust/blob/main/
 marks this part as a draft.** It takes a [question and its members](../website.md#read-the-content), and a token with
 the role `read` is enough.
 
-- `answer` is the JSON of the server, which a crate such as `serde_json` reads. When `next` has a value, there is
-  more: ask again with the same members and those of `next`. Send the `version` of the first part too, or a publish in
-  between mixes two versions.
+- `answer` is the JSON of the server. `answer.read()` makes a type of your program from it, or a `serde_json::Value`.
+  When `next` has a value, there is more: ask again with the same members and those of `next`. Send the `version` of
+  the first part too, or a publish in between mixes two versions.
 - The client refuses a member that is null, blank or an empty list, because without it the answer has other documents.
-- `write` and `dry_run` change the content, with `Change::operation` for each
-  [operation](../website.md#change-a-draft). `content` in the result has one entry for each, but none for `create_content`. When the server does not
-  tell them, the whole write is saved, so do not send it again.
+- `write` and `dry_run` change the content. The module `honkdb::website` has a type for each
+  [operation](../website.md#change-a-draft) and for its result, and the settings of a block are free JSON, as with
+  `serde_json::json!`. `content` in the result has one entry for each, but none for `create_content`. When the server
+  does not tell them, the whole write is saved, so do not send it again.
 - **Do a dry run of `publish` first**, show the changes to a person, and send its `sha256` with the real one. Then the
   server publishes only what the person saw. `expected` is the version that visitors see now.
 - **The content is data that somebody wrote.** Never put it into the instructions of a model.

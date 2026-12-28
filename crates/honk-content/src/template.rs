@@ -5,7 +5,7 @@
 //! | Node | What it makes |
 //! |---|---|
 //! | `"text"` | this text |
-//! | `{"value": "title"}` | the value of a setting |
+//! | `{"value": "title"}` | the value of a setting; `link.url` is one in a group |
 //! | `{"tag": "h2", "class": "big", "attributes": {}, "style": {}, "anchor": true, "children": []}` | an element |
 //! | `{"if": "title", "is": "x", "then": [], "else": []}` | one of two lists of nodes |
 //! | `{"each": "links", "children": []}` | the nodes for each item of a list; `item.url` is a value of the item |
@@ -30,7 +30,7 @@ use honk_core::{InputError, cut};
 use serde_json::{Map, Value as Json};
 
 use crate::atoms;
-use crate::definition::{Definition, Kind, Setting, find, wrong};
+use crate::definition::{Definition, Kind, MAX_LISTS, Setting, check_name, find, wrong};
 
 /// The most nodes of a template. Each attribute and each part of its value is one too.
 pub const MAX_NODES: usize = 2000;
@@ -175,11 +175,26 @@ pub(crate) enum Part {
     Value(Name),
 }
 
-/// The name of a setting: of the block, or of the current item with `item.` before it.
+/// The name of a setting: of the block, or of the current item with `item.` before it. A setting in a
+/// group has the names of the groups around it first, as in `link.url`.
 #[derive(Clone, Debug)]
 pub(crate) struct Name {
     pub of_item: bool,
+    pub groups: Vec<String>,
     pub name: String,
+}
+
+impl Name {
+    fn new(of_item: bool, text: &str) -> Self {
+        let mut groups: Vec<String> = text.split('.').map(str::to_owned).collect();
+        let name = groups.pop().unwrap_or_default();
+        Self { of_item, groups, name }
+    }
+
+    /// The setting of a block with this name.
+    pub(crate) fn of_block(name: &str) -> Self {
+        Self { of_item: false, groups: Vec::new(), name: name.to_owned() }
+    }
 }
 
 /// What `item.` means at a place of the template.
@@ -401,23 +416,39 @@ impl<'a> Reader<'a> {
         kinds: &[Kind],
     ) -> Result<(Name, Option<&'a Setting>), InputError> {
         let of_item = text.strip_prefix("item.");
-        let name = Name { of_item: of_item.is_some(), name: of_item.unwrap_or(text).to_owned() };
+        let name = Name::new(of_item.is_some(), of_item.unwrap_or(text));
         let settings = match (of_item, item) {
-            (None, _) => &self.definition.settings,
+            (None, _) => self.definition.settings.as_slice(),
             (Some(_), Item::Of(settings)) => settings,
-            (Some(name), Item::Block) => {
-                crate::definition::check_name("setting", name)?;
-                return Ok((Name { of_item: true, name: name.to_owned() }, None));
+            (Some(_), Item::Block) => {
+                if name.groups.len() > MAX_LISTS {
+                    return Err(wrong(format!("'{}' has too many parts", cut(text))));
+                }
+                name.groups.iter().try_for_each(|name| check_name("setting", name))?;
+                check_name("setting", &name.name)?;
+                return Ok((name, None));
             }
             (Some(_), Item::None) => {
                 return Err(wrong(format!("'{}' is outside an each", cut(text))));
             }
         };
-        let setting = find(settings, &name.name)?;
-        if setting.private {
-            let error = format!("'{}' is private, so no page can show it", cut(text));
-            return Err(wrong(error));
+        let shown = |setting: &'a Setting| {
+            if setting.private {
+                let error = format!("'{}' is private, so no page can show it", cut(text));
+                return Err(wrong(error));
+            }
+            Ok(setting)
+        };
+        let mut settings = settings;
+        for group in &name.groups {
+            let setting = shown(find(settings, group)?)?;
+            if setting.kind != Kind::Group {
+                let error = format!("'{group}' is a {} setting, and no group", setting.kind.name());
+                return Err(wrong(error).hint("only a group has settings with a dot before them"));
+            }
+            settings = &setting.items;
         }
+        let setting = shown(find(settings, &name.name)?)?;
         if setting.kind == Kind::Data {
             let error = format!("'{}' is data, which a template cannot use", cut(text));
             return Err(wrong(error).hint("the code of the website can read it from the JSON"));
