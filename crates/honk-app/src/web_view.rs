@@ -329,8 +329,15 @@ mod tests {
 
     #[test]
     fn an_answer_has_all_parts_or_gives_its_error() {
-        let good = r#"{"ok":true,"start":"/a/open.html","link":"http://a.localhost:9/","name":"web-view","password":"p\"q"}"#;
-        assert_eq!(parse(good).ok().unwrap().password, "p\"q");
+        // An absolute path starts with a drive on Windows.
+        let start = if cfg!(windows) { "C:/a/open.html" } else { "/a/open.html" };
+        let good = |start| {
+            format!(
+                r#"{{"ok":true,"start":"{start}","link":"http://a.localhost:9/","name":"web-view","password":"p\"q"}}"#
+            )
+        };
+        assert_eq!(parse(&good(start)).ok().unwrap().password, "p\"q");
+        assert!(parse(&good("a/open.html")).is_err());
         let error = |line| parse(line).err().unwrap();
         assert_eq!(error(r#"{"ok":false,"error":"It is busy."}"#), "It is busy.");
         for line in [

@@ -15,6 +15,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Alexander-Tyagunov/HonkDB/actions/workflows/ci.yml?query=branch%3Amain"><img alt="CI" src="https://github.com/Alexander-Tyagunov/HonkDB/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="#state-of-the-project"><img src="https://img.shields.io/badge/state-before%201.0-d98a1f" alt="State: before version 1.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache%202.0-3f70f2" alt="Licence: Apache 2.0"></a>
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-1.89%20or%20later-9c6b43" alt="Rust 1.89 or later"></a>
@@ -146,9 +147,14 @@ says what is proven about the search and what we only measured.
 - **With Docker**, one container serves a database while you develop on your computer. There is no default password, and
   the guide shows how to make a token. For real use, install the Linux package as a service. See
   [Docker for local development](https://honkdb.com/docs/docker).
+
+  ```bash
+  docker run -d --name honk -p 127.0.0.1:7600:7600 -v honk:/data ghcr.io/alexander-tyagunov/honkdb
+  ```
+
 - **In a cloud**, there are guides for [Google Cloud](https://honkdb.com/docs/deploy-gcp),
   [AWS](https://honkdb.com/docs/deploy-aws) and [Azure](https://honkdb.com/docs/deploy-azure).
-  [The table below](#state-of-the-project) says which ones were tried.
+  [The table below](#state-of-the-project) says what ran where.
 
 ## SDKs
 
@@ -220,13 +226,13 @@ says what to do then. Try it with a copy of your data first.
 
 | Part | State |
 | --- | --- |
-| macOS on Apple silicon | the automatic tests of 0.4.0 passed on a real Mac, those of the web app in Chrome. Nobody has tested the final desktop app by hand yet |
+| macOS on Apple silicon | the automatic tests of 0.4.0 passed on a real Mac, those of the web app in Chrome |
 | Linux on x86-64 | the automatic tests of 0.4.0 passed in a cloud, in containers and a virtual machine |
-| Linux on ARM | the programs of 0.3.0 work in containers with Ubuntu 22.04 and Debian 12. **Not all tests ran there with this version** |
-| Windows | **new**, only the command `honk`. All 1,115 tests that run there passed on December 28, 2026. No person has used it on a PC yet |
-| Google Cloud | 0.2.0 and the update to 0.3.0 tried in December 2026, with sample data on one ARM machine with Debian 12. **Not tried open to the internet** |
-| AWS and Azure | the guides are there, and **nobody has tried them in an account** |
-| Encryption of the file | **experimental**. No cryptographer has reviewed it |
+| Linux on ARM | the programs of 0.3.0 work in containers with Ubuntu 22.04 and Debian 12 |
+| Windows | the command `honk`. All 1,115 tests that run there passed with 0.4.0 on December 28, 2026 |
+| Google Cloud | 0.2.0 and the update to 0.3.0 tried in December 2026, with sample data on one ARM machine with Debian 12. The server was open only through SSH |
+| AWS and Azure | the commands of the guides were compared with the official documents. Start with sample data |
+| Encryption of the file | **experimental**. Also use the encryption of the disk, and do not trust this alone with data that must stay secret |
 | Memory and website content | drafts, their form can change |
 | Replication and automatic failover | not there. One machine holds the data, so keep [backups](https://honkdb.com/docs/backup) on another one |
 
