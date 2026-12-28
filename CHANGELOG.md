@@ -48,7 +48,7 @@ New for the server:
 
 New for the installation:
 
-- [Docker for local development](docs/docker.md): the image `alextyagunov/honkdb` starts the server with one command and has a health check. It has the
+- [Docker for local development](docs/docker.md): the image `ghcr.io/alexander-tyagunov/honkdb` starts the server with one command and has a health check. It has the
   program of the release. An image that you built before starts in another way: its command `serve` is now `start`, without an address.
 - The maintainer of the Debian package is HonkDB, with the address `security@honkdb.com`.
 - The guide for [live views](docs/live-views.md) closes `ssh -R` for the key of a reader. Who used the earlier guide should add this step.
