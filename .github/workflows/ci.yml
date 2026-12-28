@@ -1,16 +1,13 @@
 name: CI
 
-# Runs cost money while the repository is private, so they start only by hand until it is public. Then put this under
-# "on", and switch the workflow on at Actions > CI:
-#
-#   push:
-#     branches: [main]
-#   pull_request:
-#   schedule:
-#     # Each day, because a new advisory can be about a version that did not change.
-#     - cron: "17 5 * * *"
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Each day, because a new advisory can be about a version that did not change.
+    - cron: "17 5 * * *"
 
 permissions:
   contents: read
