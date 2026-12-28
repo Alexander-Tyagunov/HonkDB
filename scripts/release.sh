@@ -45,7 +45,7 @@ pack() {
             tar --no-recursion --owner=0 --group=0 --numeric-owner --mtime="@$time" -cf "$name.tar" -T "$name.list"
         else
             find "$name" -exec touch -t "$(date -r "$time" +%Y%m%d%H%M.%S)" {} +
-            COPYFILE_DISABLE=1 tar --no-recursion --uid 0 --gid 0 --uname '' --gname '' -cf "$name.tar" -T "$name.list"
+            COPYFILE_DISABLE=1 tar --no-xattrs --no-recursion --uid 0 --gid 0 --uname '' --gname '' -cf "$name.tar" -T "$name.list"
         fi
         gzip -n "$name.tar"
         rm "$name.unsorted" "$name.list"
