@@ -65,7 +65,7 @@
 {"kind": "address", "name": "/v1/sign", "sdk": "no: for the honk command and the web view"}
 {"kind": "address", "name": "/v1/renew", "sdk": "no: for the honk command and the web view"}
 {"kind": "address", "name": "/v1/users", "sdk": "no: for the honk command and the web view"}
-{"kind": "address", "name": "/v1/content", "sdk": "later: each SDK gets it with its next version"}
+{"kind": "address", "name": "/v1/content", "sdk": "yes"}
 {"kind": "word", "name": "where", "desktop": "yes", "web": "yes", "mcp": "yes"}
 {"kind": "word", "name": "select", "desktop": "yes", "web": "yes", "mcp": "yes"}
 {"kind": "word", "name": "sort", "desktop": "yes", "web": "yes", "mcp": "yes"}

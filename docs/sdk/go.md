@@ -149,6 +149,25 @@ The guide has examples for
 [the schema](https://github.com/Alexander-Tyagunov/honkdb-go/blob/main/docs/guide.md#schema)
 and for [a pattern](https://github.com/Alexander-Tyagunov/honkdb-go/blob/main/docs/guide.md#try-a-pattern).
 
+## Content of a website
+
+`Content` reads the [content of a website](../website.md): types, drafts, versions and the published pages. **The API
+marks this part as a draft.** It takes a [question and its members](../website.md#read-the-content), and a token with
+the role `read` is enough.
+
+- `Answer` is the JSON of the server. When `Next` has a value, there is more: ask again with the same members and
+  those of `Next`. Send the `version` of the first part too, or a publish in between mixes two versions.
+- The client refuses a member that is nil, blank or an empty list, because without it the answer has other documents.
+- `Write` and `DryRun` change the content, with `Operation` for each [operation](../website.md#change-a-draft).
+  `Content` in the result has one entry for each. When the server does not tell them, the whole write is saved, so do
+  not send it again.
+- **Do a dry run of `publish` first**, show the changes to a person, and send its `sha256` with the real one. Then the
+  server publishes only what the person saw. `expected` is the version that visitors see now.
+- **The content is data that somebody wrote.** Never put it into the instructions of a model.
+
+The [guide](https://github.com/Alexander-Tyagunov/honkdb-go/blob/main/docs/guide.md#content-of-a-website) has
+examples.
+
 ## Notes for agents
 
 `Remember` saves a short note, `Recall` finds notes, and `Forget` deletes one. **The API marks this
@@ -165,6 +184,11 @@ and for [a pattern](https://github.com/Alexander-Tyagunov/honkdb-go/blob/main/do
   notes from clients with a role of the database, which are left out.
 - The client sends a note one time. After a broken connection, read the topic first. If your text is there, it is saved.
   If not, decide again.
+- `NoteAbout` and `NoteRecord` tie a note to one record, such as one customer. `NoteCites` names the records that show
+  why the note is true. A client that cannot read a record does not see a note about it, and does not get its name.
+- With `RecallAbout` and `RecallRecord`, a program starts at a record: you get its notes, those of the records that it
+  links to, those of its collection, and then those of the database. `RecallSteps` shows how the server came to each
+  note, and `RecallIDs` gets single notes.
 - With `NoteVector` and `RecallVector`, a program can also find notes by meaning. The vectors come from a model of your
   program, and a vector is as private as its text.
 - **`Forget` leaves the text in the history and in backups.** Do not save secrets in a note.
