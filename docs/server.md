@@ -623,7 +623,7 @@ there without an error. Use a local disk or a block volume of the cloud.
 | Wrong tokens of one address | 20, and then 1 in a second. After that, the address waits for 1 s, and up to 60 s. A valid token always works |
 | Rows of a query | 1,000 without `max_rows`, and at most 100,000 |
 | An agent | Fewer rows and calls, see [the MCP server](mcp.md#limits) |
-| Queries at the same time | the number of processors, at most 16, and one for each 128 MiB of memory. Others wait for 10 s |
+| Queries at the same time | the number of processors, at most 16, and one for each 128 MiB of memory. Others wait for 10 s. **On a computer with one or two processors, one user can make the others wait until a query ends.** An admin has a place of its own |
 | Exports at the same time | two, or one with less than 512 MiB of memory or 4 processors. A token can have one. An export ends after 10 minutes, or after 30 s without progress |
 | A backup | one at the same time. The rules have 30 minutes to check the copy. The time to copy and to read the records does not count, so only slow patterns on many records need so much |
 | Loads at the same time | one. A token can also send only one. Others wait for 10 s |
