@@ -6,6 +6,9 @@ The version numbers follow [semantic versioning](https://semver.org). Before 1.0
 The format of a file has its own number and its own list of features, see [docs/format.md](docs/format.md). A
 program never writes a file that it does not know, and `honk upgrade` keeps the earlier file.
 
+**From 0.4.0 on, each new version opens the files of 0.4.0 and later with all their data**, also the memory and the website
+content. See [Before you use a newer version](docs/backup.md#before-you-use-a-newer-version).
+
 ## 0.4.1
 
 Only the desktop app and the documents change. The files, the commands and the server are as in 0.4.0.
@@ -25,7 +28,7 @@ This is the first version with files to download. The versions below were never 
 
 What to do after 0.3.0:
 
-- **Make a database with website content from an earlier version again.** No step changes it.
+- **Make a database with website content from an earlier version again.** No step changes it. This was the last time: later versions open the content of 0.4.0.
 - A question or a change without website content has the code `no_content` with the status 404, and not `invalid_input` with 400.
 - Each member in an answer about website content has one meaning now, and `openapi.yaml` describes the answer of each operation. These names changed:
 

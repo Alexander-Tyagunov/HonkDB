@@ -55,7 +55,7 @@ one commit with two syncs, which gives most of the speed without this risk.
 | B2 | T | A restore never overwrites a database without a flag, and checks the copy first | test | done |
 | B3 | T | The guides give the largest loss and the time to restore, measured for 1 GB | [deploy.md](deploy.md): 0.9 GB, backup 8 s, restore 5 s on a Mac | part: not measured on a cloud disk |
 | B4 | R | The file has a list of the features that it uses. A program that does not know one refuses the file and names the feature | test | done: `honk-store/tests/format.rs` |
-| B5 | R | Files of each released version stay in the tests, and each new version opens them | `tests/old_files.rs` with a file of format 1. `tests/old_features.rs` with a file that has all 15 features, and an encrypted one | done. Each release that adds a feature adds a file |
+| B5 | R | Files of each released version stay in the tests, and each new version opens them | `honk-cli/tests/old_releases.rs` with files that the program of 0.4.0 wrote, one of them encrypted. They have each required feature, also the memory, website content and users. `honk-core/tests/old_files.rs` and `old_features.rs` with older files | done for 0.4.0. Each release adds its files, see [releases.md](releases.md#make-a-release) |
 | B6 | R | An upgrade of a file keeps the old file until the new one passes `check` | test | done: `honk-core/tests/old_files.rs`, and a button in the app |
 
 The upload to object storage uses the tool of the cloud, with the identity of the machine. HonkDB

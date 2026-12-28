@@ -16,6 +16,8 @@ mod test_dir;
 
 use std::ffi::OsStr;
 use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -66,6 +68,20 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
 
 pub fn honk() -> Command {
     command(env!("CARGO_BIN_EXE_honk"))
+}
+
+/// Sends JSON to a server. Returns the status of the answer.
+pub fn post(address: &str, token: &str, path: &str, body: &str) -> u16 {
+    let mut stream = TcpStream::connect(address).unwrap();
+    let length = body.len();
+    let request = format!(
+        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\
+         Authorization: Bearer {token}\r\nContent-Length: {length}\r\n\r\n{body}"
+    );
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    answer.split(' ').nth(1).unwrap().parse().unwrap()
 }
 
 /// Runs a script that finds only these programs.

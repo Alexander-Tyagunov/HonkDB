@@ -4,8 +4,8 @@
 
 mod common;
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Ipv6Addr, SocketAddr, TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, Read};
+use std::net::{Ipv6Addr, SocketAddr, TcpListener};
 use std::path::Path;
 use std::process::{Output, Stdio};
 use std::thread;
@@ -15,20 +15,6 @@ const WRITES: usize = 20;
 
 fn honk(command: &[&str], db: &Path, args: &[&str]) -> Output {
     common::honk().args(command).arg(db).args(args).output().unwrap()
-}
-
-/// Returns the status of the answer.
-fn post(address: &str, token: &str, path: &str, body: &str) -> u16 {
-    let mut stream = TcpStream::connect(address).unwrap();
-    let length = body.len();
-    let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\
-         Authorization: Bearer {token}\r\nContent-Length: {length}\r\n\r\n{body}"
-    );
-    stream.write_all(request.as_bytes()).unwrap();
-    let mut answer = String::new();
-    stream.read_to_string(&mut answer).unwrap();
-    answer.split(' ').nth(1).unwrap().parse().unwrap()
 }
 
 /// Another program has the port on the other address of this computer.
@@ -97,15 +83,15 @@ fn the_program_keeps_its_file_its_secrets_and_the_good_writes() {
                         r#"{{"changes": [{{"op": "update", "collection": "products", "id": {}, "record": {{"{field}": "Secretvalue {writer} {write}"}}}}]}}"#,
                         writer + 1
                     );
-                    let status = post(address, token, "/v1/write", &body);
+                    let status = common::post(address, token, "/v1/write", &body);
                     assert_eq!(status, if is_bad { 400 } else { 200 });
                 }
             });
         }
     });
     let query = r#"{"query": "products | where name = \"Secretvalue 1 19\""}"#;
-    assert_eq!(post(&address, &token, "/v1/query", query), 200);
-    assert_eq!(post(&address, "hnk_wrongtoken", "/v1/query", query), 401);
+    assert_eq!(common::post(&address, &token, "/v1/query", query), 200);
+    assert_eq!(common::post(&address, "hnk_wrongtoken", "/v1/query", query), 401);
 
     server.kill().unwrap();
     server.wait().unwrap();

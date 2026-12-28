@@ -1,8 +1,9 @@
 # Website content
 
 HonkDB can store the content of a website: the pages with their blocks, the pictures and fonts, and each published version.
-A person or an agent changes a draft in small steps, and one command writes the finished site to a folder. This is a draft:
-names and forms can change before a release.
+A person or an agent changes a draft in small steps, and one command writes the finished site to a folder. **The operations and
+their answers are a draft**, and a new version can change them. **The saved content stays**: each later version opens the drafts, types,
+pictures and versions that 0.4.0 or a later one saved.
 
 HonkDB has no ready blocks and no theme. Your website defines its own **types**, for example a page, a hero or a price table. The style files and
 scripts stay in your website.
@@ -18,7 +19,7 @@ scripts stay in your website.
 
 ## Make a site
 
-Make the collections. An earlier version of HonkDB cannot open the file after that.
+Make the collections. A version before 0.3.0 cannot open the file after that.
 
 ```bash
 honk new site.honk

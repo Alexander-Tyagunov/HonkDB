@@ -31,3 +31,5 @@ Read and obey [CONVENTIONS.md](CONVENTIONS.md) before you change code.
 - Do not add a dependency to `honk-store`.
 - Do not change the commit order or the page reuse rule without a crash test.
 - Do not push, publish or change the file format version without approval from the owner.
+- Do not make a change that cannot open the files of 0.4.0 or a later release with all their data, see
+  [CONVENTIONS.md](CONVENTIONS.md#files-of-released-versions).
