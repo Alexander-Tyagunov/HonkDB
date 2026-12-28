@@ -412,8 +412,12 @@ def headers(files, origin):
     Markdown the address of the page that a search engine shows in place of it."""
     rules = [(SITE / "_headers").read_text()]
     if origin:
-        # Without the first line, Cloudflare adds the value to its own one.
-        rules.append(f"/{site_names.FOLDER}/*\n  ! Cache-Control\n  Cache-Control: {FOREVER}\n")
+        # One rule for each file, and none for the folder: during an upload a browser can ask for a new file at a place
+        # that still has the old website, and it must not keep the answer 404 for a year. Without the line with `!`,
+        # Cloudflare adds the value to its own one. The files of the website before this one stay without a rule.
+        for name in sorted(site_names.loaded(files)):
+            if site_names.NAMED.fullmatch(name):
+                rules.append(f"/{name}\n  ! Cache-Control\n  Cache-Control: {FOREVER}\n")
         for name in sorted(files):
             page = name.removesuffix(".md")
             if page != name and f"{page}.html" in files:

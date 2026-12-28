@@ -264,7 +264,11 @@ class Search(unittest.TestCase):
         self.assertEqual(json.loads(site_search.BLOCK.search(files["index.html"].decode())[1])["@type"], "SoftwareApplication")
         rules = script.headers(files, "https://example.com").decode()
         self.assertIn('/docs/start.md\n  Link: <https://example.com/docs/start>; rel="canonical"\n', rules)
-        self.assertIn("/a/*\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n", rules)
+        forever = "\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n"
+        named = {f"/{name}" for name in files if name.startswith("a/")}
+        self.assertEqual(set(re.findall(f"^(.*){re.escape(forever)}", rules, re.M)), named)
+        # A rule for the folder would also keep the answer 404 for a year.
+        self.assertEqual(rules.count("*"), 1)
         for change in ('<script>x</script>', '<script src="https://example.net/x.js"></script>', '<img src="a/no.webp">'):
             with self.assertRaises(AssertionError):
                 script.check_public(files | {"index.html": files["index.html"].replace(b"</body>", change.encode() + b"</body>")})
