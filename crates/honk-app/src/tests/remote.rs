@@ -9,7 +9,9 @@ use std::process::Command;
 use std::sync::Mutex;
 
 use super::*;
+use crate::cloud::Place;
 use crate::known::{Known, List};
+use crate::label::{Label, Tint};
 use crate::web_view::Programs;
 
 #[path = "../../../honk-cli/tests/common/dir.rs"]
@@ -123,6 +125,10 @@ impl Remote {
         self.shop.ui.run_steps(2);
         self.shop.ui.get_by_label_contains(label).type_text(text);
         self.shop.ui.run_steps(2);
+    }
+
+    fn says(&self, text: &str) -> bool {
+        self.shop.ui.query_all_by_label_contains(text).next().is_some()
     }
 
     fn click(&mut self, label: &str) {
@@ -539,6 +545,89 @@ fn the_form_gives_a_name_and_a_color_and_has_a_guide() {
     assert!(remote.shop.has("Database bob@db.example.com, my website, red"));
     let labels = fs::read_to_string(remote.shop.dir.join("labels.json")).unwrap();
     assert!(labels.contains("bob@") && !labels.contains("anna@"), "{labels}");
+}
+
+/// With the label of a test, a person could change the database of the live website.
+#[test]
+fn a_corrected_address_keeps_the_label_that_is_there() {
+    let mut remote = Remote::new("app-label-kept");
+    let file = remote.shop.dir.join("databases.json");
+    let list = List::at(file.clone());
+    let cloud =
+        |host: &str| Known::Cloud(Place { host: host.into(), port: 7600, cert: None, login: None });
+    let (live, test) = (cloud(PLACE), cloud("test.example.com"));
+    let label = |name: &str, color| Label { name: name.into(), color: Some(color) };
+    let (live_label, test_label) = (label("live", Tint::Red), label("test", Tint::Green));
+    let programs = remote.shop.ui.state().programs.clone();
+    // Without a change in the form the label of the live database stays. With one, the person decides.
+    for new in [None, Some("new")] {
+        for (known, label) in [(&live, &live_label), (&test, &test_label)] {
+            list.add(known).unwrap();
+            list.labels().save(known, label, || list.read()).unwrap();
+        }
+        remote.shop.ui = harness(App::new(None).with_list(List::at(file.clone())), Theme::Light);
+        remote.shop.ui.state_mut().programs = programs.clone();
+        remote.shop.ui.run_steps(5);
+        remote.click("test, green");
+        remote.change("Computer", PLACE);
+        if let Some(name) = new {
+            remote.change("Name, optional", name);
+        }
+        remote.write("Token", &remote.token("read"));
+        remote.click("Connect");
+        remote.far.connect();
+        remote.wait("orders");
+        let expected = new.map_or(live_label.clone(), |name| label(name, Tint::Green));
+        let color = if new.is_some() { "green" } else { "red" };
+        assert!(remote.shop.has(&format!("Database {PLACE}, {}, {color}", expected.name)));
+        let labels = list.labels().read().unwrap();
+        assert_eq!(labels.get(&live.key()), Some(&expected));
+        assert_eq!(labels.len(), 1, "the old address left the list, and its label too");
+        // The next round starts a new `ssh`.
+        remote.shop.ui = harness(App::new(None), Theme::Light);
+        remote.far.is_clean();
+        fs::remove_file(remote.far.dir.join("words")).unwrap();
+    }
+}
+
+/// `ssh` would ask the network for a computer with the name of the token, and a name goes to a file.
+#[test]
+fn a_token_in_the_wrong_field_goes_nowhere() {
+    let mut remote = Remote::new("app-token-field");
+    let file = remote.shop.dir.join("databases.json");
+    let programs = remote.shop.ui.state().programs.clone();
+    remote.shop.ui = harness(App::new(None).with_list(List::at(file)), Theme::Light);
+    remote.shop.ui.state_mut().programs = programs;
+    remote.shop.ui.run_steps(5);
+    let token = remote.token("read");
+    assert!(token.starts_with("hnk_"));
+
+    remote.click("Connect to a cloud database");
+    remote.write("Token", &token);
+    for place in [token.clone(), format!("anna@{token}"), format!("ssh://{token}/")] {
+        remote.change("Computer, as for ssh", &place);
+        remote.click("Connect");
+        assert!(remote.says("under Computer is a token"));
+    }
+    remote.change("Computer, as for ssh", PLACE);
+    remote.change("Name, optional. Only", &token);
+    remote.click("Connect");
+    assert!(remote.says("The name is a token"));
+    assert!(!remote.far.dir.join("words").exists(), "no ssh started");
+
+    // The token is still in its own field, so the person corrects only the name.
+    remote.change("Name, optional. Only", "my website");
+    remote.click("Connect");
+    remote.far.connect();
+    remote.wait("orders");
+    remote.click("More for my website");
+    remote.click("Name and color");
+    remote.change("Name, optional. Only", &token);
+    remote.click("Save");
+    assert!(remote.says("The name is a token"));
+    remote.click("Cancel");
+    let labels = fs::read_to_string(remote.shop.dir.join("labels.json")).unwrap();
+    assert!(labels.contains("my website") && !labels.contains("hnk_"), "{labels}");
 }
 
 /// Writes the pictures of a connected app into `target/screenshots`.

@@ -6,20 +6,21 @@ use egui_phosphor::regular as icon;
 use super::{App, WARNING_TIME};
 use crate::label::Label;
 use crate::theme::{note, palette, title};
-use crate::ui::{Look, button, dialog};
+use crate::ui::{Look, button, dialog, problem};
 
 /// The dialog for one database.
 pub(super) struct Labelling {
     key: u64,
     label: Label,
     has_focus: bool,
+    error: Option<&'static str>,
 }
 
 impl App {
     pub(super) fn ask_label(&mut self, at: usize) {
         let entry = &self.databases[at];
         let label = entry.label.clone();
-        self.labelling = Some(Labelling { key: entry.key, label, has_focus: false });
+        self.labelling = Some(Labelling { key: entry.key, label, has_focus: false, error: None });
     }
 
     pub(super) fn show_labelling(&mut self, ui: &Ui) {
@@ -42,6 +43,10 @@ impl App {
             ui.add_space(6.0);
             let text = "They stay on this computer. The database does not change.";
             ui.label(note(text, palette(ui)));
+            if let Some(error) = labelling.error {
+                ui.add_space(8.0);
+                problem(ui, error);
+            }
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 save |= button(ui, icon::CHECK, "Save", Look::Main).clicked();
@@ -49,6 +54,10 @@ impl App {
             });
         });
         cancel |= ui.input(|i| i.key_pressed(Key::Escape));
+        if save && !cancel {
+            labelling.error = labelling.label.check().err();
+            save = labelling.error.is_none();
+        }
         if save {
             let label = labelling.label.clone();
             self.set_label(ui, at, &label);

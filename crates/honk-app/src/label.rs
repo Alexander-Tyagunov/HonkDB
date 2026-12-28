@@ -13,6 +13,7 @@ use egui_phosphor::regular as icon;
 use serde::{Deserialize, Serialize};
 
 use crate::cited::plain_line;
+use crate::connect::is_token;
 use crate::known::{Key, Known, MOST, lock, read_text, write};
 use crate::theme::{Palette, icons, note, palette};
 use crate::ui::focus_ring;
@@ -82,6 +83,14 @@ impl Label {
         let name: String = name.trim().chars().take(LONGEST_NAME).collect();
         // The cut can leave a space at the end.
         Self { name: name.trim_end().to_owned(), color: self.color }
+    }
+
+    /// The file with the labels must have no secret, so a token in the wrong field stops here.
+    pub fn check(&self) -> Result<(), &'static str> {
+        if is_token(&self.name) {
+            return Err("The name is a token. The app keeps no token, so write another name.");
+        }
+        Ok(())
     }
 
     fn is_good(&self) -> bool {

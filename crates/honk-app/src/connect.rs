@@ -355,6 +355,14 @@ impl Connect {
 
     /// The program checks the address again, before `ssh` gets it.
     fn place(&mut self) -> Result<(Place, Token), &'static str> {
+        self.label.check()?;
+        // `ssh` would ask the network for a computer with this name.
+        if is_token(&self.host) {
+            return Err(
+                "The text under Computer is a token. Paste it under Token, and write the address of the computer, \
+                        for example anna@db.example.com.",
+            );
+        }
         let host = self.host.trim();
         let host = host.strip_prefix("ssh://").unwrap_or(host).trim_end_matches('/').to_owned();
         if !is_address(&host) {
@@ -383,6 +391,11 @@ fn forget(ui: &Ui, field: &Response) {
         state.clear_undoer();
         state.store(ui.ctx(), field.id);
     }
+}
+
+/// Whether a text has a token of `honk serve` in it, also only the start of one.
+pub fn is_token(text: &str) -> bool {
+    text.contains("hnk_")
 }
 
 /// Whether `ssh` can get this text as an address and not as an option.
