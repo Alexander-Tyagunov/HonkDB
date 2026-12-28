@@ -107,17 +107,28 @@ The port sends finished pages and knows no user. Choose one way:
 
 ### A tunnel for some people
 
-Nothing is open to the internet. Each reader needs a key of SSH that can open only this port, for a user without a shell. The line in its `authorized_keys`:
+Nothing is open to the internet. Each reader needs a key of SSH that can open only this port, for a user without a shell. In this example, the user is
+`views`. First permit this user only connections **to** the machine. Without this step, the key of a reader can also open a port on the machine, with
+`ssh -R`. While the server is stopped, this can be the port of the database, and programs on the machine would then send their tokens to the reader:
+
+```bash
+printf 'Match User views\n    AllowTcpForwarding local\n' | sudo tee /etc/ssh/sshd_config.d/60-honk-views.conf && sudo sshd -t && sudo systemctl reload ssh
+```
+
+Then write this line into the `authorized_keys` of the user, one for each reader:
 
 ```text
 restrict,port-forwarding,permitopen="127.0.0.1:7720" ssh-ed25519 AAAA…
 ```
 
+A reader opens the tunnel with:
+
 ```bash
 ssh -N -L 7720:127.0.0.1:7720 views@db.example.com
 ```
 
-The links then start with `http://127.0.0.1:7720`.
+The links then start with `http://127.0.0.1:7720`. With `-R 7731:127.0.0.1:22` in the place of `-L ...`, the same key must get the message
+`remote port forwarding failed`.
 
 ### A proxy on the same machine
 
