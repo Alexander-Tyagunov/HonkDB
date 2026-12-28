@@ -43,7 +43,7 @@ For agents, the folder has `llms.txt`, `llms-full.txt`, `docs/docs.json` and eac
 python3 scripts/site.py build FOLDER https://honkdb.com release.json
 ```
 
-It refuses an address outside of our releases, a wrong checksum and a command that a shell reads in another way. Without the file, the pages
+It refuses an address outside of this release, a wrong checksum, and each command or package that is not in its table. Without the file, the pages
 say how to build HonkDB. After a new release, build the website again with the new file.
 
 ## Make the goose again
