@@ -115,7 +115,7 @@ HASHES = {
     "img/step-3-light.webp": "04ebbd885a5bd08f0f457c5ae7782eaa1d870ba3220f5266b0992a3fad7b294a",
     "img/step-4-dark.webp": "42d2cf6de6c20e2e51ae854155f957e7fb5a5eac4479c5427b59f0a3640915dc",
     "img/step-4-light.webp": "a55f44af6a76bd54faf3e222422d0ab4dc6a0201e0f28b96d6f0dba3b35be25a",
-    "index.html": "4f0c62b465fef6476df1ebb7a0c685fe42ed0174b0ce56ffa7a06b54ad708ff6",
+    "index.html": "a7845447e5fab72f532de01dee2562f2f7f3853ffffd4991acb0a009ad71ed3a",
     "main.js": "f19395827e58237a287c98ffa127370abf4574462dcad72c89db0b1db1ec5e85",
     "pages/404.html": "1b3ea8dd276497ff5505ac13c9ec0274efe5ec7121ffde3bf8940488303cad9e",
     "pages/download.html": "aeff176725cf2023918944f1e4b8876ce4600a14b08e3545e0a13429fc57115e",
