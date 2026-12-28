@@ -89,12 +89,14 @@ pub fn edit_tool() -> Tool {
         change only drafts: visitors see nothing before a publish. Read the block first with content, \
         and send its revision as seen. If somebody changed the same block after that, nothing is saved \
         and the error is record_changed: read it again.\n\
-        add_document {path, block}; move_document {document, path, seen}; delete_document {document, \
+        add_document {path, block, as}; move_document {document, path, seen}; delete_document {document, \
         seen}; restore_document {document, version, seen}: the draft as in a version\n\
         add_blocks {at, blocks}; set_block {block, seen, settings}: only the settings that change, null \
         removes one; move_block {block, seen, at}; delete_block {block, seen}. A new block with \
-        \"as\": \"a\" can be the block, into, before or after of a later change here, and needs no seen\n\
-        publish {documents: [ids], expected: the live version or null, label}: do a dry_run, show the \
+        \"as\": \"a\" can be the block, into, before or after of a later change here, and needs no seen. A document setting can have the \
+        name of a new document\n\
+        publish {documents: [ids], remove: [ids], expected: the live version or null, label}: remove takes \
+        a page from the site and keeps its draft, but earlier versions still have it (still_in). For each publish, do a dry_run, show the \
         person the changes, ask, and then send it with the sha256 of the dry run. go_back {version, \
         expected} shows an earlier version again\n\
         set_type {name, definition, expected}; delete_type {name, expected}: expected is the sha256 \
@@ -115,6 +117,8 @@ fn fields(block: &Json) -> Json {
         ] },
         "document": { "type": "integer" },
         "documents": { "type": "array", "items": { "type": "integer" } },
+        "remove": { "type": "array", "items": { "type": "integer" }, "description": "For publish: documents that leave the site" },
+        "as": { "type": "string", "description": "For add_document: a name for later changes here" },
         "path": { "type": "string", "description": "a-z, 0-9 and -, with / between the parts" },
         "block": {
             "description": "The id of a block, or its name from as. For add_document, the first block of the document",

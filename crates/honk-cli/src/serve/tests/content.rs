@@ -23,8 +23,13 @@ async fn site() -> Server {
     let (status, error) = write(&server, Role::Write, create.clone()).await;
     assert_eq!((status, &error["error"]["code"]), (403, &json!("not_allowed")), "{error}");
     let missing = read(&server, Role::Read, json!({ "ask": "documents" })).await;
-    assert_eq!(missing.0, 400, "{}", missing.1);
-    assert_eq!(write(&server, Role::Admin, create).await.0, 200);
+    assert_eq!((missing.0, &missing.1["error"]["code"]), (404, &json!("no_content")));
+    assert_eq!(write(&server, Role::Admin, create.clone()).await.0, 200);
+    // Only a client that can make the content learns that it is there.
+    let (status, error) = write(&server, Role::Write, create.clone()).await;
+    assert_eq!((status, &error["error"]["code"]), (403, &json!("not_allowed")), "{error}");
+    let (status, error) = write(&server, Role::Admin, create).await;
+    assert_eq!((status, &error["error"]["code"]), (409, &json!("content_exists")), "{error}");
     let types = json!([
         { "op": "set_type", "name": "page", "definition": {
             "document": true, "slots": [{ "name": "main" }],
@@ -116,6 +121,20 @@ async fn a_repeated_request_adds_no_second_document() {
     }
     let (_, all) = read(&server, Role::Read, json!({ "ask": "documents" })).await;
     assert_eq!(all["documents"].as_array().unwrap().len(), 2, "{all}");
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_an_admin_upgrades_the_content() {
+    let server = site().await;
+    let upgrade = json!([{ "op": "upgrade_content" }]);
+    for (role, code) in [(Role::Read, "forbidden"), (Role::Write, "not_allowed")] {
+        let (status, error) = write(&server, role, upgrade.clone()).await;
+        assert_eq!((status, &error["error"]["code"]), (403, &json!(code)), "{error}");
+    }
+    let (status, done) = write(&server, Role::Admin, upgrade).await;
+    assert_eq!(status, 200, "{done}");
+    assert_eq!(done["content"], json!([{ "blocks": 0, "media_without_file": [] }]), "{done}");
     server.stop().await;
 }
 

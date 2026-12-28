@@ -28,6 +28,16 @@ pub enum Command {
         #[command(flatten)]
         remote: RemoteArgs,
     },
+    /// Add what the website content of an earlier version of HonkDB does not have. It can run again, and then
+    /// changes only what is wrong
+    Upgrade {
+        db: PathBuf,
+        /// Show what it would do, but save nothing
+        #[arg(long)]
+        dry_run: bool,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
     /// Read types, documents, blocks and versions as JSON
     Read {
         db: PathBuf,
@@ -80,6 +90,7 @@ pub struct Publish {
 impl Command {
     pub fn db(&self) -> &Path {
         let (Self::Create { db, .. }
+        | Self::Upgrade { db, .. }
         | Self::Read { db, .. }
         | Self::Write { db, .. }
         | Self::Publish(Publish { db, .. })) = self;
@@ -92,6 +103,12 @@ impl Command {
                 let change = json!({ "op": "create_content" });
                 Target::open(&db, &remote, open)?.send(&change, false, Form::default())?;
                 Ok(term::line(format_args!("made the collections for the website content"))?)
+            }
+            Self::Upgrade { db, dry_run, remote } => {
+                let body = json!({ "changes": [{ "op": "upgrade_content" }], "dry_run": dry_run });
+                let answer = Target::open(&db, &remote, open)?.save(&body, Form::default())?;
+                let answer = answer.map_err(|refusal| refusal.error)?;
+                Ok(term::line(format_args!("{}", answer.trim_end()))?)
             }
             Self::Read { db, ask, remote } => {
                 let ask: Json = serde_json::from_str(&ask).context("the question is not JSON")?;

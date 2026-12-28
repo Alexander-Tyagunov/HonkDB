@@ -1,5 +1,6 @@
 //! The place of a block in the tree, and its rank in the slot.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use honk_core::{InputError, Result, Value, Writer, cut};
@@ -9,6 +10,7 @@ use crate::definition::{BlockType, wrong};
 use crate::draft::Batch;
 use crate::operation::{At, NewBlock};
 use crate::store::{BLOCKS, Block, MAX_LEVELS, damaged, field};
+use crate::uses::save;
 
 /// The distance between two ranks at first. A new place is the middle of two, so at least 32 blocks fit
 /// at one place before the slot gets new ranks.
@@ -151,6 +153,9 @@ pub(crate) fn subtree(writer: &mut Writer<'_>, block: &Block) -> Result<(Vec<Blo
 }
 
 pub(crate) fn delete_all(writer: &mut Writer<'_>, blocks: &[Block]) -> Result<()> {
+    blocks
+        .iter()
+        .try_for_each(|block| save(writer, block.id, &BTreeSet::new(), false).map(drop))?;
     writer.write_content(BLOCKS, |w| blocks.iter().try_for_each(|block| w.delete(BLOCKS, block.id)))
 }
 

@@ -16,7 +16,9 @@ use crate::definition::wrong;
 use crate::draft::{Batch, check_ids, to_text};
 use crate::operation::{GoBack, Publish};
 use crate::public::{Made, Ready, in_place, make, text_of_body};
-use crate::store::{Draft, FACTS, PUBLIC_FILES, PUBLISHED, SITE, SITE_ID, VERSIONS, missing};
+use crate::store::{
+    Draft, FACTS, PUBLIC_FILES, PUBLISHED, SITE, SITE_ID, Source, VERSIONS, missing,
+};
 use crate::values;
 use crate::version::{Entry, Version, body, check_version, facts, id_of, live};
 
@@ -40,7 +42,11 @@ impl Batch {
             return Err(wrong(format!("a label has at most {MAX_LABEL} bytes")).into());
         }
         label.map(values::check_text).transpose()?;
-        let listed = check_ids(&change.documents)?;
+        let mut listed = check_ids(&change.documents)?;
+        if let Some(id) = check_ids(&change.remove)?.iter().find(|id| listed.contains(id)) {
+            return Err(wrong(format!("document {id} is in documents and in remove")).into());
+        }
+        listed.extend(&change.remove);
         let before = match now {
             Some(id) => Version::get(writer, id)?.documents,
             None => Vec::new(),
@@ -50,6 +56,16 @@ impl Batch {
         let live_ones: HashMap<u64, &Entry> =
             before.iter().map(|entry| (entry.id, entry)).collect();
         let (mut made, mut shown) = (HashMap::new(), Vec::new());
+        for id in &change.remove {
+            let old = live_ones.get(id);
+            let old = old.ok_or_else(|| missing(format!("document {id} is not on the site")))?;
+            let mut line = json!({ "document": id, "path": old.path, "change": "removed" });
+            if self.is_dry_run {
+                // People remove a page mostly after a mistake, and these versions still show it.
+                line["still_in"] = versions_with(writer, *id)?.into();
+            }
+            shown.push(line);
+        }
         for id in &change.documents {
             let old = live_ones.get(id).copied();
             let draft = Draft::find(writer, *id)?;
@@ -76,6 +92,10 @@ impl Batch {
                     if old.sha256 != new.sha256 {
                         let old = body(writer, &old.sha256)?;
                         line["blocks"] = changes::between(&old.blocks, new.document.blocks());
+                        let media = new.changed_files(&old.media);
+                        if !media.is_empty() {
+                            line["media"] = media.into();
+                        }
                         if old.types != new.facts.types {
                             let names = new.facts.types.iter();
                             let names =
@@ -183,6 +203,21 @@ impl Batch {
         set_live(writer, version.id)?;
         Ok(json!({ "version": version.id, "sha256": version.sha256 }))
     }
+}
+
+/// The last versions with a document, the newest first. `erase_version` removes one for ever.
+fn versions_with(writer: &mut Writer<'_>, document: u64) -> Result<Vec<u64>> {
+    let mut found = Vec::new();
+    for id in writer.all(VERSIONS)?.into_iter().rev() {
+        writer.look()?;
+        if Version::get(writer, id)?.documents.iter().any(|entry| entry.id == document) {
+            found.push(id);
+            if found.len() == MAX_SHOWN {
+                break;
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// Saves a file for the site. What is there already stays.

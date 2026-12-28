@@ -6,6 +6,22 @@ The version numbers follow [semantic versioning](https://semver.org). Before 1.0
 The format of a file has its own number and its own list of features, see [docs/format.md](docs/format.md). A
 program never writes a file that it does not know, and `honk upgrade` keeps the earlier file.
 
+## Not released: 0.4.0
+
+What to do after 0.3.0:
+
+- **A database with website content needs `honk content upgrade DB` one time**, see [Content from HonkDB 0.3.0](docs/website.md#content-from-honkdb-030). Before it, only reading works.
+- A question or a change without website content has the code `no_content` with the status 404, and not `invalid_input` with 400.
+
+New for websites:
+
+- A file that a draft uses cannot be deleted, and `restore_document` brings the files of the version back. Before, a restored page could go out with another picture.
+  The dry run of a publish lists each picture that changed.
+- `publish` has `remove`: a page leaves the site and keeps its draft. `documents` can be missing.
+- `add_document` has `as`, so new documents can link to each other in one request.
+- The names of colors can have `_`.
+- New codes: `no_content`, `content_exists` and `content_is_old`.
+
 ## 0.3.0
 
 New for the installation:

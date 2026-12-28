@@ -17,11 +17,13 @@ use crate::find::find;
 use crate::preview::preview;
 use crate::public_read::{find_version, line_of, pages, versions};
 use crate::render::PublicBlock;
+use crate::restore::changed_files;
 use crate::schema::schema;
 use crate::store::{
     Block, DOCUMENTS, Draft, Source, TYPES, Types, View, damaged, missing, text_of,
 };
-use crate::version::{body, live};
+use crate::uses::no_content;
+use crate::version::{Body, body, live};
 
 /// The most lines of a list.
 const MAX_LINES: usize = 200;
@@ -152,7 +154,7 @@ pub enum Ask {
 /// Answers a question with at most `room` bytes of JSON.
 pub fn answer(snapshot: &Snapshot, ask: &Ask, room: usize, options: &QueryOptions) -> Result<Json> {
     if !snapshot.catalog().has_content() {
-        return Err(InputError::new("the database has no website content").into());
+        return Err(no_content().into());
     }
     // All queries and reads of the answer have one limit for the time.
     let started = options.started.or_else(|| Some(Instant::now()));
@@ -181,20 +183,25 @@ pub fn answer(snapshot: &Snapshot, ask: &Ask, room: usize, options: &QueryOption
         Ask::Preview { document } => preview(&mut types, from, *document),
         Ask::Find { .. } => find(&mut types, from, ask),
         Ask::Changes { document, version } => {
-            let (old, version) = match find_version(from, *version) {
+            let (old, version): (Option<Body>, _) = match find_version(from, *version) {
                 Ok(found) => {
                     let entry = found.documents.iter().find(|entry| entry.id == *document);
                     let old = entry.map(|entry| body(from, &entry.sha256)).transpose()?;
-                    (old.map_or(Vec::new(), |old| old.blocks), Some(found.id))
+                    (old, Some(found.id))
                 }
-                Err(_) if version.is_none() => (Vec::new(), None),
+                Err(_) if version.is_none() => (None, None),
                 Err(error) => return Err(error),
             };
             let found = Draft::get(from, *document)?;
             let blocks = found.blocks(from)?;
             let new = public_blocks(&mut types, from, blocks)?;
+            let (old, media) = old.map_or_else(Default::default, |old| (old.blocks, old.media));
             let mut out = changes::between(&old, &new);
             out["settings"] = changes::settings(&old, &new, room / 2);
+            let media = changed_files(&mut types, from, &new, &media)?;
+            if !media.is_empty() {
+                out["media"] = media.into();
+            }
             out["document"] = found.id.into();
             out["revision"] = found.revision.into();
             out["version"] = version.into();

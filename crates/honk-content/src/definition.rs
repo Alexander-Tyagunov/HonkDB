@@ -380,12 +380,14 @@ impl Setting {
                 }
                 check_different("name", self.names.iter())?;
                 // The name becomes the one of a variable in the style of a page.
-                let is_good = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-';
+                let is_good = |c: u8| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_')
+                };
                 for name in &self.names {
                     let has_letter = name.starts_with(|c: char| c.is_ascii_lowercase());
                     if !has_letter || name.len() > MAX_NAME || !name.bytes().all(is_good) {
                         let error = format!("'{}' is not a valid name for a color", cut(name));
-                        return Err(wrong(error).hint("use a-z, 0-9 and -, and a letter first"));
+                        return Err(wrong(error).hint("use a-z, 0-9, - and _, and a letter first"));
                     }
                 }
             }

@@ -10,6 +10,7 @@ use crate::draft::{Batch, changed, known, to_text};
 use crate::operation::{DeleteType, SetType};
 use crate::place::check_slot;
 use crate::store::{BLOCKS, Block, Source, StoredType, TYPES};
+use crate::uses::can_use_files;
 use crate::values;
 
 /// The most problems that an error lists.
@@ -51,6 +52,12 @@ impl Batch {
         })?;
         if let Some(old) = &old {
             self.types.forget(old.id);
+            let (before, settings) = (&old.block.definition.settings, &block.definition.settings);
+            // With the same settings, each block has the same files as before.
+            if before != settings && (can_use_files(before) || can_use_files(settings)) {
+                let ids = writer.ids(BLOCKS, "type", &Value::Int(old.id.cast_signed()))?;
+                self.save_uses(writer, settings, &ids)?;
+            }
         }
         Ok(answer(true))
     }

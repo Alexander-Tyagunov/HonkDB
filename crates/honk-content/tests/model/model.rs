@@ -26,6 +26,21 @@ pub struct Doc {
     pub before: u64,
 }
 
+/// A record of `content_media`: a picture with this width, a text inside that never goes out, and `alt`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Media {
+    pub size: usize,
+    pub secret: usize,
+    pub alt: String,
+}
+
+impl Media {
+    /// What visitors get of it.
+    pub fn public(&self) -> Self {
+        Self { secret: 0, ..self.clone() }
+    }
+}
+
 /// A public block: id, type, parent, slot, settings.
 pub type Flat = Vec<(u64, String, Option<u64>, Option<String>, Settings)>;
 
@@ -35,19 +50,20 @@ pub struct Public {
     pub blocks: Flat,
     /// The definitions of its types, and the files of its pictures.
     pub types: BTreeMap<String, Json>,
-    pub files: BTreeMap<u64, Vec<u8>>,
+    pub files: BTreeMap<u64, Media>,
 }
 
 #[derive(Clone)]
 pub struct Model {
     pub types: BTreeMap<String, Json>,
     pub docs: BTreeMap<u64, Doc>,
-    pub media: BTreeMap<u64, Vec<u8>>,
+    pub media: BTreeMap<u64, Media>,
     pub versions: BTreeMap<u64, BTreeMap<u64, Public>>,
     pub live: Option<u64>,
     pub now: u64,
     /// The blocks that this request gave a name.
     pub names: BTreeMap<String, u64>,
+    pub doc_names: BTreeMap<String, u64>,
     /// All drafts since the start, by the document and the revision.
     pub before: BTreeMap<(u64, u64), Flat>,
 }
@@ -100,9 +116,12 @@ pub fn text_type(variant: usize) -> Json {
         json!({ "name": "title", "type": "text", "max": 10, "required": true }),
         json!({ "name": "note", "type": "text", "private": true }),
         json!({ "name": "picture", "type": "media" }),
+        json!({ "name": "sketch", "type": "media", "private": true }),
     ];
     match variant {
         0 => {}
+        // The number of before is the id of a file now.
+        3 => settings.push(json!({ "name": "more", "type": "media" })),
         1 => settings.push(json!({ "name": "more", "type": "number", "default": 7 })),
         _ => settings.push(json!({ "name": "more", "type": "number", "required": true })),
     }
@@ -170,6 +189,20 @@ impl Model {
 
     fn doc(&mut self, id: u64) -> Try<&mut Doc> {
         self.docs.get_mut(&id).filter(|doc| doc.path.is_some()).ok_or("no document")
+    }
+
+    /// The files that a block uses, with the types of now.
+    pub fn files_of(&self, node: &Node) -> BTreeSet<u64> {
+        let settings = settings_of(&self.types[&node.kind]).iter();
+        let files = settings.filter(|setting| setting["type"] == "media");
+        files.filter_map(|s| node.settings.get(s["name"].as_str().unwrap())?.as_u64()).collect()
+    }
+
+    /// Each use of a file by a block of a draft.
+    pub fn uses(&self) -> BTreeSet<(u64, u64)> {
+        let mut nodes = Vec::new();
+        self.docs.values().filter_map(|doc| doc.root.as_ref()).for_each(|r| r.all(&mut nodes));
+        nodes.iter().flat_map(|n| self.files_of(n).into_iter().map(|file| (n.id, file))).collect()
     }
 
     fn values(&mut self, kind: &str, values: &Settings, is_complete: bool) -> Try<()> {
@@ -261,6 +294,7 @@ impl Model {
                 *value = (*self.names.get(name).ok_or("name")?).into();
             }
         }
+        put_ids(&mut op, &self.doc_names);
         self.run_with_ids(&op, read, start, answer)
     }
 
@@ -277,6 +311,13 @@ impl Model {
         match op["op"].as_str().unwrap() {
             "set_type" => {
                 let new = &op["definition"];
+                if self.types["text"] != *new {
+                    let mut after = self.clone();
+                    after.types.insert("text".into(), new.clone());
+                    if after.uses().iter().any(|(_, file)| !self.media.contains_key(file)) {
+                        return Err("file");
+                    }
+                }
                 let must_have =
                     settings_of(new).iter().any(|s| s["name"] == "more" && s["required"] == true);
                 let has_all = self.docs.values().filter_map(|doc| doc.root.as_ref()).all(|root| {
@@ -304,6 +345,11 @@ impl Model {
                     id,
                     Doc { path: Some(path.into()), root: Some(root), changed: now, before: 0 },
                 );
+                if let Some(name) = op["as"].as_str()
+                    && self.doc_names.insert(name.to_owned(), id).is_some()
+                {
+                    return Err("name");
+                }
             }
             "move_document" => {
                 let (doc, path) = (id("document"), op["path"].as_str().unwrap());
@@ -386,7 +432,9 @@ impl Model {
                 parent.slots.get_mut(&slot).unwrap().remove(i);
                 doc.changed = now;
             }
-            "restore_document" => self.restore(id("document"), id("version"), read)?,
+            "restore_document" => {
+                self.restore(id("document"), id("version"), read, answer)?;
+            }
             "go_back" => {
                 if self.live != op["expected"].as_u64()
                     || !self.versions.contains_key(&id("version"))
@@ -411,27 +459,86 @@ impl Model {
         Ok(())
     }
 
-    fn restore(&mut self, id: u64, version: u64, read: u64) -> Try<()> {
+    /// Finds the record for each file of a version. The answer says which records are new or other ones, and
+    /// this checks that all of them give what visitors saw.
+    fn files_back(
+        &mut self,
+        public: &Public,
+        own: &BTreeSet<u64>,
+        answer: Option<&Json>,
+    ) -> Try<BTreeMap<u64, u64>> {
+        let mut now = BTreeMap::new();
+        for (id, _, _, _, settings) in &public.blocks {
+            let node = Node {
+                id: *id,
+                kind: "text".into(),
+                settings: settings.clone(),
+                slots: BTreeMap::new(),
+                changed: 0,
+            };
+            for file in self.files_of(&node) {
+                if now.contains_key(&file) {
+                    continue;
+                }
+                let Some(old) = public.files.get(&file) else {
+                    // It was a number in the type of that time.
+                    self.media.get(&file).ok_or("file")?;
+                    now.insert(file, file);
+                    continue;
+                };
+                let Some(answer) = answer else { continue };
+                let new = answer["media"][file.to_string()].as_u64();
+                let is_there = |id: &u64| self.media.get(id).is_some_and(|m| m.public() == *old);
+                match new {
+                    None => assert!(is_there(&file), "{file} is another file"),
+                    Some(new) if self.media.contains_key(&new) => {
+                        assert!(is_there(&new) && (new == file || own.contains(&new)));
+                    }
+                    Some(new) => {
+                        // Exactly this record would have done, so there must be none.
+                        assert!(self.media.get(&file) != Some(old));
+                        assert!(own.iter().all(|id| self.media.get(id) != Some(old)));
+                        assert!(new == file || self.media.contains_key(&file));
+                        self.media.insert(new, old.clone());
+                    }
+                }
+                now.insert(file, new.unwrap_or(file));
+            }
+        }
+        Ok(now)
+    }
+
+    fn restore(&mut self, id: u64, version: u64, read: u64, answer: Option<&Json>) -> Try<()> {
         let public =
             self.versions.get(&version).ok_or("version")?.get(&id).ok_or("version")?.clone();
         let doc = self.docs[&id].clone();
-        let mut private: BTreeMap<u64, Json> = BTreeMap::new();
+        let mut private: BTreeMap<u64, Settings> = BTreeMap::new();
+        let mut own = BTreeSet::new();
         if let Some(root) = &doc.root {
             seen_document(&doc, read)?;
             let mut all = Vec::new();
             root.all(&mut all);
-            all.iter()
-                .for_each(|n| drop(private.insert(n.id, n.settings.get("note").cloned().into())));
+            for node in all {
+                own.extend(self.files_of(node));
+                let mut kept = node.settings.clone();
+                kept.retain(|name, _| matches!(&**name, "note" | "sketch"));
+                private.insert(node.id, kept);
+            }
         } else if self.docs.values().any(|other| other.path.as_ref() == Some(&public.path)) {
             return Err("path");
         }
+        let files = self.files_back(&public, &own, answer)?;
         let mut nodes: Vec<(Option<(u64, String)>, Node)> = Vec::new();
         for (id, kind, parent, slot, mut settings) in public.blocks {
             let known = settings_of(&self.types[&kind]);
             settings.retain(|name, _| known.iter().any(|setting| setting["name"] == **name));
-            if let Some(note) = private.get(&id).filter(|note| !note.is_null() && kind == "text") {
-                settings.insert("note".into(), note.clone());
+            for setting in known.iter().filter(|setting| setting["type"] == "media") {
+                let value = settings.get_mut(setting["name"].as_str().unwrap());
+                value.into_iter().for_each(|value| {
+                    *value = files.get(&value.as_u64().unwrap()).copied().into();
+                });
             }
+            settings.extend(private.get(&id).cloned().unwrap_or_default());
             if known.iter().any(|s| {
                 s["required"] == true && !settings.contains_key(s["name"].as_str().unwrap())
             }) {
@@ -457,6 +564,14 @@ impl Model {
             return Err("expected");
         }
         let mut all = self.live.map_or(BTreeMap::new(), |live| self.versions[&live].clone());
+        let list = |name: &str| -> Vec<u64> {
+            op[name].as_array().into_iter().flatten().filter_map(Json::as_u64).collect()
+        };
+        for id in list("remove") {
+            if list("documents").contains(&id) || all.remove(&id).is_none() {
+                return Err("remove");
+            }
+        }
         for id in op["documents"].as_array().unwrap().iter().filter_map(Json::as_u64) {
             let Some(doc) = self.docs.get(&id).filter(|doc| doc.path.is_some()) else {
                 all.remove(&id).ok_or("no document")?;
@@ -467,8 +582,16 @@ impl Model {
             let (mut types, mut files) = (BTreeMap::new(), BTreeMap::new());
             for (_, kind, _, _, settings) in &blocks {
                 types.insert(kind.clone(), self.types[kind].clone());
-                if let Some(id) = settings.get("picture").and_then(Json::as_u64) {
-                    files.insert(id, self.media.get(&id).ok_or("picture")?.clone());
+                let settings = settings.clone();
+                let node = Node {
+                    id: 0,
+                    kind: kind.clone(),
+                    settings,
+                    slots: BTreeMap::new(),
+                    changed: 0,
+                };
+                for id in self.files_of(&node) {
+                    files.insert(id, self.media[&id].public());
                 }
             }
             all.insert(id, Public { path: doc.path.clone().unwrap(), blocks, types, files });
@@ -495,6 +618,24 @@ impl Model {
         self.versions.insert(version, all);
         self.live = Some(version);
         Ok(())
+    }
+}
+
+/// The names of new documents in all settings become ids.
+fn put_ids(value: &mut Json, names: &BTreeMap<String, u64>) {
+    match value {
+        Json::Object(map) => {
+            for (key, value) in map {
+                let id =
+                    value.as_str().and_then(|name| names.get(name)).filter(|_| key == "document");
+                match id {
+                    Some(id) => *value = (*id).into(),
+                    None => put_ids(value, names),
+                }
+            }
+        }
+        Json::Array(list) => list.iter_mut().for_each(|value| put_ids(value, names)),
+        _ => {}
     }
 }
 

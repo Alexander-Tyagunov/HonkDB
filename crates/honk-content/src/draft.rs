@@ -5,7 +5,8 @@
 //! 2. Each block is in a slot of its parent, and the slot accepts it.
 //! 3. No two blocks in a slot have the same rank.
 //! 4. The values fit the type.
-//! 5. The `size` of a document is the memory for the values of its blocks, and at most [`MAX_VALUES`].
+//! 5. [`USES`] has the files of each block, see [`crate::uses`].
+//! 6. The `size` of a document is the memory for the values of its blocks, and at most [`MAX_VALUES`].
 //!
 //! Why 1 holds: an insert adds leaves, a delete removes complete subtrees, and a move of `b` into `p`
 //! makes a circle exactly when `b` is on the way from `p` to the root. `Batch::place` walks this way.
@@ -29,8 +30,9 @@ use crate::operation::{
 use crate::path::check_path;
 use crate::place::{GAP, Place, check_root, check_slot, delete_all, height, subtree, too_deep};
 use crate::store::{
-    BLOCKS, Block, DOCUMENTS, Draft, FILES, MAX_LEVELS, Source, StoredType, Types, field, text_of,
+    BLOCKS, Block, DOCUMENTS, Draft, MAX_LEVELS, Source, StoredType, Types, USES, field, text_of,
 };
+use crate::uses::{self, can_use_files, files_in};
 use crate::values;
 
 /// The operations of one request.
@@ -45,6 +47,8 @@ pub struct Batch {
     sizes: HashMap<u64, usize>,
     /// The new blocks with a name.
     pub(crate) names: HashMap<String, u64>,
+    /// The new documents with a name.
+    pub(crate) documents: HashMap<String, u64>,
     /// The ones of the operation that runs now.
     pub(crate) last_names: Map<String, Json>,
     /// The name of the client, for the versions.
@@ -63,8 +67,14 @@ impl Batch {
     /// saved.
     pub fn run(&mut self, writer: &mut Writer<'_>, operation: &Operation) -> Result<Json> {
         if !writer.catalog().has_content() {
-            let error = InputError::new("the database has no website content");
-            return Err(error.hint("the owner can make it with honk content create").into());
+            return Err(uses::no_content()
+                .hint("the owner can make it with honk content create")
+                .into());
+        }
+        if !writer.content_has(USES) {
+            let error = InputError::new("an earlier version of HonkDB made this website content");
+            let hint = "the owner must run honk content upgrade one time";
+            return Err(error.code(ErrorCode::ContentIsOld).hint(hint).into());
         }
         for collection in operation.reads() {
             writer.check_read(collection)?;
@@ -175,6 +185,9 @@ impl Batch {
         let mut added = Vec::new();
         self.insert(writer, id, None, &new.block, 1, &mut added)?;
         self.touch(writer, id)?;
+        if let Some(name) = &new.name {
+            self.name_document(name, id)?;
+        }
         let answer = json!({ "document": id, "path": new.path, "revision": 1, "blocks": added });
         Ok(self.with_names(answer))
     }
@@ -258,7 +271,8 @@ impl Batch {
             let error = format!("a document has at most {MAX_BLOCKS} blocks");
             return Err(wrong(error).hint("divide it into several documents").into());
         }
-        let settings = self.check_values(writer, &kind.block, &new.settings)?;
+        let settings = self.with_ids(&kind.block.definition.settings, &new.settings);
+        let settings = self.check_values(writer, &kind.block, &settings)?;
         self.resize(writer, document, (0, memory_of(&settings)))?;
         let mut words = String::new();
         values::words(&kind.block.definition.settings, &settings, &mut words);
@@ -275,6 +289,9 @@ impl Batch {
         ];
         let id = writer.write_content(BLOCKS, |w| w.insert(BLOCKS, None, &values))?;
         added.push(id);
+        if can_use_files(&kind.block.definition.settings) {
+            uses::save(writer, id, &files_in(&kind.block.definition.settings, &settings), true)?;
+        }
         if let Some(name) = &new.name {
             self.name(name, id)?;
         }
@@ -331,10 +348,10 @@ impl Batch {
         id: u64,
     ) -> Result<std::result::Result<(), InputError>> {
         if matches!(setting.kind, Kind::Media | Kind::File) {
-            writer.check_read(FILES)?;
-            let is_there = writer.record(FILES, id)?.is_some();
-            let error = || crate::store::missing(format!("{FILES} has no record {id}"));
-            return Ok(if is_there { Ok(()) } else { Err(error()) });
+            return match uses::check_file(writer, id) {
+                Err(honk_core::Error::Input(error)) => Ok(Err(error)),
+                other => other.map(Ok),
+            };
         }
         let draft = match Draft::get(writer, id) {
             Err(honk_core::Error::Input(error)) => return Ok(Err(error)),
@@ -362,16 +379,17 @@ impl Batch {
         self.check_seen(&block, change.seen)?;
         let kind = self.types.get(writer, block.kind)?;
         let settings = &kind.block.definition.settings;
+        let changes = self.with_ids(settings, &change.settings);
         let mut new = known(settings, &block.settings);
-        for (name, value) in &change.settings {
+        for (name, value) in changes.iter() {
             find(settings, name).map_err(|e| e.context(format_args!("block {}", block.id)))?;
             // Null removes the value.
             new.insert(name.clone(), value.clone());
         }
-        // A picture that is gone must not stop the change of a text, so only new values look for it.
+        // A document that is gone must not stop the change of a text, so only new values look for it.
         let only: Vec<Setting> = settings
             .iter()
-            .filter(|setting| change.settings.contains_key(&setting.name))
+            .filter(|setting| changes.contains_key(&setting.name))
             .cloned()
             .collect();
         let part = BlockType {
@@ -379,7 +397,7 @@ impl Batch {
             name: kind.block.name.clone(),
             template: None,
         };
-        self.check_values(writer, &part, &change.settings)?;
+        self.check_values(writer, &part, &changes)?;
         let new = values::check(settings, &new, &mut |_, _| Ok(()))
             .map_err(|error| error.context(format_args!("block {}", block.id)))?;
         if new == block.settings {
@@ -390,6 +408,9 @@ impl Batch {
         let revision = self.touch(writer, block.document)?;
         let changes = values_of(settings, &new, revision)?;
         writer.write_content(BLOCKS, |w| w.update(BLOCKS, block.id, &changes))?;
+        if can_use_files(settings) {
+            uses::save(writer, block.id, &files_in(settings, &new), false)?;
+        }
         Ok(json!({ "block": block.id, "revision": revision, "changed": true }))
     }
 

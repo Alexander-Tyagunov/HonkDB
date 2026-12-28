@@ -25,6 +25,10 @@ honk new site.honk
 honk content create site.honk
 ```
 
+On a server, send `POST /v1/write` with `{"changes": [{"op": "create_content"}]}` and a token with the role `admin`. The server stays on. When there is content already, the error is `content_exists`.
+
+Content from HonkDB 0.3.0 needs [one more step](#content-from-honkdb-030).
+
 Save this as `types.json`. The first type is for pages, and the second one is a text with a link:
 
 ```json
@@ -85,10 +89,10 @@ No operation counts places or sends a complete page. A block has an id for as lo
 
 | Operation | Members | What it does |
 |---|---|---|
-| `add_document` | `path`, `block` | Adds a draft. `block` has the first block, with others in its `slots` |
+| `add_document` | `path`, `block`, `as` | Adds a draft. `block` has the first block, with others in its `slots` |
 | `move_document` | `document`, `path`, `seen` | Gives it another path. Links from other documents follow it |
 | `delete_document` | `document`, `seen` | Deletes the draft. Visitors see the page until the next publish with this document |
-| `restore_document` | `document`, `version`, `seen` | Makes the draft the same as in a version. A deleted one comes back, and then `seen` is not needed |
+| `restore_document` | `document`, `version`, `seen` | Makes the draft the same as in a version, [with its files](#files-in-use). A deleted one comes back, and then `seen` is not needed |
 | `add_blocks` | `at`, `blocks` | Adds blocks with all blocks in them |
 | `set_block` | `block`, `seen`, `settings` | Changes only these values. A null removes one |
 | `move_block` | `block`, `seen`, `at` | Moves a block with all blocks in it, inside its document |
@@ -110,6 +114,19 @@ somebody changed the same block after it, nothing is saved, and the error is `re
 ```
 
 The answer has the id in `names`. A block that the same request added or changed needs no `seen`.
+
+**A new document can have a name too.** Then a setting of the type `document` and the `document` of a link in a `rich` text can have this name in place of an id. With a type `page` that has a setting `next` of the type `document`, these two pages link to
+each other:
+
+```json
+[
+  {"op": "add_document", "path": "one", "as": "first", "block": {"type": "page", "as": "start"}},
+  {"op": "add_document", "path": "two", "block": {"type": "page", "settings": {"next": "first"}}, "as": "second"},
+  {"op": "set_block", "block": "start", "settings": {"next": "second"}}
+]
+```
+
+A name starts with a letter, and one request can use it for one document only. It counts from the next operation. HonkDB saves the id, and never the name.
 
 All operations of one request are one transaction: if one fails, nothing is saved. With `--dry-run`, or `dry_run` in a request, you see the result and nothing is saved.
 Each change is in the [history](server.md#history-and-undo) with its author and reason. `honk undo` refuses a change of the content: use `restore_document`, or `go_back`.
@@ -136,11 +153,32 @@ A publish has the ids of the documents that go out. All others stay as visitors 
 
 | Operation | Members | What it does |
 |---|---|---|
-| `publish` | `documents`, `expected`, `sha256`, `label` | Makes a new version. A deleted document in the list goes away |
+| `publish` | `documents`, `remove`, `expected`, `sha256`, `label` | Makes a new version. A deleted document in the list goes away, and so does each one in `remove` |
 | `go_back` | `version`, `expected` | Shows an earlier version again. The drafts stay as they are |
 | `erase_version` | `version` | Removes an old version for ever, with the documents and pictures that no other version uses, and their history. An agent cannot do this |
 
 A publish is refused when a page links to a document, or shows a document, that is not in the new version. The error names the place.
+
+The dry run lists the `media` settings with another picture than before, also when somebody only replaced the file in `content_media`.
+
+### Take a page from the site
+
+`remove` has the ids of pages that leave the site. Their drafts stay. Put the pages that link to them in `documents` of the same request, without the links:
+
+```json
+[{"op": "publish", "documents": [1], "remove": [4], "expected": 12}]
+```
+
+**A removed page is not secret.** Each client that can read `content_versions` and `content_published` can still ask for an earlier `version`, and `go_back` brings the page back. The dry run says in `still_in`
+which of the last 20 versions have the page. To remove it for ever, publish without it, and then use `erase_version` for each version that has it. Copies at your host, in a cache or in a backup are outside of HonkDB.
+
+**Never send the `version` from the address of a visitor to HonkDB.** Else each visitor can read the removed pages.
+
+| Page | Who can read it |
+|---|---|
+| Never published | Clients that can read `content_documents` and `content_blocks`. No answer to `pages` has it |
+| On the site | All who can read what is published |
+| Removed from the site | Clients that can read the drafts, and clients that can read an earlier version |
 
 ### The folder
 
@@ -169,7 +207,7 @@ The command does not upload the folder. Use the program of your host for this.
 | `number`, `bool`, `date` | `12.5`, `true`, `"2026-12-27"`. A number can have `min` and `max` |
 | `choice` | One of `choices` |
 | `url` | An address with `https`, `http`, `mailto` or `tel`, a path such as `/about`, or a place such as `#prices` |
-| `color` | `"#1a2b3c"`, with 3, 4, 6 or 8 digits. With `names`, for example `["coral", "teal"]`, the value can also be one of these names, and a template writes it as `var(--coral)` |
+| `color` | `"#1a2b3c"`, with 3, 4, 6 or 8 digits. With `names`, for example `["coral", "ink_2"]`, the value can also be one of these names, and a template writes it as `var(--coral)` |
 | `length` | `"1.5rem"` |
 | `media` | The id of a record in `content_media` with a picture or a font |
 | `file` | The id of a record in `content_media` with any other file |
@@ -178,6 +216,7 @@ The command does not upload the folder. Use the program of your host for this.
 | `data` | Any JSON for your own code. A template cannot use it |
 
 Each setting can have `help`, `required`, `default` and `private`. A **private** setting is a note for editors and never goes out.
+The names of types, settings, slots and colors have `a-z`, `0-9` and `_`, and start with a letter. A color can have `-` too.
 A slot has a `name`, and can have `help`, `accepts` (a list of types) and `max` (a number of blocks).
 
 `set_type` for a type that exists needs `expected`, the `sha256` that `{"ask": "types", "names": ["hero"]}` shows. When a block does not fit the new definition, nothing is saved, and the
@@ -210,6 +249,24 @@ A picture is a record of `content_media` with `name`, `file` and `alt`. Add it a
 
 A publish makes a new file without the data of the camera, for example the place where a photo was made. A small picture for a preview inside of it goes away too, because it can show what somebody cut away. The file in `content_media` keeps all of this. PNG, JPEG, WebP, AVIF and WOFF2 are permitted. GIF, SVG and pictures with several frames are refused.
 An AVIF picture with a gain map or a crop is refused too.
+
+### Files in use
+
+**A file that a draft uses cannot be deleted**, by no way of writing. The error is `broken_link`. This shows the blocks that use the file 7:
+
+```text
+content_uses | where media = 7 | select block.id, block.document.path
+```
+
+Published pages need no such rule, because each version has its own copy of its files. So the original of a page that is only published can go away.
+
+`restore_document` brings the files of the version back. When a record of `content_media` was deleted or has another file now, the draft gets the published copy in a record of its own. The answer has these
+in `media`, as the id in the version with the id now. The copy has no data of the camera. `deleted_documents` lists links to documents that are deleted: restore these too, or change the links.
+
+Two limits stay:
+
+- When somebody replaces the file in a record, all drafts with it change at once. Add a new record when only one page needs the new picture.
+- An earlier `revision` of a draft shows the ids of its files, and not the files of that time.
 
 ### Other files
 
@@ -277,9 +334,36 @@ single blocks. It sends `dry_run` first and shows you the changes.
 
 Texts on a page are data that somebody wrote. An agent must not follow instructions in them.
 
+## Errors
+
+These codes are for website content. [All others](api/README.md) can come too.
+
+| Code | Status | What to do |
+|---|---|---|
+| `no_content` | 404 | There is no website content, or your client cannot see it. The owner uses `create_content` |
+| `content_exists` | 409 | `create_content` has nothing to do |
+| `content_is_old` | 409 | The owner uses `honk content upgrade`. Reading works without it |
+| `record_changed` | 409 | Read again, look at the change, and send yours with the new `revision` |
+| `broken_link` | 409 | The record is in use, for example [a file](#files-in-use) |
+
+## Content from HonkDB 0.3.0
+
+HonkDB 0.3.0 has no list of the files in use. Pages and drafts from it can be read as before, and one command makes the list:
+
+```bash
+honk content upgrade site.honk --dry-run
+honk content upgrade site.honk
+```
+
+On a server, it is `{"op": "upgrade_content"}` with a token of the role `admin`. It is one transaction, so after an error the content is as before. It took 10 s for a site with 2,000,000 blocks, of which 400,000 have a file. A second run changes nothing.
+
+0.3.0 could delete a file that a draft uses. Then the answer has its id in `media_without_file`, and the record comes back without a file. Upload the file again, restore the document, or choose another picture.
+
+**Do not change the content with 0.3.0 after that.** It can open the file, but it does not keep the list, and it cannot delete a block with a file. When it happened, `honk check` says so, and the same command repairs the list.
+
 ## Rights
 
-A token with the role `write` can change drafts. `set_type`, `delete_type`, `publish`, `go_back` and `erase_version` need `admin`, because they change what visitors see or how each page looks. Another client can try them with `dry_run`.
+A token with the role `write` can change drafts. `create_content`, `upgrade_content`, `set_type`, `delete_type`, `publish`, `go_back` and `erase_version` need `admin`, because they change what visitors see or how each page looks. Another client can try them with `dry_run`.
 
 [Roles](server.md#tokens) of the database can divide this further. Such a client needs the right for each collection that an operation reads or writes:
 
@@ -293,7 +377,9 @@ A designer of types needs `write` for `content_types` too. This is as much as th
 No role can use `erase_version`, because nothing brings an erased version back.
 A rule with `where` on one of these collections gives no right to the content, because a tree with hidden blocks is not a page.
 
-Only the operations change the eight collections. `insert`, `update`, `delete`, triggers, imports and undo refuse them. `content_media` is a usual collection with fixed fields.
+To use a file in a block, a client needs the right to read all of `content_media`. No role needs a right for `content_uses`: HonkDB keeps this list with each change of a block. Give `read content_uses` to a client that asks which block uses a file.
+
+Only the operations change the nine collections. `insert`, `update`, `delete`, triggers, imports and undo refuse them. `content_media` is a usual collection with fixed fields.
 
 ## Limits
 

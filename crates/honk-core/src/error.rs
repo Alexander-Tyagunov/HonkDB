@@ -69,6 +69,12 @@ pub enum ErrorCode {
     SavedAnswerUnavailable,
     /// The caller stopped the query.
     Canceled,
+    /// The database has no website content, or the client cannot see it.
+    NoContent,
+    /// The database has website content already.
+    ContentExists,
+    /// An earlier version made the website content, and it needs an upgrade before a write.
+    ContentIsOld,
 }
 
 impl ErrorCode {
@@ -97,6 +103,9 @@ impl ErrorCode {
             Self::TooManyRenames => "too_many_renames",
             Self::SavedAnswerUnavailable => "saved_answer_unavailable",
             Self::Canceled => "canceled",
+            Self::NoContent => "no_content",
+            Self::ContentExists => "content_exists",
+            Self::ContentIsOld => "content_is_old",
         }
     }
 }

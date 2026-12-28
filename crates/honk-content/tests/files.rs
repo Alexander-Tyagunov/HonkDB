@@ -66,7 +66,7 @@ fn new(name: &str) -> (TestDir, Database) {
             "settings": [
                 { "name": "model", "type": "file" },
                 { "name": "picture", "type": "media" },
-                { "name": "color", "type": "color", "names": ["coral", "deep-teal"] },
+                { "name": "color", "type": "color", "names": ["coral", "deep-teal", "ink_2"] },
                 { "name": "text", "type": "text", "max": 200_000 }],
             "template": [{ "tag": "div", "style": { "--c": "color" },
                 "attributes": { "data-src": { "value": "model" } },
@@ -167,12 +167,15 @@ fn colors_have_the_names_of_the_website_and_long_texts_fit() {
     let draft = ask(&db, &json!({ "ask": "draft", "document": done["document"] })).unwrap();
     assert_eq!(draft["blocks"][1]["settings"], json!({ "text": long, "color": "#ffffff24" }));
     publish(&db, &done["document"]).unwrap();
+    let change = json!([{ "op": "set_block", "block": done["blocks"][1], "seen": 1,
+        "settings": { "color": "ink_2" } }]);
+    run(&db, &change, true).unwrap();
     for bad in ["blue", "coral;x", "var(--coral)", "Coral"] {
         let change = json!([{ "op": "set_block", "block": done["blocks"][1], "seen": 1,
             "settings": { "color": bad } }]);
         fails(run(&db, &change, false), "is not a valid color");
     }
-    for bad in ["a;b", "a)", "A", "1a", "", "a_b"] {
+    for bad in ["a;b", "a)", "A", "1a", "", "_a", "a.b"] {
         let definition = json!({ "settings": [{ "name": "c", "type": "color", "names": [bad] }] });
         let change = json!([{ "op": "set_type", "name": "x", "definition": definition }]);
         fails(run(&db, &change, false), "is not a valid name for a color");

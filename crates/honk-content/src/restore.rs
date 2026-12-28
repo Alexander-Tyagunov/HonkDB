@@ -1,20 +1,23 @@
 //! The way back: a draft from a version, and a version that goes away for ever.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use honk_core::{ErrorCode, InputError, Result, Value, Writer};
 use serde_json::{Map, Value as Json, json};
 
 use crate::cost::memory_of;
-use crate::definition::BlockType;
+use crate::definition::{BlockType, Kind, Setting};
 use crate::draft::{Batch, known, values_of};
 use crate::operation::{EraseVersion, RestoreDocument};
 use crate::place::{GAP, check_root, check_slot, delete_all};
+use crate::public::in_place;
+use crate::render::{Picture, PublicBlock};
 use crate::store::{
-    BLOCKS, DOCUMENTS, Draft, FACTS, PUBLIC_FILES, PUBLISHED, Source, VERSIONS, damaged, json_of,
-    missing,
+    BLOCKS, Block, DOCUMENTS, Draft, FACTS, FILES, PUBLIC_FILES, PUBLISHED, Source, Types,
+    VERSIONS, damaged, json_of, missing, text_of,
 };
+use crate::uses::{self, can_use_files, files_in};
 use crate::values;
 use crate::version::{Facts, Version, body, facts, id_of, live};
 
@@ -107,6 +110,8 @@ impl Batch {
             self.is_new(draft.id, revision);
         }
         let body = body(writer, &entry.sha256)?;
+        let mut files = Files::of(writer, body.media, &old)?;
+        let mut deleted = BTreeSet::new();
         let private: HashMap<u64, Map<String, Json>> =
             old.iter().map(|block| (block.id, block.settings.clone())).collect();
         // All old blocks go away first, and come back with the same id. So no step has a wrong tree.
@@ -120,6 +125,9 @@ impl Batch {
             let stored = self.types.named(writer, &block.kind)?;
             let settings = &stored.block.definition.settings;
             let mut values = known(settings, &block.settings);
+            files
+                .bring_back(writer, settings, &mut values)
+                .map_err(|error| in_place(error, &format!("block {}", block.id)))?;
             for setting in settings.iter().filter(|setting| setting.private) {
                 // A version has no private values, so the ones of the draft stay.
                 let kept = private.get(&block.id).and_then(|old| old.get(&setting.name));
@@ -140,7 +148,7 @@ impl Batch {
                 }
                 _ => check_root(&stored.block).map_err(context)?,
             }
-            let [_, (_, settings), (_, text)] = values_of(settings, &values, revision)?;
+            let [_, (_, json), (_, text)] = values_of(settings, &values, revision)?;
             let record = [
                 Value::Int(draft.id.cast_signed()),
                 block.parent.map_or(Value::Null, |parent| Value::Int(parent.cast_signed())),
@@ -148,16 +156,164 @@ impl Batch {
                 Value::Int(rank),
                 Value::Int(stored.id.cast_signed()),
                 Value::Int(revision.cast_signed()),
-                settings,
+                json,
                 text,
             ];
             writer.write_content(BLOCKS, |w| w.insert(BLOCKS, Some(block.id), &record))?;
+            if can_use_files(settings) {
+                uses::save(writer, block.id, &files_in(settings, &values), true)?;
+            }
+            let mut links = Vec::new();
+            values::references(settings, &values, &mut |kind, id| {
+                if kind == Kind::Document {
+                    links.push(id);
+                }
+            });
+            for id in links {
+                if Draft::find(writer, id)?.is_none_or(|draft| draft.path.is_none()) {
+                    deleted.insert(id);
+                }
+            }
             kinds.insert(block.id, stored.block);
         }
         self.touch(writer, draft.id)?;
         self.forget_count(draft.id);
-        Ok(json!({ "document": draft.id, "revision": revision, "blocks": body.blocks.len() }))
+        let mut answer =
+            json!({ "document": draft.id, "revision": revision, "blocks": body.blocks.len() });
+        if !files.changed.is_empty() {
+            answer["media"] = files.changed.into();
+        }
+        if !deleted.is_empty() {
+            // A publish is not possible before they come back, or before the links are gone.
+            answer["deleted_documents"] = deleted.into_iter().collect();
+        }
+        Ok(answer)
     }
+}
+
+/// The files of a published document on their way back into the draft.
+///
+/// Afterwards, each of them gives the same public file and the same text for `alt` as in the version. An
+/// editor can have deleted a file, or put another one into its record, so an id alone does not say this.
+struct Files {
+    /// By the ids in the version.
+    old: BTreeMap<u64, Picture>,
+    /// The files that the draft used before.
+    of_draft: BTreeSet<u64>,
+    /// The id in the version and now.
+    now: HashMap<u64, u64>,
+    /// The ids in the version and now, for each file whose record is new or another one.
+    changed: Map<String, Json>,
+}
+
+impl Files {
+    fn of(writer: &mut Writer<'_>, old: BTreeMap<u64, Picture>, blocks: &[Block]) -> Result<Self> {
+        let mut of_draft = BTreeSet::new();
+        if !old.is_empty() {
+            writer.check_read(FILES)?;
+            writer.check_read(PUBLIC_FILES)?;
+            for block in blocks {
+                of_draft.extend(uses::files_of(writer, block.id)?);
+            }
+        }
+        Ok(Self { old, of_draft, now: HashMap::new(), changed: Map::new() })
+    }
+
+    /// Makes sure that each file in the values is there, and changes the ids of the ones that are now in
+    /// another record. The values are the public ones.
+    fn bring_back(
+        &mut self,
+        writer: &mut Writer<'_>,
+        settings: &[Setting],
+        values: &mut Map<String, Json>,
+    ) -> Result<()> {
+        for id in files_in(settings, values) {
+            if self.now.contains_key(&id) {
+                continue;
+            }
+            let now = match self.old.get(&id) {
+                Some(old) => find_or_make(writer, id, old, &self.of_draft)?,
+                // It was no file for the type of that time.
+                None => uses::check_file(writer, id).map(|()| (id, false))?,
+            };
+            self.now.insert(id, now.0);
+            if now.1 || now.0 != id {
+                self.changed.insert(id.to_string(), now.0.into());
+            }
+        }
+        values::change_references(settings, values, &mut |kind, value| {
+            let now = value.as_u64().and_then(|id| self.now.get(&id));
+            if let Some(now) = now.filter(|_| kind != Kind::Document) {
+                *value = (*now).into();
+            }
+        });
+        Ok(())
+    }
+}
+
+/// The record for a public file, and whether it is a new one.
+fn find_or_make(
+    writer: &mut Writer<'_>,
+    id: u64,
+    old: &Picture,
+    others: &BTreeSet<u64>,
+) -> Result<(u64, bool)> {
+    for id in std::iter::once(&id).chain(others) {
+        if is_same(writer, *id, old)? {
+            return Ok((*id, false));
+        }
+    }
+    let public = id_of(writer, PUBLIC_FILES, &old.sha256)?;
+    let public = public.map(|id| writer.record(PUBLIC_FILES, id)).transpose()?.flatten();
+    let file = public.and_then(|values| values.into_iter().nth(2));
+    let file = file.ok_or_else(|| damaged("a public file is missing"))?;
+    let alt = if old.alt.is_empty() { Value::Null } else { Value::Str(old.alt.clone().into()) };
+    let free = writer.record(FILES, id)?.is_none().then_some(id);
+    let values = [Value::Null, file, alt];
+    let id = writer.write_content(FILES, |w| w.insert(FILES, free, &values))?;
+    Ok((id, true))
+}
+
+/// Returns `true` when a publish of this record gives this file. It reads no file.
+fn is_same(from: &mut impl Source, id: u64, public: &Picture) -> Result<bool> {
+    let Some(values) = from.record(FILES, id)? else { return Ok(false) };
+    let [_, Value::File(file), alt] = values.as_slice() else { return Ok(false) };
+    if text_of(alt).unwrap_or_default() != public.alt {
+        return Ok(false);
+    }
+    let sha256 = file.sha256_text();
+    if sha256 == public.sha256 {
+        return Ok(true);
+    }
+    let Some(known) = id_of(from, PUBLIC_FILES, &public.sha256)? else { return Ok(false) };
+    let known = from.record(PUBLIC_FILES, known)?.unwrap_or_default();
+    Ok(known.get(1).and_then(text_of) == Some(sha256))
+}
+
+/// The files of a draft whose record has another file or another `alt` now than in a version. It is for a
+/// client that can read the files, and empty for each other one.
+pub(crate) fn changed_files(
+    types: &mut Types,
+    from: &mut impl Source,
+    blocks: &[PublicBlock],
+    media: &BTreeMap<u64, Picture>,
+) -> Result<Vec<u64>> {
+    if media.is_empty() || from.check_read(FILES).is_err() || from.check_read(PUBLIC_FILES).is_err()
+    {
+        return Ok(Vec::new());
+    }
+    let mut files = BTreeSet::new();
+    for block in blocks {
+        let kind = types.named(from, &block.kind)?.block;
+        files.extend(files_in(&kind.definition.settings, &block.settings));
+    }
+    let mut changed = Vec::new();
+    for (id, old) in media.iter().filter(|(id, _)| files.contains(id)) {
+        if !is_same(from, *id, old)? {
+            changed.push(*id);
+        }
+    }
+    Ok(changed)
 }
 
 /// Deletes a record with its history.

@@ -50,7 +50,7 @@ impl Code {
     pub fn of(error: &InputError) -> Self {
         let status = match error.code {
             ErrorCode::NotAllowed | ErrorCode::OwnerOnly => StatusCode::FORBIDDEN,
-            ErrorCode::RecordNotFound => StatusCode::NOT_FOUND,
+            ErrorCode::RecordNotFound | ErrorCode::NoContent => StatusCode::NOT_FOUND,
             ErrorCode::IdExists
             | ErrorCode::NotUnique
             | ErrorCode::BrokenLink
@@ -58,6 +58,8 @@ impl Code {
             | ErrorCode::RolesCanUse
             | ErrorCode::NameRetired
             | ErrorCode::NoteExists
+            | ErrorCode::ContentExists
+            | ErrorCode::ContentIsOld
             | ErrorCode::SavedAnswerUnavailable => StatusCode::CONFLICT,
             ErrorCode::Required
             | ErrorCode::CheckFailed

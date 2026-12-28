@@ -277,7 +277,9 @@ fn the_guide_shows_what_the_command_does() {
         .skip(1)
         .map(|rest| serde_json::from_str(rest.split("\n```").next().unwrap()).unwrap())
         .collect();
-    let [types, page, change, into_box] = &examples[..] else { panic!("{}", examples.len()) };
+    let [types, page, change, into_box, links, remove] = &examples[..] else {
+        panic!("{}", examples.len())
+    };
     write(&dir, types, false);
     write(&dir, page, false);
     let outline = || {
@@ -348,4 +350,30 @@ fn the_guide_shows_what_the_command_does() {
     ] {
         run(&dir, &["content", "read", "a.honk", &more.to_string()]);
     }
+
+    // Two pages that link to each other, and one that leaves the site with the link to it.
+    let linked = json!({ "op": "set_type", "name": "linked", "definition": {
+        "document": true, "settings": [{ "name": "next", "type": "document" }] } });
+    write(&dir, &json!([linked]), false);
+    let links = links.to_string().replace("\"page\"", "\"linked\"");
+    let done = write(&dir, &serde_json::from_str(&links).unwrap(), false);
+    let id = |i: usize| done["content"][i]["document"].as_u64().unwrap();
+    let (one, two, start) = (id(0), id(1), &done["content"][0]["names"]["start"]);
+    let live = publish(&dir, &[one, two], Some(1));
+    let cut = json!({ "op": "set_block", "block": start, "seen": 1, "settings": { "next": null } });
+    write(&dir, &json!([cut]), false);
+    let mut remove = remove[0].clone();
+    (remove["documents"], remove["remove"]) = (json!([one]), json!([two]));
+    remove["expected"] = live.into();
+    let dry = write(&dir, &json!([remove]), true);
+    assert!(dry.to_string().contains("\"still_in\":[2]"), "{dry}");
+    remove["sha256"] = dry["content"][0]["sha256"].clone();
+    write(&dir, &json!([remove]), false);
+
+    let (_, uses) = guide.split_once("```text\ncontent_uses").unwrap();
+    let uses = uses.split("\n```").next().unwrap().replace('7', "1");
+    let answer = run(&dir, &["query", "a.honk", &format!("content_uses{uses}")]);
+    assert!(answer.contains("\"index\""), "{answer}");
+    let upgraded = run(&dir, &["content", "upgrade", "a.honk", "--dry-run"]);
+    assert!(upgraded.contains("\"blocks\":0"), "{upgraded}");
 }

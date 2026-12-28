@@ -184,6 +184,9 @@ fn requests() -> Vec<(&'static str, &'static str, String)> {
         json!({ "op": "add_document", "path": "new", "block": { "type": "page" } }),
         json!({ "op": "delete_block", "block": 1, "seen": 1 }),
         json!({ "op": "erase_version", "version": 1 }),
+        json!({ "op": "create_content" }),
+        json!({ "op": "upgrade_content" }),
+        json!({ "op": "publish", "remove": [1], "expected": null }),
         json!({ "op": "insert", "collection": "content_media", "record": { "name": "a" } }),
     ] {
         for is_dry in [true, false] {

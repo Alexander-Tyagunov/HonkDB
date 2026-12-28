@@ -16,6 +16,10 @@ const MAX_ITEMS: usize = 1000;
 /// The largest number, so that each program can read it without a loss.
 const MAX_NUMBER: f64 = 9_007_199_254_740_991.0;
 
+/// For a value that is no document.
+pub(crate) const DOCUMENT_HINT: &str =
+    "write its id, or the name that an earlier add_document of this request gave with \"as\"";
+
 /// Looks for the picture or the document with an id. It gets the setting, because that says which ones
 /// are permitted.
 pub(crate) type Look<'a> = dyn FnMut(&Setting, u64) -> Result<(), InputError> + 'a;
@@ -114,6 +118,9 @@ pub(crate) fn check_value(
         Kind::Length => atom(atoms::length, "write it as 1.5rem, 20px or 50%"),
         Kind::Media | Kind::File | Kind::Document => {
             let Some(id) = value.as_u64().filter(|id| *id > 0) else {
+                if setting.kind == Kind::Document {
+                    return refuse(DOCUMENT_HINT);
+                }
                 return refuse(&format!("write the id of the {}", setting.kind.name()));
             };
             look(setting, id)?;
@@ -199,6 +206,30 @@ pub(crate) fn references(
             Kind::List => {
                 for item in value.as_array().into_iter().flatten().filter_map(Json::as_object) {
                     references(&setting.items, item, visit);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Lets `visit` change each picture and each document in the values, before a check of them. A value can
+/// still have a wrong form, and stays then.
+pub(crate) fn change_references(
+    settings: &[Setting],
+    values: &mut Map<String, Json>,
+    visit: &mut dyn FnMut(Kind, &mut Json),
+) {
+    for setting in settings {
+        let Some(value) = values.get_mut(&setting.name) else { continue };
+        match setting.kind {
+            Kind::Media | Kind::File | Kind::Document => visit(setting.kind, value),
+            Kind::Rich => rich::change_links(value, &mut |link| visit(Kind::Document, link)),
+            Kind::List => {
+                for item in value.as_array_mut().into_iter().flatten() {
+                    if let Some(item) = item.as_object_mut() {
+                        change_references(&setting.items, item, visit);
+                    }
                 }
             }
             _ => {}

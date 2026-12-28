@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use honk_core::{
-    Database, ErrorCode, Field, File, InputError, Protection, QueryOptions, Result, Snapshot, Type,
-    Value, Values, Writer, cut,
+    CONTENT_BLOCKS, CONTENT_USES, Database, ErrorCode, Field, File, InputError, Protection,
+    QueryOptions, Result, Snapshot, Type, Value, Values, Writer, cut,
 };
 use serde_json::{Map, Value as Json};
 
@@ -19,9 +19,11 @@ pub const TYPES: &str = "content_types";
 /// The documents. A deleted one stays without a path, so its revision never starts again.
 pub const DOCUMENTS: &str = "content_documents";
 /// The blocks of the drafts.
-pub const BLOCKS: &str = "content_blocks";
+pub const BLOCKS: &str = CONTENT_BLOCKS;
 /// The pictures and fonts for the editors. Its records are normal ones.
 pub const FILES: &str = "content_media";
+/// The files that the blocks of the drafts use, see [`crate::uses`].
+pub const USES: &str = CONTENT_USES;
 /// The published documents and types, by their SHA-256.
 pub const PUBLISHED: &str = "content_published";
 /// A few numbers about each published document. A publish looks at the ones of the whole site, and does
@@ -59,7 +61,7 @@ fn unique(name: &str) -> Field {
     Field { unique: true, ..text(name) }
 }
 
-fn collections() -> [(&'static str, Vec<Field>); 9] {
+fn collections() -> [(&'static str, Vec<Field>); 10] {
     let site = vec![link("live", VERSIONS)];
     [
         (TYPES, vec![unique("name"), text("sha256"), json("definition")]),
@@ -78,6 +80,7 @@ fn collections() -> [(&'static str, Vec<Field>); 9] {
             ],
         ),
         (FILES, vec![unique("name"), Field::new("file", Type::File), text("alt")]),
+        (USES, uses()),
         (PUBLISHED, vec![unique("sha256"), json("body")]),
         (FACTS, vec![unique("sha256"), json("facts")]),
         (
@@ -105,10 +108,22 @@ fn collections() -> [(&'static str, Vec<Field>); 9] {
     ]
 }
 
+fn uses() -> Vec<Field> {
+    vec![link("block", BLOCKS), link("media", FILES)]
+}
+
+/// Adds the one collection that the content of HonkDB 0.3.0 does not have.
+pub(crate) fn create_uses(writer: &mut Writer<'_>) -> Result<()> {
+    writer.create_content(USES, uses(), Protection::Records)
+}
+
 /// Makes the collections of the content. Only the owner can do it.
 pub fn create(writer: &mut Writer<'_>) -> Result<()> {
+    // Another client does not learn if there is content.
+    writer.check_content_owner()?;
     if writer.catalog().has_content() {
-        return Err(InputError::new("the database has website content already").into());
+        let error = InputError::new("the database has website content already");
+        return Err(error.code(ErrorCode::ContentExists).into());
     }
     for (name, fields) in collections() {
         let protection = if name == FILES { Protection::Schema } else { Protection::Records };

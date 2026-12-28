@@ -878,10 +878,10 @@ components:
                 "400": [invalid_request, invalid_query, invalid_input, invalid_value, unknown_name, same_name]
                 "401": [unauthorized]
                 "403": [forbidden, not_allowed, owner_only, wrong_signature]
-                "404": [not_found, record_not_found]
+                "404": [not_found, record_not_found, no_content]
                 "405": [method_not_allowed]
                 "408": [request_timeout]
-                "409": [id_exists, not_unique, broken_link, backup_running, no_backup_dir, no_views, already_used, role_in_use, cursor_expired, key_reused, record_changed, note_exists, roles_can_use, name_retired, saved_answer_unavailable]
+                "409": [id_exists, not_unique, broken_link, backup_running, no_backup_dir, no_views, content_exists, content_is_old, already_used, role_in_use, cursor_expired, key_reused, record_changed, note_exists, roles_can_use, name_retired, saved_answer_unavailable]
                 "413": [request_too_large]
                 "421": [wrong_host]
                 "422": [required, check_failed, query_too_large, query_timeout, result_too_large, write_too_large, too_many_renames]
@@ -1233,6 +1233,12 @@ components:
           properties:
             op: { const: create_content }
         - type: object
+          description: Adds what the content of HonkDB 0.3.0 does not have. Only for the role admin
+          additionalProperties: false
+          required: [op]
+          properties:
+            op: { const: upgrade_content }
+        - type: object
           additionalProperties: false
           required: [op, name, definition]
           properties:
@@ -1254,6 +1260,7 @@ components:
             op: { const: add_document }
             path: { type: string, description: "Such as blog/first, or index for the first page" }
             block: { $ref: "#/components/schemas/NewBlock" }
+            as: { type: [string, "null"], description: A name for the later operations of the same request. A document setting and a link can have it in place of an id }
         - type: object
           additionalProperties: false
           required: [op, document, path, seen]
@@ -1309,10 +1316,11 @@ components:
             seen: { type: [integer, "null"], description: The revision that the client read. A deleted document does not need it }
         - type: object
           additionalProperties: false
-          required: [op, documents, expected]
+          required: [op, expected]
           properties:
             op: { const: publish }
-            documents: { type: array, items: { type: integer } }
+            documents: { type: array, items: { type: integer }, description: The documents that go out }
+            remove: { type: array, items: { type: integer }, description: The documents that leave the site. Their drafts stay }
             expected: { type: [integer, "null"], description: "The version that visitors see now, or null for none" }
             sha256: { type: [string, "null"], description: From the answer of a dry run. Only a dry run can be without it }
             label: { type: [string, "null"] }

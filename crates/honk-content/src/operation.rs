@@ -56,6 +56,9 @@ pub struct NewBlock {
 pub struct AddDocument {
     /// Its place on the site, such as `blog/first`, or `index` for the first page.
     pub path: String,
+    /// A name for later operations of the request: a setting can have it in place of the id.
+    #[serde(default, rename = "as")]
+    pub name: Option<String>,
     /// The first block. Its type must be one for documents.
     pub block: NewBlock,
 }
@@ -166,7 +169,11 @@ pub struct RestoreDocument {
 pub struct Publish {
     /// The ids of the documents that go out. All others stay as visitors see them now. A deleted
     /// document goes away.
+    #[serde(default)]
     pub documents: Vec<u64>,
+    /// The ids of the documents that leave the site. Their drafts stay as they are.
+    #[serde(default)]
+    pub remove: Vec<u64>,
     /// The id of the version that visitors see now, or null for the first one.
     pub expected: Option<u64>,
     /// The SHA-256 of the new version, from a dry run. Without it, only a dry run is possible.
