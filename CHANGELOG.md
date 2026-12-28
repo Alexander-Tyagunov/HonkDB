@@ -8,6 +8,13 @@ program never writes a file that it does not know, and `honk upgrade` keeps the 
 
 ## 0.3.0
 
+New for the installation:
+
+- [Docker for local development](docs/docker.md): the image `ghcr.io/alexander-tyagunov/honkdb` starts the server with one command and has a health check. It has the
+  program of the release 0.3.0. An image that you built before starts in another way: its command `serve` is now `start`, without an address.
+- The maintainer of the Debian package is HonkDB, with the address `security@honkdb.com`.
+- The guide for [live views](docs/live-views.md) closes `ssh -R` for the key of a reader. Who used the earlier guide should add this step.
+
 New in HonkQuery:
 
 - `matches` tests a complete text with a regular expression: `code matches "[A-Z]{2}-\d+"`. It works in queries, checks, calculated fields,

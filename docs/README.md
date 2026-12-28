@@ -9,6 +9,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 
 - [Start](start.md): install, import two tables, ask the first questions and connect an agent.
 - [Install](install.md): the app on a Mac, and the server as a service on Ubuntu and Debian.
+- [Docker for local development](docker.md): start the server on your own computer with one command, and connect your program.
 - [First steps in the web app](web-start.md): look at records, change them, import a file and ask a question in the browser.
 
 ## Use

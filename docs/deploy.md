@@ -327,7 +327,8 @@ more processors. Many clients share a commit, and need this less. These numbers 
 | The services for the backup and the key, each with its own user | in containers with Ubuntu 22.04 and 24.04. The key **did not run** on a machine in a cloud |
 | The package of now with a separate data disk, the backup with its own user and the upload with `gcloud`, a restore from the bucket, a restart and a hard reset | on Google Cloud on 27 December 2026: Debian 12 on ARM, `n4a-standard-2`, the same sample shop. A script did the steps, and not a person with this guide |
 | The port for live views | on Google Cloud on 27 December 2026: Debian 12 on ARM, `n4a-standard-1`, with a second machine as the reader, also with TLS and after a restart. The tests of attacks ran in a container with Debian 12 on this machine, and in one with Ubuntu 24.04 on x86-64. A load balancer **did not run** |
-| A token over SSH in step 3, and an update to a newer build | **Did not run** in this form |
+| The one command for Google Cloud, people and apps with their rights, `ssh://HOST`, website content, live views through a tunnel, the Web view with its users, a restore, a hard reset, and an update with step 7 and the way back | on Google Cloud on 28 December 2026: Debian 12 on ARM, `n4a-standard-1`, the same sample shop. A script did the steps |
+| A token over SSH in step 3 | **Did not run** in this form |
 | TLS and a new certificate | Tests with a certificate made for the test. **Certbot did not run** |
 | Step 8 | The two last parts, which delete the old copies and the key, **did not run**, and no secret store of a cloud was used |
 | AWS and Azure | **Nothing of these guides ran there.** The commands were compared with the official documents that each guide links |
