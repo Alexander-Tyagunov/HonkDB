@@ -108,11 +108,11 @@ The port sends finished pages and knows no user. Choose one way:
 ### A tunnel for some people
 
 Nothing is open to the internet. Each reader needs a key of SSH that can open only this port, for a user without a shell. In this example, the user is
-`views`. First permit this user only connections **to** the machine. Without this step, the key of a reader can also open a port on the machine, with
+`views`. First permit this user only connections **to** the machine, and no socket files. Without this step, the key of a reader can also open a port on the machine, with
 `ssh -R`. While the server is stopped, this can be the port of the database, and programs on the machine would then send their tokens to the reader:
 
 ```bash
-printf 'Match User views\n    AllowTcpForwarding local\n' | sudo tee /etc/ssh/sshd_config.d/60-honk-views.conf && sudo sshd -t && sudo systemctl reload ssh
+printf 'Match User views\n    AllowTcpForwarding local\n    AllowStreamLocalForwarding no\n' | sudo tee /etc/ssh/sshd_config.d/60-honk-views.conf && sudo sshd -t && sudo systemctl reload ssh
 ```
 
 Then write this line into the `authorized_keys` of the user, one for each reader:
