@@ -148,12 +148,14 @@ says what is proven about the search and what we only measured.
   [Live views](https://honkdb.com/docs/live-views).
 - **Website content** keeps the pages, pictures and versions of a website, and writes the site to a folder. The form of
   this part can still change. See [Website content](https://honkdb.com/docs/website).
-- **With Docker**, one container of the [public image](https://ghcr.io/alexander-tyagunov/honkdb) serves a database
-  while you develop on your computer. There is no default password, and the guide shows how to make a token. For real
-  use, install the Linux package as a service. See [Docker for local development](https://honkdb.com/docs/docker).
+- **With Docker**, one container serves a database while you develop on your computer. The image is on
+  [Docker Hub](https://hub.docker.com/r/alextyagunov/honkdb), and the same image is on GitHub as
+  [`ghcr.io/alexander-tyagunov/honkdb`](https://ghcr.io/alexander-tyagunov/honkdb). There is no default password, and
+  the guide shows how to make a token. For real use, install the Linux package as a service. See
+  [Docker for local development](https://honkdb.com/docs/docker).
 
   ```bash
-  docker run -d --name honk -p 127.0.0.1:7600:7600 -v honk:/data ghcr.io/alexander-tyagunov/honkdb
+  docker run -d --name honk -p 127.0.0.1:7600:7600 -v honk:/data alextyagunov/honkdb
   ```
 
 - **In a cloud**, there are guides for [Google Cloud](https://honkdb.com/docs/deploy-gcp),
