@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use eframe::egui::{Align, Frame, Label, Layout, Margin, RichText, Ui};
 use egui_phosphor::regular as icon;
-use honk_core::{Note, Recall, Vector};
+use honk_core::{Note, NoteRight, Recall, Vector};
 
 use crate::app::Action;
 use crate::cited::{plain, plain_line};
@@ -93,6 +93,10 @@ impl RecordNotes {
     ) {
         // It reads the notes of a file only.
         let Some(file) = snapshot.file() else { return };
+        let right = snapshot.note_right();
+        if right == NoteRight::None {
+            return;
+        }
         // A note cannot be about another note.
         if snapshot.catalog().collection(collection).is_ok_and(|of| of.memory) {
             return;
@@ -143,7 +147,9 @@ impl RecordNotes {
         }
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
-            if button(ui, icon::PLUS, "Add a note", Look::Quiet).clicked() {
+            if right == NoteRight::Write
+                && button(ui, icon::PLUS, "Add a note", Look::Quiet).clicked()
+            {
                 let about = About { collection: Some(collection.into()), record: Some((id, name)) };
                 actions.push(Action::WriteNote(Box::new(NoteForm::new(about))));
             }
@@ -171,7 +177,9 @@ fn show_short(ui: &mut Ui, it: &Note, snapshot: &Snapshot, actions: &mut Vec<Act
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let hint = format!("Correct {}", plain_line(&start_of(&it.topic, 60)));
-                if icon_button(ui, icon::PENCIL_SIMPLE, &hint).clicked() {
+                if snapshot.note_right() == NoteRight::Write
+                    && icon_button(ui, icon::PENCIL_SIMPLE, &hint).clicked()
+                {
                     let form = NoteForm::correct(it, snapshot);
                     actions.push(Action::WriteNote(Box::new(form)));
                 }

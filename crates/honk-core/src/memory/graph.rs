@@ -10,12 +10,23 @@ use super::head::Head;
 use super::recall::links_to_show;
 use crate::database::damaged_schema;
 use crate::query::Deadline;
-use crate::{Result, Snapshot, keys};
+use crate::{NoteRight, Result, Snapshot, keys};
 
 /// The most notes of one page.
 const MAX_PAGE: usize = 1_000;
 
 impl Snapshot {
+    /// What the client can do with the notes. The owner of a database without a memory can write, because
+    /// the first note makes the memory.
+    pub fn note_right(&self) -> NoteRight {
+        match &self.limits {
+            Some(limits) if limits.memory.is_none() => NoteRight::None,
+            Some(_) if self.can_remember() => NoteRight::Write,
+            Some(_) => NoteRight::Read,
+            None => self.catalog().notes,
+        }
+    }
+
     /// The next notes after the id `after`, in the order of the ids and for each space. The client gets
     /// the same notes as from [`Snapshot::recall`], and only links and records that it can get. An empty
     /// page is the end.

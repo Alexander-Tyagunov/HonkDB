@@ -142,7 +142,8 @@ fn show_thing(ui: &mut Ui, node: usize, graph: &Graph, snapshot: &Snapshot) -> O
     if let Some(note) = graph.note(node) {
         show_note(ui, note, snapshot);
         ui.add_space(8.0);
-        let correct = button(ui, icon::PENCIL_SIMPLE, "Correct", Button::Quiet).clicked();
+        let correct = snapshot.note_right() == NoteRight::Write
+            && button(ui, icon::PENCIL_SIMPLE, "Correct", Button::Quiet).clicked();
         return correct.then(|| Action::WriteNote(Box::new(NoteForm::correct(note, snapshot))));
     }
     let Some(collection) = &it.collection else {

@@ -13,7 +13,7 @@ use eframe::egui::{
     vec2,
 };
 use egui_phosphor::regular as icon;
-use honk_core::{Note, Recall};
+use honk_core::{Note, NoteRight, Recall};
 
 use crate::app::Action;
 use crate::cited::plain_line;
@@ -188,6 +188,11 @@ impl Knowledge {
     }
 
     pub fn show(&mut self, ui: &mut Ui, db: &Database, snapshot: &Snapshot) -> Option<Action> {
+        if snapshot.note_right() == NoteRight::None {
+            *self = Self::default();
+            ui.label("You do not have the right to read the notes of agents here.");
+            return None;
+        }
         self.load(ui, db);
         let mut action = None;
         ui.horizontal(|ui| {
@@ -200,7 +205,8 @@ impl Knowledge {
             let forms = [(Form::Graph, "", "Graph"), (Form::List, "", "List")];
             tabs(ui, "knowledge", &forms, &mut self.form);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if button(ui, icon::PLUS, "Add a note", Button::Quiet).clicked() {
+                let can_write = snapshot.note_right() == NoteRight::Write;
+                if can_write && button(ui, icon::PLUS, "Add a note", Button::Quiet).clicked() {
                     let node = self.selected.zip(self.graph.as_ref());
                     let about = node.and_then(|(node, graph)| about_of(graph, node, snapshot));
                     let form = NoteForm::new(about.unwrap_or_default());

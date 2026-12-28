@@ -1,10 +1,13 @@
 //! The graph and the list of the knowledge.
 
-use honk_core::{Access, By, NewNote, Recall, RecordRef, Role as DbRole, Timestamp};
+use honk_core::{
+    Access, By, NewNote, NoteRight, Recall, RecordRef, Role as DbRole, Sight, Timestamp,
+};
 
 use super::*;
-use crate::data::Snapshot;
-use crate::notes::{NoteForm, Spot, vector_of};
+use crate::data::{Database as AppDatabase, Snapshot};
+use crate::knowledge::Knowledge;
+use crate::notes::{NoteForm, RecordNotes, Spot, vector_of};
 
 mod sample;
 use sample::learn;
@@ -283,6 +286,31 @@ fn a_correction_saves_only_what_the_person_saw() {
     let now = find();
     assert_eq!((now.version, now.space.as_deref()), (2, Some("berlin")));
     assert_eq!((now.role.as_str(), now.until), ("admin", until));
+}
+
+/// The app opens a file as its owner today. The parts follow the right for the day when it does not.
+#[test]
+fn a_person_without_the_right_sees_no_notes_and_no_button() {
+    let mut shop = Shop::new("knowledge-right");
+    let db = shop.ui.state_mut().workspace().database().clone();
+    db.change(|writer| writer.remember(&note_about(3, "habit"), true).map(|_| ())).unwrap();
+    let see = |notes: NoteRight| {
+        let sight = Sight { access: None, notes };
+        let snapshot = Snapshot::File(db.read_for(&sight).unwrap().into());
+        let (mut own, mut all) = (RecordNotes::default(), Knowledge::default());
+        let app_db = AppDatabase::from(db.clone());
+        let mut ui = Harness::builder().with_size([900.0, 900.0]).build_ui(|ui| {
+            theme::install(ui.ctx());
+            own.show(ui, &snapshot, ("customers", 3, "Finn".into()), &mut Vec::new());
+            all.show(ui, &app_db, &snapshot);
+        });
+        ui.run_steps(3);
+        let count = |name: &str| ui.query_all_by_label_contains(name).count();
+        [count("habit: pays"), count("Correct habit"), count("Add a note"), count("Knowledge")]
+    };
+    assert_eq!(see(NoteRight::Write), [1, 1, 2, 1]);
+    assert_eq!(see(NoteRight::Read), [1, 0, 0, 1]);
+    assert_eq!(see(NoteRight::None), [0, 0, 0, 0]);
 }
 
 /// The memory keeps the notes of a role apart, so the owner cannot replace one.

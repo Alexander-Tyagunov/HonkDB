@@ -6,7 +6,7 @@ mod common;
 #[path = "common/notes.rs"]
 mod notes;
 
-use honk_core::{Database, NewNote, Note, Recall, RecordRef, Timestamp, Value};
+use honk_core::{Database, NewNote, Note, NoteRight, Recall, RecordRef, Sight, Timestamp, Value};
 use notes::*;
 
 /// All notes of a client, two in each page.
@@ -82,6 +82,39 @@ fn a_client_gets_the_same_notes_and_links_as_from_a_recall() {
         notes.find(|note| note.topic == "ours").map(|note| note.cites.len())
     };
     assert_eq!((cited(OWNER), cited(SHOP)), (Some(2), Some(1)));
+}
+
+/// The right to the notes is separate from the one to the records.
+#[test]
+fn a_client_without_the_right_to_the_notes_gets_none() {
+    let test = shop("memory-graph-right");
+    let db = &test.db;
+    let order = db
+        .change(|writer| writer.insert("orders", None, &[Value::Decimal("5".parse().unwrap())]))
+        .unwrap();
+    OWNER.remember(db, NewNote { record: Some(order), ..about("orders", "a", "b") }).unwrap();
+    let empty = common::TestDb::new("memory-graph-right-none");
+    for notes in [NoteRight::None, NoteRight::Read, NoteRight::Write] {
+        let sight = Sight { access: None, notes };
+        assert_eq!(empty.db.read_for(&sight).unwrap().note_right(), notes);
+    }
+    let see = |client: Client, notes| {
+        let sight = Sight { access: client.access(), notes };
+        let snapshot = db.read_for(&sight).unwrap();
+        let count = snapshot.count_notes("orders", &[order], true, None).unwrap()[0];
+        assert_eq!(snapshot.notes(None, 10, true, None).unwrap().len(), count as usize);
+        (snapshot.note_right(), count)
+    };
+    assert_eq!(see(OWNER, NoteRight::Write), (NoteRight::Write, 1));
+    assert_eq!(see(OWNER, NoteRight::Read), (NoteRight::Read, 1));
+    assert_eq!(see(OWNER, NoteRight::None), (NoteRight::None, 0));
+    // The rule of a role decides, and not the value of the client.
+    let blind = Client("blind", Some("blind"), false);
+    for notes in [NoteRight::None, NoteRight::Read, NoteRight::Write] {
+        assert_eq!(see(SHOP, notes), (NoteRight::Write, 1));
+        assert_eq!(see(GUEST, notes), (NoteRight::Read, 1));
+        assert_eq!(see(blind, notes), (NoteRight::None, 0));
+    }
 }
 
 #[test]

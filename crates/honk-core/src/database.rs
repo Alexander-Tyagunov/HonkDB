@@ -341,11 +341,10 @@ impl Snapshot {
         if notes == NoteRight::Write {
             return;
         }
-        if notes == NoteRight::Read {
-            Arc::make_mut(&mut self.catalog).notes = notes;
-            return;
-        }
-        let Some(memory) = self.catalog.memory().cloned() else { return };
+        let memory = self.catalog.memory().cloned();
+        // Also without a memory, because the first note of a client with the right makes it.
+        Arc::make_mut(&mut self.catalog).notes = notes;
+        let Some(memory) = memory.filter(|_| notes == NoteRight::None) else { return };
         Arc::make_mut(&mut self.catalog).collections.retain(|collection| !collection.memory);
         self.hidden = Some(memory);
     }

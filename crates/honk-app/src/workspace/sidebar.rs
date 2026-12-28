@@ -4,6 +4,8 @@ use eframe::egui::{Align2, FontId, Popup, Role, Sense, Ui, UiBuilder, WidgetInfo
 use egui_phosphor::regular as icon;
 
 use super::{View, Workspace};
+use honk_core::NoteRight;
+
 use crate::app::Action;
 use crate::command::Command;
 use crate::data::Snapshot;
@@ -42,7 +44,9 @@ impl Workspace {
             {
                 self.view = View::Import;
             }
-            if is_file && nav(ui, icon::GRAPH, "Knowledge", "", self.view == View::Knowledge) {
+            let can_read_notes = snapshot.note_right() != NoteRight::None;
+            if can_read_notes && nav(ui, icon::GRAPH, "Knowledge", "", self.view == View::Knowledge)
+            {
                 self.view = View::Knowledge;
             }
             let is_history = self.view == View::History;
