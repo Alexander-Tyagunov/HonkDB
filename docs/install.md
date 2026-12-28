@@ -164,7 +164,7 @@ a new user could get the number of an old one, and with it the files.
 **Run each `honk` command on this database as the user `honkdb`: `sudo -u honkdb honk ...`, and never
 `sudo honk ...`.** A file that `root` writes belongs to `root`, and the server cannot open it:
 
-- After `token add`, the server refuses every token with 401.
+- After `user add`, the server refuses every token with 401.
 - After `restore --replace`, the server cannot open the database.
 
 If this happened, give the files back. The server then reads the tokens again by itself. After a restore, also run
