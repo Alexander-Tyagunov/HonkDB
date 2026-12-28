@@ -231,7 +231,7 @@ A copy of `DB.users` from an earlier time brings back removed users.
 ### The start page of the Web view
 
 `honk web-view` with one or more databases starts one process for each database, with its own web app. The command itself opens no database. It has the
-start page, with its own origin, and it is the only one that knows the password.
+start page, with its own origin, and it is the only one that knows the password of the start.
 
 - **One sign-in, and one session for each database.** The start page gives the page of a database a code, and only the process of this database can
   use it. The code has 256 random bits, works one time and for 30 seconds, and only in the tab that asked: that tab holds a secret, and the
@@ -249,6 +249,16 @@ start page, with its own origin, and it is the only one that knows the password.
 - **Only the start page changes users.** The page of a database shows data that others wrote, and it has no request for this. It can only lead to the list of the
   users, where the person makes each change. The process of a database gives its roles and collections to the start page, and never sees a
   new token or one-time password.
+- **Only the start page asks for the password of the key ring**, one time for each sign-in. It keeps no password: it keeps the tokens of the databases in this
+  command until the sign-out or the end of the time, and no page gets one. A wrong password counts, and all programs of the computer wait together.
+- **Each process gets only the token of its own database**, with the first session, over its pipe. Before this, it has a connection and no token. An entry of the key ring
+  that changed after the start is refused.
+- **The pages of an admin have no more rights than `write`.** Each process sends `Honk-Most: write` with the requests of its pages, and the server treats the admin as a writer: no
+  purge, no backup, no list of the users, also with a good signature.
+  **Limit:** this is against a page that does something wrong, and not against a program that runs in the process. Such a program has the token and can leave out the header. It can then purge
+  and make a backup, but it cannot change users, roles, triggers or scheduled actions, because it has no key for a signature.
+- **A change of the users of a server needs the password again**, each time. The start page opens the key for the signature for this change and drops it after it. It talks to the server
+  itself, and the process of the database does not see the change.
 - **No page makes, changes or removes an admin.** Only `honk user` does this. The start page looks at the role just before each change, and not in one step with
   it, so a change of the same user by an admin in that moment can come between. A new role of the start page never replaces one that is there.
 - **Limit: a sign-in at the start page can add a user with `write`.** Who has this session can already read and change each database of the command. The new user

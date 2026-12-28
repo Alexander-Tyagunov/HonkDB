@@ -6,7 +6,6 @@
 //!
 //! An admin is out of reach here: only the command makes, changes or removes one.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,12 +16,13 @@ use serde_json::json;
 use tokio::sync::oneshot;
 
 use super::message::{Down, Found, Up};
-use super::{Home, stopped};
-use crate::users::orders::{Order, list};
+use super::page::{Home, Way, stopped};
+use crate::users::orders::{Order, Shown, list};
 use crate::users::{Grant, Role};
 use crate::web::api::{broken, not_valid, parse};
 use crate::web::databases::shown;
 use crate::web::route::{Reply, Step};
+use crate::web::secret::Password;
 
 /// A new role waits for the other writers of the database.
 const ANSWER_TIME: Duration = Duration::from_secs(30);
@@ -58,16 +58,23 @@ impl Asks {
 
 impl Home {
     /// The users of a database, and what a new one can get.
-    pub(super) async fn users(self: &Arc<Self>, body: &[u8]) -> Step<Reply> {
+    pub(super) async fn users(self: &Arc<Self>, id: &str, body: &[u8]) -> Step<Reply> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Args {
             database: usize,
         }
         let Args { database } = parse(body)?;
-        let file = self.file(database)?;
-        let found = self.roles(database).await?;
-        let users = blocking(move || list(&file)).await?;
+        let way = self.way(database)?;
+        let is_joined = matches!(way, Way::Joined(_));
+        let (found, users) = match way {
+            Way::File(file) => (self.roles(database).await?, blocking(move || list(&file)).await?),
+            Way::Joined(joined) => {
+                let token = self.token(id, database)?;
+                tokio::try_join!(joined.found(&token), joined.users(&token))?
+            }
+            Way::Token => return Err(only_a_token()),
+        };
         let roles: Vec<_> = found
             .roles
             .iter()
@@ -75,6 +82,7 @@ impl Home {
             .collect();
         Ok(Reply::json(&json!({
             "users": users, "roles": roles, "collections": found.collections, "memory": found.memory,
+            "wants_password": is_joined,
         })))
     }
 
@@ -85,14 +93,24 @@ impl Home {
         struct Args {
             database: usize,
             order: Order,
+            /// The password of the key ring, for a database from it.
+            password: Option<Password>,
         }
-        let Args { database, order } = parse(body)?;
-        let file = self.file(database)?;
+        let Args { database, order, password } = parse(body)?;
+        let way = self.way(database)?;
         if let Order::Add { role, .. } | Order::Change { role: Some(role), .. } = &order
             && Grant::parse(role) == Grant::All(Role::Admin)
         {
             return Err(only_by_command());
         }
+        let file = match way {
+            Way::File(file) => file,
+            Way::Joined(joined) => {
+                let done = self.change_there(&joined, &order, password).await?;
+                return Ok(Reply::json(&json!(done)));
+            }
+            Way::Token => return Err(only_a_token()),
+        };
         if let Some(role) = order.database_role() {
             let found = self.roles(database).await?.roles;
             if !found.iter().any(|one| one.name == role && !one.is_broken) {
@@ -100,14 +118,12 @@ impl Home {
             }
         }
         let done = blocking(move || {
-            let users = list(&file)?;
-            let user = users.iter().find(|user| user.name.eq_ignore_ascii_case(order.name()));
-            if user.is_some_and(|user| user.role == Some(Role::Admin)) {
-                return Ok(None);
+            if let Err(refusal) = refuse_admin(&order, &list(&file)?) {
+                return Ok(Err(refusal));
             }
-            order.run(&file).map(Some)
+            order.run(&file).map(Ok)
         });
-        let done = done.await?.ok_or_else(only_by_command)?;
+        let done = done.await??;
         Ok(Reply::json(&json!(done)))
     }
 
@@ -119,9 +135,17 @@ impl Home {
             database: usize,
             name: String,
             rule: String,
+            password: Option<Password>,
         }
-        let Args { database, name, rule } = parse(body)?;
-        self.file(database)?;
+        let Args { database, name, rule, password } = parse(body)?;
+        match self.way(database)? {
+            Way::File(_) => {}
+            Way::Joined(joined) => {
+                self.add_role_there(&joined, (&name, &rule), password).await?;
+                return Ok(Reply::json(&json!({ "added": true })));
+            }
+            Way::Token => return Err(only_a_token()),
+        }
         match self.ask(database, |ask| Down::AddRole { ask, name, rule }).await? {
             Up::RoleAdded { done: Ok(()), .. } => Ok(Reply::json(&json!({ "added": true }))),
             Up::RoleAdded { done: Err(reason), .. } => Err(refused(&shown(&reason))),
@@ -129,12 +153,13 @@ impl Home {
         }
     }
 
-    fn file(&self, database: usize) -> Step<PathBuf> {
+    fn way(&self, database: usize) -> Step<Way> {
         let state = self.lock().0;
         let database = state.databases.get(database).ok_or_else(not_valid)?;
-        let message =
-            "This database is on another computer. Use the command honk user for its users.";
-        database.file.clone().ok_or_else(|| refused(message))
+        if database.out.is_none() {
+            return Err(stopped(&database.shown.name));
+        }
+        Ok(database.way.clone())
     }
 
     async fn roles(&self, database: usize) -> Step<Found> {
@@ -165,7 +190,7 @@ impl Home {
 }
 
 /// The file of the users is on a disk, which can be slow.
-async fn blocking<T: Send + 'static>(
+pub(super) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, Error> + Send + 'static,
 ) -> Step<T> {
     let done = tokio::task::spawn_blocking(work).await;
@@ -173,8 +198,21 @@ async fn blocking<T: Send + 'static>(
     done.map_err(|error| refused(&shown(&format!("{error:#}"))))
 }
 
-fn refused(message: &str) -> Reply {
+pub(super) fn refused(message: &str) -> Reply {
     Reply::error(StatusCode::BAD_REQUEST, message)
+}
+
+fn only_a_token() -> Reply {
+    refused(
+        "This page has only a token for this database. Join it with honk login add to change its users here.",
+    )
+}
+
+/// Refuses a change of an admin.
+pub(super) fn refuse_admin(order: &Order, users: &[Shown]) -> Step<()> {
+    let user = users.iter().find(|user| user.name.eq_ignore_ascii_case(order.name()));
+    let is_admin = user.is_some_and(|user| user.role == Some(Role::Admin));
+    if is_admin { Err(only_by_command()) } else { Ok(()) }
 }
 
 fn only_by_command() -> Reply {

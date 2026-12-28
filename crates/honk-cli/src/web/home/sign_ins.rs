@@ -178,7 +178,7 @@ impl SignIns {
             return None;
         }
         sign_in.at.insert(database);
-        Some(Given { sign_in: sign_in.id.clone(), start: sign_in.start })
+        Some(Given { sign_in: sign_in.id.clone(), start: sign_in.start, token: None })
     }
 
     /// Somebody used a page of this database. Returns the other databases, whose sessions go on too.
@@ -197,6 +197,11 @@ impl SignIns {
     /// Says if the database can have a session of this sign-in.
     pub fn is_at(&self, id: &str, database: usize) -> bool {
         self.0.values().any(|one| one.id == id && one.at.contains(&database))
+    }
+
+    /// Says if the sign-in goes on.
+    pub fn is_there(&self, id: &str) -> bool {
+        self.0.values().any(|one| one.id == id)
     }
 
     /// Ends one sign-in, with its codes.

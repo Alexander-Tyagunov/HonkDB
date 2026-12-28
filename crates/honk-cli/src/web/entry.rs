@@ -11,7 +11,7 @@ use super::accounts::{self, Change};
 use super::api::{App, broken, defect, no_server, not_valid, parse};
 use super::errors;
 use super::guard::{is_from_other, origin};
-use super::home::message::is_secret;
+use super::home::message::{Hidden, is_secret};
 use super::password;
 use super::proofs::Signature;
 use super::route::{Reply, Step};
@@ -92,14 +92,24 @@ impl App {
         }
         let link = self.link.as_ref().ok_or_else(refused)?;
         let given = link.take(code, secret).await.ok_or_else(refused)?;
-        let who = Who::Browser(given.sign_in.clone());
-        let (accounts, own) = (Arc::clone(&self.accounts), Arc::clone(link));
-        let work = move || accounts.open(own.name, &own.password);
-        let opened = self.known.check(&self.throttle, &who, work).await?;
-        self.throttle.succeed(&who);
-        let (version, token) = opened.map_err(|error| defect(&error))?.ok_or_else(refused)?;
+        let (version, token) = match &given.token {
+            // The start page opened the key ring, and the account here is only a name.
+            Some(Hidden(token)) => {
+                let version = self.accounts.version(&link.name).map_err(|error| defect(&error))?;
+                version.zip(ServerToken::new(token.clone())).ok_or_else(refused)?
+            }
+            None => {
+                let who = Who::Browser(given.sign_in.clone());
+                let (accounts, own) = (Arc::clone(&self.accounts), Arc::clone(link));
+                let work = move || accounts.open(&own.name, &own.password);
+                let opened = self.known.check(&self.throttle, &who, work).await?;
+                self.throttle.succeed(&who);
+                opened.map_err(|error| defect(&error))?.ok_or_else(refused)?
+            }
+        };
         let rights = self.look(&token).await?;
-        let start = || self.sessions.start(link.name, version, rights, token, public, Some(&given));
+        let start =
+            || self.sessions.start(&link.name, version, rights, token, public, Some(&given));
         // The person can have signed out in the meantime.
         let issued = link.start(&given, start).ok_or_else(refused)?;
         let issued = issued.map_err(|error| defect(&error))?;

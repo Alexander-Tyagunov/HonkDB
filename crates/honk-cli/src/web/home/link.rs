@@ -33,7 +33,7 @@ pub trait Roles: Send + Sync {
 /// The connection to the start page.
 pub struct Link {
     /// The database has one account for this command. Nobody types its password, and no page gets it.
-    pub name: &'static str,
+    pub name: String,
     pub password: Zeroizing<String>,
     out: SyncSender<String>,
     sessions: Arc<Sessions>,
@@ -58,7 +58,7 @@ struct State {
 impl Link {
     /// Each line that goes to `out` is for the start page.
     pub fn new(
-        name: &'static str,
+        name: String,
         password: Zeroizing<String>,
         out: SyncSender<String>,
         sessions: Arc<Sessions>,

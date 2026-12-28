@@ -5,8 +5,10 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{TryRecvError, sync_channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use serde_json::Value as Json;
+use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
@@ -14,11 +16,13 @@ use tokio::task::JoinSet;
 use zeroize::Zeroizing;
 
 use super::link::{Link, Roles};
-use super::message::{self, Given};
-use super::*;
-use crate::token::{hex, random};
+use super::message::{self, Down, Given, Up};
+use super::page::{API, END_TIME, Home, Way};
+use super::sign_ins::{self, SignIns};
+use crate::token::{hash, hex, random};
 use crate::web::clock::Hands;
-use crate::web::databases::Databases;
+use crate::web::databases::{Databases, Shown};
+use crate::web::guard::Site;
 use crate::web::listen;
 use crate::web::ports::Ports;
 use crate::web::proofs::Browser;
@@ -26,6 +30,7 @@ use crate::web::secret::ServerToken;
 use crate::web::sessions::{IDLE, LONGEST, Sessions};
 use crate::web::tests::{Answer, read, request};
 
+mod ring;
 mod users;
 
 const LABEL: &str = "0123456789abcdef0123456789abcdef";
@@ -56,11 +61,11 @@ struct Person {
 
 impl All {
     fn start() -> Self {
-        Self::with([const { None }; 2], None)
+        Self::with([Way::Token, Way::Token], None)
     }
 
-    /// With the files of the databases that are on this computer, and the roles in them.
-    fn with(files: [Option<PathBuf>; 2], roles: Option<&Arc<dyn Roles>>) -> Self {
+    /// With the ways to the users of the databases, and the roles in a file.
+    fn with(ways: [Way; 2], roles: Option<&Arc<dyn Roles>>) -> Self {
         let hands = Hands::still();
         let ports = Ports::open(0).unwrap();
         let port = ports.port();
@@ -69,7 +74,7 @@ impl All {
             address: Some(format!("http://{LABEL}.localhost:{}/", at + 1)),
         };
         let site = Site::new(port, Some(LABEL));
-        let shown = files.into_iter().enumerate().map(|(at, file)| (shown(at), file)).collect();
+        let shown = ways.into_iter().enumerate().map(|(at, way)| (shown(at), way)).collect();
         let (home, sides) = Home::new(site, "web-view", "secret", shown, hands.clock());
         let mut tasks = JoinSet::new();
         let mut dbs = Vec::new();
@@ -80,7 +85,7 @@ impl All {
             let password = Zeroizing::new(String::new());
             let databases = Arc::<Databases>::default();
             let (own, roles) = (Arc::clone(&sessions), roles.cloned());
-            let link = Link::new("web-view", password, out, own, databases, roles);
+            let link = Link::new("web-view".into(), password, out, own, databases, roles);
             let (link, hangs) = (Arc::new(link), Arc::new(AtomicBool::new(false)));
             dbs.push(Db { link: Arc::clone(&link), sessions, hangs: Arc::clone(&hangs) });
             let (home, kill) = (Arc::clone(&home), Arc::clone(&side.kill));

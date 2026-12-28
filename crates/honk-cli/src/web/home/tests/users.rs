@@ -1,6 +1,7 @@
 //! The users of the databases, at the start page.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use anyhow::bail;
 
@@ -38,14 +39,14 @@ impl Roles for Kept {
     }
 }
 
-/// The first database is a file here, and the second one is on another computer.
+/// The first database is a file here, and this page has only a token for the second one.
 fn start(dir: &TestDir) -> (All, PathBuf) {
     let file = dir.join("shop.honk");
     // The users need only its place.
     std::fs::write(&file, "").unwrap();
     let kept = Kept(Mutex::new(vec![("sales".into(), false), ("old".into(), true)]));
     let kept: Arc<dyn Roles> = Arc::new(kept);
-    (All::with([Some(file.clone()), None], Some(&kept)), file)
+    (All::with([Way::File(file.clone()), Way::Token], Some(&kept)), file)
 }
 
 fn admin(file: &Path) {
@@ -146,7 +147,7 @@ async fn a_role_must_be_there_and_a_new_one_changes_no_other() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_database_on_another_computer_or_without_its_process_changes_nothing() {
+async fn a_database_with_only_a_token_or_without_its_process_changes_nothing() {
     let dir = TestDir::new("home-gone");
     let (all, file) = start(&dir);
     let person = all.sign_in().await;
@@ -161,7 +162,7 @@ async fn a_database_on_another_computer_or_without_its_process_changes_nothing()
             }
             let answer = all.post(path, &person.head, &body).await;
             assert_eq!(answer.status, 400, "{path} {database}");
-            assert_eq!(answer.body.contains("another computer"), database == 1, "{}", answer.body);
+            assert_eq!(answer.body.contains("only a token"), database == 1, "{}", answer.body);
         }
     }
     all.home.gone(0);

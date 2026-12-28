@@ -5,6 +5,8 @@ import { ADDRESS, call, canSignIn, endAll, resume, signIn, signOut, uncover } fr
 import { button, make, showError } from "./ui.js";
 import { showUsers } from "./users.js";
 
+/** The status when a database needs the password of the key ring. */
+const LOCKED = 423;
 const app = document.querySelector("#app");
 /** The password from the private start file, until this page used it. */
 let given = "";
@@ -90,15 +92,57 @@ async function go() {
   else await showList();
 }
 
+/** Does the work, and first asks for the password of the key ring when a database needs it. */
+async function unlocked(work) {
+  try {
+    await work();
+  } catch (error) {
+    if (error.status !== LOCKED) throw error;
+    askRing(work);
+  }
+}
+
+/** One password opens all databases of the key ring, until the person signs out. */
+function askRing(work) {
+  const password = make("input", { id: "ring", type: "password", autocomplete: "current-password", required: true });
+  const error = make("p", { id: "error", role: "alert" });
+  const send = make("button", { textContent: "Open my databases" });
+  const form = make("form", { className: "sign-in" }, mascot(), make("h1", { textContent: "Your key ring" }),
+    make("p", { textContent: "This computer has your keys for these databases. The password is the one from honk login." }),
+    make("label", { htmlFor: "ring", textContent: "Password of your key ring" }), password, error, send,
+    button({ text: "Cancel", look: "quiet", id: "cancel" }, () => {
+      wanted = null;
+      showList().catch(showProblem);
+    }));
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    send.disabled = true;
+    error.textContent = "";
+    try {
+      await call("/api/unlock", { password: password.value });
+      await work();
+    } catch (failure) {
+      error.textContent = reason(failure);
+      send.disabled = false;
+    } finally {
+      password.value = "";
+    }
+  });
+  put(form);
+  password.focus();
+}
+
 async function users(at) {
   wanted = null;
   const name = (await readList())[at]?.name;
   if (name === undefined) return showList();
-  await showUsers({ at, name, put, reason, back: () => showList().catch(showProblem) });
+  await unlocked(() => showUsers({ at, name, put, reason, back: () => showList().catch(showProblem) }));
 }
 
 /** Sends this tab back to the page of a database, with a code for it. */
-async function openPage({ at, flow }) {
+const openPage = (wish) => unlocked(() => sendBack(wish));
+
+async function sendBack({ at, flow }) {
   say("Opening the database");
   const ask = () => call("/api/open", { database: at, flow });
   const { address, code } = await ask().catch(async (error) => {

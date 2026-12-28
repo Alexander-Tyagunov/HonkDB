@@ -91,12 +91,18 @@ export async function showUsers({ at, name, put, back, reason }) {
   const title = (text) => make("h1", { textContent: text, tabIndex: -1 });
   const found = await call("/api/users", place);
   const { users, roles } = found;
+  /** The key ring signs each change on a server, and only its password opens this key. */
+  const password = found.wants_password
+    ? make("input", { id: "ring", type: "password", autocomplete: "current-password", required: true }) : null;
+  const signed = () => (password ? { password: password.value } : {});
 
   /** Sends what a form wants. Each error stays in the form. */
   function form(heading, parts, action, work) {
     const problem = make("p", { id: "error", role: "alert" });
     const send = make("button", { className: "main", textContent: action });
-    const element = make("form", { className: "users" }, title(heading), ...parts, problem,
+    if (password) password.value = "";
+    const element = make("form", { className: "users" }, title(heading), ...parts,
+      ...(password ? field("Password of your key ring", password) : []), problem,
       make("footer", {}, button({ text: "Cancel", look: "quiet" }, () => again().catch(fail)), send));
     const fail = (error) => (problem.textContent = reason(error));
     element.addEventListener("submit", async (event) => {
@@ -114,7 +120,7 @@ export async function showUsers({ at, name, put, back, reason }) {
     element.querySelector("input, select, button")?.focus();
   }
 
-  const change = (order) => call("/api/change-user", { ...place, order });
+  const change = (order) => call("/api/change-user", { ...place, order, ...signed() });
 
   /** Makes the role first. When the user then fails, a second try uses the same role. */
   function roleMaker() {
@@ -123,7 +129,7 @@ export async function showUsers({ at, name, put, back, reason }) {
       if (!rule) return role;
       if (made?.rule !== rule) {
         const name = freeName(user, made ? [...roles, made] : roles);
-        await call("/api/add-role", { ...place, name, rule });
+        await call("/api/add-role", { ...place, name, rule, ...signed() });
         made = { name, rule };
       }
       return made.name;
@@ -236,10 +242,11 @@ export async function showUsers({ at, name, put, back, reason }) {
     button({ text: "Try again", look: "main" }, () => again().catch(problem)));
 
   const heading = title(`Users of ${name}`);
+  const when = password ? "" : " A user counts when a server opens this database, with honk serve.";
   show(heading,
     make("p", { className: "note", textContent: users.length
-      ? `${plural(users.length, "user")}. They count when a server opens this database, with honk serve.`
-      : "There is no user yet. Give each app its own, with only the access that it needs. A user counts when a server opens this database, with honk serve." }),
+      ? `${plural(users.length, "user")}.${when}`
+      : `There is no user yet. Give each app its own, with only the access that it needs.${when}` }),
     make("ul", { className: "user-list" }, ...users.map(entry)),
     make("footer", {}, button({ text: "All databases", look: "quiet", id: "back" }, back), button({ text: "Add a user", look: "main", id: "add" }, add)));
   heading.focus();

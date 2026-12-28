@@ -354,3 +354,57 @@ async fn many_requests_at_a_locked_file_leave_the_others_alone() {
     drop(lock);
     server.stop().await;
 }
+
+/// The pages in a browser send `Honk-Most`, so a script in such a page has no more than `write`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_admin_who_asks_for_less_gets_the_same_as_a_writer() {
+    let server = Server::start().await;
+    assert_eq!(server.insert(Role::Write, "a").await.0, 200);
+    let write = |change: Json| json!({ "changes": [change] }).to_string();
+    let most = "Honk-Most: write\r\n";
+    for (method, path, body, is_only_for_admins) in [
+        ("GET", "/v1/schema", String::new(), false),
+        ("POST", "/v1/query", json!({ "query": "items" }).to_string(), false),
+        ("POST", "/v1/write", insert("b").to_string(), false),
+        (
+            "POST",
+            "/v1/write",
+            write(json!({ "op": "purge", "collection": "items", "id": 1 })),
+            true,
+        ),
+        (
+            "POST",
+            "/v1/write",
+            write(json!({ "op": "set_role", "name": "x", "rule": "read items", "expected": null })),
+            true,
+        ),
+        ("POST", "/v1/backup", String::new(), true),
+        ("GET", "/v1/users", String::new(), true),
+        ("POST", "/v1/users", json!({ "op": "remove", "name": "Read" }).to_string(), true),
+    ] {
+        // Also with a good signature.
+        let sign = server.sign(ADMIN.token.as_str(), method, path, &body).await;
+        let head = server.login(Role::Admin) + &sign + most;
+        let answer = exchange(server.connect().await, request(method, path, &head, &body)).await;
+        let expected = server.send(Role::Write, method, path, &body).await;
+        let is_same = answer.0 == expected.0;
+        assert!(is_same, "{path} {body}: {answer:?} {expected:?}");
+        assert_eq!(answer.0 != 200, is_only_for_admins, "{path} {body}: {answer:?}");
+    }
+    let info = |role, most: &'static str| {
+        let (head, server) = (server.login(role) + most, &server);
+        async move { exchange(server.connect().await, request("GET", "/v1/info", &head, "")).await }
+    };
+    let role = |(status, body): (u16, String)| {
+        assert_eq!(status, 200, "{body}");
+        serde_json::from_str::<Json>(&body).unwrap()["token"]["role"].clone()
+    };
+    assert_eq!(role(info(Role::Admin, most).await), "write");
+    assert_eq!(role(info(Role::Read, most).await), "read", "it never gives more");
+    for wrong in
+        ["Honk-Most: admin\r\n", "Honk-Most: \r\n", "Honk-Most: write\r\nHonk-Most: write\r\n"]
+    {
+        assert_eq!(info(Role::Admin, wrong).await.0, 400, "{wrong}");
+    }
+    server.stop().await;
+}

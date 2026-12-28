@@ -3,11 +3,13 @@
 //! The pipe tells who asks: the message of a database has no name of it, so it cannot ask for another one.
 //! A line in another form ends the process of the database.
 
+use std::fmt;
 use std::result::Result;
 
 use anyhow::{Context, bail};
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
+use zeroize::Zeroizing;
 
 use crate::web::clock::Moment;
 use crate::web::databases::{List, MOST_LINE, is_address};
@@ -122,6 +124,32 @@ pub struct Given {
     pub sign_in: String,
     /// The time of the sign-in at the start page. The session ends as if it started then.
     pub start: Moment,
+    /// The token for the server of this database, when it is from the key ring of the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<Hidden>,
+}
+
+/// A token on its way. It never shows itself, and its memory is empty after its end.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(from = "String")]
+pub struct Hidden(pub Zeroizing<String>);
+
+impl From<String> for Hidden {
+    fn from(text: String) -> Self {
+        Self(Zeroizing::new(text))
+    }
+}
+
+impl Serialize for Hidden {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(&self.0)
+    }
+}
+
+impl fmt::Debug for Hidden {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Hidden")
+    }
 }
 
 impl Down {
@@ -199,7 +227,8 @@ mod tests {
             here: 0,
             databases: vec![Shown { name: "shop".into(), address: Some(address.clone()) }],
         };
-        let given = Some(Given { sign_in: sign_in.clone(), start: at });
+        let given =
+            Some(Given { sign_in: sign_in.clone(), start: at, token: Some(ID.to_owned().into()) });
         for down in [
             Down::Home(address),
             Down::List(list),

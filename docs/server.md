@@ -237,6 +237,9 @@ request with the same key gets the first answer again, with the header `Honk-Rep
 database any more.** Make a backup before it when you perhaps need the older version.
 Each answer also has `Honk-Request-Id`, and the log has the same `id`.
 
+A program that has the token of an admin but does not need its rights can send the header `Honk-Most: write`. The server then does no more
+for this request than for a token with the role `write`. Each other value is an error, and the header never gives a right. It is a draft.
+
 ## Files
 
 A record with a field of the type `file` must exist first. To send a file, a client needs the role `write`. This makes a
@@ -438,7 +441,8 @@ honk shell unix:$HOME/.honk-run --login anna
 
 Without an entry in the key ring, the command asks for a [token](#tokens), or reads it from the private file of `--token-file FILE`. Your role at the
 server decides what you can read and change.
-The addresses work with the commands of the next section, but not with `honk web-view`. Without a port, it is 7600.
+The addresses work with the commands of the next section. `honk web-view` takes only `unix:` and `https://` here, and only after this computer
+[joined the server](users.md#your-key-ring). Without a port, it is 7600.
 
 - **At `http://`, nothing proves which program answers.** While your server is stopped, another user of the computer can take the port, and
   then gets your token. A socket and a certificate prevent this. So nobody can sign in with a key ring over `http://`.

@@ -53,6 +53,8 @@ New in the command and the server:
   [Open several databases](docs/web.md#open-several-databases).
 - **Users** in the Web view adds, changes and removes the people and apps of a database on this computer, also with access to only some collections, see
   [People and apps in the Web view](docs/web.md#people-and-apps-in-the-web-view). Only `honk user` makes or changes an admin.
+- `honk web-view` opens all databases of your key ring with one password, which you type on the start page. An admin changes the users of a server there too,
+  see [Open a database on another computer](docs/web.md#open-a-database-on-another-computer). The new header `Honk-Most: write` limits a request, and is a draft.
 - `honk shell` and the new command `honk write` change records with a line of HonkQuery, such as
   `update orders where id = 7 set status = "paid"`, in a file and with `ssh://HOST`, see
   [Change records](docs/commands.md#change-records). In `/v1/write`, this is the operation `run`, which is a draft.

@@ -77,7 +77,7 @@ use upstream::Upstream;
 #[cfg(unix)]
 use {
     databases::Shown,
-    home::{Home, Side, link::Link},
+    home::{Home, Side, Way, link::Link},
 };
 
 /// How long the process of a database can work after its start page is gone.
@@ -165,7 +165,7 @@ fn make_app(
     let label = hex(&random::<16>()?);
     let site = Site::new(ports.port(), (!is_tls).then_some(&label));
     let files = Files::new(std::env::current_exe()?);
-    let (upstream, memory) = (Upstream::new(server), Memory::new(memory));
+    let (upstream, memory) = (Upstream::for_pages(server), Memory::new(memory));
     Ok(App::new(site, accounts, upstream, memory, files, Clock::default()))
 }
 
@@ -224,7 +224,7 @@ pub async fn run_here(
 #[cfg(unix)]
 pub struct Led {
     /// The one account of the database, and its password.
-    pub name: &'static str,
+    pub name: String,
     pub password: Zeroizing<String>,
     /// What the start page says.
     pub input: Box<dyn BufRead + Send>,
@@ -244,12 +244,7 @@ pub struct StartPage {
 
 #[cfg(unix)]
 impl StartPage {
-    /// Each database has its file, when it is on this computer.
-    pub fn open(
-        name: &str,
-        password: &str,
-        shown: Vec<(Shown, Option<PathBuf>)>,
-    ) -> Result<(Self, Vec<Side>)> {
+    pub fn open(name: &str, password: &str, shown: Vec<(Shown, Way)>) -> Result<(Self, Vec<Side>)> {
         let ports = Ports::open(0)?;
         let site = Site::new(ports.port(), Some(&hex(&random::<16>()?)));
         let address = site.address();
