@@ -3,13 +3,17 @@
 
 import { ADDRESS, call, canSignIn, endAll, resume, signIn, signOut, uncover } from "./session.js";
 import { button, make, showError } from "./ui.js";
+import { showUsers } from "./users.js";
 
 const app = document.querySelector("#app");
 /** The password from the private start file, until this page used it. */
 let given = "";
-/** What a page of a database wants: `{ kind: "open", at, flow }` or `{ kind: "allow", at }`. */
+/** What a page of a database wants: `{ kind: "open", at, flow }`, `{ kind: "allow", at }` or
+ * `{ kind: "users", at }`. */
 let wanted = null;
 let isLost = false;
+/** The page comes from the private start file, or from its password. */
+let isStart = false;
 
 /** Takes everything out of the address before anything else happens. It is after the #, so no server gets it. */
 function takeWish() {
@@ -18,11 +22,12 @@ function takeWish() {
   history.replaceState(null, "", pathname);
   const [, password] = hash.match(/^#web-view=([0-9a-f]{32})$/) ?? [];
   const [, at, flow] = hash.match(/^#open=(\d{1,2})\.([0-9a-f]{64})$/) ?? [];
-  const [, place] = hash.match(/^#allow=(\d{1,2})$/) ?? [];
+  const [, kind, place] = hash.match(/^#(allow|users)=(\d{1,2})$/) ?? [];
   // The browser keeps the last text that a pattern fits.
   /^/.test("");
   given = password ?? "";
-  wanted = flow ? { kind: "open", at: Number(at), flow } : place ? { kind: "allow", at: Number(place) } : null;
+  isStart = Boolean(password);
+  wanted = flow ? { kind: "open", at: Number(at), flow } : place ? { kind, at: Number(place) } : null;
   return true;
 }
 
@@ -57,6 +62,7 @@ function showSignIn(message = "") {
     error.textContent = "";
     try {
       await signIn(name.value, password.value);
+      isStart = true;
       await go();
     } catch (failure) {
       error.textContent = reason(failure);
@@ -73,9 +79,22 @@ function showSignIn(message = "") {
 /** Does what the other page wants, or shows the list. */
 async function go() {
   uncover();
-  if (wanted?.kind === "open") await openPage(wanted);
+  // The command that opens one database leads to it.
+  const isFirst = isStart && !wanted;
+  isStart = false;
+  const only = isFirst ? await readList() : [];
+  if (only.length === 1 && ADDRESS.test(only[0].address)) location.replace(only[0].address);
+  else if (wanted?.kind === "open") await openPage(wanted);
   else if (wanted?.kind === "allow") await askAllow(wanted);
+  else if (wanted?.kind === "users") await users(wanted.at);
   else await showList();
+}
+
+async function users(at) {
+  wanted = null;
+  const name = (await readList())[at]?.name;
+  if (name === undefined) return showList();
+  await showUsers({ at, name, put, reason, back: () => showList().catch(showProblem) });
 }
 
 /** Sends this tab back to the page of a database, with a code for it. */
@@ -121,7 +140,16 @@ async function showList() {
     const entry = button({ text: name }, () => visit(at, name));
     entry.disabled = !address;
     if (!address) entry.append(make("span", { className: "count", textContent: "stopped" }));
-    return make("li", {}, entry);
+    const more = button({ text: "Users", look: "link", title: `Shows and changes the users of ${name}.` }, async () => {
+      showError(problem, null);
+      try {
+        await users(at);
+      } catch (error) {
+        showError(problem, { message: reason(error) });
+      }
+    });
+    more.disabled = !address;
+    return make("li", {}, entry, more);
   }));
   /** The address can be from before the end of a database, so this asks again. */
   const visit = async (at, name) => {

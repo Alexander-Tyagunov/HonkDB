@@ -13,9 +13,11 @@ pub mod message;
 mod sign_ins;
 #[cfg(all(test, unix))]
 mod tests;
+mod users;
 
 use std::collections::HashSet;
 use std::net::IpAddr;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -31,6 +33,7 @@ use tokio::sync::{Notify, mpsc, watch};
 
 use self::message::{Down, Up, is_secret};
 use self::sign_ins::{Over, SignIns};
+use self::users::Asks;
 use super::api::{self, JSON, body_of, broken, defect, not_valid, nothing, parse, send_page};
 use super::clock::{Clock, Moment};
 use super::content::Content;
@@ -53,13 +56,15 @@ const END_TIME: Duration = Duration::from_secs(2);
 const LOOK_AGAIN: Duration = Duration::from_secs(5);
 /// The most messages that wait for one database. One that does not read is stopped.
 const MOST_WAITING: usize = 256;
-const MOST_BODY: usize = 4 << 10;
+/// The rule of a new role can name many collections.
+const MOST_BODY: usize = 64 << 10;
 /// For the requests that are in the memory at one time.
 const MEMORY: usize = 64 << 20;
 
-static PAGES: [Page; 2] = [
+static PAGES: [Page; 3] = [
     Page::new("/", "text/html; charset=utf-8", include_bytes!("../pages/home.html")),
     Page::new("/home.js", "text/javascript; charset=utf-8", include_bytes!("../pages/home.js")),
+    Page::new("/users.js", "text/javascript; charset=utf-8", include_bytes!("../pages/users.js")),
 ];
 /// The files of the app that this page needs too. There is no other one here.
 const SHARED: [&str; 5] = ["/session.js", "/ui.js", "/app.css", "/inter.ttf", "/mark.svg"];
@@ -88,6 +93,9 @@ struct Database {
     /// It is `None` when the process is gone.
     out: Option<mpsc::Sender<Down>>,
     kill: Arc<Notify>,
+    /// `None` for a database on another computer.
+    file: Option<PathBuf>,
+    asks: Asks,
 }
 
 /// What the owner of a process needs for it.
@@ -126,19 +134,21 @@ impl State {
 }
 
 impl Home {
-    /// `shown` has the databases, which all run. Each one gets a [`Side`].
+    /// `shown` has the databases, which all run, with their files here. Each one gets a [`Side`].
     pub fn new(
         site: Site,
         name: &str,
         password: &str,
-        shown: Vec<Shown>,
+        shown: Vec<(Shown, Option<PathBuf>)>,
         clock: Clock,
     ) -> (Arc<Self>, Vec<Side>) {
         let (mut databases, mut sides) = (Vec::new(), Vec::new());
-        for shown in shown {
+        for (shown, file) in shown {
             let (out, messages) = mpsc::channel(MOST_WAITING);
             let kill = Arc::new(Notify::new());
-            let database = Database { shown, out: Some(out), kill: Arc::clone(&kill) };
+            let out = Some(out);
+            let asks = Asks::default();
+            let database = Database { shown, out, kill: Arc::clone(&kill), file, asks };
             database.send(Down::Home(site.address()));
             databases.push(database);
             sides.push(Side { messages, kill });
@@ -197,6 +207,9 @@ impl Home {
                 state.ending.remove(&(sign_in, database));
                 self.ended.send_replace(());
             }
+            Up::Roles { ask, .. } | Up::RoleAdded { ask, .. } => {
+                state.databases[database].asks.answer(ask, message);
+            }
             Up::Leave { ask, sign_in } => {
                 let is_there = state.sign_ins.is_at(&sign_in, database);
                 let over = is_there.then(|| state.sign_ins.end(&sign_in)).flatten();
@@ -217,6 +230,7 @@ impl Home {
         let mut state = self.lock().0;
         state.databases[database].shown.address = None;
         state.databases[database].out = None;
+        state.databases[database].asks = Asks::default();
         state.sign_ins.forget(database);
         state.ending.retain(|(_, other)| *other != database);
         state.tell_list();
@@ -440,19 +454,25 @@ impl Home {
             "/api/open" => self.open(&id, &body),
             "/api/confirm" => self.confirm(&id, &body),
             "/api/databases" => Ok(self.list()),
+            "/api/users" => self.users(&body).await,
+            "/api/change-user" => self.change_user(&body).await,
+            "/api/add-role" => self.add_role(&body).await,
             "/api/sign-out" => self.sign_out(id).await,
             _ => Err(nothing()),
         }
     }
 }
 
-const API: [&str; 7] = [
+const API: [&str; 10] = [
     "/api/sign-in",
     "/api/challenge",
     "/api/resume",
     "/api/open",
     "/api/confirm",
     "/api/databases",
+    "/api/users",
+    "/api/change-user",
+    "/api/add-role",
     "/api/sign-out",
 ];
 

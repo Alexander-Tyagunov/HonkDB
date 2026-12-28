@@ -5,14 +5,15 @@
 //! account and its token are in this folder too, so the tokens and the accounts of the database do not
 //! work here, and their files stay as they are.
 //!
-//! With `ssh://HOST`, only the web app runs here, see [`serve_remote`]. With several databases, each one has
-//! its own process, see [`many`].
+//! With `ssh://HOST`, only the web app runs here, see [`serve_remote`]. Else a start page signs the person in,
+//! and each database has its own process, see [`many`].
 
 mod many;
 
 use std::io::{self, BufReader, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::Arc;
 use std::sync::mpsc::sync_channel;
 use std::thread;
 use std::time::Duration;
@@ -20,18 +21,24 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail};
 use honk_core::Database;
 use honk_views::files::private;
+use serde_json::json;
 use tokio::sync::oneshot;
 use zeroize::Zeroizing;
 
 use crate::folder::Folder;
 use crate::key::KeyArgs;
+use crate::remote::address::is_remote;
 use crate::remote::client::{Access, Client};
 use crate::remote::{Place, RemoteArgs};
+use crate::target::save_here;
 use crate::token::{hex, random};
 use crate::users::{self, Grant, Knowledge, Rights, Role};
+use crate::values::Form;
 use crate::web::Led;
 use crate::web::accounts::{self, Accounts};
 use crate::web::databases::MOST;
+use crate::web::home::link::Roles;
+use crate::web::home::message::{Found, FoundRole};
 use crate::web::identity::Server;
 use crate::{log, serve, web};
 
@@ -52,9 +59,9 @@ pub struct Args {
     /// ends
     #[arg(long)]
     app: bool,
-    /// `honk web-view` starts itself with this for each of several databases. The standard input then
+    /// `honk web-view` starts itself with this for each database. The standard input then
     /// has the messages of the start page
-    #[arg(long, hide = true, requires = "app", value_parser = clap::value_parser!(u8).range(2..=MOST as i64))]
+    #[arg(long, hide = true, requires = "app", value_parser = clap::value_parser!(u8).range(1..=MOST as i64))]
     among: Option<u8>,
     #[command(flatten)]
     remote: RemoteArgs,
@@ -62,8 +69,14 @@ pub struct Args {
 
 impl Args {
     /// The other databases have their own process, which reads the key by itself.
-    pub fn is_many(&self) -> bool {
-        self.dbs.len() > 1
+    pub fn is_many(&self, key: &KeyArgs) -> bool {
+        self.dbs.len() > 1 || self.has_start_page(&self.dbs[0], key)
+    }
+
+    /// One file has a start page too, because only that page can change its users. The process of the file
+    /// cannot read a password from the standard input.
+    fn has_start_page(&self, db: &Path, key: &KeyArgs) -> bool {
+        self.among.is_none() && !is_remote(db) && key.again().is_ok()
     }
 
     fn among(&self) -> u8 {
@@ -76,7 +89,7 @@ impl Args {
     }
 
     /// The connection to the start page, for one of several databases.
-    fn led(&self, password: &Zeroizing<String>) -> Option<Led> {
+    fn led(&self, password: &Zeroizing<String>, roles: Option<Arc<dyn Roles>>) -> Option<Led> {
         self.among?;
         let (out, lines) = sync_channel::<String>(MOST_WAITING);
         thread::spawn(move || {
@@ -88,7 +101,7 @@ impl Args {
             }
         });
         let input = Box::new(BufReader::new(io::stdin()));
-        Some(Led { name: NAME, password: password.clone(), input, out })
+        Some(Led { name: NAME, password: password.clone(), input, out, roles })
     }
 }
 
@@ -103,7 +116,7 @@ pub fn run(
     }
     let mut is_told = false;
     let result = match args.dbs.as_slice() {
-        [db] => match args.remote.place(db) {
+        [db] if !args.has_start_page(db, key) => match args.remote.place(db) {
             Ok(Some(place)) => serve_remote(args, place, &mut is_told),
             Ok(None) => serve_both(args, db, open, &mut is_told),
             Err(error) => Err(error),
@@ -128,6 +141,7 @@ fn serve_both(
 ) -> Result<()> {
     web::refuse_root()?;
     let server = serve::Private::open(db, args.among(), open)?;
+    let roles: Arc<dyn Roles> = Arc::new(Owned(server.database()));
     let folder = Folder::new(&std::env::temp_dir())?;
     let password = Zeroizing::new(hex(&random::<16>()?));
     let accounts = folder.join(NAME);
@@ -174,7 +188,8 @@ fn serve_both(
             }
         };
         let (accounts, server) = (Accounts::of(&accounts), Server::socket(folder.to_path_buf())?);
-        web::run_here(accounts, server, args.led(&password), args.among(), show, stop).await
+        let led = args.led(&password, Some(roles));
+        web::run_here(accounts, server, led, args.among(), show, stop).await
     });
     runtime.shutdown_timeout(Duration::from_secs(1));
     // The web app is gone now, so nobody sends the server a new request.
@@ -183,6 +198,36 @@ fn serve_both(
     log::flush();
     // The end of the server is the reason for the end of the web app.
     served.and(result)
+}
+
+/// A file here. Who runs this command owns it.
+struct Owned(Database);
+
+impl Roles for Owned {
+    fn find(&self) -> Result<Found> {
+        let view = self.0.read()?;
+        let catalog = view.catalog();
+        let broken = catalog.broken_roles();
+        let roles = catalog.roles.iter().map(|role| FoundRole {
+            name: role.name.clone(),
+            rule: role.rule.clone(),
+            is_broken: broken.iter().any(|broken| broken.name == role.name),
+        });
+        let (memory, others): (Vec<_>, Vec<_>) =
+            catalog.collections.iter().partition(|collection| collection.memory);
+        Ok(Found {
+            roles: roles.collect(),
+            collections: others.iter().map(|collection| collection.name.clone()).collect(),
+            memory: memory.first().map(|collection| collection.name.clone()),
+        })
+    }
+
+    fn add(&self, name: &str, rule: &str) -> Result<()> {
+        // Without a role of this name, so nobody gets other rights by it.
+        let change = json!({ "op": "set_role", "name": name, "rule": rule, "expected": null });
+        let saved = save_here(&self.0, &json!({ "changes": [change] }), Form::EXACT)?;
+        saved.map(drop).map_err(|refusal| refusal.error)
+    }
 }
 
 /// The web app here, for a database server on another computer. A token of that server would work also
@@ -232,7 +277,7 @@ fn serve_remote(args: &Args, place: Place, is_told: &mut bool) -> Result<()> {
                 () = tunnel.end() => is_lost = true,
             }
         };
-        web::run_here(accounts, server, args.led(&password), args.among(), show, stop).await
+        web::run_here(accounts, server, args.led(&password, None), args.among(), show, stop).await
     });
     runtime.shutdown_timeout(Duration::from_secs(1));
     log::flush();

@@ -11,7 +11,7 @@ For a database that only you use, on your own computer:
 honk web-view shop.honk
 ```
 
-This opens the **Web view**: the web app in your browser, for this one database. It signs you in as `web-view`. This account can read and change the complete
+This opens the **Web view**: the web app in your browser, for this one database. A start page signs you in as `web-view` and goes to the database. This account can read and change the complete
 database. Stop the command with Ctrl-C. While it runs, no other program can open the database, and the desktop app can't either.
 
 The command needs no `honk serve` and no account. The tokens and the accounts of the database do not work here, and their
@@ -25,6 +25,21 @@ Some things to know:
 - For an encrypted database, name the key as for each other command, see [encryption](encryption.md).
 
 If several people use the database, or programs need it at the same time, see [Start it](#start-it).
+
+### People and apps in the Web view
+
+The **Users** button at the side of a database opens its people and apps on the start page. Before you start `honk serve` for the file, you can add
+an app that only reads, an app that writes, or a person there. [People and apps](users.md) explains the roles.
+
+- **Add a user** makes an app or a person. The page shows the new token or the one-time password one time. Copy it before you leave the page.
+- **Only some collections** makes a role of the database with the name of the user and `_access`, for example `report_access`. You select for each
+  collection if the user reads it, writes it or does not see it.
+- You can change the role, the right to the notes of agents and the last day, make a new token, remove a computer of a person, and remove a user.
+- The page shows the admins and cannot make, change or remove one. Use [`honk user`](users.md) for them.
+- For a database on another computer, use `honk user` with `ssh://HOST`.
+
+This needs the start page, which is another address in your browser. The page of a database cannot change users, because it shows data that
+others wrote.
 
 ## Open several databases
 

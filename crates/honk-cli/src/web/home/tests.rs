@@ -13,7 +13,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 use zeroize::Zeroizing;
 
-use super::link::Link;
+use super::link::{Link, Roles};
 use super::message::{self, Given};
 use super::*;
 use crate::token::{hex, random};
@@ -25,6 +25,8 @@ use crate::web::proofs::Browser;
 use crate::web::secret::ServerToken;
 use crate::web::sessions::{IDLE, LONGEST, Sessions};
 use crate::web::tests::{Answer, read, request};
+
+mod users;
 
 const LABEL: &str = "0123456789abcdef0123456789abcdef";
 const NAMES: [&str; 2] = ["shop", "office"];
@@ -54,6 +56,11 @@ struct Person {
 
 impl All {
     fn start() -> Self {
+        Self::with([const { None }; 2], None)
+    }
+
+    /// With the files of the databases that are on this computer, and the roles in them.
+    fn with(files: [Option<PathBuf>; 2], roles: Option<&Arc<dyn Roles>>) -> Self {
         let hands = Hands::still();
         let ports = Ports::open(0).unwrap();
         let port = ports.port();
@@ -62,7 +69,7 @@ impl All {
             address: Some(format!("http://{LABEL}.localhost:{}/", at + 1)),
         };
         let site = Site::new(port, Some(LABEL));
-        let shown = vec![shown(0), shown(1)];
+        let shown = files.into_iter().enumerate().map(|(at, file)| (shown(at), file)).collect();
         let (home, sides) = Home::new(site, "web-view", "secret", shown, hands.clock());
         let mut tasks = JoinSet::new();
         let mut dbs = Vec::new();
@@ -72,7 +79,8 @@ impl All {
             let lines = Mutex::new(lines);
             let password = Zeroizing::new(String::new());
             let databases = Arc::<Databases>::default();
-            let link = Link::new("web-view", password, out, Arc::clone(&sessions), databases);
+            let (own, roles) = (Arc::clone(&sessions), roles.cloned());
+            let link = Link::new("web-view", password, out, own, databases, roles);
             let (link, hangs) = (Arc::new(link), Arc::new(AtomicBool::new(false)));
             dbs.push(Db { link: Arc::clone(&link), sessions, hangs: Arc::clone(&hangs) });
             let (home, kill) = (Arc::clone(&home), Arc::clone(&side.kill));

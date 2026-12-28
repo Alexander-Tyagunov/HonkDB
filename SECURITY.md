@@ -228,9 +228,9 @@ A copy of `DB.users` from an earlier time brings back removed users.
   asks for its own password, token or key.
 - **The shell gives no right.** `.create`, `.add` and `.rename` are operations of `/v1/write`, and the server checks the token for each.
 
-### Several databases in the Web view
+### The start page of the Web view
 
-`honk web-view` with several databases starts one process for each database, with its own web app. The command itself opens no database. It has the
+`honk web-view` with one or more databases starts one process for each database, with its own web app. The command itself opens no database. It has the
 start page, with its own origin, and it is the only one that knows the password.
 
 - **One sign-in, and one session for each database.** The start page gives the page of a database a code, and only the process of this database can
@@ -246,6 +246,13 @@ start page, with its own origin, and it is the only one that knows the password.
 - **The messages between the processes have a strict form and a limit of size.** The command kills a process that sends something else.
 - **Limit: a false page can ask for a password.** The browser shows the address, and a random label tells a person nothing. The password is in no
   message to a database, works only for this command and ends with it.
+- **Only the start page changes users.** The page of a database shows data that others wrote, and it has no request for this. It can only lead to the list of the
+  users, where the person makes each change. The process of a database gives its roles and collections to the start page, and never sees a
+  new token or one-time password.
+- **No page makes, changes or removes an admin.** Only `honk user` does this. The start page looks at the role just before each change, and not in one step with
+  it, so a change of the same user by an admin in that moment can come between. A new role of the start page never replaces one that is there.
+- **Limit: a sign-in at the start page can add a user with `write`.** Who has this session can already read and change each database of the command. The new user
+  stays after the end of the session, and `honk user list` shows it.
 - **A page reaches only its own database.** Each page has its own origin with 128 random bits in its name, and each process knows only its own
   sessions and its own database server. So a stolen session, a script in a page or a mistake in one process does not open another database.
 - **This does not hold against a program that runs in one of the processes.** All of them have the same user of the system, so such a program can read
@@ -254,7 +261,7 @@ start page, with its own origin, and it is the only one that knows the password.
   An address gives no access. Each process accepts only addresses of the exact form that a web app here has, and it stops after a list that is not correct.
 - **The page asks again before it goes to another database.** After the end of a database, another program can take its port.
 - **No process stays alone.** The input of each one is a pipe from the command. The system closes it when the command ends, also after `kill -9`, and then the
-  process stops. The command kills a process that does not stop after 15 seconds.
+  process stops. The command kills a process that does not stop after 15 seconds, and without the command the process ends itself after this time.
 
 ### A database on another computer
 

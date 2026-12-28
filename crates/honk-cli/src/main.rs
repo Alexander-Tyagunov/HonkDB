@@ -341,7 +341,7 @@ fn main() -> ExitCode {
     let needs_key = needs_key
         && match &command {
             Command::SshGuard(_) => false,
-            Command::WebView(args) => !args.is_many(),
+            Command::WebView(args) => !args.is_many(&key),
             _ => true,
         };
     let loaded = match (needs_key, is_remote) {

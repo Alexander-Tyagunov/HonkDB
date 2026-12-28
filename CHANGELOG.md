@@ -51,6 +51,8 @@ New in the command and the server:
 - `honk web-view shop.honk office.honk` opens several databases with one command. You sign in one time, on a start page that lists them. Each database has its own
   page and its own process, and a sign-out ends all of them, see
   [Open several databases](docs/web.md#open-several-databases).
+- **Users** in the Web view adds, changes and removes the people and apps of a database on this computer, also with access to only some collections, see
+  [People and apps in the Web view](docs/web.md#people-and-apps-in-the-web-view). Only `honk user` makes or changes an admin.
 - `honk shell` and the new command `honk write` change records with a line of HonkQuery, such as
   `update orders where id = 7 set status = "paid"`, in a file and with `ssh://HOST`, see
   [Change records](docs/commands.md#change-records). In `/v1/write`, this is the operation `run`, which is a draft.

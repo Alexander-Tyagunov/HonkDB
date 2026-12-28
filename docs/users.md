@@ -77,6 +77,11 @@ prints a new one, and the old one stops.
 
 For an app that only reads and one that writes, make two users. An app can be an admin only with a last day.
 
+## Use the browser
+
+[The Web view](web.md#people-and-apps-in-the-web-view) of a file on your computer has the same list under **Users**. There you can add and change
+people and apps, and make a role for only some collections. The admins stay with the command.
+
 ## Rights
 
 | Role | Can |

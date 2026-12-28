@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 
 import { chrome, end, shop, webView } from "./chrome.mjs";
 import { CLOCKS, covered, move, shown, until } from "./parts/covers.mjs";
+import { childrenOf, isAlive } from "./parts/programs.mjs";
 
 const NAMES = ["shop", "office", "lab <b>1"];
 const FILES = NAMES.map((name) => `${name}.honk`);
@@ -66,21 +67,6 @@ async function change(page, at) {
 
 const listed = (page) => page.run(() => [...document.querySelectorAll(".databases li")].map((one) => one.textContent));
 
-/** The processes that a process started. */
-function childrenOf({ pid }) {
-  const all = execFileSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" }).trim().split("\n");
-  return all.map((line) => line.trim().split(/\s+/).map(Number)).filter(([, parent]) => parent === pid).map(([child]) => child);
-}
-
-const isAlive = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 /** Writes into the database of this page. */
 const insert = (page, name) => page.run(async (name) => {
   const { call } = await import("/session.js");
@@ -96,7 +82,7 @@ test("one sign-in opens each database, and a change stays in its own one", async
   assert.deepEqual([ok, databases], [true, NAMES]);
   const page = await enter(program.found);
   assert.equal(await page.run(() => location.href), link);
-  assert.deepEqual(await page.run(() => [...document.querySelectorAll(".home-list li")].map((one) => one.textContent)), NAMES);
+  assert.deepEqual(await page.run(() => [...document.querySelectorAll(".home-list li button:first-child")].map((one) => one.textContent)), NAMES);
 
   const shopPage = await select(page, 0);
   await until(async () => (await listed(page)).length === 3, "the list");

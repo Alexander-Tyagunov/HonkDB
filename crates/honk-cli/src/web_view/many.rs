@@ -104,6 +104,9 @@ pub fn run(args: &Args, key: &KeyArgs, is_told: &mut bool) -> Result<()> {
                 Ok(started) => all.push(started),
                 Err(error) => {
                     end(all).await;
+                    if names.len() == 1 {
+                        return Err(error);
+                    }
                     return Err(error.context(format!("{name} did not start, so all stopped")));
                 }
             }
@@ -141,9 +144,9 @@ async fn begin(mut command: Command) -> Result<Started> {
 
 /// Has the start page until a signal or the end of the last database.
 async fn serve(args: &Args, all: Vec<Started>, names: &[String], is_told: &mut bool) -> Result<()> {
-    let shown = all.iter().zip(names).map(|(started, name)| Shown {
-        name: name.clone(),
-        address: Some(started.address.clone()),
+    let shown = all.iter().zip(names).zip(&args.dbs).map(|((started, name), db)| {
+        let shown = Shown { name: name.clone(), address: Some(started.address.clone()) };
+        (shown, (!is_remote(db)).then(|| db.clone()))
     });
     // Before the folder is there and the person knows the address.
     let (signal, hangup) = (stop_signal(), hangup());

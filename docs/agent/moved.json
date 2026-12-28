@@ -27,5 +27,6 @@
  "deploy-gcp#6-copy-the-image-and-connect": "deploy-gcp#6-copy-the-package-and-connect",
  "install#the-admin-panel": "install#the-web-view",
  "security#charts-as-files": "security#live-views",
+ "security#several-databases-in-the-web-view": "security#the-start-page-of-the-web-view",
  "server#the-container": "server#docker-for-local-development"
 }
