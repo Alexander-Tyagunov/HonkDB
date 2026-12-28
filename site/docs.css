@@ -20,8 +20,12 @@
   .find kbd { display: none; }
   .find { padding-inline: .8rem; }
 }
-/* The end of each page has this link too. */
-@media (max-width: 480px) { .bar nav a:last-child { display: none; } }
+/* On a phone only the circle of the theme fits. The end of each page has the links that are hidden here. */
+@media (max-width: 760px) {
+  .bar .theme::after { display: none; }
+  .bar .theme select { width: 2.3rem; padding-inline: 2.3rem 0; }
+}
+@media (max-width: 480px) { .bar nav a:nth-child(n + 3) { display: none; } }
 
 .search {
   width: min(42rem, calc(100vw - 2rem)); max-height: min(38rem, 80vh); margin: 10vh auto auto; padding: 0;

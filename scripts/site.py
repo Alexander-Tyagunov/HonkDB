@@ -76,7 +76,7 @@ FOREVER = "public, max-age=31536000, immutable"
 MOST_RULES = 100
 # A visitor can load these files and no others.
 SERVED = {
-    "index.html", "style.css", "docs.css", "boot.js", "main.js", "scene.js", "goose.js", "copy.js", "docs.js", "find.js",
+    "index.html", "style.css", "docs.css", "boot.js", "main.js", "scene.js", "goose.js", "copy.js", "docs.js", "find.js", "theme.js",
     "orders.bin", "goose.bin", "goose.json",
     "fonts/LICENSE-Inter.txt", "fonts/LICENSE-JetBrainsMono.txt", "fonts/inter.woff2", "fonts/jetbrains-mono.woff2",
     "img/app-charts-dark.webp", "img/app-charts-light.webp", "img/app-import.webp", "img/icon.svg", "img/icon-180.png",
@@ -97,7 +97,7 @@ LINKS = {"https://github.com/Alexander-Tyagunov/HonkDB"}
 HASHES = {
     "boot.js": "63c44fe38b1d45c09f5682e0f3c5f55479790da04378de54851457bd70d6ce02",
     "copy.js": "dcc875bb4d27c52758d3ccb4b9d95810b57cff12d3f42389ebd96f160fa9d8b9",
-    "docs.css": "597ec98065874a57d9e9acabe6e3502d55dff37637712a7ebfc478ef67918e03",
+    "docs.css": "fc65e6968196e6ad45db58ef95e7b4729ce8c3cff39490b938c093f65d663022",
     "docs.js": "a9972246c4c6e2b98620307219c512124b7b367d61048b483797bbe04c4bcd0e",
     "find.js": "5d5b42a160ebe89c169fe6d4e9a135d7aa44a00e98cb1f25c23aca1caef8ab33",
     "fonts/LICENSE-Inter.txt": "40dfe0003dcd0bbde5a51ef5df205076e0e2921bd3ba190dae4ef783d74f919b",
@@ -124,15 +124,16 @@ HASHES = {
     "img/step-3-light.webp": "04ebbd885a5bd08f0f457c5ae7782eaa1d870ba3220f5266b0992a3fad7b294a",
     "img/step-4-dark.webp": "42d2cf6de6c20e2e51ae854155f957e7fb5a5eac4479c5427b59f0a3640915dc",
     "img/step-4-light.webp": "a55f44af6a76bd54faf3e222422d0ab4dc6a0201e0f28b96d6f0dba3b35be25a",
-    "index.html": "dfbcc74de6210b786e90b4e7ac614d1a7bac079e8541f7d80b0afb4033775425",
-    "main.js": "f19395827e58237a287c98ffa127370abf4574462dcad72c89db0b1db1ec5e85",
+    "index.html": "67ce8e9bdec2f08a8e71eb341ddfd5ed0fc7a48f15c4ebae8010688c1847cc6c",
+    "main.js": "2946ae4615532f3e9c66967d5924d95263d63213de1c18a62144068581040b14",
     "pages/404.html": "1b3ea8dd276497ff5505ac13c9ec0274efe5ec7121ffde3bf8940488303cad9e",
     "pages/download.html": "aeff176725cf2023918944f1e4b8876ce4600a14b08e3545e0a13429fc57115e",
-    "pages/footer.html": "acdd3299ecc241672ad93f84dcb805638e21c96102334e0e2857cf2ad3ee2f32",
+    "pages/footer.html": "249908df3fe1842835b3bb9c2c193276fbeb0af46d5c56796ab1e148c029a198",
     "pages/sdk.html": "dc798800cae0559525ac7aa4a29d5195b75bc30b17ccbc34c0417d852af3cbf7",
     "pages/tools.html": "04b600b797301cfdb38238222256b2c2dad00bab9634cdb44412d6c257d38919",
     "scene.js": "d21076b12cb0598409e315b0ac42735f0c2c652aa297c646276c9e1c5d3faabb",
-    "style.css": "d4d8203906eba36b77901c8ffc76cc617af631c680d46f51248f9183e046dbb6",
+    "style.css": "c27e00bc6c13febbcd7133d9f0ab982cae8d007550122a4c8a2fe19086f44f5a",
+    "theme.js": "0c9b8f35c61d9e9cc1bbe01acfff11b85684e8ecdd53af0b65b55bead91a725b",
 }
 # The elements of the page after START, and the attributes that each of them may have.
 ELEMENTS = {
@@ -156,8 +157,11 @@ FORBIDDEN = [
 ]  # fmt: skip
 # A download that goes straight into a shell.
 PIPED = re.compile(rb"\b(curl|wget)\b[^\n]*(\||&#124;|&vert;)\s*(sudo\s+)?\w*sh\b|(\$|<|&lt;)\((curl|wget)\b")
-# The one thing that the page may store: the choice of a visitor between 3D and still pictures.
-STORED = [b'localStorage.getItem("motion")', b'localStorage.setItem("motion"']
+# All that a page may store: the choices of a visitor between 3D and still pictures, and between the themes.
+STORED = [
+    b'localStorage.getItem("motion")', b'localStorage.setItem("motion"',
+    b'localStorage.getItem("theme")', b'localStorage.setItem("theme"', b'localStorage.removeItem("theme")',
+]  # fmt: skip
 
 
 def ask(honk, db, query):
@@ -302,7 +306,7 @@ def check(query):
     own, others = (foot.search(text)[0] for text in ((SITE / "index.html").read_text("utf-8"), site_docs.footer("")))
     assert own == others, "the links at the end of index.html differ from pages/footer.html"
 
-    first = ["index.html", "style.css", "boot.js", "main.js", "copy.js", "scene.js", "goose.js", "orders.bin"]
+    first = ["index.html", "theme.js", "style.css", "boot.js", "main.js", "copy.js", "scene.js", "goose.js", "orders.bin"]
     first += ["goose.bin", "goose.json"]
     size = sum(len(gzip.compress((SITE / name).read_bytes())) for name in first)
     size += sum(font.stat().st_size for font in SITE.glob("fonts/*.woff2"))
@@ -365,7 +369,8 @@ def with_address(files, origin, release=None):
         text = text.replace("</head>", "\n".join(lines) + "\n</head>", 1)
         way = "../" * name.count("/")
         early = "".join(f'<link rel="modulepreload" href="{way}{script}">\n' for script in chains[name])
-        text = text.replace("<script src=", f"{early}<script src=", 1)
+        text, count = re.subn(r'(?=<script src="[^"]*" type="module">)', early, text, count=1)
+        assert count, f"{name} has no module"
         files[name] = text.encode()
         # The downloads and the commands to install change with the release, and not with a commit.
         dates = [changed(sources[name])]

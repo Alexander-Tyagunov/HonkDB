@@ -35,7 +35,7 @@ EXTRA_PART = "SDKs, API and versions"
 # Pages with a text of their own in site/pages/. site_search.py has their titles.
 FIXED = ["download.html", "sdk.html", "tools.html", "404.html"]
 # What these pages load or link to, and what another script makes.
-OTHER_FILES = {"index.html", "style.css", "docs.css", "docs.js", "img/icon.svg", "img/icon-180.png"}
+OTHER_FILES = {"index.html", "theme.js", "style.css", "docs.css", "docs.js", "img/icon.svg", "img/icon-180.png"}
 
 PARTS = re.compile(
     r"(?P<ticks>`+)(?P<code>.+?)(?P=ticks)(?!`)"
@@ -192,7 +192,7 @@ def frame(start, page, body, root="../", markdown=None):
         '<meta name="color-scheme" content="dark light">\n'
         f'<link rel="icon" href="{root}img/icon.svg" type="image/svg+xml">\n'
         f'<link rel="apple-touch-icon" href="{root}img/icon-180.png">\n{other}'
-        f'<link rel="stylesheet" href="{root}style.css">\n<link rel="stylesheet" href="{root}docs.css">\n'
+        f'<script src="{root}theme.js"></script>\n<link rel="stylesheet" href="{root}style.css">\n<link rel="stylesheet" href="{root}docs.css">\n'
         f'<script src="{root}docs.js" type="module"></script>\n</head>\n<body>\n'
         '<a class="skip" href="#content">Skip to the text</a>\n<header class="bar">'
         f'<a class="name" href="{root}index.html"><img src="{root}img/icon.svg" width="32" height="32" alt="">HonkDB</a>'
@@ -386,7 +386,8 @@ def with_install(text, release, language):
     return f"{name}\n\n{site_release.install_text(release, language)}\n{rest}"
 
 
-SCRIPTS = [{"src": f"{root}docs.js", "type": "module"} for root in ("", "../", "/")]
+ROOTS = ("", "../", "/")
+SCRIPTS = [{"src": f"{root}docs.js", "type": "module"} for root in ROOTS] + [{"src": f"{root}theme.js"} for root in ROOTS]
 
 
 class Reader(html.parser.HTMLParser):
@@ -400,7 +401,7 @@ class Reader(html.parser.HTMLParser):
         names = {name for name, _ in attrs}
         assert tag in ELEMENTS and names <= ELEMENTS[tag], f"<{tag}> has {sorted(names)}"
         attrs = dict(attrs)
-        # The text of a script stays forbidden: the only one is a file of the website.
+        # The text of a script stays forbidden: each one is a file of the website.
         assert tag != "script" or attrs in SCRIPTS, "a page has another script"
         if tag not in {"img", "link", "meta"}:
             self.open.append(tag)

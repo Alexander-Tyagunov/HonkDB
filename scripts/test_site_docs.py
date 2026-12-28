@@ -231,6 +231,15 @@ class Names(unittest.TestCase):
         self.assertEqual(site_names.with_previous(third, online).keys() - third.keys(), {two["c.js"], two["m.js"]})
 
 
+class Theme(unittest.TestCase):
+    def test_the_dark_theme_has_the_same_colors_for_a_dark_system_and_for_a_choice(self):
+        style = (site_docs.ROOT / "site/style.css").read_text("utf-8")
+        blocks = re.findall(r':root(?::not\(\[data-theme="light"\]\)|\[data-theme="dark"\])? \{([^}]*--base[^}]*)\}', style)
+        light, system, choice = (dict(re.findall(r"(--[a-z-]+): (#\w{6});", block)) for block in blocks)
+        self.assertEqual(system, choice)
+        self.assertEqual(light.keys(), choice.keys())
+
+
 class Search(unittest.TestCase):
     def test_each_page_has_its_own_title_and_description(self):
         found = {name: text for name, text in site_search.FOUND.items() if name != "404.html"}

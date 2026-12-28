@@ -10,6 +10,8 @@ python3 scripts/site.py serve
 - `index.html` has all of the text. It is complete without JavaScript.
 - `boot.js` chooses between the moving scene and the still pictures, before the first paint. The pictures are for
   people who ask their system for less motion, and for computers with little memory, few cores or no WebGL 2.
+- `theme.js` runs first on every page. It adds the list with the themes System, Light and Dark, and stores a choice of
+  light or dark in the browser. Without it, or without a choice, the pages follow the system.
 - `main.js` moves the scene with the scroll. It draws only when something changes. After 40 slow frames it lowers
   the quality, and after three times it shows the pictures.
 - `scene.js` draws the dots. `goose.js` reads the goose: 11,800 points on the surface of a 3D model from `goose.bin`, and
