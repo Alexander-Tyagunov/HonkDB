@@ -160,7 +160,7 @@
     <section class="know">
       <div class="words">
         <h2>What one agent learns, the next one knows</h2>
-        <p>Notes live in the database file, beside the records that they explain. A person or an agent writes a rule once, and each agent that asks later gets it. The search compares words, so a note can carry other words for the same thing. The memory is a draft: its form can still change.</p>
+        <p>Notes live in the database file, beside the records that they explain. A person or an agent writes a rule once, and each agent that asks later gets it. The search compares words and, for English, the meaning. The numbers for the meaning are made on your computer, so no text leaves it for that. The memory is a draft: its form can still change.</p>
       </div>
       <div class="three">
         <div>
@@ -187,7 +187,7 @@
     <section class="sdks" id="sdks">
       <div class="words">
         <h2>Use it from your program</h2>
-        <p><code>honk serve</code> shares one file with your team, your website and your agents. Each of them gets a token, and a role can limit it to some collections or to its own records.</p>
+        <p><code>honk serve</code> shares one file with your team, your website and your agents. A person signs in with one password for all databases, and an app gets a token. A role can limit each of them to some collections or to their own records. <a href="docs/users.html">People and apps</a></p>
         <p>There are clients for five languages. None has a release yet, so no package manager has them.</p>
         <p><a href="tools.html">All SDKs and tools</a></p>
       </div>
@@ -341,7 +341,7 @@ for record in result.records()? {
       </div>
       <ul>
         <li>The file is not encrypted unless you choose it. The encryption is experimental, because no cryptography specialist has reviewed it. Use the disk encryption of your computer too.</li>
-        <li>Tokens and roles work only through the server. A person who has the file itself can read all of it if it is not encrypted, and can change it.</li>
+        <li>Users and roles work only through the server. A person who has the file itself can read all of it if it is not encrypted, and can change it.</li>
         <li>A file from another person can have triggers and scheduled actions that change your records. <code>honk describe</code> shows them.</li>
         <li>An agent can obey text that somebody wrote into a record. Let it write only when you trust the data.</li>
         <li>What an agent reads goes to the company that runs its model.</li>

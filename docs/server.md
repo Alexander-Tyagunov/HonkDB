@@ -25,7 +25,7 @@ While the server runs, no other program can open the file. Stop it with `Ctrl+C`
 requests first.
 
 Run the server as an ordinary user that owns only the database folder. As `root`, it starts with a warning.
-Run each `honk` command on its database as this user too, such as `token add` or `restore`. A file that `root`
+Run each `honk` command on its database as this user too, such as `user add` or `restore`. A file that `root`
 writes there belongs to `root`, and then the server cannot open it.
 
 ### A socket and no port

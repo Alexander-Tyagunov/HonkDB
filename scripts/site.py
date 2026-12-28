@@ -113,11 +113,11 @@ HASHES = {
     "img/step-3-light.webp": "04ebbd885a5bd08f0f457c5ae7782eaa1d870ba3220f5266b0992a3fad7b294a",
     "img/step-4-dark.webp": "42d2cf6de6c20e2e51ae854155f957e7fb5a5eac4479c5427b59f0a3640915dc",
     "img/step-4-light.webp": "a55f44af6a76bd54faf3e222422d0ab4dc6a0201e0f28b96d6f0dba3b35be25a",
-    "index.html": "a7971ac394111634e7edb75cd280e68cadb9e5c27f63d06953c581ec7f351664",
+    "index.html": "0e710d205eac4604cac6c046d68809d8c438d459f486f53fcd7f1430330b6e51",
     "main.js": "f19395827e58237a287c98ffa127370abf4574462dcad72c89db0b1db1ec5e85",
     "pages/404.html": "e0c9cbc191f6c5484f78dcff301acbe7ec5c11bc1b971150bca9c75d5ae22659",
     "pages/footer.html": "7d8a33f278463ba461c2dd25a32874a11011820a351790fd8be6b9cb6554b2d2",
-    "pages/tools.html": "ce41ced6fdf32f65308cf967051f24692194573cdb70c999d7b8567255858ed8",
+    "pages/tools.html": "207c0430e80c21aad7f64311e130a8e714e8bae7c1b664621a969a3163dea0aa",
     "scene.js": "d21076b12cb0598409e315b0ac42735f0c2c652aa297c646276c9e1c5d3faabb",
     "style.css": "c3fdce34a2e5d467ed4d9ccf9e40cd9e9ec14beab7db4f3a229516bbde906799",
 }
