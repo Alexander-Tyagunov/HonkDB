@@ -11,7 +11,8 @@ use serde_json::{Value as Json, json};
 use super::answer::{MAX_ANSWER, short};
 use super::{FORM, Failure, parse};
 use crate::changes::{Author, Changes};
-use crate::{error_json, notes, visible};
+use crate::serve::limits::Meanings;
+use crate::{error_json, notes, values, visible};
 
 /// How many notes with a similar topic an agent sees after it saves one.
 const MAX_SIMILAR: usize = 3;
@@ -22,12 +23,27 @@ const MAX_START: usize = 200;
 pub fn recall(view: &Snapshot, args: JsonObject) -> Result<String, Failure> {
     let mut found = parse::<notes::Request>(args)?.find(view)?;
     loop {
-        let answer = visible::json(notes::answer(&found, FORM));
+        let answer = visible::json(shorter(&notes::answer(&found, FORM)));
         if answer.len() <= MAX_ANSWER || found.notes.pop().is_none() {
             return Ok(answer);
         }
         found.more += 1;
     }
+}
+
+/// Leaves out what an agent does not need to use a note. It pays for each part of a text.
+fn shorter(answer: &str) -> String {
+    let mut answer: Json = serde_json::from_str(answer).unwrap_or_default();
+    for note in answer["notes"].as_array_mut().into_iter().flatten() {
+        if let Some(note) = note.as_object_mut() {
+            note.remove("created");
+        }
+        if let Json::String(updated) = &mut note["updated"] {
+            // The day tells if a note can be too old.
+            updated.truncate("2026-12-31".len());
+        }
+    }
+    answer.to_string()
 }
 
 /// What the agent sends to `remember` and `forget`, as the change of a write.
@@ -42,13 +58,36 @@ pub fn change(op: &str, mut args: JsonObject) -> Result<Changes, Failure> {
     parse(changes)
 }
 
+/// Gives the new notes their vectors, when the client has a place for this work.
+pub fn add_vectors(
+    changes: &mut Changes,
+    db: &Database,
+    author: &Author,
+    meanings: &Meanings,
+) -> Result<(), Failure> {
+    if changes.needs_vectors(db, author)? {
+        let is_busy = "the server is busy with other notes, and nothing was saved: try again";
+        let _place = meanings.wait().ok_or_else(|| Failure::tool(is_busy))?;
+        changes.add_vectors(author)?;
+    }
+    Ok(())
+}
+
 /// Saves the note of `args`.
-pub fn remember(db: &Database, author: &Author, args: &JsonObject) -> Result<String, Failure> {
-    let changes = change("remember", args.clone())?;
+pub fn remember(
+    db: &Database,
+    author: &Author,
+    args: &JsonObject,
+    meanings: &Meanings,
+) -> Result<String, Failure> {
+    let mut changes = change("remember", args.clone())?;
+    add_vectors(&mut changes, db, author, meanings)?;
     let text = |name: &str| args.get(name).and_then(Json::as_str).map(str::to_owned);
     let near = |request: notes::Request| -> honk_core::Result<Recalled> {
-        let request = notes::Request { about: text("about"), space: text("space"), ..request };
-        request.find(&db.read_as(author.access.as_ref())?)
+        let record = args.get("record").and_then(values::id::of);
+        let request =
+            notes::Request { about: text("about"), record, space: text("space"), ..request };
+        request.find(&db.read_for(&author.sight)?)
     };
     let saved = match changes.save_as(db, author.clone(), FORM) {
         Ok(saved) => saved,
@@ -94,7 +133,8 @@ fn is_place_of(note: &Note, args: &JsonObject) -> bool {
         let sent = args.get(name).and_then(Json::as_str).map(str::trim);
         sent.filter(|text| !text.is_empty()) == value.as_deref()
     };
-    is_same("about", &note.about) && is_same("space", &note.space)
+    let record = args.get("record").and_then(values::id::of);
+    is_same("about", &note.about) && record == note.record && is_same("space", &note.space)
 }
 
 /// Adds the note that is there to an error, so that the agent needs no other call to see it.

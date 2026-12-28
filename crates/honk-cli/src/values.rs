@@ -4,7 +4,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use honk_core::{Catalog, FullRecord, Result, Type, Value, Vector, write_json_text};
-use serde::Deserialize;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer};
 use serde_json::Value as Json;
 
 /// How an answer shows records.
@@ -40,14 +41,34 @@ impl Form {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SentVector {
+    #[serde(deserialize_with = "other_model")]
     model: String,
     values: Vec<f32>,
+}
+
+/// The name of a model of the client. With the name of the model of this program, a client could choose
+/// numbers that put its note before the others for many questions, and nobody would see why.
+fn other_model<'de, D: Deserializer<'de>>(from: D) -> std::result::Result<String, D::Error> {
+    let name = String::deserialize(from)?;
+    if name == honk_meaning::MODEL {
+        let error = format!("{name} is the model of HonkDB: send the text without a vector");
+        return Err(D::Error::custom(error));
+    }
+    Ok(name)
 }
 
 impl From<SentVector> for Vector {
     fn from(SentVector { model, values }: SentVector) -> Self {
         Self { model, values }
     }
+}
+
+/// The vector of a text from the small model of this program, for a client that sends none. The text stays
+/// on this computer. There is none for a text that is not English enough, see
+/// [`honk_meaning::meaning`].
+pub fn vector_of(text: &str) -> Option<Vector> {
+    let values = honk_meaning::meaning(text)?;
+    Some(Vector { model: honk_meaning::MODEL.to_owned(), values })
 }
 
 /// The names and the JSON texts of values.
@@ -134,6 +155,11 @@ pub mod id {
             Id::Number(id) => Ok(id),
             Id::Text(text) => honk_core::id_from_text(&text).ok_or_else(wrong),
         }
+    }
+
+    /// The same for a value that is JSON already.
+    pub fn of(json: &serde_json::Value) -> Option<u64> {
+        deserialize(json).ok()
     }
 
     /// The same for a list of ids.

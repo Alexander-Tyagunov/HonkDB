@@ -115,11 +115,11 @@ machine:
 The installation stops and says why when `/var/lib/honkdb` belongs to another user, when `/etc/fstab` has a disk for it that is not mounted, or when a
 normal account has the name of one of the three users.
 
-A new installation has no token, so nobody can read or change data over the port yet. This makes one and shows it one
-time. [Tokens](server.md#tokens) shows how to write it to a file and not to the screen:
+A new installation has no user, so nobody can read or change data over the port yet. [People and apps](users.md) shows how to make the first admin.
+This makes a token for an app that only reads, and shows it one time. [Tokens](server.md#tokens) shows how to write it to a file and not to the screen:
 
 ```bash
-sudo -u honkdb honk token add /var/lib/honkdb/main.honk laptop --role read
+sudo -u honkdb honk user add /var/lib/honkdb/main.honk laptop --role read
 ```
 
 From your own computer, `honk web-view ssh://HOST` opens the database in your browser, and `honk shell ssh://HOST` asks
@@ -202,10 +202,10 @@ server for a checked backup, copies it to the storage of your cloud and keeps th
 needs five times the size of the database.
 
 Make the token in a file that only root can read. `--no-end` is for this one token, because a backup that stops after 90 days without
-a word is the larger danger. Only the role `admin` can make a backup, and it can also remove the history. So this file must stay with root:
+a word is the larger danger. The role `backup` can make a backup, which has all data, and cannot change anything. So this file must stay with root:
 
 ```bash
-(cd / && token="$(sudo -u honkdb honk token add /var/lib/honkdb/main.honk backup --role admin --no-end)" && printf 'Authorization: Bearer %s\n' "$token" | sudo sh -c 'umask 077 && cat >/etc/honkdb/backup.header')
+(cd / && token="$(sudo -u honkdb honk user add /var/lib/honkdb/main.honk backup --role backup --no-end)" && printf 'Authorization: Bearer %s\n' "$token" | sudo sh -c 'umask 077 && cat >/etc/honkdb/backup.header')
 ```
 
 Write `/etc/honkdb/backup.conf` as root, for example with `sudo nano`. It has a shell function that copies the file `$1` to the storage. This is
@@ -300,11 +300,11 @@ Did you switch the server off because somebody else got a token? Then remove tha
 commands show the names of the tokens, and stop the one with the name `laptop`:
 
 ```bash
-sudo -u honkdb honk token list /var/lib/honkdb/main.honk
+sudo -u honkdb honk user list /var/lib/honkdb/main.honk
 ```
 
 ```bash
-sudo -u honkdb honk token remove /var/lib/honkdb/main.honk laptop
+sudo -u honkdb honk user remove /var/lib/honkdb/main.honk laptop
 ```
 
 If you removed the package already, or are not sure which token it was, mask the service before you install it again.

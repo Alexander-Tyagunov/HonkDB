@@ -266,10 +266,9 @@ impl Target {
         let Self { place: Place { collection, id, field }, expected } = self;
         let expected = expected.map(|hash| Map::from_iter([(field.clone(), hash)]));
         db.change(move |writer| {
+            author.check_rights()?;
             writer.sign(&author.name, None);
-            if let Some(access) = &author.access {
-                writer.limit_to(access)?;
-            }
+            writer.limit_for(&author.sight)?;
             writer.limit_triggers(TRIGGER_TIME);
             writer.limit_rules(RULE_TIME);
             let source = writer.catalog().collection(&collection)?;

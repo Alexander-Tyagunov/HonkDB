@@ -51,13 +51,15 @@ pub enum Feature {
     ChangedSchema,
     /// A collection with the notes of people and agents, which only its own operations can write.
     Memory,
+    /// Collections with the content of a website, which only its own operations can write.
+    Content,
     /// All pages are encrypted. Only the envelope of such a file has this feature, see
     /// [`crate::envelope`].
     Encryption,
 }
 
 impl Feature {
-    const ALL: [Self; 21] = [
+    const ALL: [Self; 22] = [
         Self::Choices,
         Self::CompactIndexes,
         Self::Rules,
@@ -78,6 +80,7 @@ impl Feature {
         Self::Patterns,
         Self::ChangedSchema,
         Self::Memory,
+        Self::Content,
         Self::Encryption,
     ];
 
@@ -104,6 +107,7 @@ impl Feature {
             Self::Patterns => "patterns",
             Self::ChangedSchema => "changed_schema",
             Self::Memory => "memory",
+            Self::Content => "content",
             Self::Encryption => "encryption",
         }
     }

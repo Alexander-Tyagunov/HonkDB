@@ -1,10 +1,10 @@
 //! Links between notes: a recall also finds a note without a word of the question, when it is linked
 //! to a note that fits.
 //!
-//! With the score `s` of the words, from 0 to 1, the score of a note `d` is
+//! With the score `s` of the words and the meaning, the score of a note `d` is
 //!
 //! ```text
-//! f(d) = max(s(d), 0.3 * s(d) + 0.7 * f(n) for each note n that pulls d)
+//! f(d) = max(s(d), 0.4 * s(d) + 0.6 * f(n) for each note n that pulls d)
 //! ```
 //!
 //! A note pulls the ones that it links to. It pulls a note that links to it only when the writer of
@@ -20,13 +20,16 @@
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BinaryHeap, HashSet};
 
+use super::compare;
+use super::copy::Copy;
+use super::head::Head;
 use crate::database::damaged_schema;
 use crate::{Result, Timestamp};
 
 /// The most links of a note.
 pub(super) const MAX_LINKS: usize = 8;
 /// How much of the score of a note comes to a linked one. `docs/memory.md` has the measurement.
-const PULL: f32 = 0.7;
+const PULL: f32 = 0.6;
 
 /// The links as the record keeps them.
 pub(super) fn to_text(links: &[u64]) -> Option<String> {
@@ -40,19 +43,38 @@ pub(super) fn from_text(text: Option<&str>) -> Result<Vec<u64>> {
     ids.map(|id| id.parse().map_err(|_| damaged_schema())).collect()
 }
 
-/// The place of a note among equal ones: a pinned one first, then the newest.
-pub(super) type Newest = (bool, Timestamp, Reverse<u64>);
+/// The place of a note among equal ones: the group that is the nearest to the record of the question
+/// first, then a pinned one, then the newest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Place {
+    pub(super) group: Reverse<u8>,
+    pub(super) pinned: bool,
+    pub(super) updated: Timestamp,
+    pub(super) id: Reverse<u64>,
+}
 
 /// A note with its score for the question. The largest one is the best.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Fitting {
     pub(super) score: f32,
-    pub(super) place: Newest,
+    /// The meaning gives more of the score than the words.
+    pub(super) is_meaning: bool,
+    pub(super) place: Place,
+}
+
+/// A note that [`follow`] found.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Taken {
+    pub(super) id: u64,
+    pub(super) score: f32,
+    /// The position of the note that pulled it, or `None` for a note with its own score.
+    pub(super) from: Option<usize>,
+    pub(super) is_meaning: bool,
 }
 
 impl Fitting {
     pub(super) fn id(&self) -> u64 {
-        self.place.2.0
+        self.place.id.0
     }
 }
 
@@ -85,21 +107,19 @@ pub(super) fn follow(
     best: &[Fitting],
     pulled_by: impl Fn(u64) -> Vec<Fitting>,
     most: usize,
-) -> Vec<u64> {
-    let largest = best.first().map_or(0.0, |note| note.score);
-    if largest <= 0.0 {
-        return best.iter().map(Fitting::id).collect();
-    }
+) -> Vec<Taken> {
     // The score of a note on the way. Among equal ones, the one with the better words is first.
-    let mut open: BinaryHeap<(Fitting, Fitting)> = best.iter().map(|note| (*note, *note)).collect();
+    let mut open: BinaryHeap<(Fitting, Fitting, Option<usize>)> =
+        best.iter().map(|note| (*note, *note, None)).collect();
     let (mut taken, mut found) = (HashSet::new(), Vec::new());
     while found.len() < most
-        && let Some((now, own)) = open.pop()
+        && let Some((now, own, from)) = open.pop()
     {
         if !taken.insert(own.id()) {
             continue;
         }
-        found.push(own.id());
+        let (id, score, is_meaning) = (own.id(), now.score, own.is_meaning);
+        found.push(Taken { id, score, from, is_meaning });
         // A vector that is far away gives a score below 0. Such a note is no reason to show another.
         if now.score <= 0.0 {
             continue;
@@ -107,11 +127,77 @@ pub(super) fn follow(
         for next in pulled_by(own.id()) {
             if !taken.contains(&next.id()) {
                 let score = next.score + PULL * (now.score - next.score).max(0.0);
-                open.push((Fitting { score, ..next }, next));
+                open.push((Fitting { score, ..next }, next, Some(found.len() - 1)));
             }
         }
     }
     found
+}
+
+/// Finds a note in a list in the order of the ids.
+pub(super) fn of_id(notes: &[Fitting], id: u64) -> Option<&Fitting> {
+    notes.binary_search_by_key(&id, Fitting::id).ok().map(|i| &notes[i])
+}
+
+/// The notes that the client can get, and the links between them.
+pub(super) struct Graph<'a> {
+    /// The place of each note and the position of its role, in the order of the ids.
+    notes: Vec<(Place, usize)>,
+    /// The few different roles.
+    roles: Vec<String>,
+    /// A note, and another one to which it has a link. The copy in memory has lists for it.
+    links: Vec<(u64, u64)>,
+    copy: Option<&'a Copy>,
+}
+
+impl<'a> Graph<'a> {
+    pub(super) fn new(copy: Option<&'a Copy>) -> Self {
+        Self { notes: Vec::new(), roles: Vec::new(), links: Vec::new(), copy }
+    }
+
+    pub(super) fn add(&mut self, place: Place, head: &Head<'_>) {
+        let role = self.roles.iter().position(|role| role == head.role).unwrap_or_else(|| {
+            self.roles.push(head.role.to_owned());
+            self.roles.len() - 1
+        });
+        self.notes.push((place, role));
+        if self.copy.is_none() {
+            self.links.extend(head.links().iter().map(|other| (place.id.0, *other)));
+        }
+    }
+
+    fn note(&self, id: u64) -> Option<&(Place, usize)> {
+        self.notes.binary_search_by_key(&id, |(place, _)| place.id.0).ok().map(|i| &self.notes[i])
+    }
+
+    /// The notes that a note pulls: the ones that it has a link to, and the ones with a link to it from
+    /// a writer with the same rights or more.
+    pub(super) fn pulled_by(&self, id: u64, fitting: &[Fitting]) -> Vec<Fitting> {
+        let Some((_, role)) = self.note(id) else { return Vec::new() };
+        let (to, from): (Vec<u64>, Vec<u64>) = match self.copy {
+            Some(copy) => {
+                let to = copy.row(id).map(|head| head.links().to_vec());
+                (to.unwrap_or_default(), copy.linked_to(id).to_vec())
+            }
+            // To read the notes takes longer than to look at all links for each note of an answer.
+            None => (
+                self.links.iter().filter(|link| link.0 == id).map(|link| link.1).collect(),
+                self.links.iter().filter(|link| link.1 == id).map(|link| link.0).collect(),
+            ),
+        };
+        let from = from.iter().filter_map(|from| {
+            let other = self.note(*from)?;
+            let rights = compare(&self.roles[other.1], &self.roles[*role]);
+            rights.is_some_and(Ordering::is_ge).then_some(other)
+        });
+        let linked = to.iter().filter_map(|to| self.note(*to)).chain(from);
+        // A note without a word of the question has no score of its own.
+        let with_score = |place: Place| {
+            let own = of_id(fitting, place.id.0).copied();
+            own.unwrap_or(Fitting { score: 0.0, is_meaning: false, place })
+        };
+        linked.map(|(place, _)| with_score(*place)).collect()
+    }
 }
 
 #[cfg(test)]
@@ -146,8 +232,9 @@ mod tests {
             scores[random(count) as usize] = 1.0;
             let pulls: Vec<_> = (0..random(80)).map(|_| (random(count), random(count))).collect();
             let fitting = |id: u64| {
-                let place = (false, Timestamp::from_micros(0).unwrap(), Reverse(id));
-                Fitting { score: scores[id as usize], place }
+                let updated = Timestamp::from_micros(0).unwrap();
+                let place = Place { group: Reverse(0), pinned: false, updated, id: Reverse(id) };
+                Fitting { score: scores[id as usize], is_meaning: false, place }
             };
             let mut ranked: Vec<_> = (0..count).map(fitting).filter(|n| n.score > 0.0).collect();
             ranked.sort_by(|a, b| b.cmp(a));
@@ -162,10 +249,15 @@ mod tests {
             let mut best: Vec<f32> = exact.iter().copied().filter(|score| *score > 0.0).collect();
             best.sort_by(|a, b| b.total_cmp(a));
             assert_eq!(found.len(), most.min(best.len()), "round {round}");
-            for (id, best) in found.iter().zip(&best) {
-                assert!((exact[*id as usize] - best).abs() < 1e-5, "round {round}");
+            for (found, best) in found.iter().zip(&best) {
+                assert!((exact[found.id as usize] - best).abs() < 1e-5, "round {round}");
+                assert!((exact[found.id as usize] - found.score).abs() < 1e-5, "round {round}");
             }
-            let different: HashSet<_> = found.iter().collect();
+            for note in &found {
+                let Some(from) = note.from else { continue };
+                assert!(pulls.contains(&(found[from].id, note.id)), "round {round}");
+            }
+            let different: HashSet<_> = found.iter().map(|note| note.id).collect();
             assert_eq!(different.len(), found.len());
         }
     }

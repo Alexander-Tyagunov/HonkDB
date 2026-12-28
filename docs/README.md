@@ -20,7 +20,9 @@ An agent reads the same pages through [llms.txt](llms.txt).
 - [HonkQuery reference](query-reference.md): each stage, operator, function, type, error and limit of HonkQuery.
 - [Fields and rules](fields.md): required, unique and default values, choices, numbers, checks and computed fields.
 - [Memory](memory.md): notes that people and agents keep for the next one, who can read them, and how a recall finds them.
+- [The mathematics of a recall](memory-search.md): how it finds the best notes, what is proven, and what we only measured.
 - [Give an app and its agents a memory](memory-guide.md): the steps from an empty memory to an app that remembers what each user wants.
+- [Website content](website.md): the pages, blocks, pictures and versions of a website, and a command that writes the site to a folder.
 - [Commands](commands.md): each command of `honk` with its options and exit codes.
 - [Import and export](import.md): Excel, CSV and JSON files, and the steps that clean them.
 - [Configuration](configuration.md): the settings in the database, the options of the server and the files beside it.
@@ -30,6 +32,7 @@ An agent reads the same pages through [llms.txt](llms.txt).
 ## Serve
 
 - [The server](server.md): requests, tokens, roles, files, history and limits of `honk serve`.
+- [People and apps](users.md): the first admin, one password for all databases, rights for all or some collections, and how to remove somebody.
 - [The web app](web.md): start `honk web`, add people, and look at and change records in a browser on the same computer.
 - [Live views](live-views.md): show charts that update themselves to other people, at a port that has no way to the data.
 - [Live frames](frames.md): show a plot with its newest numbers in a website on the same computer.

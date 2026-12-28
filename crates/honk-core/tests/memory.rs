@@ -8,8 +8,8 @@ mod notes;
 
 use common::TestDb;
 use honk_core::{
-    Access, Database, ErrorCode, Field, NewNote, Recall, Recalled, Result, Role, Schedule,
-    Timestamp, Trigger, Type, Vector,
+    Access, Database, ErrorCode, Field, NewNote, QueryOptions, Recall, Recalled, Result, Role,
+    Schedule, Timestamp, Trigger, Type, Value, Vector,
 };
 use notes::*;
 use serde_json::json;
@@ -635,4 +635,20 @@ fn a_hidden_vector_changes_no_answer() {
         (found.notes.into_iter().map(|note| note.topic).collect::<Vec<_>>(), found.more)
     };
     assert_eq!(place(true), place(false));
+}
+
+#[test]
+fn a_query_shows_a_vector_only_when_it_is_asked_for() {
+    let test = shop("a_query_shows_a_vector_only_when_it_is_asked_for");
+    let vector = Some(Vector { model: "m".into(), values: vec![1.0, 0.5] });
+    OWNER.remember(&test.db, NewNote { vector, ..note("a", "b") }).unwrap();
+    let view = test.db.read().unwrap();
+    let query = |text: &str| view.query(text, &QueryOptions::default()).unwrap();
+    let all = query("memories | sort topic | take 3");
+    let names: Vec<_> = all.columns.iter().map(|column| column.name.as_str()).collect();
+    assert!(names.contains(&"model") && !names.contains(&"vector"), "{names:?}");
+    assert_eq!(all.rows[0].len(), names.len());
+    assert_eq!(all.rows[0][names.len() - 1], Value::Null);
+    let vector = query("memories | where vector != null | select vector").rows;
+    assert!(matches!(&vector[0][0], Value::Str(signs) if signs.len() == 2));
 }

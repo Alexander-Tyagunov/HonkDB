@@ -9,8 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::validate_name;
 use crate::database::damaged_schema;
-use crate::error::{ErrorCode, InputError};
+use crate::error::{ErrorCode, InputError, cut};
 use crate::history::micros;
+use crate::memory::NAME;
 use crate::{Catalog, Collection, Result, Timestamp, Writer};
 
 /// The most old names of fields in one collection.
@@ -35,6 +36,13 @@ pub struct Retired {
     /// The time when it lost the name.
     #[serde(with = "micros")]
     pub at: Timestamp,
+}
+
+const OTHER_NAME: &str = "pick another name. Only the owner can permit this one";
+
+fn not_free(name: &str) -> InputError {
+    InputError::new(format!("'{}' is not free: this name was used before", cut(name)))
+        .code(ErrorCode::NameRetired)
 }
 
 fn check_list(list: &[Retired]) -> std::result::Result<(), InputError> {
@@ -87,6 +95,14 @@ impl Catalog {
             return Err(InputError::new("the file has too many old names"));
         }
         check_list(self.old_names())
+    }
+
+    /// Says if the memory has or had this name.
+    pub(crate) fn is_of_memory(&self, memory: &Collection, name: &str) -> bool {
+        let is_now = |old: &Retired| old.to.as_deref() == Some(&memory.name);
+        name == memory.name
+            || name == NAME
+            || self.old_names().iter().any(|old| old.name == name && is_now(old))
     }
 
     fn count_old_names(&self) -> usize {
@@ -182,6 +198,24 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// Refuses the name of a collection that is there, or an old one. `current` is as in
+    /// [`Self::check_not_retired`].
+    ///
+    /// A client that must not see the memory gets the same error for its name and for its old names. The
+    /// error does not tell that a memory has it: each other collection can have had such a name.
+    pub(crate) fn check_new_collection(&self, name: &str, current: Option<&str>) -> Result<()> {
+        if let Some(memory) = self.catalog.secret_memory()
+            && self.catalog.is_of_memory(memory, name)
+        {
+            return Err(not_free(name).hint(OTHER_NAME).into());
+        }
+        if self.catalog.collections.iter().any(|collection| collection.name == name) {
+            let error = format!("collection '{}' exists already", cut(name));
+            return Err(InputError::new(error).into());
+        }
+        self.check_not_retired(None, name, current)
+    }
+
     /// Refuses an old name of a collection, or of a field in the collection at this position.
     /// `current` is the name of what gets the name: it can have its own old name again.
     pub(crate) fn check_not_retired(
@@ -200,8 +234,7 @@ impl Writer<'_> {
         if is_own || self.change.reused_names.iter().any(|n| n == name) {
             return Ok(());
         }
-        let error = InputError::new(format!("'{name}' is not free: this name was used before"))
-            .code(ErrorCode::NameRetired);
+        let error = not_free(name);
         Err(if self.is_owner() {
             let past = match &old.to {
                 Some(to) => format!("it became '{to}' at {}", old.at),
@@ -212,7 +245,7 @@ impl Writer<'_> {
                  one with reuse_names"
             ))
         } else {
-            error.hint("pick another name. Only the owner can permit this one")
+            error.hint(OTHER_NAME)
         }
         .into())
     }

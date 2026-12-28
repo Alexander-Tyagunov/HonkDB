@@ -6,11 +6,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
 use crate::computed::MAX_COMPUTED;
+use crate::content::Protection;
 use crate::error::{InputError, cut};
 use crate::history::History;
 use crate::query::{Token, tokenize};
 use crate::retired::Retired;
-use crate::{Check, Computed, Role, Schedule, Together, Trigger, Type, ZoneSetting};
+use crate::{Check, Computed, NoteRight, Role, Schedule, Together, Trigger, Type, ZoneSetting};
 
 /// The name of the record id. It is not in the field list.
 pub const ID: &str = "id";
@@ -132,6 +133,9 @@ pub struct Collection {
     /// It has the notes of people and agents, see [`crate::Writer::create_memory`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub memory: bool,
+    /// It has the content of a website, see [`crate::Writer::create_content`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<Protection>,
 }
 
 impl Collection {
@@ -147,6 +151,7 @@ impl Collection {
             triggers: Vec::new(),
             retired: None,
             memory: false,
+            content: None,
         }
     }
 
@@ -237,6 +242,9 @@ pub struct Catalog {
     /// The old names of the collections. It is there after the first rename in the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) retired: Option<Vec<Retired>>,
+    /// What the client of this change or snapshot can do with the notes, see [`crate::Sight`].
+    #[serde(skip)]
+    pub(crate) notes: NoteRight,
 }
 
 impl Catalog {
@@ -269,6 +277,7 @@ impl Catalog {
         self.check_patterns()?;
         self.validate_retired()?;
         self.check_memory()?;
+        self.check_content()?;
         for collection in &self.collections {
             collection.validate()?;
             self.computed(collection)?;
@@ -306,10 +315,26 @@ impl Catalog {
     }
 
     pub(crate) fn position(&self, name: &str) -> Result<usize, InputError> {
-        self.collections.iter().position(|c| c.name == name).ok_or_else(|| {
-            let known = self.collections.iter().map(|c| c.name.as_str());
+        let mut all = self.collections.iter();
+        all.position(|c| c.name == name && !self.is_secret(c)).ok_or_else(|| {
+            let known = self.collections.iter().filter(|c| !self.is_secret(c));
+            let known = known.map(|c| c.name.as_str());
             InputError::unknown("collection", name, known)
         })
+    }
+
+    pub(crate) fn hides_memory(&self) -> bool {
+        self.notes == NoteRight::None
+    }
+
+    /// The memory, when this client must not see it.
+    pub(crate) fn secret_memory(&self) -> Option<&Collection> {
+        self.collections.iter().find(|collection| self.is_secret(collection))
+    }
+
+    /// The memory, for a client that must not see it.
+    fn is_secret(&self, collection: &Collection) -> bool {
+        self.hides_memory() && collection.memory
     }
 
     pub(crate) fn add(&mut self, name: &str, fields: Vec<Field>) -> Result<(), InputError> {
@@ -330,6 +355,7 @@ impl Catalog {
             triggers: Vec::new(),
             retired: self.retired.as_ref().map(|_| Vec::new()),
             memory: false,
+            content: None,
         };
         collection.validate()?;
         if is_one_of(name, &SQL_WORDS) {

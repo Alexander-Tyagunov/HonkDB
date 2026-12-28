@@ -8,7 +8,8 @@ mod test_dir;
 use std::sync::LazyLock;
 
 use honk_core::{
-    Access, Database, Field, History, NewNote, QueryOptions, Recall, Role, Type, Value,
+    Access, Database, Field, History, NewNote, NoteRight, QueryOptions, Recall, Recalled,
+    RecordRef, Role, Sight, Type, Value,
 };
 use libfuzzer_sys::fuzz_target;
 use test_dir::TestDir;
@@ -21,13 +22,20 @@ static DIR: LazyLock<TestDir> = LazyLock::new(|| TestDir::new("fuzz-notes"));
 /// The name of a client, its role in the database, and if it is the owner.
 type Client = (&'static str, Option<&'static str>, bool);
 
-const CLIENTS: [Client; 5] = [
+const CLIENTS: [Client; 6] = [
     ("owner", None, true),
     ("agent", None, false),
     ("shop", Some("sales"), false),
     ("other", Some("other"), false),
     ("guest", Some("guest"), false),
+    APP,
 ];
+
+/// The number of the collection with the orders. The role `guest` can read those with a total below 2.
+const ORDERS: &str = "0/";
+
+/// It can read and write all records, but it has no right to the notes.
+const APP: Client = ("app", None, false);
 
 /// The number of a collection that no client with a role can see.
 const HIDDEN: i64 = 1;
@@ -62,12 +70,15 @@ fn shop() -> Database {
     for name in ["orders", "salaries"] {
         writer.create_collection(name, vec![Field::new("total", Type::Int)]).unwrap();
     }
+    for total in 0..4 {
+        writer.insert("orders", None, &[Value::Int(total)]).unwrap();
+    }
     writer.create_memory(None).unwrap();
     let role = |name: &str, rule: &str| Role { name: name.into(), rule: rule.into() };
     let roles = vec![
         role("sales", "read orders; write memories"),
         role("other", "read orders; write memories"),
-        role("guest", "read orders, memories"),
+        role("guest", "read orders where total < 2; read memories"),
     ];
     writer.set_roles(roles).unwrap();
     writer.set_history(Some(History { days: None })).unwrap();
@@ -82,9 +93,7 @@ fn step(db: &Database, line: &[u8]) {
     let id = u64::from(what >> 3) + 1;
     let _ = db.change(move |writer| {
         writer.sign(who.0, None);
-        if let Some(access) = access(who) {
-            writer.limit_to(&access)?;
-        }
+        writer.limit_for(&sight(who))?;
         if !who.2 {
             writer.keep_roles();
         }
@@ -94,6 +103,7 @@ fn step(db: &Database, line: &[u8]) {
             2 if who.2 => writer.undo(id).map(drop),
             3 if who.2 => writer.rename_collection("orders", "goods").map(drop),
             4 if who.2 => writer.rename_collection("goods", "orders").map(drop),
+            5 if who.2 && what >> 6 == 3 => writer.delete("orders", id % 4 + 1),
             _ => writer.remember(&note(&text, what), who.2).map(drop),
         }
     });
@@ -112,6 +122,20 @@ fn note(text: &str, what: u8) -> NewNote {
             1 => Some("salaries".into()),
             _ => None,
         },
+        // The last bytes of the text select the records.
+        record: text
+            .bytes()
+            .last()
+            .filter(|byte| byte % 2 == 1)
+            .map(|byte| u64::from(byte / 2 % 5)),
+        cites: text
+            .bytes()
+            .rev()
+            .skip(1)
+            .take(2)
+            .filter(|byte| byte % 3 == 0)
+            .map(|byte| RecordRef { collection: "orders".into(), id: u64::from(byte / 3 % 5) })
+            .collect(),
         pinned: (what & 32 != 0).then_some(true),
         replaces: (what & 192 != 0).then_some(u64::from(what >> 6)),
         ..NewNote::default()
@@ -121,6 +145,18 @@ fn note(text: &str, what: u8) -> NewNote {
 /// Compares the recalls of a client with the records that the owner reads with a query.
 fn check(db: &Database, client: Client, question: &str) {
     let view = view(db, client);
+    if client == APP {
+        let found = view.recall(&Recall { limit: Some(50), ..Recall::default() }).unwrap();
+        assert_eq!(found, Recalled::default());
+        assert!(
+            view.memory().is_none() && view.query("memories", &QueryOptions::default()).is_err()
+        );
+        for change in view.changes(None, 100).unwrap() {
+            let records = format!("{:?}", view.changed_records(change.number, 9).unwrap());
+            assert!(!records.contains("memories"), "{records}");
+        }
+        return;
+    }
     let space = question.split('|').nth(3).filter(|space| !space.trim().is_empty());
     let wanted = Recall {
         space: space.map(str::to_owned),
@@ -131,9 +167,20 @@ fn check(db: &Database, client: Client, question: &str) {
     };
     // The space can be too long.
     let Ok(all) = view.recall(&wanted) else { return };
+    let owner = db.read().unwrap();
     let options = QueryOptions::default();
-    let records = db.query("memories | select id, role, about, space", &options).unwrap().rows;
+    let records =
+        db.query("memories | select id, role, about, space, record", &options).unwrap().rows;
     let space = space.map(str::trim);
+    let has_record = |row: &Vec<Value<'static>>| {
+        let Value::Str(record) = &row[4] else { return true };
+        let id: u64 = record.strip_prefix(ORDERS).unwrap().parse().unwrap();
+        let name = if owner.catalog().collection("orders").is_ok() { "orders" } else { "goods" };
+        let order = owner.get(name, id).unwrap();
+        order.is_some_and(|order| {
+            client.1 != Some("guest") || matches!(order.value("total").unwrap(), Value::Int(..2))
+        })
+    };
     let may_read = |row: &Vec<Value<'static>>| {
         let is_own = client.1.is_none_or(|role| {
             matches!(&row[1], Value::Str(by) if ["admin", "write", role].contains(&&**by))
@@ -143,7 +190,7 @@ fn check(db: &Database, client: Client, question: &str) {
             Value::Str(of) => Some(&**of) == space,
             _ => true,
         };
-        is_own && is_here
+        is_own && is_here && has_record(row)
     };
     let ids: Vec<u64> = records
         .iter()
@@ -163,11 +210,13 @@ fn check(db: &Database, client: Client, question: &str) {
 }
 
 fn view(db: &Database, client: Client) -> honk_core::Snapshot {
-    db.read_as(access(client).as_ref()).unwrap()
+    db.read_for(&sight(client)).unwrap()
 }
 
-fn access((name, role, _): Client) -> Option<Access> {
-    role.map(|role| Access { role: role.into(), user: name.into() })
+fn sight(client: Client) -> Sight {
+    let (name, role, _) = client;
+    let access = role.map(|role| Access { role: role.into(), user: name.into() });
+    Sight { access, notes: if client == APP { NoteRight::None } else { NoteRight::Write } }
 }
 
 /// A question has a largest length.

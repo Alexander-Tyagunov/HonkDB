@@ -2,7 +2,7 @@
 
 use std::fmt::Arguments;
 
-use honk_core::{Collection, Note, Snapshot, Timestamp, Zone};
+use honk_core::{Collection, Note, Protection, Snapshot, Timestamp, Zone};
 use serde_json::Value as Json;
 
 use crate::term::one_line;
@@ -20,10 +20,21 @@ fn add(out: &mut String, text: Arguments<'_>) {
 pub fn text(snapshot: &Snapshot, is_owner: bool) -> honk_core::Result<String> {
     let mut out = String::new();
     let pinned = notes::of_schema(snapshot)?;
-    for collection in snapshot.catalog().collections.iter().filter(|of| !of.memory) {
+    let catalog = snapshot.catalog();
+    let is_kept = |of: &&Collection| of.content == Some(Protection::Records);
+    for collection in catalog.collections.iter().filter(|of| !of.memory && !is_kept(of)) {
         add_collection(&mut out, snapshot, collection)?;
         let about = |note: &&Note| note.about.as_ref() == Some(&collection.name);
         pinned.notes.iter().filter(about).for_each(|note| add_note(&mut out, note));
+    }
+    let content: Vec<&str> =
+        catalog.collections.iter().filter(is_kept).map(|of| of.name.as_str()).collect();
+    if !content.is_empty() {
+        let names = content.join(", ");
+        add(&mut out, format_args!("the content of a website ({names})"));
+        out.push_str(
+            "  only the operations for content change it. An agent uses the tool content\n",
+        );
     }
     if let Some(memory) = snapshot.memory() {
         // A role does not know the name of the collection.

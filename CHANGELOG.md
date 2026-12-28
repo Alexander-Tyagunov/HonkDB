@@ -17,13 +17,30 @@ New in HonkQuery:
 - `honk query` with a file prints whole numbers, links, decimals and money as strings, as the server and `ssh://HOST` do: `"12.30"` and not `12.3`.
   A script that calculates with them must change the strings to numbers, for example with `tonumber` in `jq`.
 
+New for websites:
+
+- [Website content](docs/website.md): a database can have the pages, blocks, pictures and versions of a website. The website defines its own types of blocks. A
+  draft changes in small steps, and a publish makes a version that never changes. **After `honk content create`, an earlier version of HonkDB cannot open the
+  file.** This is a draft.
+- `honk content publish` writes the published site to a folder: HTML, JSON, pictures without the data of the camera, fonts, and other files, which always have the ending `.bin`.
+- `/v1/write` has 14 new operations, and `POST /v1/content` reads. An agent has the tools `content` and `edit_content` when there is website content.
+- `honk check` also looks at the trees of blocks and at all versions.
+
 New in the command and the server:
 
+- **People and apps in place of tokens:** `honk user` replaces `honk token`, and `DB.users` replaces `DB.tokens`. A person joins with a one-time password
+  and signs in with one password for all databases (`honk login`). An app has a token, as before.
+  `honk shell https://anna@127.0.0.1:7600` signs in as `anna`. See [People and apps](docs/users.md).
+  There is no way to take over old tokens: make new ones with `honk user add`.
+- A token alone cannot change users, roles, triggers and scheduled actions any more. This needs a person with the role `admin`, whose computer signs the change.
+- The notes of agents are hidden until an admin gives the right with `--knowledge use` or `add`.
+- The role `backup` can make a backup and read the metrics, and nothing else.
+- A write that waits for others is refused when its user was removed in this time. Before, it could still be saved.
 - `honk pattern` and `POST /v1/pattern` explain a pattern in words, and try it on texts and on all values of a field. They change nothing.
   The address of the server is a draft.
 - **Live views**: charts as web pages that update themselves, for people without an account, see [live views](docs/live-views.md). `honk serve --views` makes
   the pages, and `honk views serve` shows them at a port of its own, so the port of the database stays closed. An `admin` token can publish, and
-  others after `honk token publish`. With the Debian package, the port is closed until you switch it on.
+  others after `honk user publish`. With the Debian package, the port is closed until you switch it on.
   In the desktop app and the web app, **Live view** in the export of a plot publishes it, and **Live views** has the list of all of them.
 - `packaging/cloud/create-gcp.sh` makes a machine for HonkDB in Google Cloud with one command: the Debian package, a separate disk, a private
   network and a backup each hour. It shows what it makes and asks first, and it never deletes anything.
@@ -31,6 +48,9 @@ New in the command and the server:
 - `ssh://HOST` in the place of the database file works with a server on another computer: `honk web-view ssh://HOST` opens its database in your
   browser, and most other commands read and change it, for example `shell`, `query`, `import`, `undo`, `file`, `trigger` and `role`. `ssh` makes the connection, and the token stays in the memory, see
   [Use it from your computer over SSH](docs/server.md#use-it-from-your-computer-over-ssh).
+- `honk web-view shop.honk office.honk` opens several databases with one command. You sign in one time, on a start page that lists them. Each database has its own
+  page and its own process, and a sign-out ends all of them, see
+  [Open several databases](docs/web.md#open-several-databases).
 - `honk shell` and the new command `honk write` change records with a line of HonkQuery, such as
   `update orders where id = 7 set status = "paid"`, in a file and with `ssh://HOST`, see
   [Change records](docs/commands.md#change-records). In `/v1/write`, this is the operation `run`, which is a draft.
@@ -168,13 +188,20 @@ New in the commands:
 
 - `honk memory` saves, finds and deletes notes.
 - A note can have `links` to other notes, and a recall that finds one of them also finds the others.
+- A note can be about one `record` of a collection, such as one customer, and it can cite the records that show why it is true, such as `orders/17`.
+  Only a client that can read the record gets the note. A purge of the record removes them too, also when the record itself is already gone.
+- A recall with a `record` starts there: it finds the notes about the record, about the records that it links to, about its collection and about the database. `ids` reads single
+  notes, and `steps` shows how the recall found each note.
+- **Search by meaning, without any setup.** HonkDB has a small English model, and gives each note and each question its meaning on your computer: "when do shipments arrive in Paris?" finds
+  "Parcels to France need five days." The program is 23 MB larger, see [The meaning of a text](docs/memory.md#the-meaning-of-a-text).
+- The memory can have 100,000 notes, and a question over 99,000 took 7 ms in our test, and 26 ms with the meaning. [The mathematics of a recall](docs/memory-search.md) says what is proven about the answer.
 - A program can send a `vector` with a note and with a question, from its own model. A recall then compares meanings too.
-- A server keeps a copy of the notes in memory, so a recall in 10,000 notes takes about 1 ms and not 16 ms.
+- A server keeps a copy of the notes in memory, so a recall in 10,000 notes takes about 1 ms and not 18 ms.
 - `honk field add` adds a field. `honk import` asks to add a field for a column that the collection does not have, and a recipe keeps the answer with
   the line `new fields`. The app shows these fields and the roles that can use them, and waits for a yes. It asks again,
   and saves nothing, when all rows of a large file give another type than the first 5,000.
 - `honk field rename` and `honk collection rename` give another name. They show what changes, and ask first.
-- `honk token add` tells when the database does not have the role, or when it cannot look.
+- `honk user add` tells when the database does not have the role, or when it cannot look.
 - `honk repair --remove` keeps the names of the computed fields that it removes, and tells when the list of old names is full.
 - `honk serve` shows a warning when it runs as `root`.
 - An import with `update by` in the command and the app says how many files of records it replaced.

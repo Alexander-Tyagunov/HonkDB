@@ -106,7 +106,7 @@ fn cloud(name: &str, can_publish: bool) -> (Remote, PathBuf) {
     let mut remote = Remote::with_options(name, &options);
     // The app does not take an admin token, so the owner permits another one.
     if can_publish {
-        remote.far.finish(&["token", "publish", "db", "write"]);
+        remote.far.finish(&["user", "publish", "db", "write"]);
     }
     remote.connect(if can_publish { "write" } else { "read" });
     (remote, folder)

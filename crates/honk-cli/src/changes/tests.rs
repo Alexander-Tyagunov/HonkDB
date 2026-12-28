@@ -2,6 +2,7 @@
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+use honk_core::{Access, Value};
 use serde_json::json;
 
 use super::*;
@@ -22,7 +23,14 @@ fn items() -> (Database, TestDir) {
 }
 
 fn author() -> Author {
-    Author { name: "test".into(), is_owner: true, access: None, stops: Vec::new() }
+    Author {
+        name: "test".into(),
+        is_owner: true,
+        can_set_rules: true,
+        sight: Sight::ALL,
+        stops: Vec::new(),
+        has_rights: None,
+    }
 }
 
 fn parse(changes: &Json) -> Changes {
@@ -144,4 +152,68 @@ fn only_changes_of_records_share_a_commit() {
     }
     assert!(!parse(&json!([record])).needs_turn());
     assert!(!insert().needs_turn());
+}
+
+fn notes(count: usize, text: &str) -> Changes {
+    let note = |n| json!({ "op": "remember", "topic": format!("n{n}"), "text": text });
+    parse(&(0..count).map(note).collect())
+}
+
+/// The models of all notes.
+fn models(db: &Database) -> Vec<String> {
+    let found = db.query("memories | sort id | select model", &Default::default()).unwrap();
+    found.rows.iter().map(|row| format!("{:?}", row[0])).collect()
+}
+
+#[test]
+fn a_note_gets_a_vector_before_the_writer() {
+    let (db, _dir) = items();
+    // The first note makes the memory.
+    notes(1, "We refund an order for 30 days.").save(&db, author()).unwrap();
+    let own = json!({ "model": "own", "values": [1.0, 0.5] });
+    let own = json!([{ "op": "remember", "topic": "own", "text": "x", "vector": own }]);
+    parse(&own).save(&db, author()).unwrap();
+    let russian = json!([{ "op": "remember", "topic": "оплата", "text": "Клиент платит поздно." }]);
+    parse(&russian).save(&db, author()).unwrap();
+    let small = format!("{:?}", Value::Str(honk_meaning::MODEL.into()));
+    assert_eq!(models(&db), [small, format!("{:?}", Value::Str("own".into())), "Null".to_owned()]);
+}
+
+#[test]
+fn a_request_has_a_limit_for_the_notes_that_need_a_vector() {
+    let (db, _dir) = items();
+    let started = Instant::now();
+    assert_too_large(notes(21, &"word ".repeat(500)).save(&db, author()));
+    // It counts before the first calculation.
+    assert!(started.elapsed() < Duration::from_millis(500));
+    assert!(db.read().unwrap().memory().is_none());
+    // Without the right to write notes, a client gets no work done.
+    let access = Some(Access { role: "guest".into(), user: "g".into() });
+    let sight = Sight { access, ..Sight::ALL };
+    db.change(|writer| {
+        writer.create_memory(None)?;
+        writer.set_roles(vec![Role { name: "guest".into(), rule: "read items, memories".into() }])
+    })
+    .unwrap();
+    let guest = Author { is_owner: false, sight, ..author() };
+    let started = Instant::now();
+    let Err(Error::Input(error)) = notes(21, &"word ".repeat(500)).save(&db, guest) else {
+        panic!("a guest cannot write")
+    };
+    assert_eq!(error.code, ErrorCode::NotAllowed, "{error}");
+    assert!(started.elapsed() < Duration::from_millis(500));
+    // A client that goes away stops the work.
+    let stops = vec![Arc::new(AtomicBool::new(true))];
+    let started = Instant::now();
+    let gone = Author { stops, ..author() };
+    assert!(notes(20, &"word ".repeat(500)).save(&db, gone).is_err());
+    assert!(started.elapsed() < Duration::from_secs(1) && models(&db).is_empty());
+}
+
+#[test]
+fn a_client_cannot_use_the_name_of_the_own_model() {
+    let vector = json!({ "model": honk_meaning::MODEL, "values": [1.0, 0.5] });
+    let note = json!([{ "op": "remember", "topic": "a", "text": "x", "vector": vector }]);
+    let error = serde_json::from_value::<Changes>(json!({ "changes": note })).err().unwrap();
+    assert!(error.to_string().contains("is the model of HonkDB"), "{error}");
 }

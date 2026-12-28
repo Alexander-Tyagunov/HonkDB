@@ -174,6 +174,7 @@ pub struct User {
     pictures: Arc<Semaphore>,
     /// The only place for a change of the schema or an undo, also for a dry run.
     pub schema_turn: Turn,
+    pub meanings: Meanings,
     bucket: Mutex<Bucket>,
 }
 
@@ -196,6 +197,22 @@ impl Turn {
     }
 }
 
+/// The places for the calculation of vectors for new notes. It uses all of a processor.
+#[derive(Clone, Default)]
+pub struct Meanings {
+    /// The only place of one client.
+    own: Turn,
+    all: Turn,
+}
+
+impl Meanings {
+    /// Waits like [`Turn::wait`], first for the place of the client. So its other requests take no place
+    /// from the other clients.
+    pub fn wait(&self) -> Option<[OwnedSemaphorePermit; 2]> {
+        Some([self.own.wait()?, self.all.wait()?])
+    }
+}
+
 pub struct Limits {
     connections: Arc<Semaphore>,
     socket: Arc<Semaphore>,
@@ -207,6 +224,8 @@ pub struct Limits {
     /// It has one thread for each place for a query or an export.
     pub pool: Pool,
     pub backups: Arc<Semaphore>,
+    /// The places of all clients for [`Meanings`]: a half of the processors.
+    meanings: Turn,
     /// The memory for the new pages of one load.
     load_pages: Arc<Semaphore>,
     /// The picture that looks for the memory of all tokens now.
@@ -317,6 +336,7 @@ impl Limits {
             users: Mutex::default(),
             rate: RATE,
             backups: Arc::new(Semaphore::new(1)),
+            meanings: Turn(Arc::new(Semaphore::new(processors / 2))),
             load_pages: Arc::new(Semaphore::new(1)),
             next_picture: Semaphore::new(1),
             request_bytes,
@@ -352,7 +372,8 @@ impl Limits {
         let turns = std::array::from_fn(|_| Arc::new(Semaphore::new(1)));
         let pictures = Arc::new(Semaphore::new(MOST_PICTURES));
         let (schema_turn, bucket) = (Turn::default(), Mutex::new(bucket));
-        let user = Arc::new(User { is_admin, own, turns, pictures, schema_turn, bucket });
+        let meanings = Meanings { own: Turn::default(), all: self.meanings.clone() };
+        let user = Arc::new(User { is_admin, own, turns, pictures, schema_turn, meanings, bucket });
         users.insert(hash.to_owned(), Arc::clone(&user));
         user
     }
@@ -591,6 +612,25 @@ mod tests {
         assert!(from("2001:db8::1").is_some());
         drop((held, other));
         assert!(limits.addresses.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_vectors_of_notes_leave_processors_for_others() {
+        let limits = Limits::new(1 << 30);
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _inside = runtime.enter();
+        let all = limits.meanings.0.available_permits();
+        assert!(all >= 1 && all <= available_parallelism().unwrap().get().max(2) / 2);
+        let first = limits.user("a", false);
+        let held = first.meanings.wait().unwrap();
+        // The same client has no other place, also in its next request, and the others have the rest.
+        let again = limits.user("a", false);
+        assert_eq!(again.meanings.own.0.available_permits(), 0);
+        let other = limits.user("b", false);
+        assert_eq!(other.meanings.own.0.available_permits(), 1);
+        assert_eq!(other.meanings.all.0.available_permits(), all - 1);
+        drop(held);
+        assert!(again.meanings.wait().is_some());
     }
 
     #[test]

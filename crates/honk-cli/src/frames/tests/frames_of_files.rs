@@ -88,7 +88,7 @@ async fn a_file_cannot_be_in_a_frame() {
     frames.db.change(change).unwrap();
     for (i, shows) in all_of_a_file().iter().enumerate() {
         let name = format!("file-{i}");
-        let token = frames.token(&name, token::Role::Write, Some("viewer"), Some(1));
+        let token = frames.token(&name, users::Role::Write, Some("viewer"), Some(1));
         let error = frames.try_publish(&name, &prepared("Scans", shows), token, "yes").await;
         let error = format!("{:#}", error.err().unwrap());
         assert!(error.contains("'photo' is "), "{shows}: {error}");

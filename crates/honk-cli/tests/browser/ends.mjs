@@ -2,8 +2,6 @@
 // slept, and a server without an answer. See security.mjs.
 
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import { after, afterEach, before, test } from "node:test";
 
 import { chrome, end, PASSWORD, shop, sleep, web } from "./chrome.mjs";
@@ -305,7 +303,7 @@ test("without a refused connection, a stopped server leaves no data on the page"
 });
 
 test("a new account with an old name does not get the text of the last one", async () => {
-  const add = () => data.run(["web-account", "add", "shop.honk", "gina", "--role", "read", "--from", "-"], PASSWORD);
+  const add = () => data.run(["web-account", "add", "shop.honk", "gina", "--role", "read", "--again", "--from", "-"], PASSWORD);
   const remove = () => data.run(["web-account", "remove", "shop.honk", "gina"]);
   add();
   const page = await signIn("gina");
@@ -426,17 +424,10 @@ test("WEB-23: a file for a download leaves the page with the session", async () 
 
 test("WEB-09: a page that nobody touches finds a changed account", async () => {
   const add = (name) => data.run(["web-account", "add", "shop.honk", name, "--role", "write", "--from", "-"], PASSWORD);
-  const tokens = path.join(data.dir, "shop.honk.tokens");
   const ways = {
     dora: () => data.run(["web-account", "remove", "shop.honk", "dora"]),
-    emil: () => data.run(["token", "remove", "shop.honk", "emil"]),
-    fred: () => {
-      const text = fs.readFileSync(tokens, "utf8");
-      const next = text.replace(/("name":\s*"fred",\s*"role":\s*)"write"/, '$1"read"');
-      assert.notEqual(next, text);
-      fs.writeFileSync(`${tokens}.next`, next, { mode: 0o600 });
-      fs.renameSync(`${tokens}.next`, tokens);
-    },
+    emil: () => data.run(["user", "remove", "shop.honk", "emil"]),
+    fred: () => data.run(["user", "change", "shop.honk", "fred", "--role", "read"]),
   };
   for (const [name, change] of Object.entries(ways)) {
     add(name);

@@ -5,6 +5,7 @@
 mod api;
 mod backups;
 mod clock;
+pub mod confirm;
 mod errors;
 mod export;
 pub mod guard;
@@ -17,6 +18,7 @@ mod listen;
 mod load;
 mod metrics;
 mod notify;
+mod people;
 pub mod pictures;
 pub mod place;
 mod planned;
@@ -49,7 +51,7 @@ use tokio::task::JoinSet;
 
 use crate::log;
 use crate::mcp::docs::WebAddress;
-use crate::token::Tokens;
+use crate::users::Users;
 use api::App;
 use backups::Backups;
 use guard::Hosts;
@@ -199,9 +201,9 @@ pub fn run(args: Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> R
     #[cfg(not(unix))]
     let for_group = false;
     let backups = args.backup_dir.map(|dir| Backups::new(dir, for_group)).transpose()?;
-    let tokens = Tokens::of(&args.db);
-    if tokens.is_empty() {
-        eprintln!("there are no tokens yet: honk token add {} NAME", args.db.display());
+    let users = Users::of(&args.db);
+    if users.is_empty() {
+        eprintln!("there are no users yet: honk user add {} NAME", args.db.display());
     }
     let runtime = new_runtime()?;
     if public.is_some() && args.hosts.is_empty() {
@@ -209,7 +211,7 @@ pub fn run(args: Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> R
     }
     #[cfg(unix)]
     let views = views::Board::open(args.views, &db, &args.db, limits.query_memory);
-    let mut app = App::new(db, args.db, tokens, limits, backups, args.web_address);
+    let mut app = App::new(db, args.db, users, limits, backups, args.web_address);
     #[cfg(unix)]
     {
         app.views = views;
@@ -354,6 +356,10 @@ async fn serve(
     Ok(last)
 }
 
+/// The least memory for one of several databases of `honk web-view`, when the computer has it.
+#[cfg(unix)]
+const LEAST_SHARE: u64 = 512 << 20;
+
 /// The server of `honk web-view`: only on a socket, with tokens from another place.
 #[cfg(unix)]
 pub struct Private {
@@ -364,8 +370,16 @@ pub struct Private {
 
 #[cfg(unix)]
 impl Private {
-    pub fn open(path: &Path, open: impl FnOnce(&Path, usize) -> Result<Database>) -> Result<Self> {
-        let limits = Limits::new(place::memory());
+    /// `among` is the number of databases that one command opens. Each has its server, and they share the
+    /// memory. A server with less than [`LEAST_SHARE`] would take only small requests.
+    pub fn open(
+        path: &Path,
+        among: u8,
+        open: impl FnOnce(&Path, usize) -> Result<Database>,
+    ) -> Result<Self> {
+        let all = place::memory();
+        let share = (all / u64::from(among.max(1))).max(LEAST_SHARE).min(all);
+        let limits = Limits::new(share);
         let db = open(path, limits.cache)?;
         if let Some(kind) = place::network_disk(path)? {
             bail!(
@@ -376,17 +390,17 @@ impl Private {
         Ok(Self { db, path: path.into(), limits })
     }
 
-    /// Runs until `stop`. The socket is in the folder `dir`, and the tokens are beside the path `tokens`.
+    /// Runs until `stop`. The socket is in the folder `dir`, and the users are beside the path `users`.
     pub fn run(
         self,
         dir: &Path,
-        tokens: &Path,
+        users: &Path,
         ready: tokio::sync::oneshot::Sender<()>,
         stop: impl Future<Output = ()>,
     ) -> Result<()> {
         let runtime = new_runtime()?;
         let views = views::Board::of_owner(&self.db, &self.path, self.limits.query_memory);
-        let mut app = App::new(self.db, self.path, Tokens::of(tokens), self.limits, None, None);
+        let mut app = App::new(self.db, self.path, Users::of(users), self.limits, None, None);
         app.views = views;
         let state = runtime.block_on(async {
             let listeners = Listeners::open(None, Some(dir)).await?;
@@ -428,7 +442,7 @@ pub async fn run_for_test(
 ) {
     let listeners = Listeners::open(None, Some(&dir)).await.unwrap();
     ready.send(()).unwrap();
-    let app = App::new(db, path.clone(), Tokens::of(&path), Limits::new(256 << 20), None, None);
+    let app = App::new(db, path.clone(), Users::of(&path), Limits::new(256 << 20), None, None);
     let _ = serve(listeners, None, app, std::future::pending()).await;
 }
 
@@ -502,15 +516,21 @@ where
 }
 
 #[cfg(unix)]
-pub async fn stop_signal() {
+pub fn stop_signal() -> impl Future<Output = ()> {
     use tokio::signal::unix::{SignalKind, signal};
-    // A container and systemd send SIGTERM.
-    match signal(SignalKind::terminate()) {
-        Ok(mut terminate) => tokio::select! {
-            _ = terminate.recv() => {}
-            _ = tokio::signal::ctrl_c() => {}
-        },
-        Err(_) => drop(tokio::signal::ctrl_c().await),
+    // A container and systemd send SIGTERM. From this call on, no signal is lost.
+    let all = [SignalKind::terminate(), SignalKind::interrupt()].map(|kind| signal(kind).ok());
+    async move {
+        let [terminate, interrupt] = all.map(|signal| async {
+            match signal {
+                Some(mut signal) => drop(signal.recv().await),
+                None => std::future::pending().await,
+            }
+        });
+        tokio::select! {
+            () = terminate => {}
+            () = interrupt => {}
+        }
     }
 }
 

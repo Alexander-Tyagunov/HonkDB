@@ -29,7 +29,7 @@ fn new_db(name: &str) -> (TestDir, PathBuf, String) {
     let dir = common::directory(&format!("bulk-{name}"));
     let db = dir.join("shop.honk");
     honk(&["new"], &db, &[]);
-    let token = honk(&["token", "add"], &db, &["load", "--role", "admin"]);
+    let token = honk(&["user", "add"], &db, &["load", "--role", "admin"]);
     (dir, db, token.trim().to_owned())
 }
 
@@ -347,7 +347,7 @@ fn the_largest_load_stays_in_its_memory() {
     };
     let (_dir, db, token) = new_db("memory");
     let tokens: Vec<_> = (0..number("BULK_TOKENS", 1))
-        .map(|n| honk(&["token", "add"], &db, &[&format!("t{n}"), "--role", "write"]))
+        .map(|n| honk(&["user", "add"], &db, &[&format!("t{n}"), "--role", "write"]))
         .collect();
     let limit = number("BULK_MEMORY", 256).to_string();
     let (mut server, address) = start(&db, &["--memory", &limit]);

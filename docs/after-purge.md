@@ -12,7 +12,7 @@ backup, check it, and only then delete all older copies.** The file `.before-upg
 
 Stop the server and the app first, because no other program can use the database during these commands.
 
-1. Purge the record. This also removes all its earlier values. Nobody can undo it:
+1. Purge the record. This also removes all its earlier values, and the [notes of the memory](memory.md#notes-about-one-record) about it. Nobody can undo it:
 
    ```bash
    honk purge shop.honk customers 7
@@ -74,7 +74,7 @@ also .before-upgrade. But keep a damaged file, also one that is now .before-rest
 
 - The log of the history still says when a record changed and who changed it, but not its values. A reason that somebody
   wrote for a change stays too.
-- Other records can repeat the data, for example a name in a note. Search for it before you start.
+- Other records can repeat the data, for example a name in a note about something else. A note that somebody deleted before stays in the history. Search for them before you start.
 - An SSD, a file system with snapshots and a cloud disk can keep deleted files for some time. See
   [Install in a cloud](deploy.md) for the copies there.
 - When the file is damaged, a purge can fail. Then nothing was purged: see

@@ -69,7 +69,7 @@ impl Shop {
             String::from_utf8(output.stdout).unwrap().trim().to_owned()
         };
         run(&["new"], &[]);
-        let token = run(&["token", "add"], &["test", "--role", "write"]);
+        let token = run(&["user", "add"], &["test", "--role", "write"]);
         let child = common::honk()
             .arg("serve")
             .arg(&db)

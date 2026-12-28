@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use aws_lc_rs::hmac;
 use aws_lc_rs::rand::SystemRandom;
 use honk_core::{
-    Database, Error, ErrorCode, Known, QueryOptions, RequestKey, Snapshot, Timestamp, Zone,
+    Database, Error, ErrorCode, Known, QueryOptions, RequestKey, Sight, Snapshot, Timestamp, Zone,
 };
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
@@ -18,16 +18,18 @@ use hyper::{Request, StatusCode};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use serde::Deserialize;
-use tokio::sync::watch;
+use tokio::sync::{Semaphore, watch};
 
 use super::State;
 use super::backups::Backups;
 use super::clock::Clock;
+use super::confirm::Values;
 use super::errors::{self, Code, Problem, parse};
 use super::guard::{Hosts, Logins};
-use super::limits::{Kind, Limits, MAX_RESPONSE, Turn};
+use super::limits::{Kind, Limits, MAX_RESPONSE, Meanings, Turn};
 use super::load;
 use super::metrics::Metrics;
+use super::people::JOINS;
 use super::pictures::Room;
 use super::place::{self, Disk};
 use super::repeat;
@@ -41,7 +43,7 @@ use crate::history;
 use crate::lines::{Stop, Unread};
 use crate::mcp::Client;
 use crate::mcp::docs::WebAddress;
-use crate::token::{Role, Tokens};
+use crate::users::{self, Role, Signed, Users};
 use crate::values::Form;
 use crate::{describe, log, mcp, notes, owner, pattern};
 
@@ -58,8 +60,11 @@ pub struct App {
     pub(super) db: Database,
     path: PathBuf,
     pub(super) disk: Disk,
-    pub(super) tokens: Tokens,
+    pub(super) users: Users,
     pub(super) logins: Logins,
+    /// The places for clients that nobody knows yet.
+    pub(super) joins: Arc<Semaphore>,
+    pub(super) values: Values,
     pub hosts: Hosts,
     /// Another one after each start.
     pub(super) instance: String,
@@ -84,7 +89,7 @@ impl App {
     pub fn new(
         db: Database,
         path: PathBuf,
-        tokens: Tokens,
+        users: Users,
         limits: Limits,
         backups: Option<Backups>,
         web: Option<WebAddress>,
@@ -96,7 +101,7 @@ impl App {
         let server = mcp::Server {
             db: db.clone(),
             allow_writes: false,
-            access: None,
+            sight: Sight::ALL,
             web,
             max_memory: limits.query_memory,
             schema_memory: limits.schema_memory,
@@ -105,6 +110,7 @@ impl App {
             pool: limits.pool.clone(),
             quota: mcp::Quota::new(mcp::MAX_WAITING),
             schema_turn: Turn::default(),
+            meanings: Meanings::default(),
             unread: Unread::default(),
             stop: Stop::default(),
         };
@@ -126,8 +132,10 @@ impl App {
             db,
             path,
             disk,
-            tokens,
+            users,
             logins: Logins::default(),
+            joins: Arc::new(Semaphore::new(JOINS)),
+            values: Values::default(),
             hosts: Hosts::default(),
             instance: random_id(),
             state_key: hmac::Key::generate(hmac::HMAC_SHA256, &SystemRandom::new()).ok(),
@@ -142,6 +150,14 @@ impl App {
             #[cfg(unix)]
             views: None,
         }
+    }
+
+    /// Says if a user still has its key and the rights from the start of its request.
+    pub(super) fn has_rights(&self, user: &Signed) -> bool {
+        self.users.has(user).unwrap_or_else(|error| {
+            log::error(&format!("{error:#}"));
+            false
+        })
     }
 
     pub fn can_read(&self) -> bool {
@@ -235,13 +251,17 @@ impl App {
         // Without a client there is no answer, so nobody gets all of the data by mistake.
         let (Some(user), Some(client)) = (user, client) else { return Err(Reply::crashed()) };
         let take = async |kind| self.limits.take(&user, kind, 1).await.ok_or_else(Reply::busy);
-        let access = client.author.access.clone();
+        let sight = client.author.sight.clone();
         match route {
             #[cfg(unix)]
             Route::Views => self.list_views(&client).await,
             #[cfg(unix)]
             Route::ChangeViews => Err(Reply::crashed()),
-            Route::Health | Route::Ready | Route::Export => Err(Reply::crashed()),
+            Route::Health | Route::Ready | Route::Export | Route::Join => Err(Reply::crashed()),
+            Route::Sign => self.sign_value(&client),
+            Route::Renew => self.renew(&parts, &client, body).await,
+            Route::Users => self.users().await,
+            Route::ChangeUsers => self.change_users(&parts, &client, body).await,
             Route::Info => Ok(self.info(&client)),
             Route::Metrics => {
                 self.blocking((), |app| {
@@ -255,7 +275,7 @@ impl App {
                 self.blocking(take(Kind::Queries).await?, move |app| {
                     let text = app
                         .db
-                        .read_as(access.as_ref())
+                        .read_for(&sight)
                         .and_then(|snapshot| describe::text(&snapshot, is_owner));
                     text.map(Reply::text).map_err(|error| app.failed(error))
                 })
@@ -263,7 +283,7 @@ impl App {
             }
             Route::Schema => {
                 self.blocking(take(Kind::Queries).await?, move |app| {
-                    let view = app.db.read_as(access.as_ref());
+                    let view = app.db.read_for(&sight);
                     let key = app.state_key.as_ref();
                     let text = view.and_then(|view| schema::text(&view, &client, key));
                     let text = text.map_err(|error| app.failed(error))?;
@@ -277,7 +297,7 @@ impl App {
             }
             Route::Rules => {
                 self.blocking(take(Kind::Queries).await?, move |app| {
-                    let view = app.db.read_as(access.as_ref());
+                    let view = app.db.read_for(&sight);
                     let text = view.and_then(|view| rules::text(&view, &client));
                     text.map(Reply::json).map_err(|error| app.failed(error))
                 })
@@ -307,18 +327,41 @@ impl App {
                 let recall = move || {
                     let _held = (held, place);
                     let request: notes::Request = parse(&body)?;
-                    let found =
-                        app.db.read_as(access.as_ref()).and_then(|view| request.find(&view));
+                    let found = app.db.read_for(&sight).and_then(|view| request.find(&view));
                     let found = found.map_err(|error| app.failed(error))?;
                     Ok(Reply::json(notes::answer(&found, Form::EXACT)))
                 };
                 self.limits.pool.run(recall).await.unwrap_or_else(|| Err(Reply::crashed()))
             }
+            Route::Content => {
+                let place = take(Kind::Queries).await?;
+                let app = Arc::clone(&self);
+                let read = move || {
+                    let _held = (held, place);
+                    let ask: honk_content::Ask = parse(&body)?;
+                    let options = QueryOptions {
+                        cancel: Some(Arc::clone(&client.cancel)),
+                        max_memory: app.limits.query_memory,
+                        timeout: Some(app.limits.query_time),
+                        ..QueryOptions::default()
+                    };
+                    let found = app
+                        .db
+                        .read_for(&sight)
+                        .and_then(|view| honk_content::answer(&view, &ask, MAX_RESPONSE, &options));
+                    Ok(Reply::json(found.map_err(|error| app.failed(error))?.to_string()))
+                };
+                self.limits.pool.run(read).await.unwrap_or_else(|| Err(Reply::crashed()))
+            }
             Route::Write => {
+                let is_signed = self.is_signed(&parts, &client, &body)?;
                 let place = take(Kind::Writes).await?;
                 self.blocking(place, move |app| {
+                    let mut client = client;
+                    client.author.can_set_rules = is_signed;
                     let changes = parse::<Changes>(&body)?.with_text(body.clone());
-                    let changes = changes.with_memory(app.limits.schema_memory);
+                    app.check_roles(&changes, &client)?;
+                    let mut changes = changes.with_memory(app.limits.schema_memory);
                     let key = key.map(|key| key.of(route, &body));
                     if !changes.only_remove()
                         && !app.is_known(key.as_ref())?
@@ -330,8 +373,14 @@ impl App {
                         true => Some(client.schema_turn.wait().ok_or_else(Reply::busy)?),
                         false => None,
                     };
-                    let is_saved = !changes.is_dry_run();
                     let is_owner = client.author.is_owner;
+                    let needs = changes.needs_vectors(&app.db, &client.author);
+                    if needs.map_err(|error| app.failed_write(error, is_owner))? {
+                        let _place = client.meanings.wait().ok_or_else(Reply::busy)?;
+                        let added = changes.add_vectors(&client.author);
+                        added.map_err(|error| app.failed_write(error, is_owner))?;
+                    }
+                    let is_saved = !changes.is_dry_run();
                     let (db, author, form) = (&app.db, client.author, Form::EXACT);
                     let saved = match key {
                         Some(key) => {
@@ -360,7 +409,7 @@ impl App {
                 let is_owner = client.author.is_owner;
                 self.blocking((held, take(Kind::Queries).await?), move |app| {
                     let request: history::Request = parse(&body)?;
-                    let view = app.db.read_as(access.as_ref());
+                    let view = app.db.read_for(&sight);
                     let answer =
                         view.and_then(|view| request.answer_as(&view, Form::EXACT, is_owner));
                     answer.map(Reply::json).map_err(|error| app.failed(error))
@@ -378,7 +427,7 @@ impl App {
                 let places = (take(Kind::Files).await?, take(Kind::Queries).await?);
                 self.blocking(places, move |app| {
                     let place = address(&parts)?;
-                    let view = app.db.read_as(access.as_ref());
+                    let view = app.db.read_for(&sight);
                     let file = view.and_then(|view| place.read(&view));
                     let (file, content) = file.map_err(|error| app.failed(error))?;
                     let name = HeaderValue::try_from(disposition(file.name()));
@@ -402,7 +451,7 @@ impl App {
                     if let Some(reason) = app.disk.refusal(&app.db, app.limits.new_file_bytes()) {
                         return Err(Reply::error(Code::DISK_FULL, reason));
                     }
-                    let has_role = client.author.access.is_some();
+                    let has_role = client.author.sight.access.is_some();
                     let change = target.save(&app.db, file, client.author);
                     let change = change.map_err(|error| app.failed(error))?;
                     let mut answer = serde_json::json!({ "committed": true });
@@ -440,6 +489,7 @@ impl App {
                 request.extensions_mut().insert(client);
                 request.extensions_mut().insert(arguments);
                 request.extensions_mut().insert(places);
+                let owner = Arc::clone(&token);
                 let room = Room::new(Arc::clone(&self), Arc::clone(&user), token, gone, memory);
                 request.extensions_mut().insert(room.clone());
                 let reply = self.mcp(request).await;
@@ -448,7 +498,11 @@ impl App {
                 }
                 // The library makes a text of each error, so look at the store itself. That waits
                 // for the current commit.
-                if reply.body.windows(TOOL_ERROR.len()).any(|part| part == TOOL_ERROR) {
+                let is_error = reply.body.windows(TOOL_ERROR.len()).any(|part| part == TOOL_ERROR);
+                if !is_write && !is_error && !self.has_rights(&owner) {
+                    return Err(Reply::other_rights());
+                }
+                if is_error {
                     let app = Arc::clone(&self);
                     let check = tokio::task::spawn_blocking(move || app.stop_after_failed_sync());
                     let _ = check.await;
@@ -463,6 +517,25 @@ impl App {
                 })
             }
         }
+    }
+
+    /// Refuses to remove a role that a user has. Another role with this name would give the user its
+    /// records.
+    fn check_roles(&self, changes: &Changes, client: &Client) -> Step<()> {
+        if !client.author.can_set_rules || !changes.set_roles() {
+            return Ok(());
+        }
+        let view = self.db.read().map_err(|error| self.failed(error))?;
+        for role in changes.removed_roles(view.catalog()) {
+            let own = users::with_role(self.users.db(), &role);
+            let own = own.map_err(|error| self.refused(&error))?;
+            if !own.is_empty() {
+                let message = format!("users have the role '{role}': {}", own.join(", "));
+                return Err(Reply::error(Code::ROLE_IN_USE, &message)
+                    .hint("remove these users or give them another role first"));
+            }
+        }
+        Ok(())
     }
 
     async fn mcp(&self, request: Request<Full<Bytes>>) -> Reply {
@@ -497,10 +570,9 @@ impl App {
         }
         let zone = args.zone.map(|name| Zone::find(&name)).transpose();
         let zone = zone.map_err(|error| self.failed(error.into()))?;
-        let access = client.author.access.as_ref();
         // The patterns of a role need time to build, and this time is a part of the limit.
         let start = Instant::now();
-        let view = self.db.read_as(access).map_err(|error| self.failed(error))?;
+        let view = self.db.read_for(&client.author.sight).map_err(|error| self.failed(error))?;
         let params = mcp::params(&args.params, zone, &view);
         let options = QueryOptions {
             zone,
@@ -510,7 +582,7 @@ impl App {
             max_memory: self.limits.query_memory,
             timeout: Some(self.limits.query_time),
             started: Some(start),
-            can_read_history: client.role >= Role::Write,
+            can_read_history: client.role.permits(Role::Write),
         };
         Ok((view, args.query, options))
     }
@@ -540,7 +612,7 @@ impl App {
             timeout: Some(self.limits.query_time),
             ..QueryOptions::default()
         };
-        let view = || self.db.read_as(client.author.access.as_ref());
+        let view = || self.db.read_for(&client.author.sight);
         let answer = request.answer(view, &options).map_err(|error| self.failed(error))?;
         Ok(Reply::json(answer.to_string()))
     }

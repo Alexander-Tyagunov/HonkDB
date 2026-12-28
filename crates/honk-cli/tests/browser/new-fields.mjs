@@ -314,7 +314,7 @@ test("a save without an answer is perhaps saved, and does not go out again", asy
 
 /** Another program changes the structure over the API. The web app itself cannot rename. */
 function program() {
-  const token = data.run(["token", "add", "shop.honk", "program", "--role", "write"]).toString().match(/hnk_\S+/)[0];
+  const token = data.run(["user", "add", "shop.honk", "program", "--role", "write"]).toString().match(/hnk_\S+/)[0];
   const ca = fs.readFileSync(path.join(data.dir, "server-cert"));
   // The certificate itself is the only one that counts here, and not its name.
   const options = { method: "POST", ca, checkServerIdentity: () => undefined,

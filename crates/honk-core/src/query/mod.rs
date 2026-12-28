@@ -91,6 +91,14 @@ impl Default for QueryOptions {
     }
 }
 
+impl QueryOptions {
+    /// Fails when `cancel` is `true` or the time since `started` is over. It is for a program that does
+    /// other work beside its queries, with the same limits.
+    pub fn look(&self) -> Result<()> {
+        budget::Budget::new(self).look()
+    }
+}
+
 /// The rows of a query, with the column types and the work that was done.
 #[derive(Clone, Debug)]
 pub struct QueryResult {

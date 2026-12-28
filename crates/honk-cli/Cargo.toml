@@ -14,9 +14,11 @@ name = "honk"
 path = "src/main.rs"
 
 [dependencies]
+honk-content.workspace = true
 honk-core.workspace = true
 honk-import.workspace = true
 honk-docs.workspace = true
+honk-meaning.workspace = true
 honk-plot.workspace = true
 honk-views.workspace = true
 anyhow.workspace = true
@@ -38,7 +40,7 @@ tokio-rustls.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 # `honk web` needs a clock that counts the sleep of the computer.
-rustix = { workspace = true, features = ["time"] }
+rustix = { workspace = true, features = ["system", "time"] }
 
 [dev-dependencies]
 # A test writes a schema that no version saves.

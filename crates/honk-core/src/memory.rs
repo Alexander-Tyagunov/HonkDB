@@ -5,14 +5,19 @@
 //! version and the times, and refuses a normal write. So a reader can trust these fields, but never
 //! the text.
 //!
-//! A note belongs to a collection (`about`), to a space such as `user:42`, to both or to none.
+//! A note belongs to the complete database, to a collection (`about`) or to one `record` of it. It can
+//! also belong to a space such as `user:42`.
 
+mod about;
+mod check;
+mod copy;
 mod head;
 mod kept;
 mod links;
 mod note;
 mod rank;
 mod recall;
+mod scope;
 mod secrets;
 mod vector;
 
@@ -23,28 +28,21 @@ use honk_store::{Direction, Feature};
 use crate::catalog::validate_new_name;
 use crate::database::damaged_schema;
 use crate::error::{ErrorCode, InputError, cut};
-use crate::invisible::is_invisible;
-use crate::{Catalog, Collection, Result, Timestamp, Value, Writer, keys};
+use crate::{Catalog, Collection, NoteRight, Result, Timestamp, Value, Writer, keys};
 
+pub use about::RecordRef;
 pub(crate) use kept::Notes;
-use links::MAX_LINKS;
 pub use note::{NewNote, Note, SavedNote};
 use note::{Place, fields};
-pub use recall::{Recall, Recalled};
+pub use recall::{By, Found, Recall, Recalled, Step};
 pub use vector::Vector;
 
 /// The name of a memory that a first note makes.
-const NAME: &str = "memories";
+pub(crate) const NAME: &str = "memories";
 /// The most notes of a database. A recall reads all of them, so this is also the limit for its time.
-pub(crate) const MAX_NOTES: u64 = 10_000;
+pub(crate) const MAX_NOTES: u64 = 100_000;
 /// The most notes of one client with a role, so that it cannot fill the memory of the others.
 const MAX_NOTES_WITH_ROLE: usize = 1_000;
-/// The most bytes of the parts of a note.
-const MAX_TOPIC: usize = 120;
-const MAX_TEXT: usize = 4_000;
-const MAX_ALSO: usize = 1_000;
-const MAX_SPACE: usize = 200;
-const MAX_SOURCE: usize = 400;
 /// The roles of clients that can use the complete database. No role of a database can have these names.
 const OWNER: &str = "admin";
 const WRITER: &str = "write";
@@ -76,7 +74,7 @@ fn can_see(client: &str, writer: &str) -> bool {
 impl Catalog {
     /// The collection with the notes, or `None` when the database has no memory.
     pub fn memory(&self) -> Option<&Collection> {
-        self.collections.iter().find(|collection| collection.memory)
+        self.collections.iter().find(|collection| collection.memory && !self.hides_memory())
     }
 
     /// Checks that nobody changed the fields and the rules of the memory.
@@ -101,55 +99,21 @@ impl Catalog {
     }
 }
 
-/// Refuses a name that looks the same as another one, or that hides a part of itself.
-fn check_visible(name: &str, text: &str) -> std::result::Result<(), InputError> {
-    if !text.chars().any(is_invisible) {
+/// Keeps the usual name of the memory free. The text is the same for each database, so it does not
+/// tell a client that must not know it that there are notes.
+pub(crate) fn check_free(name: &str) -> std::result::Result<(), InputError> {
+    if name != NAME {
         return Ok(());
     }
-    let error = format!("the {name} of a note has a character that nobody can see");
-    Err(InputError::new(error)
-        .code(ErrorCode::InvalidValue)
-        .hint("write it without this character"))
-}
-
-/// Refuses a text that looks like it has a key or a password.
-fn check_secret(name: &str, text: &str) -> std::result::Result<(), InputError> {
-    if !secrets::is_in(text) {
-        return Ok(());
-    }
-    let hint = "everyone who reads the memory would see it. Say where the secret is, and not what \
-                it is";
-    let error = format!("the {name} of a note looks like it has a secret");
-    Err(InputError::new(error).code(ErrorCode::InvalidValue).hint(hint))
-}
-
-/// Makes a topic comparable: small letters, and one space in the place of spaces, `_` and `-`.
-fn topic_of(text: &str) -> String {
-    let words = text.split(|c: char| c.is_whitespace() || c == '_' || c == '-');
-    let words: Vec<String> = words.filter(|word| !word.is_empty()).map(str::to_lowercase).collect();
-    words.join(" ")
-}
-
-fn check_text(name: &str, text: &str, max: usize) -> std::result::Result<(), InputError> {
-    let error = |what: String| InputError::new(what).code(ErrorCode::InvalidValue);
-    if text.trim().is_empty() {
-        return Err(error(format!("the {name} of a note is empty")));
-    }
-    if text.len() > max {
-        let hint = "keep one fact in one note, and long texts in a normal collection";
-        return Err(error(format!("the {name} of a note has at most {max} bytes")).hint(hint));
-    }
-    if text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t')) {
-        return Err(error(format!("the {name} of a note has a control character")));
-    }
-    check_secret(name, text)
+    Err(InputError::new(format!("'{name}' is a reserved name"))
+        .hint("only the notes of agents can have it: use another name"))
 }
 
 impl Writer<'_> {
     /// Makes the collection for the notes. Its name is `memories` when the caller gives none.
     pub fn create_memory(&mut self, name: Option<&str>) -> Result<()> {
         self.refuse_role("make the memory")?;
-        if !self.is_owner() {
+        if self.catalog.notes < NoteRight::Write || !self.is_owner() {
             return Err(InputError::new("only the owner can make the memory")
                 .code(ErrorCode::NotAllowed)
                 .hint("use honk memory create, or a token with the role admin")
@@ -166,7 +130,7 @@ impl Writer<'_> {
             let error = InputError::new(format!("collection '{}' exists already", cut(name)));
             return Err(error.hint(hint).into());
         }
-        self.create_collection(name, fields())?;
+        self.add_collection(name, fields())?;
         self.txn.use_feature(Feature::Memory)?;
         if let Some(memory) = self.catalog.collections.last_mut() {
             memory.memory = true;
@@ -182,7 +146,10 @@ impl Writer<'_> {
     pub fn remember(&mut self, new: &NewNote, is_owner: bool) -> Result<SavedNote> {
         let role = self.role_for_notes(is_owner);
         if self.catalog.memory().is_none() {
-            if self.change.limits.is_some() || !self.is_owner() {
+            if self.change.limits.is_some()
+                || self.catalog.notes < NoteRight::Write
+                || !self.is_owner()
+            {
                 return Err(self.no_memory());
             }
             self.create_memory(None)?;
@@ -231,13 +198,12 @@ impl Writer<'_> {
         let missing = || {
             InputError::new(format!("the memory has no note {id}")).code(ErrorCode::RecordNotFound)
         };
-        if self.is_added(c, id) || self.is_hidden(c, id)? {
+        if self.is_added(c, id) {
             return Err(missing().into());
         }
         let bytes = self.stored(c, id)?.ok_or_else(missing)?;
         let note = Note::read(id, &bytes)?;
-        let is_of_other_role = self.change.limits.is_some() && !can_see(&role, &note.role);
-        if is_of_other_role || !self.shows_about(&note) {
+        if !self.can_get(c, id, &bytes, &role, None)? {
             return Err(missing().into());
         }
         if compare(&role, &note.role).is_none_or(Ordering::is_lt) {
@@ -251,10 +217,10 @@ impl Writer<'_> {
 
     /// Checks that the client can save and delete notes.
     pub fn check_note_right(&self) -> Result<()> {
-        match &self.change.limits {
-            Some(_) => self.writable_memory().map(drop),
-            None => Ok(()),
+        if self.change.limits.is_none() && self.catalog.notes == NoteRight::Write {
+            return Ok(());
         }
+        self.writable_memory().map(drop)
     }
 
     /// The role that the engine writes into a note.
@@ -269,12 +235,16 @@ impl Writer<'_> {
     fn no_memory(&self) -> crate::Error {
         InputError::new("this client has no memory here")
             .code(ErrorCode::NotAllowed)
-            .hint("the owner can make one with create_memory, and permit it in the role")
+            .hint(
+                "the owner can make one with create_memory, and permit it in the role, or with \
+                 honk user change --knowledge",
+            )
             .into()
     }
 
     fn writable_memory(&self) -> Result<usize> {
         let position = self.catalog.collections.iter().position(|collection| collection.memory);
+        let position = position.filter(|_| self.catalog.notes == NoteRight::Write);
         let Some(c) = position else { return Err(self.no_memory()) };
         if let Some(limits) = &self.change.limits
             && limits.memory.is_none()
@@ -287,117 +257,30 @@ impl Writer<'_> {
         Ok(c)
     }
 
-    /// Returns `false` for a note about a collection that the client cannot see.
-    fn shows_about(&self, note: &Note) -> bool {
-        note.number.is_none_or(|number| self.catalog().numbered(number).is_some())
-    }
-
-    /// Checks what the client sent, and adds what only the engine knows.
-    fn new_note(&self, new: &NewNote, role: String, now: Timestamp) -> Result<Note> {
-        let topic = topic_of(&new.topic);
-        check_text("topic", &topic, MAX_TOPIC)?;
-        check_visible("topic", &topic)?;
-        // A key has another form in the comparable topic.
-        check_secret("topic", &new.topic)?;
-        check_secret("reason", self.change.reason().unwrap_or_default())?;
-        check_visible("space", new.space.as_deref().unwrap_or_default())?;
-        check_text("text", &new.text, MAX_TEXT)?;
-        let optional = |name, text: &Option<String>, max| -> Result<Option<String>> {
-            // An empty one is a mistake of the client. Without its space, a note is for everybody.
-            let text = text.as_deref().map(str::trim);
-            text.map(|text| check_text(name, text, max)).transpose()?;
-            Ok(text.map(str::to_owned))
-        };
-        let about = new.about.as_ref().map(|name| self.catalog().collection(name)).transpose()?;
-        if about.is_some_and(|about| about.memory) {
-            return Err(InputError::new("a note cannot be about the memory itself").into());
-        }
-        if new.until.is_some_and(|until| until <= now) {
-            let error = InputError::new("until is not in the future");
-            return Err(error.code(ErrorCode::InvalidValue).into());
-        }
-        let model = new.vector.as_ref().map(|vector| vector.model.as_str()).unwrap_or_default();
-        check_visible("model", model)?;
-        check_secret("model", model)?;
-        let vector = new.vector.as_ref();
-        let vector =
-            vector.map(|vector| Ok::<_, InputError>((vector.model.clone(), vector.to_text()?)));
-        Ok(Note {
-            id: 0,
-            topic,
-            text: new.text.trim().to_owned(),
-            also: optional("other words", &new.also, MAX_ALSO)?,
-            about: new.about.clone(),
-            space: optional("space", &new.space, MAX_SPACE)?,
-            source: optional("source", &new.source, MAX_SOURCE)?,
-            pinned: new.pinned == Some(true),
-            until: new.until,
-            by: self.change.author().unwrap_or("unknown").to_owned(),
-            version: 1,
-            created: now,
-            updated: now,
-            links: self.links_of(new, &role, now)?,
-            vector: vector.transpose()?,
-            role,
-            number: about.map(|collection| collection.number),
-        })
-    }
-
-    /// Checks the links of a new note. A note that the client cannot get is the same as a missing one.
-    fn links_of(&self, new: &NewNote, role: &str, now: Timestamp) -> Result<Vec<u64>> {
-        let mut links = new.links.clone();
-        links.sort_unstable();
-        links.dedup();
-        if links.len() > MAX_LINKS {
-            let error = InputError::new(format!("a note has at most {MAX_LINKS} links"));
-            return Err(error.code(ErrorCode::InvalidValue).into());
-        }
-        let c = self.writable_memory()?;
-        for id in &links {
-            let can_get = match self.stored(c, *id)? {
-                Some(bytes) if !self.is_hidden(c, *id)? => {
-                    let note = Note::read(*id, &bytes)?;
-                    let is_of_other_role =
-                        self.change.limits.is_some() && !can_see(role, &note.role);
-                    !is_of_other_role && self.shows_about(&note) && !note.is_old(now)
-                }
-                _ => false,
-            };
-            if !can_get {
-                return Err(InputError::new(format!("the memory has no note {id} for a link"))
-                    .code(ErrorCode::RecordNotFound)
-                    .hint("use the ids that recall shows")
-                    .into());
-            }
-        }
-        Ok(links)
-    }
-
-    /// Finds the note that a new one replaces: the same topic, collection and space, from a client with
+    /// Finds the note that a new one replaces: the same topic, collection, record and space, from a client with
     /// the same rights or fewer. A note of a client with more rights is an error. A role of the
     /// database has its own notes, so it cannot prepare a topic for the clients with more rights.
     fn same_topic(&mut self, c: usize, new: &Note) -> Result<Option<Note>> {
         let now = new.created;
-        // An earlier change of this transaction can have added the note.
-        let topic = Place::Topic as usize;
-        self.write_index(c, topic)?;
-        let value = Value::Str(new.topic.as_str().into());
-        let (start, end) = (keys::index(&value, 0), keys::index(&value, u64::MAX));
-        let mut ids = Vec::new();
-        let tree = self.txn.tree(&self.catalog.collections[c].index_tree(topic))?;
-        let mut range = tree.range(&start, Some(&end), Direction::Forward)?;
-        while let Some(entry) = range.next_entry()? {
-            ids.push(keys::id_of(entry.key()).ok_or_else(damaged_schema)?);
-        }
+        // All customers can have a note with the same topic, but one of them has only a few notes.
+        let ids = if let record @ Some(_) = new.number.zip(new.record) {
+            let (start, end) = about::range_of(record);
+            self.ids_in_index(c, Place::Record as usize, &start, &end)?
+        } else {
+            let value = Value::Str(new.topic.as_str().into());
+            let (start, end) = (keys::index(&value, 0), keys::index(&value, u64::MAX));
+            self.ids_in_index(c, Place::Topic as usize, &start, &end)?
+        };
         let mut found = None;
         for id in ids {
             let Some(bytes) = self.stored(c, id)? else { continue };
             self.change.work.step(bytes.len())?;
             let note = Note::read(id, &bytes)?;
-            if note.number != new.number || note.space != new.space {
+            let place = |note: &Note| (note.number, note.record);
+            if note.topic != new.topic || place(&note) != place(new) || note.space != new.space {
                 continue;
             }
-            if self.is_hidden(c, id)? || !self.shows_about(&note) {
+            if !self.can_get(c, id, &bytes, &new.role, None)? {
                 continue;
             }
             match compare(&new.role, &note.role) {
@@ -414,7 +297,8 @@ impl Writer<'_> {
         Ok(found)
     }
 
-    /// Makes sure that there is a place for one more note. Notes that are too old go first.
+    /// Makes sure that there is a place for one more note. Notes that are too old go first,
+    /// and the ones about a record that is gone.
     fn make_room(&mut self, c: usize, new: &Note, now: Timestamp) -> Result<()> {
         let is_limited = self.change.limits.is_some();
         let tree = self.txn.tree(&self.catalog.collections[c].records_tree())?;
@@ -429,7 +313,9 @@ impl Writer<'_> {
             let bytes = entry.value()?;
             self.change.work.step(bytes.len())?;
             let note = Note::read(id, &bytes)?;
-            if note.is_old(now) && old.len() < MAX_REMOVED {
+            if (note.is_old(now) || is_full && self.is_about_nothing(&note)?)
+                && old.len() < MAX_REMOVED
+            {
                 old.push(id);
             } else if note.by == new.by && note.role == new.role {
                 own += 1;
@@ -455,6 +341,14 @@ impl Writer<'_> {
             .try_for_each(|id| self.write_note(|writer, name| writer.delete(name, id)));
         self.change.limits = limits;
         result
+    }
+
+    /// Returns `true` when the collection or the record of a note is gone.
+    fn is_about_nothing(&self, note: &Note) -> Result<bool> {
+        let Some(number) = note.number else { return Ok(false) };
+        let c = self.catalog.collections.iter().position(|of| of.number == number);
+        let Some(c) = c else { return Ok(true) };
+        note.record.map_or(Ok(false), |id| Ok(!self.exists(c, id)?))
     }
 
     /// Runs a write of the memory. All others fail in [`Self::check_note`].

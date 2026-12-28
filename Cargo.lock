@@ -1957,9 +1957,11 @@ dependencies = [
  "argon2",
  "aws-lc-rs",
  "clap",
+ "honk-content",
  "honk-core",
  "honk-docs",
  "honk-import",
+ "honk-meaning",
  "honk-plot",
  "honk-store",
  "honk-views",
@@ -1977,6 +1979,15 @@ dependencies = [
  "tokio-rustls",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "honk-content"
+version = "0.2.0"
+dependencies = [
+ "honk-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2018,6 +2029,10 @@ dependencies = [
  "thiserror 2.0.21",
  "zip",
 ]
+
+[[package]]
+name = "honk-meaning"
+version = "0.2.0"
 
 [[package]]
 name = "honk-plot"

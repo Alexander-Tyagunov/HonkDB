@@ -15,11 +15,15 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
+
 /// The first clock of macOS comes from two values, so it can go back by a very short time.
 const TOLERANCE: Duration = Duration::from_secs(1);
 
-/// One time on both clocks. A clock that gives no time is `None`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// One time on both clocks. A clock that gives no time is `None`. All processes of a computer have the same
+/// clocks, so one can send its time to another one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Moment {
     steady: Option<Duration>,
     day: Option<Duration>,
@@ -45,6 +49,12 @@ impl Moment {
         let (steady, steady_now) = self.steady.zip(now.steady)?;
         let (day, day_now) = self.day.zip(now.day)?;
         Some(steady_now.saturating_sub(steady).max(day_now.saturating_sub(day)))
+    }
+
+    /// The later one of this time and `other`. A time after `now` is not possible, so it changes nothing.
+    pub fn or_later(self, other: Self, now: Self) -> Self {
+        let is_later = other.steady > self.steady && other.steady <= now.steady;
+        if is_later { other } else { self }
     }
 
     /// The clock that nobody can set. A wait uses only this one: with the time of day, a person

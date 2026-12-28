@@ -11,7 +11,7 @@ use crate::history::{
     is_run, no_change, no_history, parts, read_info, two,
 };
 use crate::time::MICROS_PER_DAY;
-use crate::{Error, Result, Writer, keys};
+use crate::{Error, NoteRight, Result, Writer, keys};
 
 /// One commit removes at most this many old states, so a commit stays fast.
 const MAX_EXPIRED: usize = 1000;
@@ -121,10 +121,16 @@ impl Writer<'_> {
         }
         let log = self.log()?;
         let line = self.txn.tree(CHANGES_TREE)?.get(&number.to_be_bytes())?;
-        let info = match line.filter(|_| number >= log.first) {
+        let mut info = match line.filter(|_| number >= log.first) {
             Some(line) => read_info(number, &line)?,
             None => return Err(no_change(number, &log).into()),
         };
+        // A change of notes only is not there, as in the history of this client.
+        if let Some(memory) = self.catalog.secret_memory()
+            && !self.catalog.hide_notes(memory, &*self, &mut info)?
+        {
+            return Err(no_change(number, &log).into());
+        }
         if info.records == 0 {
             let hint = match info.renamed.is_empty() {
                 true => "an undo takes back changes of records",
@@ -135,6 +141,19 @@ impl Writer<'_> {
                 .into());
         }
         for c in 0..self.catalog.collections.len() {
+            if self.catalog.notes < NoteRight::Write
+                && self.catalog.collections[c].memory
+                && self.next_state(c, number, &two(number, 0))?.is_some()
+            {
+                // The undo would write notes. Some clients must not learn that the change has some, so the
+                // error does not tell the reason.
+                return Err(InputError::new(format!(
+                    "this client cannot take back change {number}"
+                ))
+                .code(ErrorCode::NotAllowed)
+                .hint("ask the owner of the database")
+                .into());
+            }
             self.write_index(c, HISTORY_SLOT)?;
             if info.schema {
                 self.check_same_fields(c, number)?;
@@ -267,18 +286,40 @@ impl Writer<'_> {
     }
 
     /// Deletes a record for ever, with all its states in the history, and its id in the saved
-    /// answers. The log lines stay.
+    /// answers. The log lines stay. The notes about the record go away in the same way.
     pub fn purge(&mut self, collection: &str, id: u64) -> Result<()> {
         self.refuse_role("remove a record for ever")?;
         let c = self.catalog.position(collection)?;
+        // The owner does not have to forget a note before.
+        let was_there = self.purge_one(c, id, self.is_owner())?;
+        // Without a history, a deleted record can be gone while its notes are still there.
+        let notes = self.notes_about(c, id)?;
+        // A client without the right to the notes must not learn that there are some.
+        if !was_there && (notes.is_empty() || self.catalog.hides_memory()) {
+            return Err(InputError::new(format!("{collection} has no record {id}"))
+                .code(ErrorCode::RecordNotFound)
+                .into());
+        }
+        // The engine removes them, and not the client, so its right does not matter.
+        let right = std::mem::replace(&mut self.catalog.notes, NoteRight::Write);
+        let memory = self.catalog.collections.iter().position(|of| of.memory);
+        let result = memory.map_or(Ok(()), |m| {
+            notes.into_iter().try_for_each(|note| self.purge_one(m, note, true).map(drop))
+        });
+        // Also after an error, the client has only its own right.
+        self.catalog.notes = right;
+        result
+    }
+
+    /// The result is `false` when there is no record and no earlier state of it.
+    fn purge_one(&mut self, c: usize, id: u64, can_delete_note: bool) -> Result<bool> {
+        let collection = &self.catalog.collections[c].name.clone();
         self.is_purge = true;
         let exists = self.exists(c, id)?;
         if exists {
             // A trigger could copy the record that must go away.
             let were_off = std::mem::replace(&mut self.change.triggers.are_off, true);
-            // The owner does not have to forget a note before.
-            let is_owner = self.is_owner();
-            let writes_note = std::mem::replace(&mut self.change.writes_note, is_owner);
+            let writes_note = std::mem::replace(&mut self.change.writes_note, can_delete_note);
             let deleted = self.delete(collection, id);
             self.change.writes_note = writes_note;
             deleted?;
@@ -295,11 +336,7 @@ impl Writer<'_> {
             self.hold(NUMBER_COST)?;
             numbers.push(parts(entry.key())?.1);
         }
-        if !exists && numbers.is_empty() {
-            return Err(InputError::new(format!("{collection} has no record {id}"))
-                .code(ErrorCode::RecordNotFound)
-                .into());
-        }
+        let was_there = exists || !numbers.is_empty();
         for number in numbers {
             let key = two(number, id);
             if let Some(state) = self.txn.tree(&tree)?.get(&key)? {
@@ -313,7 +350,7 @@ impl Writer<'_> {
         }
         // The end of the change removes the id from the saved answers.
         self.change.purged.insert((self.catalog.collections[c].number, id));
-        Ok(())
+        Ok(was_there)
     }
 
     /// Looks for a record without reading it, because it can be large.

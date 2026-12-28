@@ -13,7 +13,7 @@ use hyper::header::{HeaderMap, HeaderName};
 use super::errors::Code;
 use super::route::{Reply, Route, Step};
 use crate::changes::Once;
-use crate::token::Token;
+use crate::users::Signed;
 
 const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
 /// 22 of the characters have 128 bits.
@@ -35,7 +35,7 @@ impl Key {
     pub fn read(
         headers: &HeaderMap,
         route: Route,
-        token: Option<&Token>,
+        token: Option<&Signed>,
         has_place: bool,
     ) -> Step<Option<Self>> {
         let mut values = headers.get_all(IDEMPOTENCY_KEY).iter();
@@ -57,7 +57,7 @@ impl Key {
             return refuse("this file has an old format, which cannot keep an Idempotency-Key");
         }
         Ok(Some(Self {
-            client: half(&[b"client", token.sha256.as_bytes()]),
+            client: half(&[b"client", token.id.as_bytes()]),
             key: half(&[b"key", value.as_bytes()]),
             secret: hmac::Key::new(hmac::HMAC_SHA256, value.as_bytes()),
         }))
@@ -150,12 +150,11 @@ mod tests {
 
     use super::*;
 
-    fn token(sha256: &str) -> Token {
-        let text = format!(r#"{{"name":"a","role":"write","sha256":"{sha256}","last_day":null}}"#);
-        serde_json::from_str(&text).unwrap()
+    fn token(id: &str) -> Signed {
+        Signed::for_test(id)
     }
 
-    fn read(values: &[&str], route: Route, token: &Token) -> Result<Option<Key>, u16> {
+    fn read(values: &[&str], route: Route, token: &Signed) -> Result<Option<Key>, u16> {
         let mut headers = HeaderMap::new();
         for value in values {
             headers.append(IDEMPOTENCY_KEY, HeaderValue::from_str(value).unwrap());

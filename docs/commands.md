@@ -95,10 +95,10 @@ then `indexed`, `unique` or `required`, each after a comma. `.create` and `.add`
 `.add` and `.create` ask when a role gets something new, and `.rename` always asks. No command removes a collection or a field.
 
 `.open` and `.new` take the options of the command after the name, such as `.open ssh://HOST --token-file FILE`. They work only at a
-terminal. Each server asks for its own token. When the other database does not open, the shell ends. A server has one database, so `.new` works only
+terminal. Each server asks for the password of your [key ring](users.md#your-key-ring) or for its token. When the other database does not open, the shell ends. A server has one database, so `.new` works only
 while a file is open.
 
-With a file, you can do everything. With a server, [your token](server.md#tokens) decides: `read` only shows data, and `write` can also change
+With a file, you can do everything. With a server, [your role](users.md#rights) decides: `read` only shows data, and `write` can also change
 records and collections. The role of a database cannot use the lines that change something. The server checks this, and not the shell.
 
 ## Ask
@@ -147,6 +147,17 @@ Without a name, each command shows what exists. With a name and a rule, it sets 
 
 [HonkQuery](honkquery.md) describes the rules of triggers and scheduled actions, and
 [the server](server.md#tokens) those of roles.
+
+## Website content
+
+[Website content](website.md) describes the types, drafts and versions. `read` and `write` print JSON.
+
+| Command | Effect |
+| --- | --- |
+| `honk content create DB` | makes the collections |
+| `honk content read DB ASK` | reads types, drafts, versions or pages, for example `'{"ask": "documents"}'` |
+| `honk content write DB FILE` | saves a JSON list of changes. `-` is the standard input. `--dry-run` saves nothing, and `--reason TEXT` is for the history |
+| `honk content publish DB --to FOLDER` | writes the published site to a folder. `--origin ADDRESS`, `--site-version ID` and `--max-size MB` change what it writes |
 
 ## Memory
 
@@ -285,11 +296,24 @@ you can read the section and compare. `--json` prints what the agent gets.
 | --- | --- |
 | `honk mcp DB` | serves the database to one agent on this computer. The agent can only read |
 | `honk serve DB` | serves it to many clients, on `127.0.0.1:7600` |
-| `honk token add DB NAME` | makes a token and prints it one time. It can only read, and ends after 90 days |
-| `honk token list DB` | shows the names, roles and last days, and not the tokens |
-| `honk token remove DB NAME` | stops a token at the next request |
-| `honk token publish DB NAME` | permits this token to publish live views. `--off` takes the right away and stops its views |
+| `honk user setup DB` | makes the first admin, and prints a one-time password for this person. See [People and apps](users.md) |
+| `honk user add DB NAME` | adds an app, and prints its token one time. It can only read, and ends after 90 days. `--role` and `--knowledge` give more rights |
+| `honk user add DB NAME --person` | adds a person, and prints a one-time password |
+| `honk user list DB` | shows the names, rights, last days, computers and last use, and not the tokens |
+| `honk user change DB NAME` | changes the role, the right to the notes or the last day |
+| `honk user token DB NAME` | prints a new token for an app. The old one stops |
+| `honk user invite DB NAME` | prints a one-time password for another computer of a person. `--end-others` stops the computers of now |
+| `honk user forget DB NAME COMPUTER` | removes one computer of a person |
+| `honk user remove DB NAME` | removes a person or an app. The server refuses it from the next request |
+| `honk user publish DB NAME` | permits this user to publish live views. `--off` takes the right away and stops its views |
+| `honk login add ADDRESS --server-cert FILE` | joins a database with a one-time password, and saves the keys in [your key ring](users.md#your-key-ring). `unix:DIR` needs no certificate |
+| `honk login list` | shows the databases in your key ring |
+| `honk login remove ADDRESS` | removes the keys for a database from this computer |
+| `honk login certificate ADDRESS --server-cert FILE` | uses the new certificate of a server |
+| `honk login renew` | makes new keys at all databases of the key ring. The old ones stop |
+| `honk login password` | changes the password of the key ring, and makes new keys |
 | `honk web-view DB` | opens the Web view of a database, in the browser of this computer, without a server and an account. No other program can use the database until you stop it with Ctrl-C |
+| `honk web-view DB DB ...` | opens [several databases](web.md#open-several-databases), each in its own page, with one sign-in for all |
 | `honk web-view ssh://HOST` | opens the database of a server on [another computer](web.md#open-a-database-on-another-computer) in the browser of this one |
 | `honk web DB --socket DIR` | gives people a web page for a database that `honk serve DB --socket DIR` has open. Only for browsers on this computer, on port 7700 |
 | `honk web DB --server ADDRESS --server-cert FILE` | the same, for a server that uses TLS and not a socket |

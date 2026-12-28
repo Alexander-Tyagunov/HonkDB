@@ -134,6 +134,7 @@ fn has_same_formulas(
         memory: _,
         // No formula can use an old name.
         retired: _,
+        content: _,
     } = old;
     let mut pairs = fields.iter().zip(&new.fields);
     // New fields come after the old ones, and the same formulas cannot use them: an old formula names

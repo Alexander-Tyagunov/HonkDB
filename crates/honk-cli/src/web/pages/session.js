@@ -294,12 +294,12 @@ function tellEnd(error) {
   dispatchEvent(new CustomEvent("honk-signed-out", { detail: { error, isByTime: isOver() } }));
 }
 
-/** The name of the person, and a value that no other account ever has, also not one with the same name. */
+/** The name of the person, if the start page signed them in, and a value that no other account ever has, also not one with the same name. */
 export async function whoIsIt() {
   const asked = clocks();
-  const { name, account, age: seconds } = await call("/api/me");
+  const { name, account, age: seconds, home } = await call("/api/me");
   started = asked.map((time) => time - seconds * 1000);
-  return { name, account };
+  return { name, account, isLed: home === true };
 }
 
 /** The server knew the session, for a request from the time `asked`. The answer can be much later. */
@@ -440,11 +440,13 @@ async function look({ asked, stop }) {
   const session = current.signal;
   // The last chance of an edit behind the cover.
   const isLast = isCovered && age(known) > GIVE_UP;
+  let idle;
   try {
     const limit = AbortSignal.any([stop.signal, AbortSignal.timeout(ANSWER_TIME)]);
-    const { session: named } = await readNamed("/api/challenge", {}, "challenge", limit);
+    const answer = await readNamed("/api/challenge", {}, "challenge", limit);
+    idle = answer.idle;
     // The yes is for another session, for example of a person who signed in at another tab.
-    if (named !== own) return makeWay("started");
+    if (answer.session !== own) return makeWay("started");
     // After a sleep of the computer, the answer says nothing about now.
     if (age(asked) > ANSWER_TIME) throw new Failure(0);
   } catch (error) {
@@ -455,6 +457,11 @@ async function look({ asked, stop }) {
     return;
   }
   confirm(asked);
+  // With one sign-in for several databases, a use of another one counts here too.
+  if (Number.isSafeInteger(idle) && idle > 0) {
+    const last = asked.map((time) => time - idle * 1000);
+    if (used && last[1] > used[1]) used = last;
+  }
   storeAgain(session);
   tabs.postMessage({ alive: asked[1], session: own });
   if (isCovered && isSeen() && isAfterReturn(asked)) uncover();
@@ -598,15 +605,31 @@ export function canSignIn() {
   return isSecureContext && Boolean(globalThis.crypto?.subtle && globalThis.indexedDB);
 }
 
+/** The only form of an address of `honk web-view`. */
+export const ADDRESS = /^http:\/\/[0-9a-f]{32}\.localhost:[1-9]\d{0,4}\/$/;
+
+/** Asks the server for the address of the start page, which signs people in, and for the place of this database in
+ * its list. `home` is null when this page asks for the password itself. */
+export async function findHome() {
+  const { home, here } = (await read("/api/home", {})) ?? {};
+  if (home !== null && !(ADDRESS.test(home) && Number.isSafeInteger(here))) throw lose(false);
+  return { home, here };
+}
+
 /** Makes a new key and signs in. Without a place for the key, there is no sign-in. */
-export function signIn(name, password) {
-  const work = enter(name, password);
+export const signIn = (name, password) => begin("/api/sign-in", { name, password });
+
+/** The same with a code of the start page and the secret of this tab. */
+export const signInWithCode = ({ code, secret }) => begin("/api/enter", { code, secret });
+
+function begin(path, args) {
+  const work = enter(path, args);
   const mine = work.then(() => true, () => false);
   entering = mine;
   return work.finally(() => entering === mine && (entering = null));
 }
 
-async function enter(name, password) {
+async function enter(path, args) {
   stopSession(true);
   own = "";
   inDoubt = false;
@@ -615,7 +638,7 @@ async function enter(name, password) {
   await store(pair.privateKey);
   const browser = hex(await crypto.subtle.exportKey("raw", pair.publicKey));
   const asked = clocks();
-  const answer = await readNamed("/api/sign-in", { name, password, browser }, "proof", undefined, session);
+  const answer = await readNamed(path, { ...args, browser }, "proof", undefined, session);
   do {
     if (inDoubt) await checkNew(answer.session, session);
     // Another tab can have removed the key, or stored its own, before the cookie of this sign-in came.

@@ -2,7 +2,8 @@
 
 use std::borrow::Cow;
 
-use super::kept::Row;
+use super::about::{self, Kept};
+use super::copy::Row;
 use super::links;
 use super::vector::Numbers;
 use crate::database::damaged_schema;
@@ -18,28 +19,31 @@ const IN_TEXT: u32 = 1;
 pub(super) struct Head<'a> {
     pub(super) topic: &'a str,
     pub(super) about: Option<u32>,
+    pub(super) record: Option<u64>,
     pub(super) space: Option<&'a str>,
     pub(super) pinned: bool,
     pub(super) until: Option<Timestamp>,
     pub(super) role: &'a str,
     pub(super) updated: Timestamp,
-    pub(super) links: Cow<'a, [u64]>,
     pub(super) content: Content<'a>,
 }
 
-/// The words and the vector of a note.
+/// The large parts of a note.
 pub(super) enum Content<'a> {
     Record(Texts<'a>),
-    Kept(&'a Row),
+    /// A note of the copy in memory, and its position there.
+    Kept(&'a Row, usize),
 }
 
-/// The words and the vector as a record has them.
+/// The large parts as a record has them.
 pub(super) struct Texts<'a> {
     pub(super) topic: &'a str,
     pub(super) text: &'a str,
     pub(super) also: Option<&'a str>,
     /// The name of the model, and the numbers.
     vector: Option<(&'a str, &'a str)>,
+    links: Vec<u64>,
+    cites: Vec<Kept>,
 }
 
 impl<'a> Head<'a> {
@@ -62,9 +66,26 @@ impl<'a> Head<'a> {
         let updated = time(&mut reader)?.ok_or_else(damaged_schema)?;
         let links = links::from_text(text(&mut reader)?)?;
         let vector = text(&mut reader)?.zip(text(&mut reader)?);
-        let content = Content::Record(Texts { topic, text: content, also, vector });
-        let links = Cow::Owned(links);
-        Ok(Self { topic, about, space, pinned, until, role, updated, links, content })
+        let record = about::record_from_text(text(&mut reader)?, about)?;
+        let cites = about::from_text(text(&mut reader)?)?;
+        let content = Content::Record(Texts { topic, text: content, also, vector, links, cites });
+        Ok(Self { topic, about, record, space, pinned, until, role, updated, content })
+    }
+
+    /// The ids of the notes that it has a link to.
+    pub(super) fn links(&self) -> &[u64] {
+        match &self.content {
+            Content::Record(texts) => &texts.links,
+            Content::Kept(row, _) => row.links(),
+        }
+    }
+
+    /// The records that it cites.
+    pub(super) fn cites(&self) -> &[Kept] {
+        match &self.content {
+            Content::Record(texts) => &texts.cites,
+            Content::Kept(row, _) => row.cites(),
+        }
     }
 }
 

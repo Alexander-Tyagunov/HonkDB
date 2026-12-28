@@ -95,20 +95,23 @@ impl Server {
 
     /// `dir` is the folder with the socket of `ssh`.
     #[cfg(unix)]
-    pub fn tunnel(dir: PathBuf, cert: Option<&Path>) -> Result<Self> {
+    pub fn tunnel(dir: PathBuf, cert: Option<CertificateDer<'static>>) -> Result<Self> {
         let connector = cert.map(pinned).transpose()?;
         Ok(Self::Tunnel { dir, user: rustix::process::geteuid().as_raw(), connector })
     }
 
     pub fn pinned(address: SocketAddr, file: &Path) -> Result<Self> {
-        Ok(Self::Pinned { address, connector: pinned(file)? })
+        Ok(Self::Pinned { address, connector: pinned(certificate(file)?)? })
     }
 
     /// A port of `127.0.0.1`. Without a certificate, the connection has no TLS.
     #[cfg(unix)]
-    pub fn here(port: u16, cert: Option<&Path>) -> Result<Self> {
+    pub fn here(port: u16, cert: Option<CertificateDer<'static>>) -> Result<Self> {
         match cert {
-            Some(file) => Self::pinned((Ipv4Addr::LOCALHOST, port).into(), file),
+            Some(cert) => {
+                let address = (Ipv4Addr::LOCALHOST, port).into();
+                Ok(Self::Pinned { address, connector: pinned(cert)? })
+            }
             None => Ok(Self::Here { port }),
         }
     }
@@ -167,15 +170,17 @@ async fn connect_own(dir: &Path, user: u32) -> Result<tokio::net::UnixStream> {
 /// Checks the certificate of the server at the other end.
 async fn secure(to: &TlsConnector, address: IpAddr, stream: impl Link + 'static) -> Result<Stream> {
     let stream = to.connect(ServerName::IpAddress(address.into()), stream).await;
-    Ok(Box::new(stream.context("the server is not the one of --server-cert")?))
+    Ok(Box::new(stream.context("the server is not the one of --server-cert, or of the key ring")?))
+}
+
+/// Reads the certificate of a server from a PEM file. In a chain, it is the first one.
+pub fn certificate(file: &Path) -> Result<CertificateDer<'static>> {
+    CertificateDer::from_pem_slice(&read_pin(file)?)
+        .with_context(|| format!("{} has no certificate", file.display()))
 }
 
 /// The certificate stays the same until the next start, so a changed file is never used by itself.
-fn pinned(file: &Path) -> Result<TlsConnector> {
-    let pem = read_pin(file)?;
-    // In a chain, the first certificate is the one of the server.
-    let cert = CertificateDer::from_pem_slice(&pem)
-        .with_context(|| format!("{} has no certificate", file.display()))?;
+fn pinned(cert: CertificateDer<'static>) -> Result<TlsConnector> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut config = ClientConfig::builder_with_provider(Arc::clone(&provider))
         .with_protocol_versions(&[&TLS13])?

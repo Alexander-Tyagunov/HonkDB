@@ -24,7 +24,7 @@ use crate::rule_time::RuleTime;
 use crate::seen::LastChanges;
 use crate::shared::Queue;
 use crate::writer::{COMPACT_INDEXES, Writer};
-use crate::{Catalog, Choices, Collection, Error, Result, Value, keys};
+use crate::{Catalog, Choices, Collection, Error, NoteRight, Result, Value, keys};
 
 /// The tree for the schema and the id counters.
 pub(crate) const SCHEMA_TREE: &str = "schema";
@@ -34,8 +34,9 @@ pub(crate) const VERSION_KEY: &[u8] = b"version";
 /// The page cache of [`Database::open`] in bytes.
 pub const DEFAULT_CACHE: usize = 1024 * PAGE_SIZE;
 
-/// The least memory for the copy of the notes. It has a place for 10,000 short ones without vectors.
-const LEAST_FOR_NOTES: usize = 8 << 20;
+/// The least memory for the copy of the notes. It has a place for 10,000 short ones with the vectors of
+/// the small model.
+const LEAST_FOR_NOTES: usize = 16 << 20;
 
 /// The encryption of a copy.
 #[derive(Clone, Copy)]
@@ -137,7 +138,7 @@ impl Database {
         }
         let (last_changes, ages) = (self.last_changes.clone(), self.ages.clone());
         let kept = Arc::clone(&self.notes);
-        Ok(Snapshot { txn, catalog, limits: None, last_changes, ages, kept })
+        Ok(Snapshot { txn, catalog, limits: None, hidden: None, last_changes, ages, kept })
     }
 
     /// Takes a snapshot that shows only what the role of the client permits.
@@ -307,6 +308,8 @@ pub struct Snapshot {
     /// For a client with a role, only the collections that it can see.
     catalog: Arc<Catalog>,
     pub(crate) limits: Option<Limits>,
+    /// The memory, when the client must not learn that it is there. The history leaves its notes out.
+    pub(crate) hidden: Option<Collection>,
     last_changes: LastChanges,
     pub(crate) ages: Ages,
     pub(crate) kept: Arc<Notes>,
@@ -333,6 +336,20 @@ impl View for Snapshot {
 }
 
 impl Snapshot {
+    /// Without a right, the memory is not in the schema, so no query, link, export or list can find it.
+    pub(crate) fn limit_notes(&mut self, notes: NoteRight) {
+        if notes == NoteRight::Write {
+            return;
+        }
+        if notes == NoteRight::Read {
+            Arc::make_mut(&mut self.catalog).notes = notes;
+            return;
+        }
+        let Some(memory) = self.catalog.memory().cloned() else { return };
+        Arc::make_mut(&mut self.catalog).collections.retain(|collection| !collection.memory);
+        self.hidden = Some(memory);
+    }
+
     /// The schema at this commit.
     pub fn catalog(&self) -> &Catalog {
         &self.catalog
@@ -348,6 +365,11 @@ impl Snapshot {
         let now = self.txn.txid();
         let last = collections.iter().map(|number| self.last_changes.of(*number, now));
         std::iter::once(self.catalog.version).chain(last).collect()
+    }
+
+    /// A number that is the same as long as the records of a collection are the same.
+    pub(crate) fn last_change_of(&self, collection: u32) -> u64 {
+        self.last_changes.of(collection, self.txn.txid())
     }
 
     /// The number of records in a collection. It is an error when [`Self::sees_all`] is `false`.

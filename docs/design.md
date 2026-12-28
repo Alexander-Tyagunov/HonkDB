@@ -2,7 +2,7 @@
 
 The app is quiet, so that a person sees the data and not the app. The window is a warm gray, and the content is on one
 sheet in it. There are no gradients, no glow and no frames around controls. **Red is the answer.** The title of a chart
-says something, and the one mark that it talks about is the red of the mascot. Outside the data, red is only on the
+says something, and the one mark that it talks about is the red of HonkDB. Outside the data, red is only on the
 main button. The place where you are has a gray plate.
 
 ## The first chart
@@ -36,7 +36,7 @@ without enough fields is not offered.
 
 ## The mascot
 
-`assets/mascot` has the drawings. The mascot is on the start screen and on empty pages. It is never
+`assets/mascot` has the pictures. The goose is on the start screen and on empty pages. It is never
 on a page with data of the user.
 
 ## Type
@@ -72,7 +72,7 @@ picture. Digits have one width (`tnum`), so numbers in a column line up.
 
 The web app has the same colors, in `app.css`.
 
-- **Errors are not the red of the mascot.** They are amber, and a sign or a text is always with them. So nobody must see the
+- **Errors are not the red of HonkDB.** They are amber, and a sign or a text is always with them. So nobody must see the
   difference between two reds.
 - **Contrast** (WCAG 2.2, AA): text needs 4.5 to 1. `mark` is below the 3 to 1 for marks on purpose, so that the
   answer is what a person sees first. For this reason a chart never needs its gray bars alone: the numbers are at the
