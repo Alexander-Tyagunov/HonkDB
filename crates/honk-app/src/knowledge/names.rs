@@ -57,7 +57,7 @@ impl Knowledge {
             let node = &graph.nodes[n];
             match (node.kind, &node.collection) {
                 (Kind::Record, Some(name)) => {
-                    format!("{name}: {}", record_name(snapshot, name, node.id as i64))
+                    name_in(&record_name(snapshot, name, node.id as i64), name, node.id)
                 }
                 _ => graph.note(n).map(|note| note.topic.clone()).unwrap_or_default(),
             }

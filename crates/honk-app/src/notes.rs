@@ -11,7 +11,7 @@ use honk_core::{Note, NoteRight, Recall, Vector};
 use crate::app::Action;
 use crate::cited::{plain, plain_line};
 use crate::data::Snapshot;
-use crate::grid::start_of;
+use crate::grid::{name_in, start_of};
 use crate::theme::{medium, note, palette};
 use crate::ui::{Look, button, caption, icon_button, problem};
 
@@ -37,7 +37,7 @@ pub struct About {
 impl About {
     pub fn text(&self) -> String {
         match (&self.collection, &self.record) {
-            (Some(of), Some((_, name))) => format!("{} in {of}", plain_line(name)),
+            (Some(of), Some((id, name))) => name_in(&plain_line(name), of, *id),
             (Some(of), None) => format!("the collection {of}"),
             (None, _) => "the whole database".into(),
         }

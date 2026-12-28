@@ -18,7 +18,7 @@ use honk_core::{Note, NoteRight, Recall};
 use crate::app::Action;
 use crate::cited::plain_line;
 use crate::data::{Database, Snapshot};
-use crate::grid::{self, record_name, start_of, with_separators};
+use crate::grid::{self, name_in, record_name, start_of, with_separators};
 use crate::notes::{About, NoteForm, Spot, readers};
 use crate::scene::{Camera, Vec3};
 use crate::task::{Task, finished};

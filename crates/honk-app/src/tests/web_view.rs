@@ -87,7 +87,10 @@ fn an_edit_stops_the_web_view() {
     let mut shop = shop("web-view-edit", browser);
     shop.click("Add record");
     shop.click("Open Web view");
-    assert!(shop.ui.state().is_open() && shop.has("Save or discard these changes first."));
+    assert!(shop.ui.state().is_open());
+    // The form of a new record can be longer than the window.
+    let reason = shop.ui.get_by_label("Save or discard these changes first.").rect();
+    assert!(reason.bottom() < shop.ui.get_by_label("Save record").rect().top().min(300.0));
 }
 #[test]
 fn a_web_view_that_ends_gives_the_database_back() {

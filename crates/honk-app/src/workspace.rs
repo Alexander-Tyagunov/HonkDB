@@ -26,7 +26,7 @@ use crate::live::{self, LiveViews};
 use crate::notes::NoteForm;
 use crate::plot::PlotView;
 use crate::query::QueryView;
-use crate::record::RecordPanel;
+use crate::record::{RecordPanel, UNSAVED};
 use crate::records::Records;
 use crate::rename::Rename;
 use crate::rules::Rules;
@@ -619,6 +619,7 @@ impl Workspace {
                     } else {
                         button(ui, "", "Add record", Look::Main)
                     };
+                    let add = add.on_disabled_hover_text(UNSAVED);
                     if add.clicked() {
                         self.record = Some(RecordPanel::add(schema, snapshot));
                     }

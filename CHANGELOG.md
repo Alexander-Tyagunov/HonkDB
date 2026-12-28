@@ -114,6 +114,8 @@ New in the desktop app:
   gets, in their order. A record and a table show which notes there are, and you can add, correct and delete one, see
   [the memory](docs/memory.md#see-and-correct-the-notes-in-the-desktop-app). It works for a database file, and not yet over SSH.
   The app has the same small model as the command, so it is 23 MB larger too, and its questions find the same notes.
+- When changes that are not saved stop another action, the reason is over the form, and not at its end. Fields differ more from what is behind them, here and in the
+  web app. A name that is too long for its line ends with `…`, and the pointer shows all of it.
 - When a crash stopped an export, its part `FILE.part` stays and stops the next export to that file. The error now says so, and what to do.
 - The app has a new look: a quiet warm gray in place of the dark purple, one sheet for the content, and red only on the main button and on the
   answer of a chart. Exported pages have the same colors.

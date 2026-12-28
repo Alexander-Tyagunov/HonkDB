@@ -355,7 +355,12 @@ fn the_key_ring_opens_all_its_databases_with_one_password() {
     remote.click("Connect to a cloud database");
     remote.wait(&bo);
     remote.click(&bo);
-    remote.wait("orders");
+    // The first database has the same collections, so only the list says when this one is open.
+    let end = Instant::now() + Duration::from_secs(20);
+    while !fs::read_to_string(&file).unwrap().contains("\"bo\"") && Instant::now() < end {
+        remote.shop.ui.run_steps(2);
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert!(!remote.shop.has("Password of your key ring"));
 
     // The list has the names, and no secret. After the next start, the key ring is locked.
