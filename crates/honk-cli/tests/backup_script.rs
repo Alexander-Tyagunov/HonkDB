@@ -249,8 +249,9 @@ fn a_server_that_somebody_took_over_cannot_choose_what_the_backup_uploads() {
 #[test]
 fn the_backup_script_uses_http_only_on_this_computer() {
     let place = Place::new("backup-address");
-    // `false` stands in for curl, so no address gets a connection.
-    symlink(common::find("false"), place.dir.join("bin/curl")).unwrap();
+    // This stands in for curl, so no address gets a connection. It is no link to `false`: on a new Ubuntu, that is one
+    // program with many names, and it refuses the name of another program.
+    program(&place.dir.join("bin/curl"), "exit 1");
     let run = |url: &str| {
         place.settings("", &format!("HONK_URL='{url}'\nupload() {{ false; }}\n"));
         let output = place.run();
