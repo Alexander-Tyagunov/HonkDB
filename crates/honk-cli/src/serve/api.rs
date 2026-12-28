@@ -360,11 +360,15 @@ impl App {
                     let mut client = client;
                     client.author.can_set_rules = is_signed;
                     let changes = parse::<Changes>(&body)?.with_text(body.clone());
-                    app.check_roles(&changes, &client)?;
                     let mut changes = changes.with_memory(app.limits.schema_memory);
                     let key = key.map(|key| key.of(route, &body));
+                    // A repeated write changes nothing, so it gets its answer whatever happened since.
+                    let is_known = app.is_known(key.as_ref())?;
+                    if !is_known {
+                        app.check_roles(&changes, &client)?;
+                    }
                     if !changes.only_remove()
-                        && !app.is_known(key.as_ref())?
+                        && !is_known
                         && let Some(reason) = app.disk.refusal(&app.db, body.len())
                     {
                         return Err(Reply::error(Code::DISK_FULL, reason));
