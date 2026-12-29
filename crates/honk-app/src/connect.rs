@@ -11,6 +11,7 @@ use egui_phosphor::regular as icon;
 use zeroize::Zeroizing;
 
 use crate::cloud::{Cloud, Connecting, Place, Refused, Secrets, Unknown, shown};
+use crate::google::{self, Help, Signing};
 use crate::label::Label;
 use crate::ring::{LONGEST_PASSWORD, Opened, empty_password};
 use crate::task::{Task, finished};
@@ -41,6 +42,9 @@ pub struct Connect {
     has_focus: bool,
     opening: Option<Task<Result<Step, Failed>>>,
     connecting: Connecting,
+    /// The sign-in to Google in the browser.
+    signing_in: Option<Task<Result<(), String>>>,
+    signing: Signing,
     /// The databases of the key ring.
     listing: Option<Task<Result<Vec<Place>, String>>>,
     listed: Option<Result<Vec<Place>, String>>,
@@ -137,6 +141,12 @@ impl Connect {
             Some(Ok(Step::Read(secrets))) => self.read(ui, programs, secrets),
             Some(Ok(Step::Locked)) => (self.is_locked, self.has_focus) = (true, false),
             Some(Err(failed)) => self.failed(failed),
+            None => {}
+        }
+        match finished(&mut self.signing_in) {
+            // A saved connection then starts again by itself.
+            Some(Ok(())) => self.error = None,
+            Some(Err(error)) => self.error = Some(error),
             None => {}
         }
         match &self.page {
@@ -251,6 +261,7 @@ impl Connect {
                     .max_height(100.0)
                     .show(ui, |ui| problem(ui, error));
             }
+            self.show_help(ui);
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if is_connecting {
@@ -264,7 +275,7 @@ impl Connect {
                     self.start(ui, programs, false);
                 }
                 if button(ui, "", "Cancel", Look::Ghost).clicked() {
-                    self.connecting.stop();
+                    self.stop();
                     answer = Some(Answer::Cancel);
                 }
             });
@@ -299,7 +310,7 @@ impl Connect {
 
     /// Opens a saved connection, or reads it for the form.
     fn show_saved(&mut self, ui: &mut Ui, place: &Place, programs: &Programs) -> Option<Answer> {
-        if self.opening.is_none() && self.error.is_none() {
+        if self.opening.is_none() && self.signing_in.is_none() && self.error.is_none() {
             let (vault, place) = (programs.vault.clone(), place.clone());
             self.opening = Some(Task::start(ui.ctx(), move || Ok(Step::Read(vault.read(&place)?))));
         }
@@ -315,6 +326,7 @@ impl Connect {
                     .max_height(200.0)
                     .show(ui, |ui| problem(ui, error));
             }
+            self.show_help(ui);
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if self.opening.is_some() {
@@ -340,12 +352,38 @@ impl Connect {
                     }
                 }
                 if button(ui, "", "Cancel", Look::Ghost).clicked() {
-                    self.connecting.stop();
+                    self.stop();
                     answer = Some(Answer::Cancel);
                 }
             });
         });
         answer
+    }
+
+    /// The way out of an error of the tunnel of Google, without a terminal.
+    fn show_help(&mut self, ui: &mut Ui) {
+        if self.signing_in.is_some() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Sign in on the page in your browser");
+            });
+            return;
+        }
+        match self.error.as_deref().and_then(Help::of) {
+            Some(Help::Install) => {
+                if button(ui, icon::ARROW_SQUARE_OUT, "Get Google's program", Look::Quiet).clicked()
+                {
+                    ui.ctx().open_url(OpenUrl::new_tab(google::INSTALL));
+                }
+            }
+            Some(Help::SignIn)
+                if button(ui, icon::SIGN_IN, "Sign in to Google", Look::Quiet).clicked() =>
+            {
+                let signing = self.signing.clone();
+                self.signing_in = Some(Task::start(ui.ctx(), move || google::sign_in(&signing)));
+            }
+            Some(Help::SignIn) | None => {}
+        }
     }
 
     /// Asks one time about a computer or a server that this one does not know.
@@ -402,6 +440,7 @@ impl Connect {
                     .max_height(100.0)
                     .show(ui, |ui| problem(ui, error));
             }
+            self.show_help(ui);
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if self.opening.is_some() {
@@ -420,12 +459,17 @@ impl Connect {
                     self.connect(ui, programs, *trying);
                 }
                 if button(ui, "", "Cancel", Look::Ghost).clicked() {
-                    self.connecting.stop();
+                    self.stop();
                     answer = Some(Answer::Cancel);
                 }
             });
         });
         answer
+    }
+
+    fn stop(&mut self) {
+        self.connecting.stop();
+        self.signing.stop();
     }
 
     /// Asks for the databases of the key ring, one time.
@@ -509,7 +553,7 @@ impl Connect {
                     }
                 }
                 if button(ui, "", "Cancel", Look::Ghost).clicked() {
-                    self.connecting.stop();
+                    self.stop();
                     answer = Some(Answer::Cancel);
                 }
             });

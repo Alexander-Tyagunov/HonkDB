@@ -7,7 +7,7 @@ use std::process::Command;
 #[cfg(windows)]
 const NO_TERMINAL: u32 = 0x0000_0008;
 
-/// `path` is a full path.
+/// `path` is a full path. The app starts Google's program in the same way.
 pub fn honk(path: &Path) -> Command {
     #[cfg(windows)]
     {
