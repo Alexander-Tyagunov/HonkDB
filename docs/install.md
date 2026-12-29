@@ -145,7 +145,7 @@ nothing when one of them still runs. It does not warn you when it is older than 
 - Windows has no Unix sockets with rights. `--socket` uses a port that only programs with a secret from your profile can use, see
   [A socket on Windows](server.md#a-socket-on-windows).
 - A cloud database needs the program `ssh` of Windows. When it is missing, add **OpenSSH Client** under **Optional features** in the settings.
-  Each connection starts its own `ssh`, so use an SSH key and no password.
+  Each connection starts its own `ssh`. In the app, the form can save a password. In a terminal, use an SSH key, or `ssh` asks for the password more than once.
 - When a program ends by force, its `ssh` usually ends at once. During a long answer, or when the server does not answer, it can stay as long as the server
   keeps the connection. It has no port, and no other program can use it.
 - There is no service for Windows, so use `honk serve` there only to try it, with sample data.

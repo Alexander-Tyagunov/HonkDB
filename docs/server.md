@@ -467,6 +467,8 @@ database file:
 honk shell ssh://HOST
 ```
 
+**To write all of it only one time,** [save the connection](#save-a-connection) and use `saved:NAME` in the place of `ssh://HOST`.
+
 `HOST` is what you give to `ssh`: a name from `~/.ssh/config`, or an address such as `anna@db.example.com:2222`. This works
 with these commands:
 
@@ -519,6 +521,41 @@ Some things to know:
   others, so two people can work at the same time.
 - `role` shows the old and the new rule and asks. `trigger` and `schedule` ask when an action has `where true`. A script needs `--yes`.
 - The commands that need the file itself, such as `backup` and `token`, run on the computer with the file.
+
+### Save a connection
+
+The command, the desktop app and [the web interface](web.md#your-saved-connections) have one list of saved connections. What you save in one of them is there
+in the others:
+
+```bash
+honk connection add shop --ssh anna@203.0.113.10 --ssh-key ~/.ssh/id_ed25519
+honk connection list
+honk connection open shop
+honk connection remove shop
+```
+
+`add` asks for the token, connects one time, and saves only a connection that works. After that, `saved:shop` stands for the complete connection, in all commands
+of the table above:
+
+```bash
+honk query saved:shop 'orders | take 3'
+honk web-view saved:shop
+```
+
+| Option of `add` | Effect |
+| --- | --- |
+| `--host ADDRESS`, `--port PORT` | the address and the port of the server. With `--ssh`, the address is the one that the SSH host sees, and `localhost` without this option |
+| `--ssh USER@ADDRESS:PORT` | connects through SSH, with the real address of the machine |
+| `--ssh-key FILE`, `--ssh-password` | the private key, and a question for the password or for the passphrase of the key |
+| `--new-token` | makes a token on your own server, see [Where the token comes from](#where-the-token-comes-from) |
+| `--token-file FILE` | reads the token from a private file |
+| `--google-project ID --google-zone ZONE` | uses the tunnel of Google Cloud. `--ssh` then has the name of the machine |
+| `--ssh-proxy COMMAND` | uses your own command for the tunnel, for example of AWS, see [A server without a public address](#a-server-without-a-public-address) |
+| `--server-cert FILE` | is the certificate of the server |
+| `--yes` | agrees to a new user of the database and a key at Google. Without it, the command asks |
+
+A saved connection does not read `~/.ssh/config`, except one that version 0.4.0 saved. A token with the role `admin` is refused.
+[Where the token is saved](#where-the-app-keeps-the-token) is the same as for the app.
 
 ### In the desktop app
 
@@ -576,7 +613,8 @@ Under **Connect through SSH** are two more ways. Both are off, and most servers 
 - **Google Cloud tunnel:** for a machine on Google Cloud that has no external address. Select **Sign in with Google and select it**, or type the three
   values. In the Google Cloud console, **Compute Engine > VM instances** shows the name and the zone of the machine, and the list of projects at the top of
   the page shows the project ID. This way needs [Google's program `gcloud`](https://cloud.google.com/sdk/docs/install), and the app says so when it is
-  not there. You need no key and no user: after your yes, Google accepts a key of this computer.
+  not there. You need no key and no user: after your yes, Google accepts a key of this computer. A key that
+  Google's program makes has no passphrase, and a key of the project opens each machine there that takes the keys of the project.
 - **Custom tunnel command:** a program on your computer that connects its input and output with the SSH host, the same as `ProxyCommand` of `ssh`. `%h` is
   the SSH host, and `%p` the port. For AWS Session Manager, write the ID of the instance as the SSH host, and this command:
 
@@ -584,7 +622,8 @@ Under **Connect through SSH** are two more ways. Both are off, and most servers 
   aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters portNumber=%p
   ```
 
-  The app starts this command with your rights, each time that it connects. Write only a command that you know.
+  The app starts this command with your rights, each time that it connects. Write only a command that you know, and no password in it: other
+  users of your computer can see the command while it runs.
 
 For Azure Bastion, `az network bastion tunnel` opens a port on your computer. While it runs, connect with **Direct**, `localhost` as the SSH host, and that
 port.
@@ -593,7 +632,9 @@ port.
 
 With **Save the token and the password on this computer**, they are in the Keychain on a Mac, in the Credential Manager on Windows, and in the
 Secret Service on Linux. A Linux computer without a Secret Service has no such place. There, they are in a file that only your user can read, and
-this file is not encrypted. Without this option, the app asks again after a restart.
+this file is not encrypted. The form then says so, with the path of the file. Without this option, the app asks again after a restart.
+
+A saved token goes only to the server that you saved it for. When you change the address or the tunnel in the form, give the token again.
 
 #### With your key ring
 
@@ -608,8 +649,8 @@ You can read records, charts, plots, queries and the history, and export them to
 can also add, change and delete records. For all other changes, such as an import, a new field, a file in a record or an undo, use
 `honk web-view ssh://HOST`. Some things are different from a file:
 
-- The app asks no question of `ssh`. Your key must work without a password, or be in the agent of your system. Connect one time in
-  a terminal first, so that your computer knows the key of the other one.
+- The app answers the questions of `ssh` with the password or the passphrase that you saved. A new password at the server needs a new one in
+  the form: the app then shows the form by itself.
 - The address of the other computer and a cloud are always at the top left. The name that you gave stands over the address. The question before a delete
   has the address.
 - The app does not see when another program changes the data. **Refresh** reads it again.
@@ -619,12 +660,12 @@ can also add, change and delete records. For all other changes, such as an impor
   know a field with a type of a later version. The question before a delete says so.
 - When no answer comes to a change, the app says that nobody knows if it was saved. It never sends the change again. Load the
   record again before you try once more.
-- When the connection ends, the data that you see stays. **Connect again** asks for the token again, because the app keeps no token.
-  With the key ring, it asks for nothing, or for the password of the key ring.
-- The app keeps the address, the port and the certificate in [its list of databases](install.md#several-databases-in-one-window), so
-  after its next start you give only the token. For a database of the key ring, it keeps the address and your name there.
-- An app from the Finder does not have the `PATH` of your terminal. When `~/.ssh/config` has a `ProxyCommand`, write its program with the
-  full path.
+- When the connection ends, the data that you see stays. **Connect again** needs nothing more from you when the token is saved. With the key
+  ring, it asks for nothing, or for the password of the key ring.
+- The app keeps the address, the port and the certificate in [its list of databases](install.md#several-databases-in-one-window), and the
+  token and the password [in another place](#where-the-app-keeps-the-token). For a database of the key ring, it keeps the address and your name there.
+- A machine that you made again under the same address has another key, and `ssh` refuses it, because this can also be an attack. When you know that it is
+  your new machine, remove the line of the old key from the file `.ssh/known_hosts` in your home folder.
 
 ## Open it to other computers
 

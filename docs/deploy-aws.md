@@ -63,7 +63,14 @@ Host shop
     ProxyCommand aws ec2-instance-connect open-tunnel --region us-east-1 --instance-id %h
 ```
 
-Now `shop` is the `HOST` in [deploy.md](deploy.md). Make a token and connect, with [step 3](deploy.md#3-make-a-token-and-connect) there. Steps 1, 2
+The desktop app, the web interface and `honk connection` need no such entry. There, save the connection one time with **Custom tunnel command**: the id of the
+machine as the SSH host, `admin` as the SSH user, your key, and this command, with your region:
+
+```text
+aws ec2-instance-connect open-tunnel --region us-east-1 --instance-id %h
+```
+
+For the other commands, `shop` is now the `HOST` in [deploy.md](deploy.md). Make a token and connect, with [step 3](deploy.md#3-make-a-token-and-connect) there. Steps 1, 2
 and 4 are done, and the other steps there are for you too. AWS closes each connection through the endpoint
 [after one hour](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/permissions-for-ec2-instance-connect-endpoint.html), so start the tunnel again then.
 

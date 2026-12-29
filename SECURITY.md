@@ -308,6 +308,38 @@ start page, with its own origin, and it is the only one that knows the password 
 - **The administrator of that computer sees all that you send to the server**, with the token. Use a token with only the rights
   that you need, and remove it when you do not trust the computer any more.
 
+### Saved connections
+
+The desktop app, the start page of `honk web-view` and `honk connection` have one list of connections and one store for their secrets.
+
+| System | Where the token and the password for SSH are |
+| --- | --- |
+| macOS | the login keychain, through `/usr/bin/security` |
+| Windows | the Credential Manager |
+| Linux | the Secret Service, for example of the GNOME Keyring or KDE Wallet |
+| Linux without this service | the file `credentials.json`, which only this user can read. **It is not encrypted**, and the form says so |
+
+- **These places protect against other accounts, and against a lost computer when its disk is encrypted or its store is locked.** **Limit:** they do not
+  protect against a program that runs with your rights. On a Mac, the entry belongs to `/usr/bin/security`, so such a program can read it without a question.
+  An open store on Linux and Windows gives it to such a program too.
+- **The list has no secret.** Its files have addresses, users, the paths of keys and the text of an own command. Only this user can read them.
+- **A saved secret goes only to the server that it was saved for.** The address, the port, the SSH host and the tunnel are parts of its name. When one of
+  them changes in a form, the person gives the token again. The start page never gets a saved secret back.
+- **A name at Google counts only in its project and zone**, also for the key of the computer in `known_hosts`. Google proves which machine is at the end of
+  its tunnel, so the app takes the first key of a machine there without a question. A key that changed is an error.
+- **An own command for a tunnel starts a program with your rights.** It comes only from the form of the app or from `honk connection add`. The start page can
+  use a saved one and cannot take a new one, and no import, link or server can give one. **Limit:** other accounts of the computer can see the command
+  while it runs, so it must have no secret in it.
+- **HonkDB makes an access on a server only after the yes of the person.** `ssh` runs one fixed command there, in which only the name of the new user
+  changes. The user has the role `write` and ends after 90 days. `sudo` first gets no password. When it needs one, it gets the secret only when `ssh` gave
+  the same one to this computer as the password, so the passphrase of a key never goes there. **Limit:** when the connection fails after this step,
+  the user can stay. `honk user list` shows it.
+- **After the same yes, Google accepts an SSH key.** When Google's program makes this key, it has no passphrase. A key of the project opens each machine there
+  that takes the keys of the project.
+- **A connection without SSH uses TLS.** The app checks the name with the public authorities, or asks about the fingerprint one time and keeps it.
+  **Limit:** at `localhost`, a server without TLS is permitted, for example for a tunnel that another program made. Then the token goes to the program that has
+  the port.
+
 ### A cloud database in the desktop app
 
 The desktop app uses the connection of the section before. It has no code for a network, and starts `honk app-link` for it:
@@ -319,10 +351,12 @@ The desktop app uses the connection of the section before. It has no code for a 
   must have the values that the person saw. It has no call for the schema, for scripts, for a purge or for an undo. The app cannot
   select an address, a header or a file of the other computer. An unknown call, an unknown field or a wrong length ends the connection
   or is an error.
-- **`ssh` asks nothing.** A key that this computer does not know and a key that changed are errors, with no button to go on. No
-  program for passwords starts, also when `SSH_ASKPASS` has one.
-- **The token goes through the pipe one time.** The field for it has no undo, and its memory gets empty after the use. The app shows it
-  nowhere and saves neither the token nor the path of its file. **Limit:** the system and the library for the window can have copies in the memory,
+- **The questions of `ssh` come only to HonkDB.** `ssh` starts `honk` as its program for passwords, also when `SSH_ASKPASS` has another one. A
+  key that this computer does not know needs the yes of the person to exactly this fingerprint. A key that changed is an error, with no button to go on.
+- **The secret for SSH goes only to its own question.** With a selected key, it is the passphrase, and `ssh` then lets no question of the server
+  through. Else it answers a question for a key file of this computer, or for the password at the computer of the connection, and never at one on the way.
+- **The token goes through the pipe one time for each connection.** The field for it has no undo. The app shows it nowhere, and saves it only as
+  [Saved connections](#saved-connections) says. **Limit:** the system and the library for the window can have copies in the memory,
   for example of the clipboard. An `admin` token does not work.
 - **A token in the wrong field goes nowhere.** The form refuses a text with `hnk_` as an address, before `ssh` asks the network for a computer with this
   name. It refuses one as a name too, before the name goes to a file.

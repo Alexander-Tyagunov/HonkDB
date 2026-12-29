@@ -216,7 +216,14 @@ The tunnel for step 3 is ([ssh](https://docs.cloud.google.com/sdk/gcloud/referen
 gcloud compute ssh honk --zone=$ZONE --tunnel-through-iap -- -N -L 7600:127.0.0.1:7600
 ```
 
-For the web app and the shell on your computer, `honk web-view ssh://honk` and `honk shell ssh://honk`
+**In the desktop app and in the web interface, you need no tunnel and no settings file:** select **Google Cloud tunnel** in
+[the form](server.md#a-server-without-a-public-address), and then the machine. In a terminal, save the same connection with:
+
+```bash
+honk connection add shop --ssh honk --google-project "$(gcloud config get-value project)" --google-zone "$ZONE" --new-token
+```
+
+To use the name `ssh://honk` in place of a saved connection, `honk web-view ssh://honk` and `honk shell ssh://honk`
 [make their own tunnel](server.md#use-it-from-your-computer-over-ssh). They use `ssh` and not `gcloud`, so the machine needs an entry in
 `~/.ssh/config`. This shows the command that `gcloud` runs, and connects to nothing:
 

@@ -36,7 +36,7 @@ const COMMAND: &str = "A program that connects its input and output with the SSH
                        start-session --target %h --document-name AWS-StartSSHSession --parameters portNumber=%p. For Azure, az network bastion tunnel opens a port on this computer instead: select \
                        Direct, with localhost and that port.";
 /// How a person gets a token.
-const TOKENS: &str = "https://honkdb.com/docs/users";
+const TOKENS: &str = "https://honkdb.com/docs/server#where-the-token-comes-from";
 const LAST_TIME: &str =
     "This connection has no saved token yet. Give it one last time, and the app keeps it.";
 
