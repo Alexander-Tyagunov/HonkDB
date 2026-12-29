@@ -77,5 +77,5 @@ fn check(output: &Output) -> Result<(), String> {
 fn said(output: &Output) -> Option<String> {
     let text = String::from_utf8_lossy(&output.stderr);
     let text = text.trim().trim_end_matches('.');
-    (!text.is_empty()).then(|| crate::cloud::shown(text))
+    (!text.is_empty()).then(|| crate::text::shown(text))
 }

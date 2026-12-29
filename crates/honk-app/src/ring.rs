@@ -121,7 +121,7 @@ impl Ring {
 impl Program {
     /// `honk` has a full path.
     fn start(honk: &Path) -> Result<Self, String> {
-        let mut command = program::honk(honk);
+        let mut command = program::quiet(honk);
         command.arg("app-ring").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         let mut child = command.spawn().map_err(|error| {
             format!("Cannot start {}: {error}. Install HonkDB again.", honk.display())

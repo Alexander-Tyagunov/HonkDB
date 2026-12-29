@@ -19,6 +19,7 @@ use zeroize::Zeroizing;
 
 use super::message::{Down, Given, Hidden, Up, is_secret};
 use super::ring::{Joined, Tokens, locked};
+use super::saved::Saved;
 use super::sign_ins::{Over, SignIns};
 use super::users::Asks;
 use crate::log;
@@ -26,7 +27,7 @@ use crate::token::{hash, unhex};
 use crate::web::api::{self, JSON, body_of, broken, defect, not_valid, nothing, parse, send_page};
 use crate::web::clock::{Clock, Moment};
 use crate::web::content::Content;
-use crate::web::databases::{List, Shown};
+use crate::web::databases::{List, MOST, Shown};
 use crate::web::guard::{Site, is_from, is_from_other, origin, proof};
 use crate::web::listen::Service;
 use crate::web::memory::Memory;
@@ -48,10 +49,11 @@ const MOST_BODY: usize = 64 << 10;
 /// For the requests that are in the memory at one time.
 const MEMORY: usize = 64 << 20;
 
-static PAGES: [Page; 3] = [
+static PAGES: [Page; 4] = [
     Page::new("/", "text/html; charset=utf-8", include_bytes!("../pages/home.html")),
     Page::new("/home.js", "text/javascript; charset=utf-8", include_bytes!("../pages/home.js")),
     Page::new("/users.js", "text/javascript; charset=utf-8", include_bytes!("../pages/users.js")),
+    Page::new("/saved.js", "text/javascript; charset=utf-8", include_bytes!("../pages/saved.js")),
 ];
 /// The files of the app that this page needs too. There is no other one here.
 const SHARED: [&str; 5] = ["/session.js", "/ui.js", "/app.css", "/inter.ttf", "/mark.svg"];
@@ -68,6 +70,8 @@ pub struct Home {
     ended: watch::Sender<()>,
     /// See [`Home::with_ring`].
     pub(super) ring_turn: tokio::sync::Mutex<()>,
+    /// The connections that the person saved. `None` when the command opened its databases itself.
+    pub(super) saved: Option<Saved>,
 }
 
 pub(super) struct State {
@@ -86,6 +90,8 @@ pub(super) struct Database {
     kill: Arc<Notify>,
     pub way: Way,
     pub asks: Asks,
+    /// Names the saved connection.
+    pub id: Option<String>,
 }
 
 /// How this page reaches the users of a database.
@@ -107,6 +113,15 @@ pub struct Side {
 }
 
 impl Database {
+    fn new(site: &Site, shown: Shown, way: Way, id: Option<String>) -> (Self, Side) {
+        let (out, messages) = mpsc::channel(MOST_WAITING);
+        let kill = Arc::new(Notify::new());
+        let side = Side { messages, kill: Arc::clone(&kill) };
+        let database = Self { shown, out: Some(out), kill, way, asks: Asks::default(), id };
+        database.send(Down::Home(site.address()));
+        (database, side)
+    }
+
     pub fn send(&self, message: Down) {
         if self.out.as_ref().is_some_and(|out| out.try_send(message).is_err()) {
             self.kill.notify_one();
@@ -163,15 +178,26 @@ impl Home {
     ) -> (Arc<Self>, Vec<Side>) {
         let (mut databases, mut sides) = (Vec::new(), Vec::new());
         for (shown, way) in shown {
-            let (out, messages) = mpsc::channel(MOST_WAITING);
-            let kill = Arc::new(Notify::new());
-            let out = Some(out);
-            let asks = Asks::default();
-            let database = Database { shown, out, kill: Arc::clone(&kill), way, asks };
-            database.send(Down::Home(site.address()));
+            let (database, side) = Database::new(&site, shown, way, None);
             databases.push(database);
-            sides.push(Side { messages, kill });
+            sides.push(side);
         }
+        (Arc::new(Self::with(site, name, password, databases, clock, None)), sides)
+    }
+
+    /// The page starts without a database, and has the connections that the person saved.
+    pub fn saving(site: Site, name: &str, password: &str, clock: Clock, saved: Saved) -> Arc<Self> {
+        Arc::new(Self::with(site, name, password, Vec::new(), clock, Some(saved)))
+    }
+
+    fn with(
+        site: Site,
+        name: &str,
+        password: &str,
+        databases: Vec<Database>,
+        clock: Clock,
+        saved: Option<Saved>,
+    ) -> Self {
         let state = State {
             sign_ins: SignIns::default(),
             databases,
@@ -179,7 +205,7 @@ impl Home {
             ending: HashSet::new(),
         };
         state.tell_list();
-        let home = Self {
+        Self {
             site,
             name: name.to_owned(),
             password: hash(password),
@@ -188,8 +214,51 @@ impl Home {
             state: Mutex::new(state),
             ended: watch::Sender::new(()),
             ring_turn: tokio::sync::Mutex::new(()),
-        };
-        (Arc::new(home), sides)
+            saved,
+        }
+    }
+
+    /// Adds a database that runs now. An older process for the same connection ends first, and this one gets its
+    /// place, so a page that is open finds it again.
+    pub async fn put(
+        &self,
+        shown: Shown,
+        way: Way,
+        id: String,
+    ) -> Result<(usize, Side), &'static str> {
+        let mut changed = self.ended.subscribe();
+        let (database, side) = Database::new(&self.site, shown, way, Some(id));
+        loop {
+            {
+                let mut state = self.lock().0;
+                let all = &mut state.databases;
+                let same = all.iter().position(|one| one.id == database.id);
+                let at = match same {
+                    Some(at) if all[at].out.is_some() => {
+                        all[at].kill.notify_one();
+                        None
+                    }
+                    Some(at) => Some(at),
+                    None if all.len() < MOST => Some(all.len()),
+                    // The tokens of the key ring are for a place, so another database cannot have it.
+                    None => Some(
+                        all.iter()
+                            .position(|one| one.out.is_none() && !matches!(one.way, Way::Joined(_)))
+                            .ok_or("Too many databases are open. Start honk web-view again.")?,
+                    ),
+                };
+                if let Some(at) = at {
+                    if at == all.len() {
+                        all.push(database);
+                    } else {
+                        all[at] = database;
+                    }
+                    state.tell_list();
+                    return Ok((at, side));
+                }
+            }
+            changed.changed().await.map_err(|_| "The start page ended.")?;
+        }
     }
 
     /// The time comes after the lock, so it is never before a time in the list.
@@ -418,7 +487,7 @@ impl Home {
     fn list(&self) -> Reply {
         let state = self.lock().0;
         let all: Vec<_> = state.databases.iter().map(|database| &database.shown).collect();
-        Reply::json(&json!({ "databases": all }))
+        Reply::json(&json!({ "databases": all, "saves": self.saved.is_some() }))
     }
 
     /// Takes a sign-in away with its codes, and tells its databases.
@@ -490,12 +559,17 @@ impl Home {
             "/api/change-user" => self.change_user(&body).await,
             "/api/add-role" => self.add_role(&body).await,
             "/api/sign-out" => self.sign_out(id).await,
+            "/api/saved" => self.saved().await,
+            "/api/connection" => self.connection(&body).await,
+            "/api/connect" => self.connect(&body).await,
+            "/api/save" => self.save(&body).await,
+            "/api/forget" => self.forget(&body).await,
             _ => Err(nothing()),
         }
     }
 }
 
-pub(super) const API: [&str; 11] = [
+pub(super) const API: [&str; 16] = [
     "/api/sign-in",
     "/api/challenge",
     "/api/resume",
@@ -507,6 +581,11 @@ pub(super) const API: [&str; 11] = [
     "/api/change-user",
     "/api/add-role",
     "/api/sign-out",
+    "/api/saved",
+    "/api/connection",
+    "/api/connect",
+    "/api/save",
+    "/api/forget",
 ];
 
 fn find(path: &str) -> Option<&'static Page> {

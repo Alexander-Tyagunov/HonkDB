@@ -4,7 +4,7 @@ use eframe::egui::{Key, RichText, Ui};
 use egui_phosphor::regular as icon;
 
 use super::{App, WARNING_TIME};
-use crate::label::Label;
+use crate::label::{Edited, Label};
 use crate::theme::{note, palette, title};
 use crate::ui::{Look, button, dialog, problem};
 

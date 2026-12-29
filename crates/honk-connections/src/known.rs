@@ -10,19 +10,13 @@ use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use eframe::egui::ThemePreference;
 use serde::{Deserialize, Serialize};
 
-use crate::cloud::Place;
-use crate::connect::{is_address, is_proxy};
 use crate::label::Labels;
+use crate::place::{Place, is_address, is_proxy};
 
 const MOST_BYTES: u64 = 1 << 20;
-const THEMES: [(&str, ThemePreference); 3] = [
-    ("system", ThemePreference::System),
-    ("light", ThemePreference::Light),
-    ("dark", ThemePreference::Dark),
-];
+/// The most databases of the list.
 pub const MOST: usize = 500;
 const LOCK_TIME: Duration = Duration::from_secs(2);
 
@@ -30,7 +24,9 @@ const LOCK_TIME: Duration = Duration::from_secs(2);
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Known {
+    /// A file on this computer.
     File(PathBuf),
+    /// A server.
     Cloud(Place),
 }
 
@@ -52,6 +48,7 @@ impl Known {
         }
     }
 
+    /// Whether nothing in it can mean something else to `ssh` or to the system.
     pub fn is_possible(&self) -> bool {
         match self {
             Self::File(path) => path.is_absolute(),
@@ -91,12 +88,17 @@ impl Known {
 /// What tells databases apart.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub enum Key {
+    /// The path without links.
     File(PathBuf),
+    /// A server.
     Cloud {
+        /// The computer of `ssh`.
         ssh: Option<String>,
         /// The computer of the server, as the one of `ssh` sees it.
         to: String,
+        /// The port of the server.
         port: u16,
+        /// The user in the key ring.
         login: Option<String>,
     },
 }
@@ -125,7 +127,7 @@ pub fn folder() -> Option<PathBuf> {
 /// `connections.json`: a connection without `ssh` or with a key file, and the certificate that a server had. A
 /// connection that 0.4.0 can open is in both files, and it counts only while it is in the first one, because 0.4.0
 /// removes it only there.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct List(Option<PathBuf>);
 
 #[derive(Default, Serialize, Deserialize)]
@@ -140,11 +142,12 @@ impl List {
         Self(folder().map(|folder| folder.join("databases.json")))
     }
 
-    #[cfg(test)]
+    /// A list in another file.
     pub fn at(path: PathBuf) -> Self {
         Self(Some(path))
     }
 
+    /// All databases, in the order of the first time.
     pub fn read(&self) -> Result<Vec<Known>, String> {
         let Some(path) = &self.0 else { return Ok(Vec::new()) };
         let read = |path: &Path| {
@@ -178,28 +181,12 @@ impl List {
         Labels(self.0.as_ref().map(|path| path.with_file_name("labels.json")))
     }
 
-    /// The theme that the person selected. Without a choice, it is the one of the system.
-    pub fn theme(&self) -> ThemePreference {
-        let mut name = String::new();
-        let read = |path: &Path| fs::File::open(path)?.take(16).read_to_string(&mut name);
-        // Nothing depends on this file, so a damaged one is the same as no choice.
-        let _ = self.theme_file().as_deref().map(read);
-        let theme = THEMES.iter().find(|(one, _)| *one == name.trim());
-        theme.map_or(ThemePreference::System, |(_, theme)| *theme)
+    /// Another file of the app, next to the list.
+    pub fn beside(&self, name: &str) -> Option<PathBuf> {
+        Some(self.0.as_ref()?.with_file_name(name))
     }
 
-    pub fn save_theme(&self, theme: ThemePreference) -> Result<(), String> {
-        let Some(path) = self.theme_file() else { return Ok(()) };
-        let name = THEMES.iter().find(|(_, one)| *one == theme).map_or("system", |(name, _)| name);
-        lock(&path)
-            .and_then(|_lock| write(&path, name.as_bytes()))
-            .map_err(|error| format!("The app cannot save the theme: {error}."))
-    }
-
-    fn theme_file(&self) -> Option<PathBuf> {
-        Some(self.0.as_ref()?.with_file_name("theme.txt"))
-    }
-
+    /// Adds a database, or replaces its place.
     pub fn add(&self, known: &Known) -> Result<(), String> {
         self.change(|all| match all.iter_mut().find(|one| one.is_same(known)) {
             Some(one) => *one = known.clone(),
@@ -207,6 +194,7 @@ impl List {
         })
     }
 
+    /// Takes a database out of the list. Its data stays.
     pub fn remove(&self, known: &Known) -> Result<(), String> {
         self.change(|all| all.retain(|one| !one.is_same(known)))
     }
@@ -321,22 +309,6 @@ mod tests {
 
     use super::*;
     use crate::test_dir::TestDir;
-
-    #[test]
-    fn a_damaged_theme_is_the_one_of_the_system() {
-        let dir = TestDir::new("app-known-theme");
-        let list = List::at(dir.join("app/databases.json"));
-        assert_eq!(list.theme(), ThemePreference::System);
-        for (name, theme) in THEMES {
-            list.save_theme(theme).unwrap();
-            assert_eq!(list.theme(), theme, "{name}");
-        }
-        for bad in [&b"dark dark dark dark"[..], b"blue", b"\xff\xfe", b""] {
-            fs::write(dir.join("app/theme.txt"), bad).unwrap();
-            assert_eq!(list.theme(), ThemePreference::System, "{bad:?}");
-        }
-        assert!(list.read().unwrap().is_empty());
-    }
 
     #[test]
     fn changes_at_the_same_time_are_all_in_the_list() {

@@ -241,7 +241,7 @@ fn stop(mut child: Child) {
 
 fn start(honk: &Path, database: &Path) -> Result<(Server, ChildStdout), String> {
     wait_until_free(database)?;
-    let mut child = program::honk(honk)
+    let mut child = program::quiet(honk)
         .arg("web-view")
         // A relative path can start with a hyphen.
         .arg(std::path::absolute(database).map_err(|e| e.to_string())?)

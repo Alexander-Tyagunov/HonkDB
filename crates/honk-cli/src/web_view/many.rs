@@ -56,15 +56,26 @@ struct Told {
     link: String,
     /// The folder with the socket of `ssh`, for a server on another computer.
     folder: Option<PathBuf>,
+    /// The SHA-256 of the certificate of a server.
+    known: Option<String>,
 }
 
 /// The process of one database.
-struct Started {
+pub(super) struct Started {
     child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
-    address: String,
+    pub address: String,
     folder: Option<PathBuf>,
+    pub known: Option<String>,
+}
+
+/// Why a process has no page.
+#[derive(Debug)]
+pub(super) struct Refusal {
+    pub text: String,
+    /// What only the person can decide, see [`crate::remote::reach::Unknown`].
+    pub unknown: Option<Json>,
 }
 
 pub fn run(args: &Args, key: &KeyArgs, is_told: &mut bool) -> Result<()> {
@@ -144,30 +155,44 @@ pub fn run(args: &Args, key: &KeyArgs, is_told: &mut bool) -> Result<()> {
 /// Starts a process and waits until its page is there. There is no limit for the time, because `ssh` can
 /// ask the person for something.
 async fn begin(mut command: Command) -> Result<Started> {
+    let mut child = start(&mut command)?;
+    let input = child.stdin.take().context("no input")?;
+    follow(child, input).await?.map_err(|refusal| anyhow!(refusal.text))
+}
+
+pub(super) fn start(command: &mut Command) -> Result<Child> {
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true);
     #[cfg(windows)]
-    console::stay_quiet(&mut command);
-    let mut child = command.spawn().context("cannot start this program again")?;
-    let input = child.stdin.take().context("no input")?;
+    console::stay_quiet(command);
+    command.spawn().context("cannot start this program again")
+}
+
+/// Waits until the page of a process is there.
+pub(super) async fn follow(
+    mut child: Child,
+    input: ChildStdin,
+) -> Result<Result<Started, Refusal>> {
     let mut output = BufReader::new(child.stdout.take().context("no output")?);
     let mut line = Vec::new();
     (&mut output).take(MOST_LINE as u64).read_until(b'\n', &mut line).await?;
     if line.is_empty() {
         bail!("the process ended");
     }
-    let answer: Json =
+    let mut answer: Json =
         serde_json::from_slice(&line).map_err(|_| anyhow!("the process gave no answer"))?;
     if let Some(error) = answer["error"].as_str() {
         // It ends by itself, and first removes its folder.
         let _ = tokio::time::timeout(STOP_TIME, child.wait()).await;
-        bail!("{error}");
+        let text = error.to_owned();
+        let unknown = Some(answer["unknown"].take()).filter(|unknown| !unknown.is_null());
+        return Ok(Err(Refusal { text, unknown }));
     }
-    let told: Told =
+    let Told { link, folder, known } =
         serde_json::from_value(answer).map_err(|_| anyhow!("the process gave no answer"))?;
-    if !databases::is_address(&told.link) {
+    if !databases::is_address(&link) {
         bail!("the process gave no address");
     }
-    Ok(Started { child, input, output, address: told.link, folder: told.folder })
+    Ok(Ok(Started { child, input, output, address: link, folder, known }))
 }
 
 /// Has the start page until a signal or the end of the last database.
@@ -244,7 +269,7 @@ async fn serve(
 
 /// How the start page changes the users of a database. For a server from the key ring, it makes its own
 /// connections, so the process of the database never sees a new token or a signature.
-fn way(started: &Started, db: &Path, joined: Option<(Place, Entry)>) -> Result<Way> {
+pub(super) fn way(started: &Started, db: &Path, joined: Option<(Place, Entry)>) -> Result<Way> {
     let Some((place, entry)) = joined else {
         return Ok(if is_remote(db) { Way::Token } else { Way::File(db.to_owned()) });
     };
@@ -280,7 +305,7 @@ async fn all_gone(running: &mut JoinSet<usize>, names: &[String]) -> Error {
 }
 
 /// Has the process of one database until its end.
-async fn watch_one(
+pub(super) async fn watch_one(
     here: usize,
     started: Started,
     side: Side,

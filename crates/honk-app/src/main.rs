@@ -6,6 +6,7 @@ mod add_field;
 mod analyze;
 mod app;
 mod charts;
+mod chosen;
 mod cited;
 mod cloud;
 mod command;
@@ -18,7 +19,6 @@ mod entry;
 mod export;
 mod files;
 mod frame;
-mod google;
 mod grid;
 mod help;
 mod history;
@@ -28,7 +28,6 @@ mod import_tab;
 mod indexes;
 mod insights;
 mod knowledge;
-mod known;
 mod label;
 mod lanes;
 mod live;
@@ -39,7 +38,6 @@ mod paint;
 mod plates;
 mod plot;
 mod plot_controls;
-mod program;
 mod query;
 mod record;
 mod records;
@@ -69,12 +67,13 @@ mod tree;
 mod ui;
 mod unlock;
 mod values;
-mod vault;
 mod web_view;
 mod workspace;
 mod zones;
 
 use std::path::PathBuf;
+
+use honk_connections::{self as connections, known, program, vault};
 
 /// Opens the window. An argument is the path of a database to open.
 fn main() -> eframe::Result {

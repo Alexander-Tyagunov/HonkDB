@@ -1,4 +1,4 @@
-//! The start of `honk`, the program beside this app.
+//! The start of another program without a window: `honk` beside the app, and the one of Google.
 
 use std::path::Path;
 use std::process::Command;
@@ -7,8 +7,8 @@ use std::process::Command;
 #[cfg(windows)]
 const NO_TERMINAL: u32 = 0x0000_0008;
 
-/// `path` is a full path. The app starts Google's program in the same way.
-pub fn honk(path: &Path) -> Command {
+/// `path` is a full path.
+pub fn quiet(path: &Path) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

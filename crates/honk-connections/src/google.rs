@@ -4,25 +4,32 @@
 //! and writes its command, so that nobody needs a terminal or a settings file. See
 //! <https://cloud.google.com/iap/docs/using-tcp-forwarding>.
 
+mod machines;
+
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 
 use serde::{Deserialize, Serialize};
 
-use crate::cloud::shown;
 use crate::program;
+use crate::text::shown;
+pub use machines::{Machine, Machines, accept_key, machines};
 
+/// The page with Google's installers.
 pub const INSTALL: &str = "https://cloud.google.com/sdk/docs/install";
-const MOST_TEXT: u64 = 64 << 10;
+const MOST_TEXT: u64 = 4 << 20;
 const PROGRAM: &str = if cfg!(windows) { "gcloud.cmd" } else { "gcloud" };
 
 /// Where a computer is in Google Cloud. Its name there is the host of `ssh`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Google {
+    /// The ID of the project.
     pub project: String,
+    /// The zone of the computer.
     pub zone: String,
 }
 
@@ -56,7 +63,9 @@ impl Google {
 /// What the person can do about an error of a connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Help {
+    /// `gcloud` is not on this computer.
     Install,
+    /// `gcloud` has no account that works.
     SignIn,
 }
 
@@ -73,21 +82,10 @@ impl Help {
 
 /// Starts the sign-in of Google in the browser, and waits for its end. The app sees no password and no key.
 pub fn sign_in(signing: &Signing) -> Result<(), String> {
-    let mut command = program::honk(&find()?);
+    let mut command = program::quiet(&find()?);
     command.args(["auth", "login", "--brief"]);
-    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("Cannot start Google's program gcloud: {error}."))?;
-    let errors = child.stderr.take();
-    *signing.lock() = Some(child);
-    let mut text = String::new();
-    if let Some(errors) = errors {
-        let _ = errors.take(MOST_TEXT).read_to_string(&mut text);
-    }
-    let child = signing.lock().take();
-    let end = child.ok_or("You stopped the sign-in.")?.wait();
-    if end.is_ok_and(|end| end.success()) {
+    let (is_good, _, text) = signing.run(command)?;
+    if is_good {
         return Ok(());
     }
     // The last line has the reason. The ones before it have the long address of the page.
@@ -95,7 +93,7 @@ pub fn sign_in(signing: &Signing) -> Result<(), String> {
     Err(format!("The sign-in to Google did not work. {}", shown(reason.trim())))
 }
 
-/// A sign-in on its way. It ends with the window that wants it, because `gcloud` would wait for ever.
+/// A program of Google on its way. It ends with the window that wants it, because a sign-in would wait for ever.
 #[derive(Clone, Default)]
 pub struct Signing(Arc<Mutex<Option<Child>>>);
 
@@ -104,12 +102,39 @@ impl Signing {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Runs the program to its end. Returns whether it was good, its output and its errors.
+    fn run(&self, mut command: Command) -> Result<(bool, String, String), String> {
+        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = command
+            .spawn()
+            .map_err(|error| format!("Cannot start Google's program gcloud: {error}."))?;
+        let (output, errors) = (child.stdout.take(), child.stderr.take());
+        *self.lock() = Some(child);
+        // A program that fills one of the two waits until somebody reads it.
+        let errors = thread::spawn(move || text_of(errors));
+        let output = text_of(output);
+        let errors = errors.join().unwrap_or_default();
+        let child = self.lock().take();
+        let end = child.ok_or("You stopped it.")?.wait();
+        Ok((end.is_ok_and(|end| end.success()), output, errors))
+    }
+
+    /// Ends the program.
     pub fn stop(&self) {
         if let Some(mut child) = self.lock().take() {
             let _ = child.kill();
             let _ = child.wait();
         }
     }
+}
+
+/// The start of a long text. The rest goes away, so that the program can end.
+fn text_of(source: Option<impl Read>) -> String {
+    let Some(mut source) = source else { return String::new() };
+    let mut bytes = Vec::new();
+    let _ = source.by_ref().take(MOST_TEXT).read_to_end(&mut bytes);
+    let _ = std::io::copy(&mut source, &mut std::io::sink());
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 fn find() -> Result<PathBuf, String> {

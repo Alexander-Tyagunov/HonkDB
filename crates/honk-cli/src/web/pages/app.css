@@ -127,6 +127,28 @@ form.sign-in button { justify-content: center; margin-top: 4px; }
 .home-list ~ #sign-out { justify-self: center; margin-top: 8px; background: none; color: var(--muted); }
 .gate > div > button { justify-content: center; }
 .home-list li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 12px; }
+/* The saved connections, and the form for one of them. */
+.gate > div:has(.saved), .gate > div:has(form.connection), .gate > div:has(#secret) { width: min(560px, 100%); }
+.saved .names { display: grid; min-width: 0; }
+.saved small { color: var(--muted); font-size: 12px; font-weight: 400; }
+.saved .count.open { color: var(--live); }
+.saved .more { display: flex; gap: 4px; }
+.home-list.saved .more button { width: auto; padding: 6px 8px; background: none; }
+.saved [data-color] { box-shadow: inset 4px 0 var(--dot); }
+.saved [data-color=red] { --dot: var(--s3); }
+.saved [data-color=amber] { --dot: var(--s1); }
+.saved [data-color=green] { --dot: var(--s2); }
+.saved [data-color=blue] { --dot: var(--s0); }
+.saved [data-color=violet] { --dot: var(--s4); }
+.saved [data-color=pink] { --dot: var(--s5); }
+.connection .field { display: grid; gap: 4px; min-width: 0; }
+.connection label:not(.check), .connection .hint { color: var(--muted); }
+.connection .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
+.connection .pair:has(#port, #ssh-port) { grid-template-columns: 1fr 90px; }
+.connection footer a { margin-right: auto; align-self: center; }
+#choose-token { justify-self: start; }
+.gate #error.long { max-height: 40vh; overflow: auto; white-space: pre-wrap; }
+a.button { padding: 8px 14px; border-radius: 8px; background: var(--press); color: var(--on-press); font-weight: 500; text-align: center; text-decoration: none; }
 /* The users of a database, on the start page. */
 .gate > :is(div, form):has(.users), .gate > div:has(form.users) { width: min(560px, 100%); }
 .users { display: grid; gap: 12px; }

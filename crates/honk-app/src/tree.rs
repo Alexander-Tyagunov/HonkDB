@@ -10,7 +10,7 @@ use egui_phosphor::regular as icon;
 
 use crate::data::Snapshot;
 use crate::grid::with_separators;
-use crate::label::Label;
+use crate::label::{Colored, Label};
 use crate::theme::{fade, icons, medium, palette};
 use crate::ui::{
     CONTROL, HOVER, caption, end_of_line, focus_ring, icon_button, menu, nav, start_of_line,
@@ -219,7 +219,9 @@ impl Tree {
             let line = start_of_line(&painter, name, font, ink, room.width());
             painter.galley(pos2(left, y - line.size().y / 2.0), line, ink);
         } else if database.is_cloud {
-            let line = end_of_line(&painter, name, &font, ink, room.width());
+            // The computer is the part that a person looks for. The hint has the user too.
+            let computer = name.rsplit('@').next().unwrap_or(name);
+            let line = end_of_line(&painter, computer, &font, ink, room.width());
             painter.galley(pos2(left, y - line.size().y / 2.0), line, ink);
         } else {
             painter.text(pos2(left, y), Align2::LEFT_CENTER, name, font, ink);

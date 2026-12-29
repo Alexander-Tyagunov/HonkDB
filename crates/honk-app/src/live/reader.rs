@@ -23,7 +23,7 @@ pub struct Reader {
 impl Reader {
     /// Starts the program for the pages in `folder`. Not for the thread of the window.
     pub fn start(honk: &Path, folder: &Path) -> Result<Self, String> {
-        let mut child = program::honk(honk)
+        let mut child = program::quiet(honk)
             .args(["views", "serve", "--app", "--from"])
             // A relative path can start with a hyphen.
             .arg(std::path::absolute(folder).map_err(|error| error.to_string())?)

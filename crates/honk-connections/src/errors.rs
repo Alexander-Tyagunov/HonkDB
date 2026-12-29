@@ -1,0 +1,76 @@
+//! What `ssh` and the program of a tunnel say when a connection does not start.
+
+use std::io::Read;
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::Duration;
+
+use crate::access;
+use crate::text::shown;
+
+/// The most text that is kept.
+const MOST_TEXT: usize = 4096;
+/// `ssh` ends in this time after the program.
+const LAST_TEXT: Duration = Duration::from_secs(3);
+
+/// What `ssh` says. A thread reads it all the time, or a full pipe would stop `ssh`.
+pub struct Errors {
+    text: Arc<Mutex<Vec<u8>>>,
+    /// Ends with the last program that can write.
+    end: Receiver<()>,
+}
+
+impl Errors {
+    /// Reads until the last program that can write ends.
+    pub fn read(mut from: impl Read + Send + 'static) -> Self {
+        let text = Arc::<Mutex<Vec<u8>>>::default();
+        let (sender, end) = mpsc::channel();
+        let shared = Arc::clone(&text);
+        thread::spawn(move || {
+            let _sender = sender;
+            let mut part = [0; 1024];
+            while let Ok(size @ 1..) = from.read(&mut part) {
+                let mut text = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                let size = size.min(MOST_TEXT - text.len());
+                text.extend_from_slice(&part[..size]);
+            }
+        });
+        Self { text, end }
+    }
+
+    /// Adds the text to the reason of an end, and what a person can do about it.
+    pub fn add_to(&self, reason: String) -> String {
+        let _ = self.end.recv_timeout(LAST_TEXT);
+        explain(
+            reason,
+            &String::from_utf8_lossy(&self.text.lock().unwrap_or_else(PoisonError::into_inner)),
+        )
+    }
+}
+
+/// Without a public name, a computer has only its address.
+pub const UNKNOWN: &str = "Nobody knows a server with this name. Write its address, for example 203.0.113.10. The page of your cloud \
+     shows it as the external or public IP address.";
+
+fn explain(reason: String, text: &str) -> String {
+    let text = shown(text.replace('\r', "").trim());
+    if text.is_empty() {
+        return reason;
+    }
+    let advice = if text.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+        "\nThe key of that computer is not the one that this computer knows. Somebody can be between \
+         you and the database. Do not connect, and ask the person who runs that computer."
+    } else if text.contains("host key is known for") {
+        "\nThis computer does not know that computer yet."
+    } else if text.contains("Could not resolve hostname") {
+        UNKNOWN
+    } else {
+        access::advice(&text).unwrap_or_default()
+    };
+    let line = if advice.is_empty() || advice.starts_with('\n') { "" } else { "\n" };
+    // The frame of a warning has no words, and takes the room of the text.
+    let is_frame = |line: &str| line.chars().all(|c| c == '@');
+    let lines: Vec<_> = text.lines().filter(|line| !is_frame(line)).collect();
+    format!("{reason}{line}{advice}\n\nssh said:\n{}", lines.join("\n"))
+}

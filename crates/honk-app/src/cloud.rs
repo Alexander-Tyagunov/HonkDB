@@ -28,10 +28,9 @@ mod link;
 mod schema;
 mod views;
 
-pub use link::{
-    Connecting, LOCAL, Lost, Net, Place, Proxy, Refused, Secrets, Ssh, Unknown, hex, sentence,
-    shown,
-};
+pub use crate::connections::text::sentence;
+pub use crate::connections::{Place, Secrets, shown};
+pub use link::{Connecting, Lost, Refused, Unknown, add_user};
 use link::{Link, until};
 use schema::Schema;
 pub use schema::Written;

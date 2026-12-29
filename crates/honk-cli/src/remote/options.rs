@@ -51,6 +51,9 @@ pub fn answers(has_terminal: bool) -> &'static [&'static str] {
 pub const ASKS: [&str; 3] =
     ["StrictHostKeyChecking=ask", "BatchMode=no", "NumberOfPasswordPrompts=1"];
 
+/// `ssh` then reads no settings file, also not the one of the system.
+pub const NO_SETTINGS: [&str; 2] = ["-F", "none"];
+
 /// Where `ssh` leads.
 #[derive(Clone)]
 pub struct Route {
@@ -62,6 +65,9 @@ pub struct Route {
     pub key: Option<PathBuf>,
     /// The program that carries the bytes to the computer of `ssh`, as its option `ProxyCommand`.
     pub proxy: Option<String>,
+    /// `ssh` reads its settings files, such as `~/.ssh/config`. Without them, the name of the computer means only what
+    /// the person wrote.
+    pub settings: bool,
     /// The folder of [`super::asks::Asks`].
     pub asks: Option<PathBuf>,
 }
@@ -69,7 +75,7 @@ pub struct Route {
 impl Route {
     /// To a server on the computer of `ssh` itself.
     pub fn new(host: Host, port: u16) -> Self {
-        Self { host, to: LOCAL.into(), port, key: None, proxy: None, asks: None }
+        Self { host, to: LOCAL.into(), port, key: None, proxy: None, settings: true, asks: None }
     }
 
     /// The place of the server for `-L` and `-W`.
@@ -81,7 +87,10 @@ impl Route {
 
     /// The end of the arguments: the key, the port and the computer.
     pub fn end(&self) -> Result<Vec<OsString>> {
-        let mut all = Vec::new();
+        let mut all: Vec<OsString> = Vec::new();
+        if !self.settings {
+            all.extend(NO_SETTINGS.map(Into::into));
+        }
         if let Some(key) = &self.key {
             all.extend(["-o".into(), "IdentitiesOnly=yes".into(), "-i".into(), key_path(key)?]);
         }

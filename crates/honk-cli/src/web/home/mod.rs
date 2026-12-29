@@ -12,6 +12,7 @@ pub mod link;
 pub mod message;
 mod page;
 pub mod ring;
+pub mod saved;
 mod sign_ins;
 #[cfg(test)]
 mod tests;

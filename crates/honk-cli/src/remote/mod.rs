@@ -12,6 +12,7 @@
 //! The commands that change data use a [`crate::target::Target`], which sends the same changes to a file
 //! here or to the server.
 
+mod access;
 pub mod address;
 pub mod asks;
 pub mod client;
@@ -23,7 +24,8 @@ pub mod link;
 pub mod options;
 #[cfg(any(windows, test))]
 pub mod pipe;
-mod reach;
+pub mod reach;
+pub mod saved;
 #[cfg(unix)]
 pub mod tunnel;
 #[cfg(windows)]
@@ -99,6 +101,11 @@ impl Place {
 }
 
 impl RemoteArgs {
+    /// The options for a server of the list of the desktop app.
+    pub fn of(login: Option<String>, server_cert: Option<PathBuf>, port: Option<u16>) -> Self {
+        Self { token_file: None, login, server_cert, server_port: port }
+    }
+
     pub fn has_token(&self) -> bool {
         self.token_file.is_some()
     }

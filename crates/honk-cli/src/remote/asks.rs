@@ -152,7 +152,10 @@ fn new_computer(question: &str) -> Option<String> {
 }
 
 /// The names of a computer: the one of the person, and the ones in the configuration of `ssh`.
-pub fn names(host: &Host) -> Result<Vec<String>> {
+pub fn names(host: &Host, has_settings: bool) -> Result<Vec<String>> {
+    if !has_settings {
+        return Ok(vec![host.name.clone()]);
+    }
     let mut names = vec![host.name.clone()];
     let mut ssh = Command::new(find_ssh()?);
     ssh.arg("-G").args(["--", &host.target()]).stdin(Stdio::null()).stderr(Stdio::null());

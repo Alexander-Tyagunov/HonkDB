@@ -10,6 +10,7 @@ publish = false
 repository.workspace = true
 
 [dependencies]
+honk-connections.workspace = true
 honk-core.workspace = true
 honk-import.workspace = true
 honk-docs.workspace = true
@@ -26,14 +27,6 @@ rfd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 zeroize.workspace = true
-
-# The stores for the tokens of saved connections, see src/vault.rs. macOS needs none.
-[target.'cfg(windows)'.dependencies]
-keyring-core.workspace = true
-windows-native-keyring-store.workspace = true
-
-[target.'cfg(target_os = "linux")'.dependencies]
-zbus.workspace = true
 
 [dev-dependencies]
 honk-store.workspace = true

@@ -13,16 +13,12 @@ impl Shop {
     fn label(&mut self, database: &str, name: &str, color: &str) {
         self.step(&format!("More for {database}"));
         self.step("Name and color");
-        self.ui
-            .get_by_role_and_label(Role::TextInput, "Name, optional. Only this app shows it")
-            .focus();
+        self.ui.get_by_role_and_label(Role::TextInput, NAME).focus();
         self.ui.run_steps(2);
         self.ui.key_press_modifiers(Modifiers::COMMAND, Key::A);
         self.ui.key_press(Key::Backspace);
         self.ui.run_steps(2);
-        self.ui
-            .get_by_role_and_label(Role::TextInput, "Name, optional. Only this app shows it")
-            .type_text(name);
+        self.ui.get_by_role_and_label(Role::TextInput, NAME).type_text(name);
         self.ui.run_steps(2);
         self.ui.get_by_role_and_label(Role::RadioButton, color).click();
         self.ui.run_steps(30);
@@ -65,9 +61,7 @@ fn a_database_has_the_name_and_the_color_of_the_person() {
     shop.ui.run_steps(30);
     assert!(shop.has("my website, green") && !shop.has("Name and color"));
     shop.label("my website", "", "No color");
-    shop.ui
-        .get_by_role_and_label(Role::TextInput, "Name, optional. Only this app shows it")
-        .focus();
+    shop.ui.get_by_role_and_label(Role::TextInput, NAME).focus();
     shop.ui.run_steps(2);
     shop.ui.key_press(Key::Enter);
     shop.ui.run_steps(30);

@@ -3,11 +3,11 @@
 //! A citation has names, an id and a time, and no value. Anyone can write one, so nothing here runs a
 //! query from a citation: only a person does that, after a look at it.
 
-use std::fmt::Write;
-
 use eframe::egui::{Context, Event, RichText, Ui};
-use honk_core::{Catalog, Error, QueryOptions, Timestamp, Value, is_invisible};
+use honk_core::{Catalog, Error, QueryOptions, Timestamp, Value};
 
+use crate::connections::text::is_hidden;
+pub use crate::connections::text::{plain, plain_line, with_codes};
 use crate::data::{Database, Snapshot};
 use crate::grid;
 use crate::task::{Task, finished};
@@ -152,10 +152,6 @@ impl CitedQuery {
     }
 }
 
-fn is_hidden(c: char) -> bool {
-    is_invisible(c) || (c.is_control() && !"\n\t".contains(c))
-}
-
 /// Takes the characters out that nobody can see. Returns `true` when there were some.
 pub fn remove_hidden(text: &mut String) -> bool {
     let has_hidden = text.contains(is_hidden);
@@ -163,32 +159,6 @@ pub fn remove_hidden(text: &mut String) -> bool {
         text.retain(|c| !is_hidden(c));
     }
     has_hidden
-}
-
-/// The text of another person or program, with codes for the characters that nobody can see.
-pub fn plain(text: &str) -> String {
-    with_codes(text).unwrap_or_else(|| text.to_owned())
-}
-
-/// The same for one line. No part of the text is missing.
-pub fn plain_line(text: &str) -> String {
-    plain(text).replace(['\n', '\t'], " ")
-}
-
-/// The text with codes for the characters that nobody can see. `None` when there are none.
-pub fn with_codes(text: &str) -> Option<String> {
-    if !text.contains(is_hidden) {
-        return None;
-    }
-    let mut out = String::with_capacity(text.len() + 64);
-    for c in text.chars() {
-        if is_hidden(c) {
-            let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
-        } else {
-            out.push(c);
-        }
-    }
-    Some(out)
 }
 
 /// The fields now and at the time of the citation.

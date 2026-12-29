@@ -7,6 +7,7 @@ use eframe::egui::{
 };
 use honk_plot::Plot;
 
+use crate::chosen;
 use crate::cited::{Citation, CitedQuery};
 use crate::cloud::Place;
 use crate::data::Database;
@@ -142,7 +143,7 @@ impl App {
 
     /// Makes the app of this person, in the theme that they selected.
     pub fn of_user(ctx: &Context, path: Option<&Path>, list: List) -> Self {
-        ctx.set_theme(list.theme());
+        ctx.set_theme(chosen::theme(&list));
         Self::new(path).with_list(list)
     }
 
@@ -150,7 +151,7 @@ impl App {
     /// is not free for other programs.
     pub fn with_list(mut self, list: List) -> Self {
         self.list = list;
-        self.theme = self.list.theme();
+        self.theme = chosen::theme(&self.list);
         match self.list.labels().read() {
             Ok(labels) => self.labels = labels,
             Err(error) => self.notice = Some((error, WARNING_TIME)),
@@ -221,7 +222,7 @@ impl App {
         let theme = ui.ctx().options(|options| options.theme_preference);
         if theme != self.theme {
             self.theme = theme;
-            if let Err(error) = self.list.save_theme(theme) {
+            if let Err(error) = chosen::save(&self.list, theme) {
                 self.tell(ui, error, WARNING_TIME);
             }
         }

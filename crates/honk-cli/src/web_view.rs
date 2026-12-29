@@ -5,10 +5,12 @@
 //! account and its token are in this folder too, so the tokens and the accounts of the database do not
 //! work here, and their files stay as they are.
 //!
-//! With `ssh://HOST`, only the web app runs here, see [`serve_remote`]. Else a start page signs the person in,
+//! With `ssh://HOST`, only the web app runs here, see [`there`]. Else a start page signs the person in,
 //! and each database has its own process, see [`many`].
 
 mod many;
+pub mod saved;
+mod there;
 
 use std::io::{self, BufReader, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -20,7 +22,7 @@ use std::sync::mpsc::sync_channel;
 use std::thread;
 use std::time::Duration;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail};
 use honk_core::Database;
 use honk_views::files::private;
 use serde_json::json;
@@ -30,12 +32,12 @@ use zeroize::Zeroizing;
 use crate::folder::Folder;
 use crate::key::KeyArgs;
 use crate::remote::address::is_remote;
-use crate::remote::client::{self, Access, Client};
-use crate::remote::tunnel::Questions;
+use crate::remote::client;
+use crate::remote::reach::Unknown;
 use crate::remote::{Place, RemoteArgs};
 use crate::ring::file::Entry;
 use crate::target::save_here;
-use crate::token::{hex, new_secret, random};
+use crate::token::{hex, random};
 use crate::users::{self, Grant, Knowledge, Rights, Role};
 use crate::values::Form;
 use crate::web::Led;
@@ -44,7 +46,6 @@ use crate::web::databases::MOST;
 use crate::web::home::link::Roles;
 use crate::web::home::message::{Found, FoundRole};
 use crate::web::identity::Server;
-use crate::web::secret::ServerToken;
 use crate::{log, serve, web};
 
 /// The name of the account. The history shows it.
@@ -57,8 +58,9 @@ pub const START_PAGE: &str = "open.html";
 #[derive(clap::Args)]
 pub struct Args {
     /// The file, or <ssh://HOST> for a server on another computer. With more than one, each database has
-    /// its own page, and the pages list all of them
-    #[arg(required = true, value_name = "DB")]
+    /// its own page, and the pages list all of them. Without one, the start page has your saved connections, and
+    /// you can add a new one there
+    #[arg(value_name = "DB")]
     pub dbs: Vec<PathBuf>,
     /// For another program: open no browser, print one line of JSON, and stop when the standard input
     /// ends
@@ -68,6 +70,9 @@ pub struct Args {
     /// has the messages of the start page
     #[arg(long, hide = true, requires = "app", value_parser = clap::value_parser!(u8).range(1..=MOST as i64))]
     among: Option<u8>,
+    /// The start page gives the connection in the first line of the standard input
+    #[arg(long, hide = true, requires = "among", conflicts_with = "dbs")]
+    saved: bool,
     #[command(flatten)]
     remote: RemoteArgs,
 }
@@ -75,7 +80,10 @@ pub struct Args {
 impl Args {
     /// The other databases have their own process, which reads the key by itself.
     pub fn is_many(&self, key: &KeyArgs) -> bool {
-        self.dbs.len() > 1 || self.has_start_page(&self.dbs[0], key)
+        match self.dbs.as_slice() {
+            [db] => self.has_start_page(db, key),
+            _ => true,
+        }
     }
 
     /// One file has a start page too, because only that page can change its users. So has a server from the key
@@ -144,16 +152,19 @@ pub fn run(
     let mut is_told = false;
     let result = match args.dbs.as_slice() {
         [db] if !args.has_start_page(db, key) => match args.remote.place(db) {
-            Ok(Some(place)) => serve_remote(args, place, &mut is_told),
+            Ok(Some(place)) => there::serve_remote(args, place, &mut is_told),
             Ok(None) => serve_both(args, db, open, &mut is_told),
             Err(error) => Err(error),
         },
+        [] if args.saved => saved::serve(args, &mut is_told),
+        [] => saved::run(args, &mut is_told),
         _ => many::run(args, key, &mut is_told),
     };
     match result {
         // The program waits for one line. After it, an error is only for the log.
         Err(error) if args.app && !is_told => {
-            tell(&serde_json::json!({ "ok": false, "error": format!("{error:#}") }))?;
+            let unknown = error.downcast_ref::<Unknown>();
+            tell(&json!({ "ok": false, "error": format!("{error:#}"), "unknown": unknown }))?;
             Ok(ExitCode::FAILURE)
         }
         result => result.map(|()| ExitCode::SUCCESS),
@@ -257,89 +268,6 @@ impl Roles for Owned {
     }
 }
 
-/// The web app here, for a database server that is not in this process. A token of that server would work
-/// also after this program, so it is only in the memory, and no form of it is in the folder. The password on
-/// the start page opens nothing after the end of this process.
-///
-/// A database from the key ring has no token here until the start page gives it for a session.
-fn serve_remote(args: &Args, place: Place, is_told: &mut bool) -> Result<()> {
-    web::refuse_root()?;
-    let entry = if args.among.is_some() { client::joined(&place)? } else { None };
-    let password = Zeroizing::new(hex(&random::<16>()?));
-    let host = place.address.name();
-    let (mut tunnel, server, accounts, name) = if let Some(entry) = entry {
-        let certificate = client::certificate_of(&entry, &place)?;
-        let (tunnel, server) = client::connect(&place, certificate, Questions::Terminal)?;
-        let name = entry.of.name.unwrap_or_else(|| NAME.into());
-        // The account only gives the session a name. No server knows this token.
-        let token =
-            ServerToken::new(Zeroizing::new(new_secret()?)).context("cannot make a token")?;
-        (tunnel, server, Accounts::held(&name, &token, &password)?, name)
-    } else {
-        let Access { tunnel, server, token, .. } = open_with_token(args, place)?;
-        (tunnel, server, Accounts::held(NAME, &token, &password)?, NAME.into())
-    };
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .max_blocking_threads(web::BLOCKING_THREADS)
-        .build()?;
-    let folder = tunnel.as_ref().map(|tunnel| tunnel.folder.to_path_buf());
-    let mut is_lost = false;
-    let result = runtime.block_on(async {
-        // Before the person or a program knows the address, so no early signal leaves the folder there.
-        let (signal, hangup) = (serve::stop_signal(), hangup());
-        let show = |address: String| {
-            if args.among.is_some() {
-                *is_told = true;
-                return tell(&json!({ "ok": true, "link": address, "folder": folder }));
-            }
-            let folder = folder.as_deref().context("there is no connection of ssh")?;
-            let start = start_page(folder, &address, &password)?;
-            if !args.app {
-                writeln!(io::stdout(), "Connected to {host}.")?;
-            }
-            show(args, is_told, &start, &address, &password)
-        };
-        let lost = async {
-            match &mut tunnel {
-                Some(tunnel) => tunnel.end().await,
-                None => std::future::pending().await,
-            }
-        };
-        let stop = async {
-            tokio::select! {
-                () = signal => {}
-                () = hangup => {}
-                () = input_end(), if args.is_for_program() => {}
-                () = lost => is_lost = true,
-            }
-        };
-        web::run_here(accounts, server, args.led(name, &password, None), args.among(), show, stop)
-            .await
-    });
-    runtime.shutdown_timeout(Duration::from_secs(1));
-    log::flush();
-    // A person starts it again. Nothing connects by itself, and no change goes out a second time.
-    match tunnel {
-        Some(tunnel) if is_lost => Err(tunnel.lost()),
-        _ => result,
-    }
-}
-
-/// Asks for the token, and looks if a page in a browser can use it.
-fn open_with_token(args: &Args, place: Place) -> Result<Access> {
-    place.needs_ssh()?;
-    if args.app && args.among.is_none() && place.token_file.is_none() {
-        bail!("--app with ssh:// needs --token-file, because it asks nothing");
-    }
-    // Among several, the standard input has the messages of the start page.
-    let access =
-        if args.among.is_some() { Access::open_at_terminal(place)? } else { Access::open(place)? };
-    let mut client = Client::new(access)?;
-    client.check_role("A browser")?;
-    Ok(client.into_access())
-}
-
 /// Tells the program or the person that a browser can open the app.
 fn show(
     args: &Args,
@@ -388,10 +316,10 @@ fn start_page(folder: &Path, address: &str, password: &str) -> Result<PathBuf> {
 /// Tells the person about the start page, and opens it.
 fn show_browser(start: &Path, address: &str, password: &str, databases: usize) -> Result<()> {
     let mut out = io::stdout().lock();
-    if databases == 1 {
-        write!(out, "The database opens in your browser.")?;
-    } else {
-        write!(out, "The start page of your {databases} databases opens in your browser.")?;
+    match databases {
+        0 => write!(out, "The start page opens in your browser.")?,
+        1 => write!(out, "The database opens in your browser.")?,
+        _ => write!(out, "The start page of your {databases} databases opens in your browser.")?,
     }
     writeln!(out, " If it does not, open this file there:\n  {}", start.display())?;
     if !cfg!(target_os = "macos") {

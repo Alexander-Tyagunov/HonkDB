@@ -7,13 +7,15 @@ mod common;
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
-use std::process::{Child, ChildStdin, ChildStdout, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::Ordering;
 
 use common::secure::Secure;
-use common::shop::{HOST, Shop, false_server, text};
+use common::shop::{HOST, Shop, false_server, text, until};
 use common::typed::RING;
+use common::{Server, honk};
 use rustix::process::{Signal, kill_process};
 use serde_json::{Value as Json, json};
 
@@ -34,7 +36,11 @@ impl App {
     }
 
     fn program(shop: &Shop, args: &[&str]) -> Self {
-        let mut child = shop.command(args).stdin(Stdio::piped()).spawn().unwrap();
+        Self::of(shop.command(args).stdin(Stdio::piped()))
+    }
+
+    fn of(command: &mut Command) -> Self {
+        let mut child = command.spawn().unwrap();
         let (input, output) = (child.stdin.take(), child.stdout.take().unwrap());
         let mut app = Self { child, input, output: BufReader::new(output) };
         assert_eq!(app.next().0["version"], env!("CARGO_PKG_VERSION"));
@@ -315,4 +321,61 @@ fn a_server_without_encryption_is_only_good_at_this_computer() {
     // It had a certificate before, so this can be another program.
     let bad = direct(&shop, &["--known", &"0".repeat(64)]);
     assert!(bad["ended"].as_str().unwrap().contains("has none now"), "{bad}");
+}
+
+/// The way of a new person: the computer has no settings of `ssh` and knows no server. `ssh` takes the home folder from
+/// the account and not from `HOME`, so run it as a person without `~/.ssh`:
+/// `cargo test -p honk-cli --test app_link a_new_person -- --ignored`
+#[test]
+#[ignore = "needs an SSH server, and an account without ~/.ssh"]
+fn a_new_person_connects_with_a_key_and_a_checked_fingerprint() {
+    let shop = Shop::new("new-person", &[]);
+    let run = |program: &str, words: &[&str]| {
+        let output = Command::new(program).args(words).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        text(&output.stdout).trim().to_owned()
+    };
+    let path = |name: &str| shop.dir.join(name).to_str().unwrap().to_owned();
+    for key in ["host", "person"] {
+        run("ssh-keygen", &["-q", "-t", "ed25519", "-N", "", "-f", &path(key)]);
+    }
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings = format!(
+        "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\nStrictModes no\n\
+         PidFile none\nUsePAM no\nPasswordAuthentication no\n",
+        path("host"),
+        path("person.pub")
+    );
+    fs::write(path("sshd_config"), settings).unwrap();
+    let sshd = Command::new("/usr/sbin/sshd").args(["-D", "-f", &path("sshd_config")]).spawn();
+    let _sshd = Server(sshd.unwrap());
+    until("sshd", || TcpStream::connect(("127.0.0.1", port)).is_ok());
+
+    let to = format!("ssh://{}@127.0.0.1:{port}", run("id", &["-un"]));
+    let server = shop.address.rsplit_once(':').unwrap().1;
+    let key = path("person");
+    let connect = |more: &[&str]| {
+        let all = ["app-link", &to, "--server-port", server, "--ssh-key", &key];
+        let mut command = honk();
+        command.args([&all, more].concat()).env("HOME", shop.dir.join("empty"));
+        command.env("PATH", std::env::var_os("PATH").unwrap());
+        let mut app = App::of(command.stdin(Stdio::piped()).stdout(Stdio::piped()));
+        let token = text(&fs::read(shop.dir.join("write")).unwrap());
+        app.send(&json!({ "token": token.trim() }), b"");
+        let head = app.next().0;
+        app.end();
+        head
+    };
+    let first = connect(&[]);
+    let print = first["unknown"]["computer"]["fingerprint"].as_str().unwrap();
+    let shown = run("ssh-keygen", &["-l", "-f", &path("host.pub")]);
+    assert!(shown.contains(print), "{shown}");
+    // Another computer than the one that the person checked.
+    let other = connect(&["--trust", "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]);
+    assert!(other["ready"].is_null(), "{other}");
+    let good = connect(&["--trust", print]);
+    assert_eq!(good["ready"]["token"]["role"], "write", "{good}");
+    // Now the computer is known.
+    let good = connect(&[]);
+    assert_eq!(good["ready"]["token"]["role"], "write", "{good}");
 }

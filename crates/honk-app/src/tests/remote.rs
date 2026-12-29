@@ -18,7 +18,7 @@ use crate::web_view::Programs;
 #[path = "../../../honk-cli/tests/common/dir.rs"]
 mod dir;
 #[path = "../../../honk-cli/tests/common/shop.rs"]
-mod shop;
+pub mod shop;
 
 #[path = "../../../honk-cli/tests/common/typed.rs"]
 mod typed;
@@ -85,7 +85,7 @@ impl Remote {
         Self { shop: Shop { dir: near, ui }, far, same }
     }
 
-    fn token(&self, role: &str) -> String {
+    pub fn token(&self, role: &str) -> String {
         fs::read_to_string(self.far.dir.join(role)).unwrap().trim().to_owned()
     }
 
@@ -115,20 +115,26 @@ impl Remote {
         self.elsewhere("/v1/query", &body).contains("\"rows\":[[")
     }
 
+    /// The field with exactly this name, or else the one that has it in its name.
+    fn field(&self, label: &str) -> egui_kittest::Node<'_> {
+        let ui = &self.shop.ui;
+        ui.query_by_label(label).unwrap_or_else(|| ui.get_by_label_contains(label))
+    }
+
     fn change(&mut self, label: &str, text: &str) {
-        self.shop.ui.get_by_label_contains(label).focus();
+        self.field(label).focus();
         self.shop.ui.run_steps(2);
         self.shop.ui.key_press_modifiers(Modifiers::COMMAND, Key::A);
         self.shop.ui.run_steps(2);
-        self.shop.ui.get_by_label_contains(label).type_text(text);
+        self.field(label).type_text(text);
         self.shop.ui.run_steps(2);
     }
 
-    fn write(&mut self, label: &str, text: &str) {
-        let input = self.shop.ui.get_by_label_contains(label);
+    pub fn write(&mut self, label: &str, text: &str) {
+        let input = self.field(label);
         input.focus();
         self.shop.ui.run_steps(2);
-        self.shop.ui.get_by_label_contains(label).type_text(text);
+        self.field(label).type_text(text);
         self.shop.ui.run_steps(2);
     }
 
@@ -136,7 +142,7 @@ impl Remote {
         self.shop.ui.query_all_by_label_contains(text).next().is_some()
     }
 
-    fn click(&mut self, label: &str) {
+    pub fn click(&mut self, label: &str) {
         self.shop.ui.get_by_label(label).click();
         self.shop.ui.run_steps(30);
     }
@@ -166,7 +172,7 @@ impl Remote {
     }
 
     /// The app as after its next start, with the same list, vault and programs.
-    fn restart(&mut self, file: &Path) {
+    pub fn restart(&mut self, file: &Path) {
         let programs = self.shop.ui.state().programs.clone();
         let list = List::at(file.to_owned());
         self.shop.ui = harness(App::new(None).with_list(list), Theme::Light);
@@ -175,7 +181,7 @@ impl Remote {
     }
 
     /// The end of the `ssh` from before, so that the test sees the next one.
-    fn next_ssh(&self) {
+    pub fn next_ssh(&self) {
         let _ = fs::remove_file(self.far.dir.join("words"));
     }
 
@@ -524,7 +530,7 @@ fn the_form_gives_a_name_and_a_color_and_has_a_guide() {
 
     remote.with_ssh(PLACE);
     remote.write("Token", &remote.token("write"));
-    remote.write("Name, optional. Only this app shows it", "my website");
+    remote.write(NAME, "my website");
     remote.click("Red");
     remote.click("Connect");
     remote.far.connect();
@@ -591,7 +597,7 @@ fn a_corrected_address_keeps_the_label_that_is_there() {
         remote.wait("Give it one last time");
         remote.change("SSH host", PLACE);
         if let Some(name) = new {
-            remote.change("Name, optional", name);
+            remote.change("Name in HonkDB", name);
         }
         remote.write("Token", &remote.token("read"));
         remote.click("Connect");
@@ -756,19 +762,19 @@ fn a_token_in_the_wrong_field_goes_nowhere() {
         assert!(remote.says("The text of the host is a token"));
     }
     remote.change("SSH host", PLACE);
-    remote.change("Name, optional. Only", &token);
+    remote.change("Name in HonkDB", &token);
     remote.click("Connect");
     assert!(remote.says("The name is a token"));
     assert!(!remote.far.dir.join("words").exists(), "no ssh started");
 
     // The token is still in its own field, so the person corrects only the name.
-    remote.change("Name, optional. Only", "my website");
+    remote.change("Name in HonkDB", "my website");
     remote.click("Connect");
     remote.far.connect();
     remote.wait("orders");
     remote.click("More for my website");
     remote.click("Name and color");
-    remote.change("Name, optional. Only", &token);
+    remote.change("Name in HonkDB", &token);
     remote.click("Save");
     assert!(remote.says("The name is a token"));
     remote.click("Cancel");
@@ -786,7 +792,7 @@ fn take_remote_screenshots() {
     remote.click("Connect to a cloud database");
     remote.with_ssh(PLACE);
     remote.write("Token", &remote.token("write"));
-    remote.write("Name, optional. Only this app shows it", "my website");
+    remote.write(NAME, "my website");
     remote.click("Green");
     picture(&mut remote.shop.ui, false, &folder.join("cloud-connect.png"));
     remote.click("Connect");

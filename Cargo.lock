@@ -1959,6 +1959,7 @@ dependencies = [
  "egui-phosphor",
  "egui_extras",
  "egui_kittest",
+ "honk-connections",
  "honk-core",
  "honk-docs",
  "honk-import",
@@ -1967,15 +1968,12 @@ dependencies = [
  "honk-store",
  "honk-views",
  "jiff",
- "keyring-core",
  "rcgen",
  "rfd",
  "rust_xlsxwriter",
  "rustix 1.1.7",
  "serde",
  "serde_json",
- "windows-native-keyring-store",
- "zbus 6.9.0",
  "zeroize",
 ]
 
@@ -1987,6 +1985,7 @@ dependencies = [
  "argon2",
  "aws-lc-rs",
  "clap",
+ "honk-connections",
  "honk-content",
  "honk-core",
  "honk-docs",
@@ -2011,6 +2010,19 @@ dependencies = [
  "webpki-roots",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "honk-connections"
+version = "0.4.1"
+dependencies = [
+ "honk-core",
+ "keyring-core",
+ "serde",
+ "serde_json",
+ "windows-native-keyring-store",
+ "zbus 6.9.0",
+ "zeroize",
 ]
 
 [[package]]

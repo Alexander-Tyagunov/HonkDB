@@ -268,7 +268,16 @@ async fn each_route_needs_its_page_and_its_session() {
     let get = async |path: &str| {
         all.raw(&request("GET", path, &format!("{LABEL}.localhost:{}", all.port), "", "")).await
     };
-    for path in ["/", "/home.js", "/session.js", "/ui.js", "/app.css", "/inter.ttf", "/mark.svg"] {
+    for path in [
+        "/",
+        "/home.js",
+        "/saved.js",
+        "/session.js",
+        "/ui.js",
+        "/app.css",
+        "/inter.ttf",
+        "/mark.svg",
+    ] {
         let answer = get(path).await;
         assert_eq!(answer.status, 200, "{path}");
         assert_eq!(answer.header("cross-origin-opener-policy"), Some("same-origin"));

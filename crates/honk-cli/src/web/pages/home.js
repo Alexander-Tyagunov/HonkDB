@@ -2,6 +2,7 @@
 // database, and it is the only page that asks for a password.
 
 import { ADDRESS, call, canSignIn, endAll, resume, signIn, signOut, uncover } from "./session.js";
+import { savedPage } from "./saved.js";
 import { button, make, showError } from "./ui.js";
 import { showUsers } from "./users.js";
 
@@ -155,7 +156,14 @@ async function sendBack({ at, flow }) {
   location.replace(`${address}#code=${code}`);
 }
 
-const readList = async () => (await call("/api/databases")).databases;
+/** The command got no database, so the page has the connections that the person saved. */
+let saves = false;
+
+async function readList() {
+  const answer = await call("/api/databases");
+  saves = answer.saves;
+  return answer.databases;
+}
 
 async function askAllow({ at }) {
   const name = (await readList())[at]?.name;
@@ -178,6 +186,8 @@ async function askAllow({ at }) {
 }
 
 async function showList() {
+  const now = await readList();
+  if (saves) return saved.showList();
   const problem = make("p", { className: "problem", hidden: true, role: "alert" });
   const list = make("ul", { className: "home-list" });
   const draw = (databases) => list.replaceChildren(...databases.map(({ name, address }, at) => {
@@ -208,10 +218,12 @@ async function showList() {
       showError(problem, { message: reason(error) });
     }
   };
-  draw(await readList());
+  draw(now);
   put(mascot(), make("h1", { textContent: "Your databases" }), list, problem,
     button({ text: "Sign out", look: "quiet", id: "sign-out" }, leave));
 }
+
+const saved = savedPage({ put, reason, leave: () => leave(), mascot });
 
 async function leave() {
   say("Signing out");

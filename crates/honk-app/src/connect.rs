@@ -6,28 +6,35 @@
 //!
 //! `honk app-link` next to the app makes the connection.
 
-use eframe::egui::{Key, OpenUrl, RichText, ScrollArea, TextEdit, Ui};
+use eframe::egui::{OpenUrl, RichText, ScrollArea, Ui};
 use egui_phosphor::regular as icon;
 use zeroize::Zeroizing;
 
-use crate::cloud::{Cloud, Connecting, Place, Refused, Secrets, Unknown, shown};
-use crate::google::{self, Help, Signing};
+use crate::cloud::{Cloud, Connecting, Place, Refused, Secrets, Unknown, add_user, shown};
+use crate::connections::Proxy;
+use crate::connections::access::user;
+use crate::connections::errors::UNKNOWN;
+use crate::connections::google::{Machine, accept_key};
 use crate::label::Label;
-use crate::ring::{LONGEST_PASSWORD, Opened, empty_password};
 use crate::task::{Task, finished};
 use crate::theme::palette;
 use crate::ui::{Look, button, card, heading, icon_button, problem};
 use crate::web_view::Programs;
 
+mod access;
 mod form;
+mod joined;
+mod tunnel;
 
-use form::{Form, WIDTH, forget};
-pub use form::{is_address, is_proxy, is_token};
+use form::{Form, WIDTH};
+use tunnel::SignIn;
 
 /// How to get from nothing to a database in this window.
 const GUIDE: &str = "https://honkdb.com/docs/server#in-the-desktop-app";
 /// The height of the title, the buttons and the space around them.
-const ROOM: f32 = 200.0;
+const ROOM: f32 = 250.0;
+/// A part of the text of `honk app-link` and of [`crate::cloud`].
+const TOKEN_ENDED: &str = "does not accept this token";
 /// The most height of an error, with its space.
 const ERROR: f32 = 116.0;
 
@@ -42,9 +49,8 @@ pub struct Connect {
     has_focus: bool,
     opening: Option<Task<Result<Step, Failed>>>,
     connecting: Connecting,
-    /// The sign-in to Google in the browser.
-    signing_in: Option<Task<Result<(), String>>>,
-    signing: Signing,
+    /// The sign-in to Google in the browser, for a tunnel of Google Cloud.
+    sign_in: SignIn,
     /// The databases of the key ring.
     listing: Option<Task<Result<Vec<Place>, String>>>,
     listed: Option<Result<Vec<Place>, String>>,
@@ -65,6 +71,8 @@ enum Page {
     Trust(Box<Trying>, Unknown),
     /// A database of the key ring.
     Joined(Place),
+    /// The app says what it will change on the server.
+    Access(Box<Trying>),
 }
 
 /// What the app connects to.
@@ -75,6 +83,26 @@ struct Trying {
     keeps: bool,
     /// The key of a new computer that the person accepted.
     trust: Option<String>,
+    /// The new user that gets a token first, because the person has none.
+    makes: Option<String>,
+    /// Google must accept a key of this computer first.
+    machine: Option<Machine>,
+}
+
+impl Trying {
+    /// The form with what the person wrote.
+    fn form(&self, label: Label) -> Form {
+        let mut form = Form::of(&self.place, label, Some(self.secrets.clone()));
+        form.keeps = self.keeps;
+        form
+    }
+
+    /// A new token for a connection whose old one ended.
+    fn again(place: Place, form: &Form) -> Self {
+        let secrets = Secrets { token: Zeroizing::default(), ssh: form.secret.clone() };
+        let makes = Some(user());
+        Self { place, secrets, keeps: true, trust: None, makes, machine: None }
+    }
 }
 
 enum Step {
@@ -143,7 +171,7 @@ impl Connect {
             Some(Err(failed)) => self.failed(failed),
             None => {}
         }
-        match finished(&mut self.signing_in) {
+        match self.sign_in.end() {
             // A saved connection then starts again by itself.
             Some(Ok(())) => self.error = None,
             Some(Err(error)) => self.error = Some(error),
@@ -151,6 +179,7 @@ impl Connect {
         }
         match &self.page {
             Page::Form => self.show_form(ui, programs),
+            Page::Access(trying) => self.show_access(ui, &trying.clone(), programs),
             Page::Joined(place) => self.show_joined(ui, &place.clone(), programs),
             Page::Saved(place) | Page::Editing(place) => {
                 self.show_saved(ui, &place.clone(), programs)
@@ -166,7 +195,14 @@ impl Connect {
         let label = self.form.label.clone();
         match (&self.page, secrets) {
             (Page::Saved(place), Some(secrets)) => {
-                let trying = Trying { place: place.clone(), secrets, keeps: true, trust: None };
+                let trying = Trying {
+                    place: place.clone(),
+                    secrets,
+                    keeps: true,
+                    trust: None,
+                    makes: None,
+                    machine: None,
+                };
                 self.connect(ui, programs, trying);
             }
             (Page::Saved(place) | Page::Editing(place), secrets) => {
@@ -190,21 +226,87 @@ impl Connect {
                 self.page = Page::Form;
             }
             (Some(unknown), Some(trying)) => self.page = Page::Trust(trying, unknown),
-            _ => self.error = Some(refused.text),
+            (_, trying) => {
+                // The texts of the systems for a name that nobody knows.
+                let is_unknown = [UNKNOWN, "failed to lookup address", "No such host is known"]
+                    .iter()
+                    .any(|text| refused.text.contains(text));
+                if let (true, Some(trying), Page::Access(_) | Page::Form) =
+                    (is_unknown, &trying, &self.page)
+                {
+                    // The person corrects it at its field.
+                    if let Page::Access(_) = self.page {
+                        self.form = trying.form(self.form.label.clone());
+                        self.page = Page::Form;
+                    }
+                    self.form.is_unknown = true;
+                    return;
+                }
+                self.error = Some(refused.text);
+                // A token that is there stays, so the next try adds no second user.
+                match (&mut self.page, trying) {
+                    (Page::Access(old), Some(new)) => **old = *new,
+                    (Page::Trust(old, _), Some(new)) => **old = *new,
+                    _ => {}
+                }
+            }
         }
     }
 
     /// The answer of the server decides if the app saves the secrets.
-    fn connect(&mut self, ui: &Ui, programs: &Programs, trying: Trying) {
+    fn connect(&mut self, ui: &Ui, programs: &Programs, mut trying: Trying) {
         self.error = None;
+        self.form.is_unknown = false;
         self.connecting = Connecting::default();
         let (ctx, programs) = (ui.ctx().clone(), programs.clone());
-        let connecting = self.connecting.clone();
+        let (connecting, signing) = (self.connecting.clone(), self.sign_in.signing());
         self.opening = Some(Task::start(ui.ctx(), move || {
-            let Trying { place, secrets, keeps, trust } = &trying;
-            let trust = trust.as_deref();
-            let cloud =
-                Cloud::open(&ctx, &programs.honk, place.clone(), secrets, trust, &connecting);
+            if let Some(machine) = &trying.machine {
+                match accept_key(machine, &signing) {
+                    Ok((user, key)) => {
+                        trying.place = trying.place.with_login(&user, key);
+                        trying.machine = None;
+                    }
+                    Err(error) => {
+                        let refused = error.into();
+                        return Err(Failed { refused, trying: Some(Box::new(trying)) });
+                    }
+                }
+            }
+            // Google proved who has the other end of its tunnel, so nobody has to compare the key of a new computer.
+            let takes_new = matches!(trying.place.proxy(), Some(Proxy::Google(_)));
+            let new_key = |refused: &Refused| match &refused.unknown {
+                Some(Unknown::Computer { fingerprint, .. }) if takes_new => {
+                    Some(fingerprint.clone())
+                }
+                _ => None,
+            };
+            if let Some(user) = &trying.makes {
+                let Trying { place, secrets, trust, .. } = &trying;
+                let make = |trust: Option<&str>| {
+                    add_user(&programs.honk, place, secrets, trust, user, &connecting)
+                };
+                let made = match make(trust.as_deref()) {
+                    Err(refused) if new_key(&refused).is_some() => {
+                        make(new_key(&refused).as_deref())
+                    }
+                    made => made,
+                };
+                match made {
+                    Ok(token) => (trying.secrets.token, trying.makes) = (token, None),
+                    Err(refused) => {
+                        return Err(Failed { refused, trying: Some(Box::new(trying)) });
+                    }
+                }
+            }
+            let Trying { place, secrets, keeps, trust, .. } = &trying;
+            let open = |trust: Option<&str>| {
+                Cloud::open(&ctx, &programs.honk, place.clone(), secrets, trust, &connecting)
+            };
+            let cloud = match open(trust.as_deref()) {
+                Err(refused) if new_key(&refused).is_some() => open(new_key(&refused).as_deref()),
+                cloud => cloud,
+            };
             match cloud {
                 Ok(cloud) => {
                     let place = cloud.place();
@@ -293,8 +395,27 @@ impl Connect {
             }
         };
         let keeps = self.form.keeps;
+        let machine = self.form.new_machine();
+        if connects && (secrets.token.is_empty() || machine.is_some()) {
+            let makes = secrets.token.is_empty().then(user);
+            let trying = Trying { place, secrets, keeps, trust: None, makes, machine };
+            (self.page, self.error) = (Page::Access(Box::new(trying)), None);
+            return;
+        }
         if connects {
-            return self.connect(ui, programs, Trying { place, secrets, keeps, trust: None });
+            return self.connect(
+                ui,
+                programs,
+                Trying { place, secrets, keeps, trust: None, makes: None, machine: None },
+            );
+        }
+        if machine.is_some() {
+            self.error = Some("Press Connect the first time, so that Google accepts a key.".into());
+            return;
+        }
+        if secrets.token.is_empty() && keeps {
+            self.error = Some("Paste a token, or press Connect and HonkDB makes one.".into());
+            return;
         }
         self.error = None;
         let vault = programs.vault.clone();
@@ -310,7 +431,7 @@ impl Connect {
 
     /// Opens a saved connection, or reads it for the form.
     fn show_saved(&mut self, ui: &mut Ui, place: &Place, programs: &Programs) -> Option<Answer> {
-        if self.opening.is_none() && self.signing_in.is_none() && self.error.is_none() {
+        if self.opening.is_none() && !self.sign_in.is_running() && self.error.is_none() {
             let (vault, place) = (programs.vault.clone(), place.clone());
             self.opening = Some(Task::start(ui.ctx(), move || Ok(Step::Read(vault.read(&place)?))));
         }
@@ -360,29 +481,22 @@ impl Connect {
         answer
     }
 
-    /// The way out of an error of the tunnel of Google, without a terminal.
+    /// The way out of some errors, without a terminal.
     fn show_help(&mut self, ui: &mut Ui) {
-        if self.signing_in.is_some() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Sign in on the page in your browser");
-            });
-            return;
-        }
-        match self.error.as_deref().and_then(Help::of) {
-            Some(Help::Install) => {
-                if button(ui, icon::ARROW_SQUARE_OUT, "Get Google's program", Look::Quiet).clicked()
-                {
-                    ui.ctx().open_url(OpenUrl::new_tab(google::INSTALL));
-                }
-            }
-            Some(Help::SignIn)
-                if button(ui, icon::SIGN_IN, "Sign in to Google", Look::Quiet).clicked() =>
-            {
-                let signing = self.signing.clone();
-                self.signing_in = Some(Task::start(ui.ctx(), move || google::sign_in(&signing)));
-            }
-            Some(Help::SignIn) | None => {}
+        self.sign_in.show(ui, self.error.as_deref());
+        // A token ends after its days. The owner of the server gets a new one here.
+        let place = match &self.page {
+            Page::Saved(place) | Page::Editing(place) => Some(place),
+            Page::Form => self.form.old.as_ref(),
+            _ => None,
+        };
+        let is_over = self.error.as_deref().is_some_and(|error| error.contains(TOKEN_ENDED));
+        if is_over
+            && let Some(place) = place.filter(|place| place.way().0.is_some()).cloned()
+            && button(ui, icon::KEY, "Get a new access", Look::Main).clicked()
+        {
+            self.error = None;
+            self.page = Page::Access(Box::new(Trying::again(place, &self.form)));
         }
     }
 
@@ -469,137 +583,6 @@ impl Connect {
 
     fn stop(&mut self) {
         self.connecting.stop();
-        self.signing.stop();
-    }
-
-    /// Asks for the databases of the key ring, one time.
-    fn list(&mut self, ui: &Ui, programs: &Programs) {
-        if self.listed.is_none() && self.listing.is_none() {
-            let programs = programs.clone();
-            self.listing = Some(Task::start(ui.ctx(), move || programs.ring.list(&programs.honk)));
-        }
-        if let Some(listed) = finished(&mut self.listing) {
-            self.listed = Some(listed);
-        }
-    }
-
-    /// The databases of the key ring. Returns the one that the person selects.
-    fn show_listed(&self, ui: &mut Ui) -> Option<Place> {
-        let muted = palette(ui).muted;
-        let mut selected = None;
-        match self.listed.as_ref()? {
-            Ok(places) if places.is_empty() => return None,
-            Ok(places) => {
-                ui.label(RichText::new("Your key ring").color(muted));
-                ScrollArea::vertical().id_salt("ring").max_height(150.0).show(ui, |ui| {
-                    for place in places {
-                        let name = shown(&place.shown());
-                        if button(ui, icon::KEY, &name, Look::Quiet).clicked() {
-                            selected = Some(place.clone());
-                        }
-                    }
-                });
-                ui.add_space(10.0);
-                ui.label(RichText::new("Or another one, with a token").color(muted));
-                ui.add_space(4.0);
-            }
-            Err(error) => {
-                problem(ui, error);
-                ui.add_space(8.0);
-            }
-        }
-        selected
-    }
-
-    /// Connects to a database of the key ring, and asks for its password when it is locked.
-    fn show_joined(&mut self, ui: &mut Ui, place: &Place, programs: &Programs) -> Option<Answer> {
-        // One that is not locked needs no more click.
-        if self.opening.is_none() && !self.is_locked && self.error.is_none() {
-            self.start_joined(ui, place, programs, None);
-        }
-        let mut answer = None;
-        card(ui, |ui| {
-            ui.set_max_width(WIDTH + 40.0);
-            let is_connecting = self.opening.is_some();
-            heading(ui, if self.is_locked { "Open your key ring" } else { "Connect" });
-            ui.label(RichText::new(shown(&place.shown())).color(palette(ui).muted));
-            ui.add_space(8.0);
-            let mut enter = false;
-            if self.is_locked && !is_connecting {
-                enter = self.show_password(ui);
-            }
-            if let Some(error) = &self.error {
-                ui.add_space(8.0);
-                ScrollArea::vertical()
-                    .id_salt("error")
-                    .max_height(100.0)
-                    .show(ui, |ui| problem(ui, error));
-            }
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                let (icon, name) = match self.is_locked {
-                    true => (icon::LOCK_KEY_OPEN, "Unlock"),
-                    false => (icon::ARROW_CLOCKWISE, "Try again"),
-                };
-                if is_connecting {
-                    ui.spinner();
-                    ui.label("Connecting");
-                } else if button(ui, icon, name, Look::Main).clicked() || enter {
-                    let password = self.password.take().unwrap_or_else(empty_password);
-                    if !self.is_locked {
-                        self.start_joined(ui, place, programs, None);
-                    } else if !password.is_empty() {
-                        self.start_joined(ui, place, programs, Some(password));
-                    }
-                }
-                if button(ui, "", "Cancel", Look::Ghost).clicked() {
-                    self.stop();
-                    answer = Some(Answer::Cancel);
-                }
-            });
-        });
-        answer
-    }
-
-    /// Returns `true` when the person pressed Enter.
-    fn show_password(&mut self, ui: &mut Ui) -> bool {
-        let muted = palette(ui).muted;
-        let label = ui.label(RichText::new("Password of your key ring").color(muted));
-        let input = TextEdit::singleline(&mut **self.password.get_or_insert_with(empty_password))
-            .password(true)
-            .char_limit(LONGEST_PASSWORD)
-            .desired_width(WIDTH);
-        let field = ui.add(input).labelled_by(label.id);
-        forget(ui, &field);
-        if !self.has_focus {
-            field.request_focus();
-            self.has_focus = true;
-        }
-        ui.add_space(6.0);
-        let text = "It opens all databases that you joined with honk login add. The key ring closes with the app, \
-                    and after 30 minutes in which you open no database with it.";
-        ui.label(RichText::new(text).color(muted));
-        field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
-    }
-
-    fn start_joined(
-        &mut self,
-        ui: &Ui,
-        place: &Place,
-        programs: &Programs,
-        password: Option<Zeroizing<String>>,
-    ) {
-        self.error = None;
-        self.connecting = Connecting::default();
-        let (ctx, programs, place) = (ui.ctx().clone(), programs.clone(), place.clone());
-        let connecting = self.connecting.clone();
-        self.opening = Some(Task::start(ui.ctx(), move || {
-            let secrets = match programs.ring.open(&programs.honk, &place, password.as_ref())? {
-                Opened::Token(token) => Secrets { token, ssh: Zeroizing::default() },
-                Opened::Locked => return Ok(Step::Locked),
-            };
-            let cloud = Cloud::open(&ctx, &programs.honk, place, &secrets, None, &connecting)?;
-            Ok(Step::Open(Box::new(cloud), None))
-        }));
+        self.sign_in.stop();
     }
 }

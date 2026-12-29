@@ -241,6 +241,15 @@ impl StartPage {
         Ok((Self { ports, home, address }, sides))
     }
 
+    /// The page with the connections that the person saved.
+    pub fn saving(name: &str, password: &str, saved: home::saved::Saved) -> Result<Self> {
+        let ports = Ports::open(0)?;
+        let site = Site::new(ports.port(), Some(&hex(&random::<16>()?)));
+        let address = site.address();
+        let home = Home::saving(site, name, password, Clock::default(), saved);
+        Ok(Self { ports, home, address })
+    }
+
     pub async fn serve(self, stop: impl Future<Output = ()>) -> Result<()> {
         let look = tokio::spawn(Arc::clone(&self.home).look());
         let result = listen::run(self.ports, None, &self.home, stop).await;

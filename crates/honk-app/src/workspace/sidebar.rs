@@ -10,6 +10,7 @@ use crate::app::Action;
 use crate::command::Command;
 use crate::data::Snapshot;
 use crate::help;
+use crate::label::Colored;
 use crate::mascot;
 use crate::theme::{icons, palette, strong};
 use crate::tree::{DOT, Listed, Pick, Shown, Tree, sidebar};

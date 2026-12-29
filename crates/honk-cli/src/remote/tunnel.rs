@@ -52,6 +52,9 @@ pub struct Guard {
     key: Option<PathBuf>,
     #[arg(long)]
     proxy: Option<String>,
+    /// `ssh` reads no settings file
+    #[arg(long)]
+    no_settings: bool,
     /// The folder of the program that answers the questions of `ssh`
     #[arg(long)]
     asks: Option<PathBuf>,
@@ -62,7 +65,7 @@ impl Guard {
         let host = Host::read(&self.host)?.context("this is not an address for ssh")?;
         let (to, key, asks) = (self.to.clone(), self.key.clone(), self.asks.clone());
         let proxy = self.proxy.clone();
-        Ok(Route { host, to, port: self.port, key, proxy, asks })
+        Ok(Route { host, to, port: self.port, key, proxy, settings: !self.no_settings, asks })
     }
 }
 
@@ -89,6 +92,9 @@ impl Tunnel {
             if let Some(path) = path {
                 guard.arg(name).arg(path);
             }
+        }
+        if !route.settings {
+            guard.arg("--no-settings");
         }
         if questions == Questions::Never {
             guard.arg("--silent");
@@ -275,6 +281,10 @@ mod tests {
         let end = ["-i", "/home/a%%b/key", "-p", "2222", "--", "anna@db"];
         assert_eq!(all[all.len() - 6..], end);
         assert!(all.contains(&"/tmp/x/honk.sock:[::1]:7600".into()));
+        assert!(!all.contains(&"-F".into()));
+        route.settings = false;
+        let all = arguments(folder, &route, false, true).unwrap();
+        assert!(all.windows(2).any(|two| two == ["-F", "none"]));
         for wrong in ["key", "/home/${HOME}/key"] {
             route.key = Some(wrong.into());
             assert!(arguments(folder, &route, false, true).is_err(), "{wrong}");

@@ -17,6 +17,8 @@
 //! 5. It ends when its input ends, also when the app is gone after `kill -9`. When the connection ends,
 //!    it says `{"ended":"…"}` first. It never connects again, and never sends a request a second time.
 //!
+//! With `--add-user`, the token in step 2 is empty, and step 4 is `{"token":"…"}`, see [`super::access`]. Then it ends.
+//!
 //! The app can only select one of the calls in [`Task`], with `write` only change records, and with
 //! `change_views` only change live views. The address, the header and the token are not its choice. A
 //! frame of another form ends the connection.
@@ -40,6 +42,7 @@ use tokio::sync::mpsc::{Receiver, channel};
 use tokio::task::AbortHandle;
 use zeroize::Zeroizing;
 
+use super::access;
 use super::address::{Address, Here};
 use super::client::{self, Access, Client};
 use super::host::{Host, starts_with};
@@ -88,12 +91,18 @@ pub struct Args {
     /// The program that reaches the computer of `ssh`, as `ProxyCommand`. Only the person writes it.
     #[arg(long)]
     ssh_proxy: Option<String>,
+    /// `ssh` reads its settings files too, and `ssh://HOST` can be a name from there
+    #[arg(long)]
+    ssh_settings: bool,
     /// The SHA-256 of the certificate from before
     #[arg(long)]
     known: Option<String>,
     /// The fingerprint of the key of a new computer that the person accepted
     #[arg(long)]
     trust: Option<String>,
+    /// Adds a user with this name to the database on the computer of `ssh`, says its token, and ends
+    #[arg(long, conflicts_with = "login")]
+    add_user: Option<String>,
 }
 
 impl Args {
@@ -120,6 +129,7 @@ impl Args {
             port: self.remote.server_port.unwrap_or(PORT),
             key: self.ssh_key.clone(),
             proxy: self.ssh_proxy.clone(),
+            settings: self.ssh_settings,
             cert: self.remote.server_cert.clone(),
             known: self.known.clone(),
             trusted: self.trust.clone(),
@@ -128,7 +138,7 @@ impl Args {
 }
 
 /// The name or the address of a computer, without a user and a port, and IPv6 without brackets.
-fn name(text: &str) -> Result<String> {
+pub fn name(text: &str) -> Result<String> {
     let is_v6 = text.parse::<std::net::Ipv6Addr>().is_ok();
     let text = if is_v6 { format!("ssh://[{text}]") } else { format!("ssh://{text}") };
     match Host::read(Path::new(&text))? {
@@ -250,6 +260,10 @@ fn connect(args: &Args, frames: &mpsc::Sender<Frame>) -> Result<()> {
         std::process::exit(i32::from(result.is_err()));
     });
     let Secrets { token, secret } = first.recv().context("the app sent no token")?;
+    if let (Some(name), Some(to)) = (&args.add_user, &to) {
+        let token = access::add_user(to, secret, name)?;
+        return say(json!({ "token": *token }));
+    }
     let token = ServerToken::new(token).context("this is not a token of honk serve")?;
     // On Windows, a later connection can have a question too.
     let (tunnel, server, known, _asks) = match (entry, &place, &to) {

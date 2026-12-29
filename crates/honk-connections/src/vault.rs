@@ -13,9 +13,8 @@
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::cloud::{Place, Secrets, hex};
+use crate::place::{Place, Secrets, hex, unhex};
 
-#[cfg(any(test, target_os = "linux"))]
 mod file;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -36,10 +35,10 @@ const SERVICE: &str = "HonkDB";
 /// All copies are the same one.
 #[derive(Clone, Default)]
 pub enum Vault {
+    /// The store of the system, see above.
     #[default]
     System,
-    /// The tests must not change the keychain of a person.
-    #[cfg(test)]
+    /// Only for tests, which must not change the keychain of a person.
     File(std::path::PathBuf),
 }
 
@@ -57,7 +56,6 @@ impl Vault {
         let Some(id) = id(place) else { return Ok(None) };
         let text = match self {
             Self::System => system::read(&id),
-            #[cfg(test)]
             Self::File(path) => file::read(path, &id),
         };
         let text = text.map_err(|error| format!("The app cannot read the saved token: {error}."));
@@ -65,22 +63,22 @@ impl Vault {
         Ok(text?.and_then(|text| decode(&text)))
     }
 
+    /// Keeps the secrets of a connection, in the place of the ones from before.
     pub fn save(&self, place: &Place, secrets: &Secrets) -> Result<(), String> {
         let Some(id) = id(place) else { return Ok(()) };
         let text = encode(secrets)?;
         let saved = match self {
             Self::System => system::save(&id, &text),
-            #[cfg(test)]
             Self::File(path) => file::save(path, &id, &text),
         };
         saved.map_err(|error| format!("The app cannot save the token: {error}."))
     }
 
+    /// Forgets the secrets of a connection.
     pub fn remove(&self, place: &Place) -> Result<(), String> {
         let Some(id) = id(place) else { return Ok(()) };
         let removed = match self {
             Self::System => system::remove(&id),
-            #[cfg(test)]
             Self::File(path) => file::remove(path, &id),
         };
         removed.map_err(|error| format!("The app cannot remove the saved token: {error}."))
@@ -113,27 +111,16 @@ fn decode(text: &str) -> Option<Secrets> {
     Some(Secrets { token: Zeroizing::new(content.token.to_owned()), ssh: unhex(content.ssh)? })
 }
 
-fn unhex(text: &str) -> Option<Zeroizing<String>> {
-    if !text.len().is_multiple_of(2) || !text.is_ascii() {
-        return None;
-    }
-    let mut bytes = Zeroizing::new(Vec::with_capacity(text.len() / 2));
-    for at in (0..text.len()).step_by(2) {
-        bytes.push(u8::from_str_radix(&text[at..at + 2], 16).ok()?);
-    }
-    std::str::from_utf8(&bytes).ok().map(|text| Zeroizing::new(text.to_owned()))
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
     use super::*;
-    use crate::cloud::{LOCAL, Net, Ssh};
+    use crate::place::{LOCAL, Net, Ssh};
     use crate::test_dir::TestDir;
 
     fn place(ssh: Option<&str>, host: &str) -> Place {
-        let ssh = ssh.map(|host| Ssh { host: host.into(), key: None, proxy: None });
+        let ssh = ssh.map(|host| Ssh { host: host.into(), key: None, proxy: None, settings: None });
         let net = Some(Net { ssh, proof: None });
         Place { host: host.into(), port: 7600, cert: None, login: None, net }
     }
@@ -175,7 +162,7 @@ mod tests {
         }
     }
 
-    /// `cargo test -p honk-app the_store_of_this_system -- --ignored`
+    /// `cargo test -p honk-connections the_store_of_this_system -- --ignored`
     #[test]
     #[ignore = "it changes the store of the system"]
     fn the_store_of_this_system_keeps_a_secret() {

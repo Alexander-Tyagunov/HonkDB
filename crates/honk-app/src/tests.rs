@@ -47,9 +47,13 @@ mod large;
 #[cfg(unix)]
 mod live;
 #[cfg(unix)]
+mod person;
+#[cfg(unix)]
 mod remote;
 mod rename;
 mod system;
+#[cfg(unix)]
+mod tunnel;
 mod values;
 #[cfg(unix)]
 mod web_view;
@@ -185,6 +189,8 @@ impl Shop {
     }
 }
 
+/// The field for the free name of a database.
+const NAME: &str = "Name in HonkDB, as you like. No other computer uses it";
 /// The pictures that the documents show. The other ones are only for a look at the app.
 const IN_DOCUMENTS: [&str; 6] =
     ["blocks.png", "charts.png", "export.png", "import.png", "query.png", "records.png"];

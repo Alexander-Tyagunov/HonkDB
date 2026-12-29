@@ -44,6 +44,8 @@ pub struct To {
     pub key: Option<PathBuf>,
     /// The program that reaches the computer of `ssh`.
     pub proxy: Option<String>,
+    /// `ssh` reads its settings files.
+    pub settings: bool,
     /// The file with the certificate of the server.
     pub cert: Option<PathBuf>,
     /// The SHA-256 of the certificate from before.
@@ -253,14 +255,9 @@ fn direct(
     Ok(Reached { tunnel: None, server, known: None, asks: None })
 }
 
-fn through(
-    to: &To,
-    host: &Host,
-    connector: TlsConnector,
-    secret: Zeroizing<String>,
-    without: &dyn Fn(Error) -> Result<()>,
-) -> Result<Reached> {
-    let names = if secret.is_empty() { Vec::new() } else { asks::names(host)? };
+/// The way with `ssh`, and what answers its questions.
+pub fn asked(to: &To, host: &Host, secret: Zeroizing<String>) -> Result<(Asks, Route)> {
+    let names = if secret.is_empty() { Vec::new() } else { asks::names(host, to.settings)? };
     let has_key = to.key.is_some();
     let asks = Asks::start(Answers { secret, has_key, names, trusted: to.trusted.clone() })?;
     let route = Route {
@@ -269,8 +266,20 @@ fn through(
         port: to.port,
         key: to.key.clone(),
         proxy: to.proxy.clone(),
+        settings: to.settings,
         asks: Some(asks.folder()),
     };
+    Ok((asks, route))
+}
+
+fn through(
+    to: &To,
+    host: &Host,
+    connector: TlsConnector,
+    secret: Zeroizing<String>,
+    without: &dyn Fn(Error) -> Result<()>,
+) -> Result<Reached> {
+    let (asks, route) = asked(to, host, secret)?;
     // The question tells more than the end of `ssh`.
     let explain = |error: Error| asks.open().map_or(error, Into::into);
     #[cfg(unix)]
