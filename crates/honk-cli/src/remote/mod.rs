@@ -12,7 +12,7 @@
 //! The commands that change data use a [`crate::target::Target`], which sends the same changes to a file
 //! here or to the server.
 
-mod access;
+pub mod access;
 pub mod address;
 pub mod asks;
 pub mod client;
@@ -83,7 +83,7 @@ impl Place {
         Ok(match &self.address {
             Address::Ssh(_) => format!("{} port {}", self.address, self.port),
             Address::Socket(folder) => Address::Socket(std::path::absolute(folder)?).to_string(),
-            Address::Here(_) => self.address.to_string(),
+            Address::Here(_) | Address::Saved(_) => self.address.to_string(),
         })
     }
 
@@ -145,6 +145,12 @@ impl RemoteArgs {
         if login.is_some() && (self.login.is_some() || self.token_file.is_some()) {
             bail!("the address has the user already, so leave out --login and --token-file");
         }
+        if let Address::Saved(name) = &address {
+            if !self.again().is_empty() {
+                bail!("a saved connection has its own token, user, certificate and port");
+            }
+            return saved::place(name).map(Some);
+        }
         let port = match &address {
             Address::Ssh(_) => self.server_port.unwrap_or(PORT),
             _ if self.server_port.is_some() => {
@@ -159,6 +165,7 @@ impl RemoteArgs {
             }
             Address::Here(here) if !here.has_tls && self.login.is_some() => bail!(NO_PROOF),
             Address::Here(here) => here.port,
+            Address::Saved(_) => unreachable!("it has its own port"),
         };
         Ok(Some(Place {
             address,
@@ -179,7 +186,7 @@ impl RemoteArgs {
 impl Place {
     /// For the programs that need the connection of `ssh`.
     pub fn needs_ssh(&self) -> Result<()> {
-        if !matches!(self.address, Address::Ssh(_)) {
+        if !matches!(self.address, Address::Ssh(_) | Address::Saved(_)) {
             bail!(
                 "this needs the file, ssh://HOST, or a server that this computer joined with honk login \
                  add. For other people, `honk web` gives a web page"

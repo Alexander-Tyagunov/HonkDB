@@ -52,6 +52,12 @@ pub fn remove(id: &str) -> Result<(), String> {
     })
 }
 
+/// The file with the secrets, when there is no service.
+pub fn plain_file() -> Option<PathBuf> {
+    let has_none = block_on(async { matches!(Store::open().await, Ok(None)) });
+    has_none.then(|| path().ok()).flatten()
+}
+
 fn path() -> Result<PathBuf, String> {
     let folder = known::folder().ok_or("this user has no home folder")?;
     Ok(folder.join("credentials.json"))

@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 use super::{Args, NAME, hangup, input_end, show, start_page, tell};
 use crate::remote::address::{Address, Here};
 use crate::remote::asks::Asks;
-use crate::remote::client::{self, Access, Client};
+use crate::remote::client::{self, Access, Client, Found};
 use crate::remote::reach::Reached;
 use crate::remote::tunnel::{Questions, Tunnel};
 use crate::remote::{PORT, Place};
@@ -44,20 +44,20 @@ pub fn serve_remote(args: &Args, place: Place, is_told: &mut bool) -> Result<()>
     let entry = if args.among.is_some() { client::joined(&place)? } else { None };
     let password = Zeroizing::new(hex(&random::<16>()?));
     let host = place.address.name();
-    let (tunnel, server, accounts, name) = if let Some(entry) = entry {
+    let (tunnel, server, accounts, name, found) = if let Some(entry) = entry {
         let certificate = client::certificate_of(&entry, &place)?;
         let (tunnel, server) = client::connect(&place, certificate, Questions::Terminal)?;
         let name = entry.of.name.unwrap_or_else(|| NAME.into());
         // The account only gives the session a name. No server knows this token.
         let token =
             ServerToken::new(Zeroizing::new(new_secret()?)).context("cannot make a token")?;
-        (tunnel, server, Accounts::held(&name, &token, &password)?, name)
+        (tunnel, server, Accounts::held(&name, &token, &password)?, name, Found::default())
     } else {
-        let Access { tunnel, server, token, .. } = open_with_token(args, place)?;
-        (tunnel, server, Accounts::held(NAME, &token, &password)?, NAME.into())
+        let Access { tunnel, server, token, found, .. } = open_with_token(args, place)?;
+        (tunnel, server, Accounts::held(NAME, &token, &password)?, NAME.into(), found)
     };
-    let known = None;
-    let there = There { tunnel, server, accounts, name, password, host, known, _asks: None };
+    let Found { known, asks } = found;
+    let there = There { tunnel, server, accounts, name, password, host, known, _asks: asks };
     there.serve(args, is_told)
 }
 
@@ -69,12 +69,11 @@ pub fn serve_reached(
     host: String,
     is_told: &mut bool,
 ) -> Result<()> {
-    let Reached { tunnel, server, known, asks } = reached;
     let address = Address::Here(Here { port: PORT, has_tls: true });
-    let access = Access { tunnel, server, token, address, signer: None, login: None };
-    let mut client = Client::for_pages(access)?;
+    let mut client = Client::for_pages(Access::of(reached, token, address))?;
     client.check_role("A browser")?;
-    let Access { tunnel, server, token, .. } = client.into_access();
+    let Access { tunnel, server, token, found, .. } = client.into_access();
+    let Found { known, asks } = found;
     let password = Zeroizing::new(hex(&random::<16>()?));
     let accounts = Accounts::held(NAME, &token, &password)?;
     let name = NAME.into();

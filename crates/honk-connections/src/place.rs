@@ -63,7 +63,7 @@ pub struct Ssh {
 }
 
 /// A program that carries the bytes for `ssh`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Proxy {
     /// The tunnel of Google Cloud.
@@ -121,6 +121,14 @@ impl Place {
     /// Google proves who has the other end of its tunnel, so nobody has to compare the key of a new computer.
     pub fn proves_computer(&self) -> bool {
         matches!(self.proxy(), Some(Proxy::Google(_)))
+    }
+
+    /// The name under which `ssh` remembers the key of a machine of Google. Each project can have a machine with the same
+    /// name, and none of the parts can have a `+`, so two machines never have the same one.
+    pub fn alias(&self) -> Option<String> {
+        let Some(Proxy::Google(google)) = self.proxy() else { return None };
+        let name = self.way().0?.rsplit('@').next()?.split(':').next()?;
+        Some(format!("google+{}+{}+{name}", google.project, google.zone))
     }
 
     /// The same computer of `ssh` with the user and the key that it accepted.

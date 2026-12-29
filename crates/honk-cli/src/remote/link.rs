@@ -44,7 +44,7 @@ use zeroize::Zeroizing;
 
 use super::access;
 use super::address::{Address, Here};
-use super::client::{self, Access, Client};
+use super::client::{self, Access, Client, Found};
 use super::host::{Host, starts_with};
 use super::lines::Lines;
 use super::options::LOCAL;
@@ -91,6 +91,9 @@ pub struct Args {
     /// The program that reaches the computer of `ssh`, as `ProxyCommand`. Only the person writes it.
     #[arg(long)]
     ssh_proxy: Option<String>,
+    /// The name under which ssh remembers the key of its computer
+    #[arg(long, value_name = "NAME")]
+    ssh_alias: Option<String>,
     /// `ssh` reads its settings files too, and `ssh://HOST` can be a name from there
     #[arg(long)]
     ssh_settings: bool,
@@ -129,6 +132,7 @@ impl Args {
             port: self.remote.server_port.unwrap_or(PORT),
             key: self.ssh_key.clone(),
             proxy: self.ssh_proxy.clone(),
+            alias: self.ssh_alias.clone(),
             settings: self.ssh_settings,
             cert: self.remote.server_cert.clone(),
             known: self.known.clone(),
@@ -261,7 +265,7 @@ fn connect(args: &Args, frames: &mpsc::Sender<Frame>) -> Result<()> {
     });
     let Secrets { token, secret } = first.recv().context("the app sent no token")?;
     if let (Some(name), Some(to)) = (&args.add_user, &to) {
-        let token = access::add_user(to, secret, name)?;
+        let token = access::add_user(to, &secret, name)?;
         return say(json!({ "token": *token }));
     }
     let token = ServerToken::new(token).context("this is not a token of honk serve")?;
@@ -280,8 +284,15 @@ fn connect(args: &Args, frames: &mpsc::Sender<Frame>) -> Result<()> {
     };
     // Only the texts for a command use the address.
     let address = place.map_or(Address::Here(Here { port: PORT, has_tls: true }), |p| p.address);
-    let mut client =
-        Client::for_pages(Access { tunnel, server, token, address, signer: None, login: None })?;
+    let mut client = Client::for_pages(Access {
+        tunnel,
+        server,
+        token,
+        address,
+        signer: None,
+        login: None,
+        found: Found::default(),
+    })?;
     let info = client.check_role("The desktop app")?;
     let Access { mut tunnel, server, token, .. } = client.into_access();
     say(json!({ "ready": info, "known": known }))?;

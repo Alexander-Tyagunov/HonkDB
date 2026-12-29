@@ -94,7 +94,7 @@ pub fn run(args: &Args, key: &KeyArgs, is_told: &mut bool) -> Result<()> {
         args.dbs.iter().zip(&joined).filter(|(db, joined)| is_remote(db) && joined.is_none())
     {
         // Nothing starts then, not even the files before this one.
-        if !matches!(Address::read(db)?, Some((Address::Ssh(_), _))) {
+        if !matches!(Address::read(db)?, Some((Address::Ssh(_) | Address::Saved(_), _))) {
             bail!(NOT_JOINED);
         }
         has_unknown = true;
@@ -291,6 +291,7 @@ pub(super) fn way(started: &Started, db: &Path, joined: Option<(Place, Entry)>) 
         }
         Address::Socket(folder) => Server::socket(folder.clone())?,
         Address::Here(here) => Server::here(here.port, certificate)?,
+        Address::Saved(_) => bail!("a saved connection is not in the key ring"),
     };
     Ok(Way::Joined(Arc::new(Joined::new(file::place()?, entry.of, server))))
 }

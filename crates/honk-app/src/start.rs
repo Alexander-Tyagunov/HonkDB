@@ -59,6 +59,8 @@ pub struct Start {
     unlock: Option<(Unlock, Choice)>,
     /// The question for a database on another computer.
     pub connect: Option<Box<Connect>>,
+    /// The person wants the saved connections in the browser.
+    pub wants_browser: bool,
     /// A problem that did not stop the work.
     pub notice: Option<String>,
 }
@@ -73,6 +75,8 @@ enum Choice {
     Upgrade,
     /// A database on another computer.
     Connect,
+    /// The start page of the Web view.
+    Browser,
 }
 
 impl Start {
@@ -252,6 +256,12 @@ impl Start {
                     "Connect to a cloud database",
                     "With its host, port and token, and SSH if necessary",
                 ),
+                (
+                    Choice::Browser,
+                    icon::BROWSER,
+                    "Use HonkDB in the browser",
+                    "The same saved connections, in the web interface",
+                ),
             ] {
                 if show_choice(ui, icon, name, more, choice == Choice::Open) {
                     files = self.choose(ui, choice);
@@ -284,6 +294,10 @@ impl Start {
             Choice::Connect => {
                 self.error = None;
                 self.connect = Some(Box::default());
+                return None;
+            }
+            Choice::Browser => {
+                self.wants_browser = true;
                 return None;
             }
             Choice::Open | Choice::Upgrade => {

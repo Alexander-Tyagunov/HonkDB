@@ -18,12 +18,16 @@ use egui_phosphor::regular as icon;
 use honk_core::{Database, Error, StoreError};
 use serde_json::Value as Json;
 
+use crate::known::List;
 use crate::program;
 use crate::ring::Ring;
 use crate::task::{Task, finished};
 use crate::theme::{palette, title};
 use crate::ui::{Look, button, card, problem};
 use crate::vault::Vault;
+
+mod home;
+pub use home::StartPage;
 
 /// A query of this app can still have the file open for this time.
 const LAST_QUERY: Duration = Duration::from_secs(10);
@@ -43,6 +47,8 @@ pub struct Programs {
     pub ring: Ring,
     /// The tokens of the saved connections.
     pub vault: Vault,
+    /// The list of the saved connections.
+    pub list: List,
 }
 
 impl Default for Programs {
@@ -55,6 +61,7 @@ impl Default for Programs {
             browser,
             ring: Ring::default(),
             vault: Vault::default(),
+            list: List::default(),
         }
     }
 }
@@ -99,7 +106,7 @@ impl WebView {
     /// Starts the Web view. The caller has closed the database.
     pub fn start(ui: &Ui, path: PathBuf, programs: &Programs) -> Self {
         let (honk, database) = (programs.honk.clone(), path.clone());
-        let starting = Task::start(ui.ctx(), move || start(&honk, &database));
+        let starting = Task::start(ui.ctx(), move || start(&honk, Some(&database)));
         Self {
             path,
             browser: programs.browser,
@@ -239,12 +246,16 @@ fn stop(mut child: Child) {
     }
 }
 
-fn start(honk: &Path, database: &Path) -> Result<(Server, ChildStdout), String> {
-    wait_until_free(database)?;
-    let mut child = program::quiet(honk)
-        .arg("web-view")
+/// Without a database, the program shows the start page.
+fn start(honk: &Path, database: Option<&Path>) -> Result<(Server, ChildStdout), String> {
+    let mut command = program::quiet(honk);
+    command.arg("web-view");
+    if let Some(database) = database {
+        wait_until_free(database)?;
         // A relative path can start with a hyphen.
-        .arg(std::path::absolute(database).map_err(|e| e.to_string())?)
+        command.arg(std::path::absolute(database).map_err(|e| e.to_string())?);
+    }
+    let mut child = command
         .arg("--app")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

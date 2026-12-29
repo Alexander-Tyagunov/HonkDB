@@ -339,6 +339,11 @@ impl Form {
             .then(|| Machine { name: self.machine.trim().into(), google: self.trimmed() })
     }
 
+    pub fn forget_secrets(&mut self) {
+        self.token.clear();
+        self.secret.clear();
+    }
+
     fn trimmed(&self) -> Google {
         let Google { project, zone } = &self.google;
         Google { project: project.trim().into(), zone: zone.trim().into() }

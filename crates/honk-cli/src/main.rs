@@ -2,6 +2,7 @@
 
 mod backup;
 mod changes;
+mod connections;
 mod console;
 mod content;
 mod describe;
@@ -256,6 +257,9 @@ enum Command {
     /// Join a database on another computer, and keep its keys in a key ring with one password
     #[command(subcommand)]
     Login(ring::commands::Command),
+    /// Save, show, open and remove connections to servers, the same ones as in the desktop app
+    #[command(subcommand)]
+    Connection(connections::Command),
     /// Add, show, change and remove the users of `honk serve`
     #[command(subcommand)]
     User(users::Command),
@@ -305,6 +309,7 @@ fn main() -> ExitCode {
             Command::Key(key::Command::New { .. })
                 | Command::User(_)
                 | Command::Login { .. }
+                | Command::Connection(_)
                 | Command::Web(_)
                 | Command::WebAccount(_)
                 | Command::WebFile { .. }
@@ -438,6 +443,11 @@ fn run(command: Command, key: &key::KeyArgs) -> Result<ExitCode> {
         }
         Command::Key(command) => key::run(command)?,
         Command::User(command) => users::run(command)?,
+        Command::Connection(connections::Command::Open { name }) => {
+            let db = PathBuf::from(format!("{}{name}", remote::address::SAVED));
+            return run(Command::Shell { db, remote: RemoteArgs::default() }, key);
+        }
+        Command::Connection(command) => connections::run(command)?,
         Command::Login(command) => ring::commands::run(command)?,
         Command::Web(args) => web::run(args)?,
         Command::WebAccount(command) => web::accounts::run(command)?,

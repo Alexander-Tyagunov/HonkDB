@@ -379,3 +379,55 @@ fn a_new_person_connects_with_a_key_and_a_checked_fingerprint() {
     let good = connect(&[]);
     assert_eq!(good["ready"]["token"]["role"], "write", "{good}");
 }
+
+/// The secret can be the password of the person at the server, or the passphrase of a key here. `sudo` at the server gets
+/// only the first one, also when nobody selected the key.
+#[test]
+fn a_passphrase_never_reaches_the_server() {
+    let shop = Shop::empty("passphrase");
+    // It is `ssh` and the server: the question, and then a `sudo` that needs a password.
+    let false_ssh = r#"#!/bin/sh
+case "$*" in *-V*) exit 0 ;; esac
+echo "$*" >>"$HERE/calls"
+question=$(/bin/cat "$HERE/question")
+test -z "$question" || "$SSH_ASKPASS" "$question" >"$HERE/answer" || exit 255
+case "$*" in
+  *"sudo -S"*) /bin/cat >"$HERE/sudo"; echo hnk_made ;;
+  *) /bin/cat >"$HERE/input"; echo "sudo: a password is required" >&2; exit 1 ;;
+esac
+"#;
+    common::shop::program(&shop.dir.join("bin/ssh"), false_ssh);
+    fs::write(shop.dir.join("id_ed25519"), "").unwrap();
+    let key = shop.dir.join("id_ed25519").to_str().unwrap().to_owned();
+    let file = |name: &str| fs::read_to_string(shop.dir.join(name)).unwrap_or_default();
+    let make = |question: &str, more: &[&str]| {
+        for name in ["calls", "answer", "sudo", "input"] {
+            let _ = fs::remove_file(shop.dir.join(name));
+        }
+        fs::write(shop.dir.join("question"), question).unwrap();
+        let args = [&["app-link", HOST, "--add-user", "anna-1"], more].concat();
+        let mut app = App::program(&shop, &args);
+        app.send(&json!({ "token": "", "secret": "74686520736563726574" }), b"");
+        let mut head = String::new();
+        app.output.read_line(&mut head).unwrap();
+        app.end();
+        // Without a token and without a question, there is only an error.
+        serde_json::from_str::<Json>(&head).unwrap_or_default()
+    };
+    let of_key = format!("Enter passphrase for key '{key}': ");
+    for (question, more) in [(of_key.as_str(), &[][..]), (&of_key, &["--ssh-key", &key]), ("", &[])]
+    {
+        let head = make(question, more);
+        assert!(head["token"].is_null() && head["unknown"].is_null(), "{head}");
+        assert_eq!(file("answer").trim(), if question.is_empty() { "" } else { "the secret" });
+        assert_eq!((file("sudo"), file("input")), (String::new(), String::new()));
+        assert!(!file("calls").contains("sudo -S"));
+    }
+    let head = make("anna@db.example.com's password: ", &[]);
+    assert_eq!((head["token"].as_str(), file("sudo").as_str()), (Some("hnk_made"), "the secret\n"));
+    assert!(!file("calls").contains("the secret"));
+    // With a key, no question of the server gets an answer, and `ssh` lets none through.
+    let head = make("Enter passphrase for key '/not/here': ", &["--ssh-key", &key]);
+    assert!(!head["unknown"]["secret"].is_null() && file("answer").is_empty(), "{head}");
+    assert!(file("calls").contains("KbdInteractiveAuthentication=no"));
+}

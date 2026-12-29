@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::label::Labels;
-use crate::place::{Place, is_address, is_proxy};
+use crate::place::{Place, Proxy, is_address, is_proxy};
 
 const MOST_BYTES: u64 = 1 << 20;
 /// The most databases of the list.
@@ -43,7 +43,8 @@ impl Known {
             Self::Cloud(place) => {
                 let (ssh, _, to) = place.way();
                 let (ssh, login) = (ssh.map(str::to_owned), place.login.clone());
-                Key::Cloud { ssh, to: to.to_owned(), port: place.port, login }
+                let proxy = place.proxy().cloned();
+                Key::Cloud { ssh, proxy, to: to.to_owned(), port: place.port, login }
             }
         }
     }
@@ -94,6 +95,8 @@ pub enum Key {
     Cloud {
         /// The computer of `ssh`.
         ssh: Option<String>,
+        /// The tunnel to it. A name can mean another computer behind another tunnel.
+        proxy: Option<Proxy>,
         /// The computer of the server, as the one of `ssh` sees it.
         to: String,
         /// The port of the server.

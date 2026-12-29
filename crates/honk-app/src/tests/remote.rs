@@ -671,6 +671,17 @@ fn a_connection_is_saved_one_time_and_opens_after_a_restart() {
     remote.wait("customers");
     assert!(fs::read_to_string(&secrets).unwrap().contains(&host));
 
+    // The saved token is only for its own server.
+    remote.click(&format!("More for {host}"));
+    remote.click("Edit connection");
+    remote.wait("Edit the connection");
+    remote.change("Host", "localhost");
+    remote.click("Connect");
+    remote.wait("do not go there");
+    remote.click("Connect");
+    remote.wait("Paste a token");
+    remote.click("Cancel");
+
     // Its secrets go away with it.
     remote.click(&format!("More for {host}"));
     remote.click("Remove from the list");

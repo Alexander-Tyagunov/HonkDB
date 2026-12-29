@@ -6,8 +6,9 @@
 //!
 //! - The password goes only to the computer of the connection. A computer on the way, as with `ProxyJump`,
 //!   does not get it.
-//! - The passphrase of a key stays on this computer, because only `ssh` itself asks for it with these words. It
-//!   puts the user and the computer before each question that comes from the other side.
+//! - The passphrase of a key stays on this computer. It answers only a question that names a key file here. `ssh` puts
+//!   the user and the computer before each question that comes from the other side. Versions before 8.5 do not, so with a
+//!   selected key no such question can come, see [`super::options::Route::end`].
 //! - The key of a new computer needs the yes of the person to exactly this key. The answer is its
 //!   fingerprint, so `ssh` compares it again.
 //!
@@ -21,6 +22,7 @@ use std::future::poll_fn;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -60,6 +62,7 @@ pub struct Answers {
 pub struct Asks {
     folder: Folder,
     open: Arc<Mutex<Option<Unknown>>>,
+    gave_password: Arc<AtomicBool>,
     /// `None` only in the drop.
     runtime: Option<Runtime>,
 }
@@ -72,12 +75,19 @@ impl Asks {
         let socket = runtime.block_on(Socket::new(&folder))?;
         let open = Arc::<Mutex<Option<Unknown>>>::default();
         let shared = Arc::clone(&open);
+        let gave_password = Arc::<AtomicBool>::default();
+        let gave = Arc::clone(&gave_password);
         runtime.spawn(async move {
             while let Ok(mut stream) = poll_fn(|context| socket.poll_accept(context)).await {
                 let work = async {
                     let question = read(&mut stream).await?;
                     match answers.answer(&question) {
-                        Ok(answer) => stream.write_all(answer.as_bytes()).await?,
+                        Ok(answer) => {
+                            if answers.is_for_password(&question) {
+                                gave.store(true, Ordering::Release);
+                            }
+                            stream.write_all(answer.as_bytes()).await?;
+                        }
                         Err(unknown) => {
                             *shared.lock().unwrap_or_else(PoisonError::into_inner) = Some(unknown);
                         }
@@ -89,11 +99,16 @@ impl Asks {
                 let _ = timeout(TIME, work).await;
             }
         });
-        Ok(Self { folder, open, runtime: Some(runtime) })
+        Ok(Self { folder, open, gave_password, runtime: Some(runtime) })
     }
 
     pub fn folder(&self) -> PathBuf {
         self.folder.to_path_buf()
+    }
+
+    /// Whether the secret went to the other computer as the password of the person there.
+    pub fn gave_password(&self) -> bool {
+        self.gave_password.load(Ordering::Acquire)
     }
 
     /// The last question without an answer.
@@ -118,12 +133,14 @@ impl Answers {
                 _ => Err(Unknown::Computer { fingerprint: key, question: question.to_owned() }),
             };
         }
-        let is_known = question.starts_with("Enter passphrase for ")
-            || !self.has_key && self.is_password(question);
-        if is_known && !self.secret.is_empty() {
+        if (is_for_key(question) || self.is_for_password(question)) && !self.secret.is_empty() {
             return Ok(&self.secret);
         }
         Err(Unknown::Secret { question: question.trim().to_owned() })
+    }
+
+    fn is_for_password(&self, question: &str) -> bool {
+        !self.has_key && self.is_password(question)
     }
 
     /// `anna@db's password: ` comes from `ssh`. With `(anna@db) ` at the start, the other computer wrote the rest.
@@ -138,6 +155,24 @@ impl Answers {
         }
         question.trim_end().strip_suffix("'s password:").is_some_and(is_ours)
     }
+}
+
+/// Whether `ssh` asks for the passphrase of a file that is here. It shows at most 100 bytes of the path.
+fn is_for_key(question: &str) -> bool {
+    let path = question.strip_prefix("Enter passphrase for key '");
+    let path = path.and_then(|rest| rest.trim_end().strip_suffix("':"));
+    path.is_some_and(|path| {
+        let file = Path::new(path);
+        file.is_absolute() && (file.is_file() || path.len() >= 99 && is_start(file))
+    })
+}
+
+/// Whether the name of a file begins with this path.
+fn is_start(path: &Path) -> bool {
+    let (Some(folder), Some(start)) = (path.parent(), path.file_name()) else { return false };
+    let Ok(files) = folder.read_dir() else { return false };
+    let start = start.to_string_lossy();
+    files.flatten().any(|file| file.file_name().to_string_lossy().starts_with(&*start))
 }
 
 /// The fingerprint in the question about the key of a new computer.
@@ -257,10 +292,15 @@ mod tests {
 
     #[test]
     fn a_secret_goes_only_to_its_question() {
+        let here = env::current_exe().unwrap();
+        let here = format!("Enter passphrase for key '{:.100}': ", here.display());
         for (question, with_key, without) in [
             ("anna@db.example.com's password: ", false, true),
             ("(anna@db.example.com) Password: ", false, true),
-            ("Enter passphrase for key '/home/anna/.ssh/id': ", true, true),
+            (&here, true, true),
+            // A server can write this text, but it does not know a file of this computer.
+            ("Enter passphrase for key '/home/nobody/.ssh/not-here': ", false, false),
+            ("Enter passphrase for the server: ", false, false),
             // A computer on the way, and texts of the other computer.
             ("anna@jump.example.com's password: ", false, false),
             ("(anna@jump.example.com) Password: ", false, false),

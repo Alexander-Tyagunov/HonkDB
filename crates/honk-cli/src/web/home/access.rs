@@ -5,7 +5,7 @@ use std::sync::PoisonError;
 
 use honk_connections::access::{DAYS, TOKEN_ENDED, is_user, user};
 use honk_connections::google::{self, Help, INSTALL, Machine, Signing, accept_key, machines};
-use honk_connections::{Known, Proxy};
+use honk_connections::{Known, Place};
 use serde::Deserialize;
 use serde_json::json;
 use zeroize::Zeroizing;
@@ -32,20 +32,14 @@ impl Drop for Ending {
     }
 }
 
-/// The machine for which Google must accept a key first, because the person gave no user or no key.
-fn machine_of(known: &Known) -> Option<Machine> {
+fn place_of(known: &Known) -> Option<&Place> {
     let Known::Cloud(place) = known else { return None };
-    let (ssh, key, _) = place.way();
-    let (ssh, Proxy::Google(google)) = (ssh?, place.proxy()?) else { return None };
-    let has_user = ssh.contains('@');
-    let name = ssh.rsplit('@').next()?.split(':').next()?.to_owned();
-    (!has_user || key.is_none()).then(|| Machine { name, google: google.clone() })
+    place.login.is_none().then_some(place)
 }
 
 /// The reason why there is no connection, and what the person can do about it.
 pub(super) fn failed(text: &str, known: &Known) -> Reply {
-    let has_ssh =
-        matches!(known, Known::Cloud(place) if place.login.is_none() && place.way().0.is_some());
+    let has_ssh = place_of(known).is_some_and(|place| place.way().0.is_some());
     let help = help(text);
     let text = google::plain(text.to_owned());
     Reply::json(
@@ -97,7 +91,7 @@ impl Home {
         }
         let needs_token =
             |ready: &Ready| ready.secrets.as_ref().is_some_and(|s| s.token.is_empty());
-        let machine = machine_of(&ready.known);
+        let machine = place_of(&ready.known).and_then(Machine::without_key);
         if machine.is_none() && !needs_token(ready) {
             return Ok(Prepared::Ready(None));
         }

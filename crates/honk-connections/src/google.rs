@@ -24,7 +24,7 @@ const MOST_TEXT: u64 = 4 << 20;
 const PROGRAM: &str = if cfg!(windows) { "gcloud.cmd" } else { "gcloud" };
 
 /// Where a computer is in Google Cloud. Its name there is the host of `ssh`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Google {
     /// The ID of the project.

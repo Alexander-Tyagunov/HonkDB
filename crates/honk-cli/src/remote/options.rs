@@ -65,6 +65,8 @@ pub struct Route {
     pub key: Option<PathBuf>,
     /// The program that carries the bytes to the computer of `ssh`, as its option `ProxyCommand`.
     pub proxy: Option<String>,
+    /// The name under which `ssh` remembers the key of the computer, in the place of its own.
+    pub alias: Option<String>,
     /// `ssh` reads its settings files, such as `~/.ssh/config`. Without them, the name of the computer means only what
     /// the person wrote.
     pub settings: bool,
@@ -75,7 +77,16 @@ pub struct Route {
 impl Route {
     /// To a server on the computer of `ssh` itself.
     pub fn new(host: Host, port: u16) -> Self {
-        Self { host, to: LOCAL.into(), port, key: None, proxy: None, settings: true, asks: None }
+        Self {
+            host,
+            to: LOCAL.into(),
+            port,
+            key: None,
+            proxy: None,
+            alias: None,
+            settings: true,
+            asks: None,
+        }
     }
 
     /// The place of the server for `-L` and `-W`.
@@ -92,6 +103,8 @@ impl Route {
             all.extend(NO_SETTINGS.map(Into::into));
         }
         if let Some(key) = &self.key {
+            // The secret is then for the key. So no question of the other computer can come, with any words.
+            all.extend(["-o".into(), "KbdInteractiveAuthentication=no".into()]);
             all.extend(["-o".into(), "IdentitiesOnly=yes".into(), "-i".into(), key_path(key)?]);
         }
         if let Some(proxy) = &self.proxy {
@@ -101,6 +114,11 @@ impl Route {
                 "the proxy command has a character that ssh cannot use"
             );
             all.extend(["-o".into(), format!("ProxyCommand={proxy}").into()]);
+        }
+        if let Some(alias) = &self.alias {
+            let is_plain = |c: char| c.is_ascii_alphanumeric() || "@.-_:+".contains(c);
+            ensure!(alias.chars().all(is_plain), "this is not a name for a computer");
+            all.extend(["-o".into(), format!("HostKeyAlias={alias}").into()]);
         }
         if let Some(port) = self.host.port {
             all.extend(["-p".into(), port.to_string().into()]);

@@ -7,7 +7,7 @@ use egui_phosphor::regular as icon;
 use super::form::WIDTH;
 use super::{Answer, Connect, Page, Trying};
 use crate::cloud::shown;
-use crate::connections::access::DAYS;
+use crate::connections::access::{DAYS, GOOGLE_KEY};
 use crate::theme::palette;
 use crate::ui::{Look, button, card, heading, problem};
 use crate::web_view::Programs;
@@ -67,11 +67,7 @@ impl Connect {
 fn show_changes(ui: &mut Ui, trying: &Trying) {
     let mut all = Vec::new();
     if trying.machine.is_some() {
-        all.push(
-            "Google accepts an SSH key of this computer for your account or project. When this computer has none, \
-             Google's program makes one."
-                .to_owned(),
-        );
+        all.push(GOOGLE_KEY.to_owned());
     }
     if let Some(user) = &trying.makes {
         all.push(format!(

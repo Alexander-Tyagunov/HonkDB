@@ -55,10 +55,12 @@ pub fn app_link(
         Some(Proxy::Command(command)) => Some(command.clone()),
         None => None,
     };
+    let alias = place.alias();
     for (name, value) in [
         ("known", place.proof()),
         ("trust", trust),
         ("ssh-proxy", proxy.as_deref()),
+        ("ssh-alias", alias.as_deref()),
         ("add-user", new_user),
     ] {
         if let Some(value) = value {

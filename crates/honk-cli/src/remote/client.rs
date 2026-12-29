@@ -23,8 +23,11 @@ use zeroize::Zeroizing;
 
 use super::Place;
 use super::address::Address;
+use super::asks::Asks;
 use super::lines::Lines;
 use super::options::Route;
+use super::reach::Reached;
+use super::saved;
 use super::tunnel::{Questions, Tunnel};
 use crate::frames::store::token_text;
 use crate::ring::file::{self, Entry, Opener};
@@ -43,7 +46,7 @@ use crate::{files, target};
 const MEMORY: usize = 1 << 30;
 
 /// Asks for a secret: the question, and another way to give it.
-type Secret = fn(&str, &str) -> Result<Zeroizing<String>>;
+pub type Secret = fn(&str, &str) -> Result<Zeroizing<String>>;
 
 /// The connection and the token. The token is only in the memory.
 pub struct Access {
@@ -56,6 +59,16 @@ pub struct Access {
     pub signer: Option<ConfirmKey>,
     /// The user of the key ring. Only for the person to see.
     pub login: Option<String>,
+    /// The certificate and the answers for `ssh` of a saved connection. On Windows, each connection starts `ssh`, which
+    /// can ask again.
+    pub found: Found,
+}
+
+#[derive(Default)]
+pub struct Found {
+    /// The SHA-256 of the certificate, for the next time.
+    pub known: Option<String>,
+    pub asks: Option<Asks>,
 }
 
 impl Access {
@@ -72,6 +85,10 @@ impl Access {
     }
 
     fn open_asking(place: Place, secret: Secret) -> Result<Self> {
+        if let Address::Saved(name) = &place.address {
+            let (reached, token) = saved::open(name, secret)?;
+            return Ok(Self::of(reached, token, place.address));
+        }
         let Some(entry) = joined(&place)? else {
             return Self::open_with(place, Questions::Terminal, |place| ask(place, secret));
         };
@@ -81,7 +98,22 @@ impl Access {
             open_ring_asking(&file::place()?, place.signs, "Or use --token-file FILE", secret)?;
         let signer = place.signs.then(|| entry.confirm_key(&opener)).transpose()?;
         let token = ServerToken::new(entry.token(&opener)?).context("a key is damaged")?;
-        Ok(Self { tunnel, server, token, address: place.address, signer, login: entry.of.name })
+        Ok(Self {
+            tunnel,
+            server,
+            token,
+            address: place.address,
+            signer,
+            login: entry.of.name,
+            found: Found::default(),
+        })
+    }
+
+    /// For a connection of the lists of the desktop app.
+    pub fn of(reached: Reached, token: ServerToken, address: Address) -> Self {
+        let Reached { tunnel, server, known, asks } = reached;
+        let found = Found { known, asks };
+        Self { tunnel, server, token, address, signer: None, login: None, found }
     }
 
     /// For the keys of a computer that joins, or that gets new ones.
@@ -89,7 +121,15 @@ impl Access {
         let (tunnel, server) = link;
         let token = ServerToken::new(keys.token.clone()).context("a key is damaged")?;
         let signer = Some(keys.confirm.clone());
-        Ok(Self { tunnel, server, token, address: place.address, signer, login: None })
+        Ok(Self {
+            tunnel,
+            server,
+            token,
+            address: place.address,
+            signer,
+            login: None,
+            found: Found::default(),
+        })
     }
 
     pub fn open_with(
@@ -117,7 +157,15 @@ impl Access {
             None => ask(&place)?,
         };
         let token = ServerToken::new(text).context("this is not a token of honk serve")?;
-        Ok(Self { tunnel, server, token, address: place.address, signer: None, login: None })
+        Ok(Self {
+            tunnel,
+            server,
+            token,
+            address: place.address,
+            signer: None,
+            login: None,
+            found: Found::default(),
+        })
     }
 }
 
@@ -169,6 +217,7 @@ pub fn connect(
         }
         Address::Socket(folder) => (None, Server::socket(folder.clone())?),
         Address::Here(here) => (None, Server::here(here.port, certificate)?),
+        Address::Saved(_) => bail!("this command does not work with a saved connection yet"),
     })
 }
 
@@ -191,6 +240,7 @@ fn ask(place: &Place, secret: Secret) -> Result<Zeroizing<String>> {
         }
         Address::Here(_) => (format!("this computer, port {port}"), ""),
         Address::Socket(folder) => (folder.display().to_string(), ""),
+        Address::Saved(name) => (name.clone(), ""),
     };
     if server_cert.is_none() && !proof.is_empty() {
         eprintln!("The token goes to the program at {place}. {proof}");

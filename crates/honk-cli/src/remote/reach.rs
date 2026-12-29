@@ -44,6 +44,8 @@ pub struct To {
     pub key: Option<PathBuf>,
     /// The program that reaches the computer of `ssh`.
     pub proxy: Option<String>,
+    /// The name under which `ssh` remembers the key of its computer.
+    pub alias: Option<String>,
     /// `ssh` reads its settings files.
     pub settings: bool,
     /// The file with the certificate of the server.
@@ -257,7 +259,9 @@ fn direct(
 
 /// The way with `ssh`, and what answers its questions.
 pub fn asked(to: &To, host: &Host, secret: Zeroizing<String>) -> Result<(Asks, Route)> {
-    let names = if secret.is_empty() { Vec::new() } else { asks::names(host, to.settings)? };
+    let mut names = if secret.is_empty() { Vec::new() } else { asks::names(host, to.settings)? };
+    // `ssh` then has this name in its question for the password.
+    names.extend(to.alias.clone());
     let has_key = to.key.is_some();
     let asks = Asks::start(Answers { secret, has_key, names, trusted: to.trusted.clone() })?;
     let route = Route {
@@ -266,6 +270,7 @@ pub fn asked(to: &To, host: &Host, secret: Zeroizing<String>) -> Result<(Asks, R
         port: to.port,
         key: to.key.clone(),
         proxy: to.proxy.clone(),
+        alias: to.alias.clone(),
         settings: to.settings,
         asks: Some(asks.folder()),
     };

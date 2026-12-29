@@ -52,6 +52,8 @@ pub struct Guard {
     key: Option<PathBuf>,
     #[arg(long)]
     proxy: Option<String>,
+    #[arg(long)]
+    alias: Option<String>,
     /// `ssh` reads no settings file
     #[arg(long)]
     no_settings: bool,
@@ -64,8 +66,9 @@ impl Guard {
     fn route(&self) -> Result<Route> {
         let host = Host::read(&self.host)?.context("this is not an address for ssh")?;
         let (to, key, asks) = (self.to.clone(), self.key.clone(), self.asks.clone());
-        let proxy = self.proxy.clone();
-        Ok(Route { host, to, port: self.port, key, proxy, settings: !self.no_settings, asks })
+        let (proxy, alias) = (self.proxy.clone(), self.alias.clone());
+        let (port, settings) = (self.port, !self.no_settings);
+        Ok(Route { host, to, port, key, proxy, alias, settings, asks })
     }
 }
 
@@ -85,8 +88,10 @@ impl Tunnel {
         let mut guard = Command::new(env::current_exe()?);
         guard.arg("ssh-guard").arg(format!("ssh://{}", route.host));
         guard.arg(route.port.to_string()).arg(&*folder).arg(format!("--to={}", route.to));
-        if let Some(proxy) = &route.proxy {
-            guard.arg(format!("--proxy={proxy}"));
+        for (name, text) in [("proxy", &route.proxy), ("alias", &route.alias)] {
+            if let Some(text) = text {
+                guard.arg(format!("--{name}={text}"));
+            }
         }
         for (name, path) in [("--key", &route.key), ("--asks", &route.asks)] {
             if let Some(path) = path {

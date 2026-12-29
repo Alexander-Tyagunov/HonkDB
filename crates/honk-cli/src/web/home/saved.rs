@@ -100,7 +100,9 @@ pub(super) struct Ready {
 pub(super) fn id_of(known: &Known) -> String {
     hash(&match known.key() {
         Key::File(path) => json!(["file", path.to_string_lossy()]).to_string(),
-        Key::Cloud { ssh, to, port, login } => json!(["cloud", ssh, to, port, login]).to_string(),
+        Key::Cloud { ssh, proxy, to, port, login } => {
+            json!(["cloud", ssh, proxy, to, port, login]).to_string()
+        }
     })
 }
 
@@ -172,7 +174,7 @@ impl Draft {
         // A saved secret never goes to another address than the one that the person saved it for.
         let is_same = old.as_ref().is_some_and(|old| old.is_same(&known));
         let saved = match is_same && (token.0.is_empty() || secret.0.is_empty()) {
-            true => vault.read(&place).map_err(|error| refused(&error))?,
+            true => vault.read(&place, list).map_err(|error| refused(&error))?,
             false => None,
         };
         let (old_token, old_ssh) = saved.map(|saved| (saved.token, saved.ssh)).unzip();
@@ -203,14 +205,14 @@ impl Ready {
         list.add(&self.known)?;
         if let Some(old) = self.old.filter(|old| !old.is_same(&self.known)) {
             if let Known::Cloud(old) = &old {
-                vault.remove(old)?;
+                vault.remove(old, list)?;
             }
             list.remove(&old)?;
         }
         list.labels().save(&self.known, &self.label, || list.read())?;
         match &self.secrets {
             Some(secrets) if self.keeps => vault.save(&place, secrets)?,
-            _ => vault.remove(&place)?,
+            _ => vault.remove(&place, list)?,
         }
         Ok(self.known)
     }
@@ -235,7 +237,7 @@ impl Home {
 
     /// The list, without a secret.
     pub(super) async fn saved(&self) -> Step<Reply> {
-        let (list, _) = self.list_and_vault()?;
+        let (list, vault) = self.list_and_vault()?;
         let all = blocking(move || {
             let all = list.read().map_err(|error| refused(&error))?;
             // A damaged file of the names must not hide the databases.
@@ -255,16 +257,16 @@ impl Home {
                     (id_of(&known), json!({ "name": name, "color": color, "place": place, "can_edit": can_edit }))
                 })
                 .collect::<Vec<_>>();
-            Ok((all, found))
+            Ok((all, found, vault.note()))
         });
-        let (all, found) = all.await?;
+        let (all, found, note) = all.await?;
         let all = all.into_iter().map(|(id, mut one)| {
             // The place in the other list, when it is open.
             one["at"] = self.running(&id).into();
             one["id"] = id.into();
             one
         });
-        Ok(Reply::json(&json!({ "saved": all.collect::<Vec<_>>(), "keys": found })))
+        Ok(Reply::json(&json!({ "saved": all.collect::<Vec<_>>(), "keys": found, "note": note })))
     }
 
     /// The fields of one connection. It says only that there is a token.
@@ -274,7 +276,7 @@ impl Home {
         blocking(move || {
             let known = find(&list, &id)?;
             let Known::Cloud(place) = &known else { return Err(refused("This is a file.")) };
-            let secrets = vault.read(place).map_err(|error| refused(&error))?;
+            let secrets = vault.read(place, &list).map_err(|error| refused(&error))?;
             Ok(Reply::json(&json!({
                 "name": label_of(&list, &known).name, "fields": Fields::of(place),
                 "has_token": secrets.is_some(),
@@ -315,7 +317,7 @@ impl Home {
                 let label = label_of(&list, &known);
                 let secrets = match &known {
                     Known::Cloud(place) if place.login.is_none() => {
-                        let secrets = vault.read(place).map_err(|error| refused(&error))?;
+                        let secrets = vault.read(place, &list).map_err(|error| refused(&error))?;
                         let Some(secrets) = secrets else { return Ok(None) };
                         Some(secrets)
                     }
@@ -399,7 +401,7 @@ impl Home {
             let known = find(&list, &id)?;
             // The secrets come first: an entry without its token is better than a token that nobody sees.
             if let Known::Cloud(place) = &known {
-                vault.remove(place).map_err(|error| refused(&error))?;
+                vault.remove(place, &list).map_err(|error| refused(&error))?;
             }
             list.remove(&known).map_err(|error| refused(&error))?;
             let labels = list.labels().save(&known, &Label::default(), || list.read());

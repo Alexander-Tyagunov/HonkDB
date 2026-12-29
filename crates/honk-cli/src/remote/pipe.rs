@@ -16,6 +16,7 @@
 #[cfg(windows)]
 use std::env;
 use std::ffi::OsString;
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, copy, duplex, split};
-use tokio::process::{Child, Command};
+use tokio::process::{Child, ChildStderr, Command};
 use tokio::runtime::Runtime;
 use tokio::sync::{Semaphore, watch};
 use tokio::time::timeout;
@@ -131,8 +132,7 @@ impl Way {
         ensure!(!self.is_over(), self.lost());
         let mut ssh = Command::new(&self.program);
         ssh.args(&self.arguments).kill_on_drop(true);
-        // Its errors go to the same place as ours.
-        ssh.stdin(Stdio::piped()).stdout(Stdio::piped());
+        ssh.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(folder) = &self.answers {
             asks::prepare(folder, |name, value| {
                 ssh.env(name, value);
@@ -146,20 +146,33 @@ impl Way {
         let (mut here, there) = duplex(BUFFER);
         let is_good = Arc::new(AtomicBool::new(false));
         let runtime = self.runtime()?;
-        let ssh = {
+        let mut ssh = {
             let _runtime = runtime.enter();
             ssh.spawn().context("cannot start ssh")?
         };
+        let refuses = runtime.spawn(tell(ssh.stderr.take()));
         runtime.spawn(carry(ssh, there, Arc::clone(&is_good), self.is_over.clone()));
-        let stream: Stream = match &self.connector {
-            Some(connector) => secure_here(connector, here).await?,
-            None => {
-                hello(&mut here).await?;
-                Box::new(here)
-            }
+        let stream = async {
+            let stream: Stream = match &self.connector {
+                Some(connector) => secure_here(connector, here).await?,
+                None => {
+                    hello(&mut here).await?;
+                    Box::new(here)
+                }
+            };
+            Ok(stream)
         };
-        is_good.store(true, Ordering::SeqCst);
-        Ok(stream)
+        match stream.await {
+            Ok(stream) => {
+                is_good.store(true, Ordering::SeqCst);
+                Ok(stream)
+            }
+            // Then the bytes never came to the server, so its own error would lead the person to the wrong place.
+            Err(_) if matches!(timeout(END, refuses).await, Ok(Ok(true))) => {
+                bail!("{} did not accept this SSH user with this password or key", self.host)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     pub fn is_over(&self) -> bool {
@@ -231,6 +244,19 @@ async fn carry(
     }
     // After the way is over, so who sees the end of the connection also finds the reason.
     drop((from, to));
+}
+
+/// Gives the errors of `ssh` to the errors of this program. Returns whether the other computer refused the person.
+async fn tell(errors: Option<ChildStderr>) -> bool {
+    let Some(mut errors) = errors else { return false };
+    let (mut text, mut part) = (Vec::new(), [0; 4096]);
+    while let Ok(size @ 1..) = errors.read(&mut part).await {
+        let _ = std::io::stderr().write_all(&part[..size]);
+        if text.len() < BUFFER {
+            text.extend_from_slice(&part[..size]);
+        }
+    }
+    String::from_utf8_lossy(&text).contains("Permission denied (")
 }
 
 /// Asks the server for a sign of life. The connection stays open after it.

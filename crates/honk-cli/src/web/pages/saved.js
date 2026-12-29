@@ -26,7 +26,7 @@ const pair = (...fields) => make("div", { className: "pair" }, ...fields.map(({ 
 
 /** All of the form. `known` is the answer to `/api/connection`, for a connection that is there, and `keys` has the files
  * of `ssh` on this computer. */
-function connectionForm(known, keys) {
+function connectionForm(known, keys, note) {
   const { host = "", port = PORT, ssh = null } = known?.fields ?? {};
   const before = ssh;
   const { google = null, command = null } = ssh?.proxy ?? {};
@@ -118,7 +118,7 @@ function connectionForm(known, keys) {
     parts,
     lines: [parts.name.line, hasSsh.line, sshPart, pair(parts.host, parts.port), parts.token.line, tokenHelp,
       button({ text: "Use a file with the token", look: "quiet", id: "choose-token" }, () => file.click()), file,
-      keeps.line],
+      keeps.line, ...(note ? [make("p", { className: "hint", textContent: note })] : [])],
     /** What only the person can correct. */
     problem: () => (hasSsh.input.checked && way() === "command" && !command ? COMMAND : ""),
     draft(id) {
@@ -169,10 +169,11 @@ export function savedPage({ put, reason, leave, mascot }) {
   const problemLine = () => make("p", { className: "problem", id: "error", hidden: true, role: "alert" });
   const fail = (error) => showList(reason(error));
   let keys = [];
+  let note = null;
 
   async function showList(message = "") {
-    const { saved, keys: found } = await call("/api/saved");
-    keys = found;
+    const { saved, ...found } = await call("/api/saved");
+    ({ keys, note } = found);
     const problem = problemLine();
     if (message) showError(problem, { message });
     const rows = saved.map((one) => {
@@ -221,7 +222,7 @@ export function savedPage({ put, reason, leave, mascot }) {
 
   /** `old` is what the person wrote before a question of the server, so nothing is lost. */
   function showForm(one, known, message = "", old = null) {
-    const form = old ?? connectionForm(known, keys);
+    const form = old ?? connectionForm(known, keys, note);
     const problem = problemLine();
     if (message) showError(problem, { message });
     const send = (path) => {
@@ -310,7 +311,7 @@ export function savedPage({ put, reason, leave, mascot }) {
   /** Shows what changes outside of this computer, before anything changes. */
   function askAccess({ user, days, google }, again, back) {
     const changes = [];
-    if (google) changes.push("Google accepts an SSH key of this computer for your account or project. When this computer has none, Google's program makes one.");
+    if (google) changes.push("Google accepts an SSH key of this computer for your account or project. When this computer has none, Google's program makes one, without a passphrase. A key of the project opens each machine there that takes the keys of the project.");
     if (user) changes.push(`The database gets a new user, ${user}. It can read and change the data, and ends after ${days} days.`);
     changes.push("This computer saves the access, so you do not have to look for a key or a token.");
     put(make("h1", { textContent: "Connect to your server" }), make("p", { textContent: "With Connect, HonkDB does this:" }),

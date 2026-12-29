@@ -1,13 +1,166 @@
-//! A saved connection for the process of its database, see [`crate::web_view::saved`].
+//! The connections that the person saved in the desktop app, on the start page or with `honk connection`. All of them
+//! have one list and one store for the secrets, see [`honk_connections`].
 
 use std::path::Path;
 
-use anyhow::{Context, Result, anyhow, ensure};
-use honk_connections::{Known, Place, Proxy};
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use honk_connections::label::Label;
+use honk_connections::{Known, List, Place, Proxy, Vault};
+use zeroize::Zeroizing;
 
+use super::address::Address;
+use super::client::Secret;
 use super::host::Host;
 use super::link::name;
-use super::reach::To;
+use super::reach::{Reached, To, Unknown, reach};
+use super::{Place as Remote, RemoteArgs};
+use crate::field;
+use crate::web::secret::ServerToken;
+
+/// So many questions can come before a connection: about the computer, the certificate and two passwords.
+const MOST_QUESTIONS: usize = 5;
+
+/// One entry of the list.
+pub struct Entry {
+    pub name: String,
+    pub known: Known,
+}
+
+/// All connections, with the names that the person sees.
+pub fn all(list: &List) -> Result<Vec<Entry>> {
+    let error = |text: String| anyhow!(text);
+    let labels = list.labels().read().unwrap_or_default();
+    let entry = |known: Known| {
+        let label = labels.get(&known.key()).map(|label: &Label| label.name.clone());
+        let name = label.filter(|name| !name.is_empty()).unwrap_or_else(|| match &known {
+            Known::File(path) => {
+                path.file_stem().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
+            }
+            Known::Cloud(place) => place.computer().to_owned(),
+        });
+        Entry { name, known }
+    };
+    Ok(list.read().map_err(error)?.into_iter().map(entry).collect())
+}
+
+pub fn find(list: &List, name: &str) -> Result<Known> {
+    let mut found = all(list)?.into_iter().filter(|entry| entry.name == name);
+    let entry = found.next();
+    let entry = entry.with_context(|| {
+        format!("there is no saved connection {name}. To see all: honk connection list")
+    })?;
+    ensure!(
+        found.next().is_none(),
+        "more than one connection has the name {name}. Give one of them another name in the desktop app"
+    );
+    Ok(entry.known)
+}
+
+/// The place for a command. A server of the key ring gets its usual address.
+pub fn place(name: &str) -> Result<Remote> {
+    match find(&List::of_user(), name)? {
+        Known::File(path) => {
+            bail!("{name} is a file on this computer. Use its path: {}", path.display())
+        }
+        Known::Cloud(place) if place.login.is_some() => {
+            let port = (!place.is_here()).then_some(place.port);
+            let options = RemoteArgs::of(place.login.clone(), place.cert.clone(), port);
+            let place = options.place(Path::new(&place.address()))?;
+            place.context("this is not an address of a server")
+        }
+        Known::Cloud(place) => Ok(Remote {
+            address: Address::Saved(name.to_owned()),
+            port: place.port,
+            token_file: None,
+            server_cert: None,
+            login: None,
+            signs: false,
+        }),
+    }
+}
+
+/// Connects with the saved secrets, and asks for one that is not there. It keeps what it learned about the server.
+pub fn open(name: &str, secret: Secret) -> Result<(Reached, ServerToken)> {
+    let (list, error) = (List::of_user(), |text: String| anyhow!(text));
+    let Known::Cloud(place) = find(&list, name)? else { bail!("{name} is not a server") };
+    let saved = Vault::default().read(&place, &list).map_err(error)?;
+    let (token, ssh) = saved.map(|saved| (saved.token, saved.ssh)).unzip();
+    let mut way = WayThere { place, trusted: None, ssh: ssh.unwrap_or_default(), secret };
+    let reached = way.go(reach)?;
+    let token = match token {
+        Some(token) => token,
+        None => secret(&format!("Token for {name}"), "Save it with honk connection add")?,
+    };
+    let token = ServerToken::new(token).context("this is not a token of honk serve")?;
+    let place = way.place.clone().with_proof(reached.known.clone());
+    if place.proof() != way.place.proof() || way.has_answer() {
+        list.add(&Known::Cloud(place)).map_err(error)?;
+    }
+    Ok((reached, token))
+}
+
+/// A connection with a person at the terminal, who answers its questions.
+pub struct WayThere {
+    pub place: Place,
+    /// The fingerprint of a new computer that the person accepted.
+    pub trusted: Option<String>,
+    /// The password or the passphrase for `ssh`.
+    pub ssh: Zeroizing<String>,
+    pub secret: Secret,
+}
+
+impl WayThere {
+    fn has_answer(&self) -> bool {
+        self.trusted.is_some()
+    }
+
+    /// Does the work again after each answer of the person.
+    pub fn go<T>(&mut self, work: impl Fn(&To, Zeroizing<String>) -> Result<T>) -> Result<T> {
+        for _ in 0..MOST_QUESTIONS {
+            let to = to(self.place.clone(), self.trusted.clone())?;
+            let error = match work(&to, self.ssh.clone()) {
+                Ok(done) => return Ok(done),
+                Err(error) => error,
+            };
+            match error.downcast_ref::<Unknown>() {
+                Some(Unknown::Computer { fingerprint, .. }) => {
+                    // Google proves who has the other end of its tunnel.
+                    if !self.place.proves_computer() {
+                        trust(
+                            "This is the first SSH connection to this computer. Compare its fingerprint with the one of \
+                             your server",
+                            fingerprint,
+                        )?;
+                    }
+                    self.trusted = Some(fingerprint.clone());
+                }
+                Some(Unknown::Server { fingerprint, is_changed }) => {
+                    let text = if *is_changed {
+                        "The server has ANOTHER certificate than before. Somebody can be between you and the \
+                         database. Its fingerprint is now"
+                    } else {
+                        "No public authority proves the certificate of this server. Compare its fingerprint with the \
+                         one of your server"
+                    };
+                    trust(text, fingerprint)?;
+                    self.place = self.place.clone().with_proof(Some(fingerprint.clone()));
+                }
+                Some(Unknown::Secret { question }) => {
+                    self.ssh = (self.secret)(question, "Save it with honk connection add")?;
+                }
+                None => return Err(error),
+            }
+        }
+        bail!("there is no connection after {MOST_QUESTIONS} answers")
+    }
+}
+
+fn trust(text: &str, fingerprint: &str) -> Result<()> {
+    eprintln!("{text}:");
+    let other = "Connect one time in the desktop app or at a terminal";
+    ensure!(field::ask(fingerprint, "Trust it and connect?", other)?, "you did not trust it");
+    Ok(())
+}
 
 /// How to reach the server of a place. `trusted` is the fingerprint of a new computer that the person accepted.
 pub fn to(place: Place, trusted: Option<String>) -> Result<To> {
@@ -31,6 +184,7 @@ pub fn to(place: Place, trusted: Option<String>) -> Result<To> {
         port: place.port,
         key: key.map(Into::into),
         proxy,
+        alias: place.alias(),
         settings,
         known: place.proof().map(str::to_owned),
         trusted,

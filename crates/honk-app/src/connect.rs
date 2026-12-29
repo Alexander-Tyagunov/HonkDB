@@ -24,9 +24,12 @@ use crate::web_view::Programs;
 mod access;
 mod form;
 mod joined;
+mod store;
+mod trust;
 mod tunnel;
 
 use form::{Form, WIDTH};
+use store::{MOVED, Note, Stored};
 use tunnel::SignIn;
 
 /// How to get from nothing to a database in this window.
@@ -41,6 +44,9 @@ pub struct Connect {
     page: Page,
     form: Form,
     old_label: Label,
+    /// What came from the store, until the person gives new secrets.
+    stored: Option<Stored>,
+    note: Note,
     /// The app knows this place already. The one from before stays until the new one is good.
     is_known: bool,
     error: Option<String>,
@@ -191,6 +197,9 @@ impl Connect {
     /// The secrets of a saved connection are there, or nobody saved them.
     fn read(&mut self, ui: &Ui, programs: &Programs, secrets: Option<Secrets>) {
         let label = self.form.label.clone();
+        if let (Page::Saved(place) | Page::Editing(place), Some(secrets)) = (&self.page, &secrets) {
+            self.stored = Some(Stored::new(place, secrets));
+        }
         match (&self.page, secrets) {
             (Page::Saved(place), Some(secrets)) => {
                 let trying = Trying {
@@ -309,7 +318,7 @@ impl Connect {
                     let place = cloud.place();
                     let saved = match keeps {
                         true => programs.vault.save(place, secrets),
-                        false => programs.vault.remove(place),
+                        false => programs.vault.remove(place, &programs.list),
                     };
                     Ok(Step::Open(Box::new(cloud), saved.err()))
                 }
@@ -349,8 +358,14 @@ impl Connect {
             let room = ROOM + if self.error.is_some() { ERROR } else { 0.0 };
             let height = (ui.ctx().content_rect().height() - room).max(160.0);
             let fields = ScrollArea::vertical().id_salt("fields").max_height(height);
-            let enter = fields
-                .show(ui, |ui| ui.add_enabled_ui(!is_connecting, |ui| self.form.show(ui)).inner);
+            let enter = fields.show(ui, |ui| {
+                let show = |ui: &mut Ui| {
+                    let enter = self.form.show(ui);
+                    self.note.show(ui, &programs.vault);
+                    enter
+                };
+                ui.add_enabled_ui(!is_connecting, show).inner
+            });
             let enter = enter.inner;
             if let Some(error) = &self.error {
                 ui.add_space(8.0);
@@ -391,6 +406,12 @@ impl Connect {
                 return;
             }
         };
+        if self.stored.as_ref().is_some_and(|stored| stored.is_for_another(&place, &secrets)) {
+            self.stored = None;
+            self.form.forget_secrets();
+            self.error = Some(MOVED.into());
+            return;
+        }
         let keeps = self.form.keeps;
         let machine = self.form.new_machine();
         if connects && (secrets.token.is_empty() || machine.is_some()) {
@@ -415,12 +436,12 @@ impl Connect {
             return;
         }
         self.error = None;
-        let vault = programs.vault.clone();
+        let (vault, list) = (programs.vault.clone(), programs.list.clone());
         self.opening = Some(Task::start(ui.ctx(), move || {
             if keeps {
                 vault.save(&place, &secrets)?;
             } else {
-                vault.remove(&place)?;
+                vault.remove(&place, &list)?;
             }
             Ok(Step::Saved(place))
         }));
@@ -429,8 +450,9 @@ impl Connect {
     /// Opens a saved connection, or reads it for the form.
     fn show_saved(&mut self, ui: &mut Ui, place: &Place, programs: &Programs) -> Option<Answer> {
         if self.opening.is_none() && !self.sign_in.is_running() && self.error.is_none() {
-            let (vault, place) = (programs.vault.clone(), place.clone());
-            self.opening = Some(Task::start(ui.ctx(), move || Ok(Step::Read(vault.read(&place)?))));
+            let (programs, place) = (programs.clone(), place.clone());
+            let read = move || Ok(Step::Read(programs.vault.read(&place, &programs.list)?));
+            self.opening = Some(Task::start(ui.ctx(), read));
         }
         let mut answer = None;
         card(ui, |ui| {
@@ -495,87 +517,6 @@ impl Connect {
             self.error = None;
             self.page = Page::Access(Box::new(Trying::again(place, &self.form)));
         }
-    }
-
-    /// Asks one time about a computer or a server that this one does not know.
-    fn show_trust(
-        &mut self,
-        ui: &mut Ui,
-        mut trying: Box<Trying>,
-        unknown: &Unknown,
-        programs: &Programs,
-    ) -> Option<Answer> {
-        let (title, text, print, is_changed) = match unknown {
-            Unknown::Server { fingerprint, is_changed: false } => (
-                "Trust this server?",
-                "This is the first connection to this server, and no public authority proves its certificate. Compare \
-                 the fingerprint with the one of your server. The app remembers it, and asks again only when it \
-                 changes.",
-                fingerprint,
-                false,
-            ),
-            Unknown::Server { fingerprint, .. } => (
-                "The server has another certificate",
-                "It is not the one that this computer knows. This is normal after a new certificate on the server. \
-                 If nobody changed it, somebody can be between you and the database, and would get your token.",
-                fingerprint,
-                true,
-            ),
-            Unknown::Computer { fingerprint, .. } => (
-                "Trust this computer?",
-                "This is the first SSH connection to this computer. Compare the fingerprint with the one of your \
-                 server. SSH remembers it, and refuses another one later.",
-                fingerprint,
-                false,
-            ),
-            Unknown::Secret { .. } => return None,
-        };
-        let mut answer = None;
-        card(ui, |ui| {
-            ui.set_max_width(WIDTH + 40.0);
-            heading(ui, title);
-            ui.label(RichText::new(shown(&trying.place.shown())).color(palette(ui).muted));
-            ui.add_space(8.0);
-            if is_changed {
-                problem(ui, text);
-            } else {
-                ui.label(text);
-            }
-            ui.add_space(8.0);
-            ui.label(RichText::new("Fingerprint, SHA-256").color(palette(ui).muted));
-            ui.monospace(shown(print));
-            if let Some(error) = &self.error {
-                ui.add_space(8.0);
-                ScrollArea::vertical()
-                    .id_salt("error")
-                    .max_height(100.0)
-                    .show(ui, |ui| problem(ui, error));
-            }
-            self.show_help(ui);
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if self.opening.is_some() {
-                    ui.spinner();
-                    ui.label("Connecting");
-                } else if button(ui, icon::PLUGS_CONNECTED, "Trust and connect", Look::Main)
-                    .clicked()
-                {
-                    match unknown {
-                        Unknown::Server { fingerprint, .. } => {
-                            let place = trying.place.clone();
-                            trying.place = place.with_proof(Some(fingerprint.clone()));
-                        }
-                        _ => trying.trust = Some(print.clone()),
-                    }
-                    self.connect(ui, programs, *trying);
-                }
-                if button(ui, "", "Cancel", Look::Ghost).clicked() {
-                    self.stop();
-                    answer = Some(Answer::Cancel);
-                }
-            });
-        });
-        answer
     }
 
     fn stop(&mut self) {

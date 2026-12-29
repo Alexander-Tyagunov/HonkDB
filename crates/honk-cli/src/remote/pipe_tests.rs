@@ -172,6 +172,10 @@ fn without_an_answer_there_is_no_connection() {
     // `ssh` refuses the other computer.
     let refuses = program(&dir, "#!/bin/sh\nexit 255\n");
     assert!(open(refuses, server()).is_err());
+    // It refuses the person, so the server never saw a byte.
+    let text = "#!/bin/sh\necho 'anna@db: Permission denied (publickey,password).' >&2\nexit 255\n";
+    let error = open(program(&dir, text), server()).err().unwrap();
+    assert!(format!("{error:#}").contains("did not accept this SSH user"), "{error:#}");
     // Another program is there.
     let other = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = other.local_addr().unwrap().port();

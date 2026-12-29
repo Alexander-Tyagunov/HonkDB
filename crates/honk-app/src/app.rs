@@ -22,7 +22,7 @@ use crate::task::{FILE_FAULT, Task, finished};
 use crate::theme::{palette, shadow};
 use crate::tree::{self, Pick, Tree};
 use crate::values::Values;
-use crate::web_view::{Closed, Programs, WebView};
+use crate::web_view::{Closed, Programs, StartPage, WebView};
 use crate::workspace::Workspace;
 
 mod label;
@@ -56,6 +56,8 @@ pub struct App {
     opening: Option<Task<Result<(), String>>>,
     /// The secrets of removed connections on their way out.
     forgetting: Vec<Option<Task<Result<(), String>>>>,
+    /// The start page in the browser.
+    start_page: StartPage,
     pub programs: Programs,
 }
 
@@ -125,6 +127,7 @@ impl App {
             saving: None,
             opening: None,
             forgetting: Vec::new(),
+            start_page: StartPage::default(),
             programs: Programs::default(),
         };
         if let Some(path) = path {
@@ -150,6 +153,7 @@ impl App {
     /// Shows the databases of this list too, and keeps it up to date. None of them opens by itself: an open file
     /// is not free for other programs.
     pub fn with_list(mut self, list: List) -> Self {
+        self.programs.list = list.clone();
         self.list = list;
         self.theme = chosen::theme(&self.list);
         match self.list.labels().read() {
@@ -345,6 +349,12 @@ impl App {
 
     /// Follows the work for the databases that the window does not show.
     fn follow(&mut self, ui: &Ui) {
+        if std::mem::take(&mut self.start.wants_browser) {
+            self.start_page.open(ui, &self.programs);
+        }
+        if let Some((text, is_error)) = self.start_page.poll(ui, &self.programs) {
+            self.tell(ui, text, if is_error { WARNING_TIME } else { NOTICE_TIME });
+        }
         for at in 0..self.databases.len() {
             match &mut self.databases[at].screen {
                 Screen::Opening(start) => {
@@ -529,8 +539,9 @@ impl App {
     /// Removes the saved token and password of a connection.
     fn forget_secrets(&mut self, ui: &Ui, known: &Known) {
         if let Known::Cloud(place) = known {
-            let (vault, place) = (self.programs.vault.clone(), place.clone());
-            let task = Task::start(ui.ctx(), move || vault.remove(&place));
+            let (vault, list) = (self.programs.vault.clone(), self.list.clone());
+            let place = place.clone();
+            let task = Task::start(ui.ctx(), move || vault.remove(&place, &list));
             self.forgetting.push(Some(task));
         }
     }

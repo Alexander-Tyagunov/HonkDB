@@ -10,6 +10,7 @@ use serde_json::Value as Json;
 
 use super::{Google, Signing, find, sign_in};
 use crate::keys;
+use crate::place::{Place, Proxy};
 use crate::program;
 use crate::text::shown;
 
@@ -51,6 +52,15 @@ struct Instance {
 }
 
 impl Machine {
+    /// The machine of a place for which Google must accept a key first, because the person gave no user or no key.
+    pub fn without_key(place: &Place) -> Option<Self> {
+        let (ssh, key, _) = place.way();
+        let (ssh, Proxy::Google(google)) = (ssh?, place.proxy()?) else { return None };
+        let name = ssh.rsplit('@').next()?.split(':').next()?.to_owned();
+        let needs_key = !ssh.contains('@') || key.is_none();
+        needs_key.then(|| Self { name, google: google.clone() })
+    }
+
     /// The names go into a command, so nothing in them can begin another word or an option.
     pub fn is_possible(&self) -> bool {
         let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
