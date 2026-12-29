@@ -57,7 +57,6 @@ pub enum Command {
 
 impl KeyArgs {
     /// The same options for another start of this program. The variable goes there by itself.
-    #[cfg(unix)]
     pub fn again(&self) -> Result<Vec<&std::ffi::OsStr>> {
         let mut args = Vec::new();
         if let Some(file) = &self.key_file {

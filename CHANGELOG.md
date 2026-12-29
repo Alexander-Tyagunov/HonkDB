@@ -11,7 +11,32 @@ content. See [Before you use a newer version](docs/backup.md#before-you-use-a-ne
 
 ## 0.4.1
 
-Only the desktop app and the documents change. The files, the commands and the server are as in 0.4.0.
+The files and the API are as in 0.4.0, and all commands of 0.4.0 work as before. You save a connection to a server only one time, and Windows gets all
+features of macOS and Linux.
+
+- **Save a connection one time, and then open it with a click**, also after a restart: with its host, its port, its token and, when the server needs it, SSH with
+  a password or a key. You need no terminal, no name in a hosts file and no SSH settings file. Edit or remove it when you like. See
+  [In the desktop app](docs/server.md#in-the-desktop-app).
+- **You have no token?** On your own server, HonkDB makes one for this computer through SSH. The form says so before you click. It ends after 90 days, and one click makes a new one.
+- **The web interface has the same connections.** `honk web-view` without a database, or **Use HonkDB in the browser** in the app, opens
+  [the start page](docs/web.md#your-saved-connections).
+- **The command has them too:** `honk connection add`, `list`, `open` and `remove`, and `saved:NAME` in the place of `ssh://HOST`. See
+  [Save a connection](docs/server.md#save-a-connection).
+- **Log in via cloud provider:** select your Google Cloud project and then your database. You need no address, no key and no token. Machines with HonkDB come first. See
+  [Log in via cloud provider](docs/server.md#log-in-via-cloud-provider). AWS and Azure work with SSH, or with your own command for a tunnel.
+- **Each database shows where it is:** Local, GCloud, AWS, Azure or Cloud, in the app, in the web interface and in `honk connection list`, which also has `--json`. See
+  [Where a database is](docs/server.md#where-a-database-is).
+- The tokens and passwords are in the keychain of macOS, the Credential Manager of Windows, or GNOME Keyring or KDE Wallet. A Linux without these has them in a
+  file that only you can read, without encryption, and the form says so.
+- The form goes step by step: first how you reach the database, then only the fields for it, then **Ready to connect**. While it connects, it shows each step
+  with its time.
+- The connections in the list of 0.4.0 still work, also through `~/.ssh/config`. The app asks for their token one last time.
+- **Windows has an installer** with the desktop app and the command. These work there now, as on macOS and Linux: cloud databases over SSH, `honk login`, the Web
+  view and `honk web`, live views, live frames, `--socket` and `honk content publish`. Most of their tests ran in Wine, and not on a real Windows
+  computer, so try them with sample data first. See [Windows](docs/install.md#windows).
+- The archives for Linux have the desktop app too.
+- **The desktop app has a [user agreement](AGREEMENT.txt).** You accept it one time: in the installer for Windows, and on macOS and Linux at the first start. HonkDB
+  comes as is, and you use it at your own risk. The license is still Apache 2.0.
 
 - Copy and paste work between the app and other programs, in each field. Before, a text from another program, such as a
   token, did not arrive, and a copied citation, link or password did not leave the app.

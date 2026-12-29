@@ -29,7 +29,6 @@ use crate::token::{hex, random};
 const MAX_HEAD: usize = 16 << 10;
 /// The answer of the server can have a little more than the rows.
 const MOST: usize = MAX_RESPONSE + (64 << 10);
-const CONNECT_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 /// It is longer than a query can take.
 const ANSWER_TIME: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 45 });
 /// A load is large, and it waits until earlier loads are done.
@@ -61,16 +60,13 @@ pub enum Call {
     },
     History,
     /// Finds notes of the memory.
-    #[cfg(unix)]
     Recall,
     /// Reads the website content.
-    #[cfg(unix)]
     Content,
     /// The limits of the server, and the rights of the token.
     Info,
     Schema,
     /// The triggers, scheduled actions and roles.
-    #[cfg(unix)]
     Rules,
     /// Many records in one transaction, as lines of JSON.
     Load {
@@ -85,17 +81,12 @@ pub enum Call {
         is_dry: bool,
     },
     /// The computer of a person joins with a one-time password. It has no token yet.
-    #[cfg(unix)]
     Join,
     /// A value to sign.
-    #[cfg(unix)]
     Sign,
     /// New keys for this computer.
-    #[cfg(unix)]
     Renew,
-    #[cfg(unix)]
     Users,
-    #[cfg(unix)]
     ChangeUsers,
     /// The two calls of [`Upstream::file`] and [`Upstream::save_file`].
     GetFile,
@@ -130,7 +121,6 @@ pub enum Replaces<'f> {
     /// The SHA-256 of the file that must be there.
     Hash(&'f str),
     /// Any file, or none.
-    #[cfg(unix)]
     Anything,
 }
 
@@ -142,27 +132,19 @@ impl Call {
             Self::Pattern => ("POST", "/v1/pattern"),
             Self::Write { .. } => ("POST", "/v1/write"),
             Self::History => ("POST", "/v1/history"),
-            #[cfg(unix)]
             Self::Recall => ("POST", "/v1/recall"),
-            #[cfg(unix)]
             Self::Content => ("POST", "/v1/content"),
             Self::Info => ("GET", "/v1/info"),
             Self::Schema => ("GET", "/v1/schema"),
-            #[cfg(unix)]
             Self::Rules => ("GET", "/v1/rules"),
             Self::Load { .. } => ("POST", "/v1/load"),
             Self::Export => ("POST", "/v1/export"),
             Self::Views => ("GET", "/v1/views"),
             Self::ChangeViews { .. } => ("POST", "/v1/views"),
-            #[cfg(unix)]
             Self::Join => ("POST", "/v1/join"),
-            #[cfg(unix)]
             Self::Sign => ("POST", "/v1/sign"),
-            #[cfg(unix)]
             Self::Renew => ("POST", "/v1/renew"),
-            #[cfg(unix)]
             Self::Users => ("GET", "/v1/users"),
-            #[cfg(unix)]
             Self::ChangeUsers => ("POST", "/v1/users"),
             // The place comes after these.
             Self::GetFile => ("GET", "/v1/file"),
@@ -172,7 +154,6 @@ impl Call {
 
     /// Nobody may send it two times on its own.
     pub fn is_write(self) -> bool {
-        #[cfg(unix)]
         if matches!(self, Self::Renew | Self::ChangeUsers) {
             return true;
         }
@@ -187,7 +168,6 @@ impl Call {
 
     /// The server can have saved something when its answer does not arrive.
     pub fn can_save(self) -> bool {
-        #[cfg(unix)]
         if self == Self::Renew {
             // The key ring knows how to find out.
             return false;
@@ -282,7 +262,6 @@ impl Upstream {
     }
 
     /// The same with the signature of a person, or without a token for [`Call::Join`].
-    #[cfg(unix)]
     pub async fn send_signed(
         &self,
         call: Call,
@@ -375,7 +354,7 @@ impl Upstream {
     }
 
     async fn connect(&self) -> Result<Stream> {
-        let stream = tokio::time::timeout(CONNECT_TIME, self.server.connect());
+        let stream = tokio::time::timeout(self.server.patience(), self.server.connect());
         stream.await.context("the database server does not answer")?
     }
 
@@ -400,7 +379,6 @@ impl Upstream {
                     more += &format!("{FILE_EXPECTED}: {hash}\r\n");
                 }
                 Replaces::Nothing => path += "&expected=null",
-                #[cfg(unix)]
                 Replaces::Anything => {}
             }
             kind = new.kind.unwrap_or(kind);

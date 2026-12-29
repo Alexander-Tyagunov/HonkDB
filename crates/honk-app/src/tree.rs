@@ -7,13 +7,14 @@ use eframe::egui::{
     UiBuilder, WidgetInfo, pos2, vec2,
 };
 use egui_phosphor::regular as icon;
+use honk_connections::Origin;
 
 use crate::data::Snapshot;
 use crate::grid::with_separators;
-use crate::label::Label;
+use crate::label::{Colored, Label};
 use crate::theme::{fade, icons, medium, palette};
 use crate::ui::{
-    CONTROL, HOVER, caption, end_of_line, focus_ring, icon_button, menu, nav, start_of_line,
+    CONTROL, HOVER, caption, ends_of_line, focus_ring, icon_button, menu, nav, start_of_line,
 };
 
 /// With more lines, the window builds only the ones on the screen. With fewer, a person can go through
@@ -42,7 +43,11 @@ pub struct Listed {
     pub label: Label,
     /// The complete path or address.
     pub place: String,
+    /// Where it is. The way of the connection says it, and not the person.
+    pub origin: Origin,
     pub is_cloud: bool,
+    /// The person gave its address, so it is not from the key ring.
+    pub can_edit: bool,
     pub state: State,
     pub is_expanded: bool,
     /// The collections of an open database that the window does not show. The view of the shown one has its own.
@@ -72,6 +77,8 @@ pub enum Pick {
     Close(u64),
     /// Asks for another name and color.
     Label(u64),
+    /// Shows a connection in its form.
+    Edit(u64),
     /// Takes it from the list. The database stays.
     Forget(u64),
     /// Shows the page that opens and creates databases.
@@ -89,7 +96,7 @@ pub fn sidebar<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
     // The buttons of the window are at the top left on macOS.
     let top = if cfg!(target_os = "macos") { 46 } else { 14 };
     let margin = Margin { left: 10, right: 10, top, bottom: 12 };
-    let panel = Panel::left("collections").default_size(220.0).size_range(190.0..=360.0);
+    let panel = Panel::left("collections").default_size(250.0).size_range(190.0..=360.0);
     let panel = panel.show_separator_line(false).frame(Frame::new().inner_margin(margin));
     let shown = panel.show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -107,11 +114,12 @@ impl Listed {
         }
     }
 
-    /// The place, and the word for the color.
+    /// The place, and the words for where it is and for the color.
     pub fn hint(&self) -> String {
+        let place = format!("{}\nWhere: {}", self.place, self.origin.name());
         match self.label.color {
-            Some(tint) => format!("{}\nColor: {}", self.place, tint.name().to_lowercase()),
-            None => self.place.clone(),
+            Some(tint) => format!("{place}\nColor: {}", tint.name().to_lowercase()),
+            None => place,
         }
     }
 }
@@ -209,13 +217,21 @@ impl Tree {
             room.max.x -= 16.0;
             painter.circle_filled(pos2(room.right() + 8.0, y), DOT, tint.color(p));
         }
+        let origin = database.origin.name();
+        ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(origin));
+        let font = FontId::proportional(11.0);
+        let origin =
+            painter.text(pos2(room.right() - 2.0, y), Align2::RIGHT_CENTER, origin, font, p.muted);
+        room.max.x = origin.left() - 6.0;
         let font = FontId::new(13.5, medium());
         let painter = painter.with_clip_rect(room);
         if !database.label.name.is_empty() {
             let line = start_of_line(&painter, name, font, ink, room.width());
             painter.galley(pos2(left, y - line.size().y / 2.0), line, ink);
         } else if database.is_cloud {
-            let line = end_of_line(&painter, name, &font, ink, room.width());
+            // The computer is the part that a person looks for. The hint has the user too.
+            let computer = name.rsplit('@').next().unwrap_or(name);
+            let line = ends_of_line(&painter, computer, &font, ink, room.width());
             painter.galley(pos2(left, y - line.size().y / 2.0), line, ink);
         } else {
             painter.text(pos2(left, y), Align2::LEFT_CENTER, name, font, ink);
@@ -269,6 +285,9 @@ impl Tree {
                 return nav(ui, icon::TAG, "Name and color", "", false)
                     .then_some(Pick::Label(database.key));
             }
+        }
+        if database.can_edit && nav(ui, icon::PENCIL_SIMPLE, "Edit connection", "", false) {
+            pick = Some(Pick::Edit(database.key));
         }
         if nav(ui, icon::TAG, "Name and color", "", false) {
             pick = Some(Pick::Label(database.key));

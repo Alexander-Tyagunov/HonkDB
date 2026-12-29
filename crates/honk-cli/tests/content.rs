@@ -1,12 +1,12 @@
 //! Website content with the real `honk` command: the folder with the files of the site.
 
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
 mod common;
 
 use std::collections::BTreeMap;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
@@ -62,7 +62,7 @@ fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
             if path.is_dir() {
                 open.push(path);
             } else {
-                let name = path.strip_prefix(folder).unwrap().to_str().unwrap().to_owned();
+                let name = path.strip_prefix(folder).unwrap().to_str().unwrap().replace('\\', "/");
                 all.insert(name, fs::read(&path).unwrap());
             }
         }
@@ -170,6 +170,7 @@ fn the_folder_is_the_published_site_and_a_second_run_writes_only_changes() {
     assert!(text.contains("1 documents with 2 blocks, and 2 versions"), "{text}");
 }
 
+#[cfg(unix)]
 #[test]
 fn the_command_follows_no_link_and_replaces_no_file_of_another_program() {
     let dir = directory("content-links");

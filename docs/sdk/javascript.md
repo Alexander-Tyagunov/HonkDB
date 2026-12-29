@@ -14,7 +14,7 @@ The client has its own repository, [honkdb-js](https://github.com/Alexander-Tyag
 examples.
 
 The client needs a server that has version 1 of the [API](../api/README.md) and sends the header
-`Honk-Request-Check` back. Use HonkDB 0.4.0 or later. The tests of the client ran with 0.4.0.
+`Honk-Request-Check` back. Use HonkDB 0.4.0 or later. The tests of the client ran with 0.4.1.
 
 ## Node.js version
 
@@ -42,6 +42,8 @@ node --version
   for the requests of many packages also the headers with the token.
 - The text of an error has no token. The client gives you the text of the server separately, and it can have names from
   your data. Do not write that text to a log.
+- A connection that you [saved in the app](../server.md#save-a-connection) or with `honk connection` is only for the programs of HonkDB. No SDK
+  reads it. Make a token of its own for each program, so that you can remove one without the others.
 
 ## The connection
 

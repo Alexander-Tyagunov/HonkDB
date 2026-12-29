@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use honk_connections::Origin;
+
 use crate::cited::with_codes;
 use crate::data::Database;
 use crate::known::Known;
@@ -60,7 +62,9 @@ impl Entry {
             name: self.name(false),
             label: self.label.clone(),
             place: self.place(),
+            origin: Origin::of(&self.known),
             is_cloud: matches!(self.known, Known::Cloud(_)),
+            can_edit: matches!(&self.known, Known::Cloud(place) if place.login.is_none()),
             state,
             is_expanded: self.is_expanded,
             snapshot,
@@ -82,7 +86,7 @@ impl Entry {
         let name = match &self.known {
             // Two people of the key ring can use one server.
             Known::Cloud(place) if with_folder && place.login.is_some() => place.shown(),
-            Known::Cloud(place) => place.host.clone(),
+            Known::Cloud(place) => place.computer().to_owned(),
             Known::File(path) => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 let name = name.strip_suffix(".honk").unwrap_or(&name);

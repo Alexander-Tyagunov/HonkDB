@@ -9,13 +9,11 @@ pub(crate) mod builds;
 pub(crate) mod chunks;
 mod clock;
 pub(crate) mod content;
-#[cfg_attr(not(unix), allow(dead_code, reason = "honk web-view does not work there"))]
 pub mod databases;
 mod entry;
 mod errors;
 pub mod files;
 mod guard;
-#[cfg_attr(not(unix), allow(dead_code, reason = "honk web-view does not work there"))]
 pub mod home;
 pub(crate) mod identity;
 mod lane;
@@ -39,7 +37,7 @@ pub(crate) mod route;
 pub(crate) mod secret;
 mod sessions;
 pub mod sizes;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub mod tests;
 mod throttle;
 pub mod transfer;
@@ -53,11 +51,9 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-#[cfg(unix)]
 use std::{io::BufRead, sync::mpsc::SyncSender, thread};
 
 use anyhow::{Result, bail};
-#[cfg(unix)]
 use {tokio::sync::oneshot, zeroize::Zeroizing};
 
 use crate::log;
@@ -74,14 +70,12 @@ use ports::Ports;
 use upload::Files;
 use upstream::Upstream;
 // For `honk web-view`.
-#[cfg(unix)]
 use {
     databases::Shown,
     home::{Home, Side, Way, link::Link},
 };
 
 /// How long the process of a database can work after its start page is gone.
-#[cfg(unix)]
 const END_TIME: Duration = Duration::from_secs(15);
 /// The time between two looks at the certificate files and at old sessions.
 const LOOK_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5000 });
@@ -170,7 +164,6 @@ fn make_app(
 }
 
 /// Refuses root, before anything opens a file or a port.
-#[cfg(unix)]
 pub fn refuse_root() -> Result<()> {
     user::check_start()
 }
@@ -178,7 +171,6 @@ pub fn refuse_root() -> Result<()> {
 /// The web app for `honk web-view`, on a port that the system selects. `show` gets the address when a
 /// browser can open it. `among` is the number of databases that the command opened, which share the memory.
 /// With `led`, the start page of the command signs people in, and its end stops this too.
-#[cfg(unix)]
 pub async fn run_here(
     accounts: Accounts,
     server: Server,
@@ -221,7 +213,6 @@ pub async fn run_here(
 }
 
 /// The connection to the start page, for one of several databases.
-#[cfg(unix)]
 pub struct Led {
     /// The one account of the database, and its password.
     pub name: String,
@@ -235,14 +226,12 @@ pub struct Led {
 }
 
 /// The start page of several databases, on a port that the system selects.
-#[cfg(unix)]
 pub struct StartPage {
     ports: Ports,
     pub home: Arc<Home>,
     pub address: String,
 }
 
-#[cfg(unix)]
 impl StartPage {
     pub fn open(name: &str, password: &str, shown: Vec<(Shown, Way)>) -> Result<(Self, Vec<Side>)> {
         let ports = Ports::open(0)?;
@@ -250,6 +239,15 @@ impl StartPage {
         let address = site.address();
         let (home, sides) = Home::new(site, name, password, shown, Clock::default());
         Ok((Self { ports, home, address }, sides))
+    }
+
+    /// The page with the connections that the person saved.
+    pub fn saving(name: &str, password: &str, saved: home::saved::Saved) -> Result<Self> {
+        let ports = Ports::open(0)?;
+        let site = Site::new(ports.port(), Some(&hex(&random::<16>()?)));
+        let address = site.address();
+        let home = Home::saving(site, name, password, Clock::default(), saved);
+        Ok(Self { ports, home, address })
     }
 
     pub async fn serve(self, stop: impl Future<Output = ()>) -> Result<()> {
@@ -264,10 +262,6 @@ impl StartPage {
 /// follows the rules SRV-11, SRV-14, SRV-16, SRV-17 and SRV-24, and the process that reads uploaded
 /// files runs in a sandbox of the system.
 fn check_listen(listen: SocketAddr) -> Result<()> {
-    if !cfg!(unix) {
-        // Another program could share the port there.
-        bail!("honk web works only on macOS and Linux");
-    }
     if !listen.ip().is_loopback() {
         bail!(
             "{listen} is open to other computers. honk web works only on this computer until \

@@ -109,7 +109,6 @@ pub async fn run<S: Service>(
 
 /// Answers the requests at a private socket. It returns only an error, after which the socket is gone.
 /// All connections end together with this future.
-#[cfg_attr(not(unix), allow(dead_code, reason = "only the frames use it"))]
 pub async fn run_socket<A, F>(socket: Socket, answer: A) -> Error
 where
     A: Fn(Request<Incoming>) -> F + Clone + Send + Sync + 'static,

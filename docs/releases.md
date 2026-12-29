@@ -9,8 +9,9 @@ A release has these files:
 | `honkdb-VERSION-macos-arm64.tar.gz` | the command `honk` and the app, for a Mac with an Apple processor |
 | `honkdb-VERSION-COMMIT-macos-arm64.dmg` | the same app and command, with the start of the commit in the name, to [install](install.md#mac-with-an-apple-processor) |
 | `honkdb_VERSION_arm64.deb`, `honkdb_VERSION_amd64.deb` | the command and a service, for [Ubuntu and Debian](install.md#ubuntu-and-debian) |
-| `honkdb-VERSION-linux-arm64.tar.gz`, `…-linux-amd64.tar.gz` | the command `honk`, for Linux with glibc 2.34 or later. Tried on Debian 12, Ubuntu 22.04 and Amazon Linux 2023 |
-| `honkdb-VERSION-windows-x86_64.zip` | the command `honk`, for [Windows](install.md#windows) on Intel and AMD |
+| `honkdb-VERSION-linux-arm64.tar.gz`, `…-linux-amd64.tar.gz` | the command `honk` and [the app](install.md#linux-without-a-package), for Linux with glibc 2.34 or later. The command was tried on Debian 12, Ubuntu 22.04 and Amazon Linux 2023 |
+| `honkdb-VERSION-windows-x86_64-setup.exe` | the installer for [Windows](install.md#windows) on Intel and AMD, with the command `honk` and the app |
+| `honkdb-VERSION-windows-x86_64.zip` | the same two programs without an installer |
 | `honkdb-VERSION-parts.cdx.json` | all libraries in the programs, with their versions, licenses and checksums (CycloneDX) |
 | `BUILD.txt` | the commit, the compilers and the checksum of each program |
 | `SHA256SUMS` | the checksum of each file above |
@@ -41,8 +42,10 @@ Nothing here publishes a file. It needs a Mac with an Apple processor, Docker, a
 3. Run `scripts/check-all.sh all`, and the fuzzing with `FUZZ_SECONDS=600`. Its test `old_releases` opens the files of each earlier release.
    If one does not open with all its data, do not release. Run all of this on your own computer or on a machine in a cloud: nothing runs the tests on GitHub.
 4. Run `scripts/release.sh build`. The files are in `target/release-VERSION`. On several computers, `ONLY=linux-amd64` or another part makes some of the
-   files. Then `scripts/release.sh join FOLDER...` makes one release from the folders. The file for [Windows](install.md#windows) goes into a release only when
-   `cargo test --workspace --exclude honk-app --locked` passed on a computer with Windows, on the same commit.
+   files. Then `scripts/release.sh join FOLDER...` makes one release from the folders. `ONLY=windows` needs Linux with
+   MinGW-w64 and [NSIS](https://nsis.sourceforge.io) 3.12 or later, and makes the programs, the archive and the installer. Test them with Wine: `packaging/windows/test-installer.sh`, and the tests with
+   `cargo test --target x86_64-pc-windows-gnu`. Say in [install.md](install.md#windows) and in the text of the release what ran on a real computer with Windows.
+   `packaging/windows/try.ps1` tests an installed version there.
 5. When there is a key, run `scripts/release.sh sign KEY`, and then `scripts/release.sh verify target/release-VERSION release-signers`.
 6. After the release is public, write its commit and the checksums of the two archives for Linux into `packaging/docker/release.sha256`, and its version into
    `packaging/docker/compose.yaml` and [the guide for Docker](docker.md). Then `packaging/docker/load-release.sh` loads these files, `packaging/docker/build.sh` makes the image, and

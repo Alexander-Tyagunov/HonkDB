@@ -13,6 +13,9 @@ use serde::de::DeserializeOwned;
 
 /// How long a command waits for another one that changes the same file.
 const LOCK_TIME: Duration = Duration::from_secs(10);
+/// How long a change waits for a program that reads the old file.
+#[cfg(windows)]
+const READ_TIME: Duration = Duration::from_secs(3);
 
 /// The path of a file beside another one, for example `DB.users`.
 pub fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -89,7 +92,7 @@ fn replace_for<T: Serialize>(
         change(&mut file)?;
         out.write_all(&serde_json::to_vec_pretty(&file)?)?;
         out.sync_all()?;
-        fs::rename(&new, path)?;
+        put(&new, path)?;
         // After a power cut, something that was removed must not come back.
         Ok(sync_parent(path)?)
     })();
@@ -98,6 +101,25 @@ fn replace_for<T: Serialize>(
         let _ = fs::remove_file(&new);
     }
     result
+}
+
+/// Puts the new file in the place of the old one, in one step.
+pub fn put(new: &Path, path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        // Some disks refuse this while another program reads the old file, for example a server or
+        // the search for viruses. A reader needs only a moment.
+        let end = Instant::now() + READ_TIME;
+        while let Err(error) = fs::rename(new, path) {
+            if error.kind() != io::ErrorKind::PermissionDenied || Instant::now() > end {
+                return Err(error);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    fs::rename(new, path)
 }
 
 /// Gives an open file of root to the owner of the database. Other people cannot give files away, and

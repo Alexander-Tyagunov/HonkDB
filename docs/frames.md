@@ -4,7 +4,7 @@ A live frame is one chart in the page of a website. It reads new numbers again a
 view. `honk frames` is a program of its own for these charts. It is off until you start it.
 
 **Live frames work only on this computer.** The program has no option for another address, so the reader, the website
-and the database are on the same computer. It works on macOS and Linux, and not on Windows. To give a chart to somebody
+and the database are on the same computer. To give a chart to somebody
 else, export it as a web page or as a picture. To keep a chart up to date for other people, use
 [live views](live-views.md).
 
@@ -153,6 +153,49 @@ http.createServer(async (request, response) => {
 ```
 
 With `--port` or `--folder`, change the port or the folder in the example too.
+
+### The example on Windows
+
+Windows has no socket with rights, so `honk frames` uses [a port with a secret](server.md#a-socket-on-windows) there. Both sides show that they know the
+secret before the first request. Add this to the example:
+
+```js
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { realpathSync } from "node:fs";
+import net from "node:net";
+
+function connect(folder, done) {
+  const full = "\\\\?\\" + realpathSync.native(folder);
+  const name = `socket-${createHash("sha256").update(full).digest("hex")}.json`;
+  const { port, secret } = JSON.parse(readFileSync(join(process.env.LOCALAPPDATA, "HonkDB", name), "utf8"));
+  const mine = randomBytes(32);
+  const prove = (side, server) =>
+    createHmac("sha256", Buffer.from(secret, "hex")).update(`honk-socket-1 ${side}`).update(mine).update(server).digest();
+  const stream = net.connect(port, "127.0.0.1", () => stream.write(mine));
+  let got = Buffer.alloc(0);
+  const read = (part) => {
+    got = Buffer.concat([got, part]);
+    if (got.length < 64) return;
+    stream.off("data", read).off("error", done);
+    const server = got.subarray(0, 32);
+    // Another program can have the port. It must not get the key.
+    if (got.length > 64 || !timingSafeEqual(got.subarray(32), prove("server", server))) {
+      stream.destroy();
+      return done(new Error("another program answers in the place of honk"));
+    }
+    stream.write(prove("client", server));
+    done(null, stream);
+  };
+  stream.on("data", read).on("error", done);
+}
+```
+
+Then replace the line with `socketPath` in the request by these two:
+
+```js
+      createConnection: (_, done) => { connect(join(homedir(), ".honk", "frames"), done); },
+      path: "/pass", method: "POST", timeout: 5000,
+```
 
 Open the website with exactly the address that you published, here `http://localhost:3000`. No other website can show
 the frame.

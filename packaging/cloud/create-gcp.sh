@@ -169,7 +169,8 @@ if new machine; then
         --image-family=debian-12-arm64 --image-project=debian-cloud \
         --boot-disk-type=hyperdisk-balanced --boot-disk-size=10GB "${disk[@]}" \
         --service-account="$account" --scopes=cloud-platform --metadata=block-project-ssh-keys=TRUE \
-        --shielded-secure-boot --shielded-vtpm --shielded-integrity-monitoring --description="$mark"; then
+        --shielded-secure-boot --shielded-vtpm --shielded-integrity-monitoring \
+        --labels=honkdb=server --description="$mark"; then
         echo "When Google has no free machine in $zone, use another zone, for example --zone $region-b or $region-c." >&2
         stopped
     fi

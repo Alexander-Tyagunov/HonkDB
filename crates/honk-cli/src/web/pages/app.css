@@ -127,6 +127,30 @@ form.sign-in button { justify-content: center; margin-top: 4px; }
 .home-list ~ #sign-out { justify-self: center; margin-top: 8px; background: none; color: var(--muted); }
 .gate > div > button { justify-content: center; }
 .home-list li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 12px; }
+/* The saved connections, and the form for one of them. */
+.gate > div:has(.saved), .gate > div:has(form.connection), .gate > div:has(#secret) { width: min(560px, 100%); }
+.saved .names { display: grid; min-width: 0; }
+.saved small { color: var(--muted); font-size: 12px; font-weight: 400; }
+.saved .count.open { color: var(--live); }
+.saved .more { display: flex; gap: 4px; }
+.home-list.saved .more button { width: auto; padding: 6px 8px; background: none; }
+.saved [data-color] { box-shadow: inset 4px 0 var(--dot); }
+:is(.saved, .colors) [data-color=red] { --dot: var(--s3); }
+:is(.saved, .colors) [data-color=amber] { --dot: var(--s1); }
+:is(.saved, .colors) [data-color=green] { --dot: var(--s2); }
+:is(.saved, .colors) [data-color=blue] { --dot: var(--s0); }
+:is(.saved, .colors) [data-color=violet] { --dot: var(--s4); }
+:is(.saved, .colors) [data-color=pink] { --dot: var(--s5); }
+.connection .field { display: grid; gap: 4px; min-width: 0; }
+.connection label:not(.check), .connection .hint { color: var(--muted); }
+.connection .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
+.connection .pair:has(#port, #ssh-port) { grid-template-columns: 1fr 90px; }
+/* What comes next and its button stay in the window, also in a low one. */
+.connection footer { position: sticky; bottom: 0; flex-wrap: wrap; padding: 12px 0; background: var(--base); }
+.connection footer a { margin-right: auto; align-self: center; }
+#choose-token { justify-self: start; }
+.gate #error.long { max-height: 40vh; overflow: auto; white-space: pre-wrap; }
+a.button { padding: 8px 14px; border-radius: 8px; background: var(--press); color: var(--on-press); font-weight: 500; text-align: center; text-decoration: none; }
 /* The users of a database, on the start page. */
 .gate > :is(div, form):has(.users), .gate > div:has(form.users) { width: min(560px, 100%); }
 .users { display: grid; gap: 12px; }
@@ -140,6 +164,44 @@ form.sign-in button { justify-content: center; margin-top: 4px; }
 .some .line select { width: auto; flex: none; }
 .users .check { display: flex; gap: 8px; }
 .users .check input { width: auto; flex: none; }
+/* The steps of the form, and the parts of a connection on its way. A long name gets more lines. */
+.gate > div:has(#steps) { width: min(420px, 100%); }
+.connection { overflow-wrap: anywhere; }
+.connection #back { justify-self: start; padding: 0; }
+.connection .choice { display: grid; gap: 2px; width: 100%; padding: 12px 14px; background: var(--quiet); text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.connection .choice:hover { background: var(--lit); }
+.connection small { color: var(--muted); font-size: 13px; font-weight: 400; }
+.connection .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.connection summary { cursor: pointer; font-weight: 550; }
+.connection details > .part { margin-top: 12px; }
+.connection .problem:not([hidden]) { display: block; }
+.origin { flex: none; margin-left: auto; padding: 1px 6px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); font-size: 11px; font-weight: 400; white-space: nowrap; }
+.home-list .origin + .count, .side .origin + .count { margin-left: 8px; }
+.connection .step { padding: 0 0 0 40px; }
+.machines { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 40vh; overflow: auto; }
+.chosen { display: grid; grid-template-columns: 1fr auto; justify-items: start; gap: 2px 12px; padding: 12px 14px 12px 40px; border: 1px solid var(--line); border-radius: 8px; }
+.colors { display: flex; gap: 8px; margin: 0; padding: 0; border: 0; }
+.colors legend { margin-bottom: 6px; padding: 0; color: var(--muted); }
+.colors input { appearance: none; flex: none; width: 24px; height: 24px; margin: 0; padding: 0; border: 1px solid var(--muted); border-radius: 50%; background: none; cursor: pointer; }
+.colors [data-color] { border-color: transparent; background: var(--dot); }
+.colors input:checked { outline: 2px solid var(--ink); outline-offset: 2px; }
+.colors input:focus-visible { outline: 2px solid var(--live); outline-offset: 2px; }
+.gate .problem details { width: 100%; }
+#changes:empty { display: none; }
+#changes ul, ul#changes { margin: 0; padding-left: 18px; display: grid; gap: 6px; list-style: disc; color: var(--muted); }
+#next { flex: 1 0 100%; font-size: 15px; font-weight: 550; }
+#next:not(.ready) { color: var(--muted); }
+#steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+#steps li { color: var(--muted); }
+#steps small { margin-left: 8px; }
+#steps .waiting { color: var(--ink); }
+#steps li, #next.ready, .waiting { position: relative; padding-left: 28px; }
+.chosen { position: relative; }
+.chosen::before, .ready::before { content: "✓"; position: absolute; left: 4px; color: var(--live); font-weight: 700; }
+.chosen::before { left: 14px; top: 12px; }
+.chosen > :is(b, small) { grid-column: 1; }
+.chosen > button { grid-column: 2; grid-row: 1 / span 3; align-self: start; padding: 4px 0; }
+.waiting::before { content: ""; position: absolute; left: 2px; top: 3px; width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--ink); border-radius: 50%; animation: turn 0.9s linear infinite; }
 .user-list { display: grid; gap: 6px; max-height: 60vh; overflow: auto; }
 .user-list details { padding: 10px 14px; border-radius: 8px; background: var(--quiet); overflow-wrap: anywhere; }
 .user-list summary { cursor: pointer; }
@@ -673,6 +735,7 @@ dialog.wide dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; 
 .help-text th { color: var(--muted); font-size: 12.5px; font-weight: 600; }
 .examples a { color: var(--live); }
 
+@keyframes turn { to { rotate: 1turn; } }
 @keyframes grow { from { transform: scaleY(0); } }
 @keyframes grow-wide { from { transform: scaleX(0); } }
 @keyframes appear { from { opacity: 0; } }

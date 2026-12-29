@@ -11,7 +11,6 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "until 2027-03-31. zvariant: no known defect, Linux accessibility of egui" },
     { id = "RUSTSEC-2026-0371", reason = "until 2027-03-31. zbus_names: no known defect, Linux accessibility of egui" },
     { id = "RUSTSEC-2026-0372", reason = "until 2027-03-31. zvariant_derive: no known defect, as zvariant" },
-    { id = "RUSTSEC-2026-0724", reason = "until 2027-03-31. zbus: a local program can cut the Linux app off from the screen reader, and reaches no data. accesskit_unix needs zbus 5" },
 ]
 
 [licenses]
@@ -22,6 +21,8 @@ allow = [
     "BSD-2-Clause",
     "BSD-3-Clause",
     "BSL-1.0",
+    # The list of the public web authorities, in webpki-roots.
+    "CDLA-Permissive-2.0",
     "ISC",
     "MIT",
     "OFL-1.1",

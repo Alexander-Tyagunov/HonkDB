@@ -62,10 +62,10 @@ const addresses = (page) => page.run(async () =>
 async function change(page, at) {
   await until(async () => (await listed(page)).length > at, "the list");
   await page.click(`.databases li:nth-child(${at + 1}) button`);
-  await until(async () => (await page.text(".databases .here").catch(() => "")) === NAMES[at], NAMES[at]);
+  await until(async () => (await page.text(".databases .here").catch(() => "")) === `${NAMES[at]} Local`, NAMES[at]);
 }
 
-const listed = (page) => page.run(() => [...document.querySelectorAll(".databases li")].map((one) => one.textContent));
+const listed = (page) => page.run(() => [...document.querySelectorAll(".databases li")].map((one) => one.textContent.replace(/ Local/, "")));
 
 /** Writes into the database of this page. */
 const insert = (page, name) => page.run(async (name) => {
@@ -82,12 +82,12 @@ test("one sign-in opens each database, and a change stays in its own one", async
   assert.deepEqual([ok, databases], [true, NAMES]);
   const page = await enter(program.found);
   assert.equal(await page.run(() => location.href), link);
-  assert.deepEqual(await page.run(() => [...document.querySelectorAll(".home-list li button:first-child")].map((one) => one.textContent)), NAMES);
+  assert.deepEqual(await page.run(() => [...document.querySelectorAll(".home-list li button:first-child")].map((one) => one.textContent)), NAMES.map((name) => `${name} Local`));
 
   const shopPage = await select(page, 0);
   await until(async () => (await listed(page)).length === 3, "the list");
   assert.deepEqual(await listed(page), NAMES);
-  assert.equal(await page.text(".databases .here"), NAMES[0]);
+  assert.equal(await page.text(".databases .here"), `${NAMES[0]} Local`);
   assert.equal(await page.run(() => document.title), `${NAMES[0]} - HonkDB`);
   await insert(page, "Only in the shop");
   const all = await addresses(page);

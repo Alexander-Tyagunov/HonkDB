@@ -107,9 +107,6 @@ impl CommandMenu {
         let mut entries = find(catalog, open, databases, &text, is_motion_reduced(ctx));
         entries
             .retain(|entry| has_file || !entry.command.as_ref().is_some_and(Command::needs_file));
-        if has_file && cfg!(windows) {
-            entries.retain(|entry| !matches!(entry.command, Some(Command::Go(View::LiveViews))));
-        }
         self.selected = self.selected.min(entries.len().saturating_sub(1));
         let mut chosen = None;
         ctx.input_mut(|i| {

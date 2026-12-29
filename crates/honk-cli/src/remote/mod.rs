@@ -4,7 +4,7 @@
 //! 1. [`address`] reads the address, and [`host`] the one of `ssh://HOST`. Its parts become arguments of a
 //!    program.
 //! 2. For another computer, [`tunnel`] starts `ssh`, which connects a private socket here with the port of
-//!    the server there.
+//!    the server there. On Windows, each connection has a `ssh` of its own, see `pipe.rs`.
 //! 3. [`client`] asks for a token and sends the requests of a command. The token decides what a person
 //!    can read, as for each client of the server.
 //! 4. [`link`] does the same for the desktop app, which has no code for a network.
@@ -12,26 +12,32 @@
 //! The commands that change data use a [`crate::target::Target`], which sends the same changes to a file
 //! here or to the server.
 
+pub mod access;
 pub mod address;
-#[cfg(unix)]
+pub mod asks;
 pub mod client;
-#[cfg(unix)]
 pub mod commands;
 pub mod host;
-#[cfg(unix)]
 pub mod import;
-#[cfg(unix)]
 mod lines;
-#[cfg(unix)]
 pub mod link;
+pub mod options;
+#[cfg(any(windows, test))]
+pub mod pipe;
+pub mod reach;
+#[cfg(any(windows, test))]
+pub mod rights;
+pub mod saved;
 #[cfg(unix)]
+pub mod tunnel;
+#[cfg(windows)]
+#[path = "tunnel_windows.rs"]
 pub mod tunnel;
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-#[cfg(unix)]
 use anyhow::Context;
 use anyhow::{Result, bail};
 use clap::builder::{PathBufValueParser, TypedValueParser};
@@ -61,7 +67,6 @@ pub struct RemoteArgs {
 }
 
 /// Where a server is, and how to know it.
-#[cfg_attr(not(unix), allow(dead_code, reason = "an address does not work there"))]
 pub struct Place {
     pub address: Address,
     /// The port of the server on its computer. A socket has none.
@@ -74,14 +79,13 @@ pub struct Place {
     pub signs: bool,
 }
 
-#[cfg(unix)]
 impl Place {
     /// How the key ring calls this server. Each address of one server is another entry.
     pub fn id(&self) -> Result<String> {
         Ok(match &self.address {
             Address::Ssh(_) => format!("{} port {}", self.address, self.port),
             Address::Socket(folder) => Address::Socket(std::path::absolute(folder)?).to_string(),
-            Address::Here(_) => self.address.to_string(),
+            Address::Here(_) | Address::Saved(_) => self.address.to_string(),
         })
     }
 
@@ -99,13 +103,16 @@ impl Place {
 }
 
 impl RemoteArgs {
-    #[cfg(unix)]
+    /// The options for a server of the list of the desktop app.
+    pub fn of(login: Option<String>, server_cert: Option<PathBuf>, port: Option<u16>) -> Self {
+        Self { token_file: None, login, server_cert, server_port: port }
+    }
+
     pub fn has_token(&self) -> bool {
         self.token_file.is_some()
     }
 
     /// The same options for another start of this program.
-    #[cfg(unix)]
     pub fn again(&self) -> Vec<std::ffi::OsString> {
         let mut args = Vec::new();
         for (name, file) in
@@ -140,6 +147,12 @@ impl RemoteArgs {
         if login.is_some() && (self.login.is_some() || self.token_file.is_some()) {
             bail!("the address has the user already, so leave out --login and --token-file");
         }
+        if let Address::Saved(name) = &address {
+            if !self.again().is_empty() {
+                bail!("a saved connection has its own token, user, certificate and port");
+            }
+            return saved::place(name).map(Some);
+        }
         let port = match &address {
             Address::Ssh(_) => self.server_port.unwrap_or(PORT),
             _ if self.server_port.is_some() => {
@@ -154,6 +167,7 @@ impl RemoteArgs {
             }
             Address::Here(here) if !here.has_tls && self.login.is_some() => bail!(NO_PROOF),
             Address::Here(here) => here.port,
+            Address::Saved(_) => unreachable!("it has its own port"),
         };
         Ok(Some(Place {
             address,
@@ -173,9 +187,8 @@ impl RemoteArgs {
 
 impl Place {
     /// For the programs that need the connection of `ssh`.
-    #[cfg(unix)]
     pub fn needs_ssh(&self) -> Result<()> {
-        if !matches!(self.address, Address::Ssh(_)) {
+        if !matches!(self.address, Address::Ssh(_) | Address::Saved(_)) {
             bail!(
                 "this needs the file, ssh://HOST, or a server that this computer joined with honk login \
                  add. For other people, `honk web` gives a web page"
@@ -186,7 +199,6 @@ impl Place {
 }
 
 /// What a command wants from the server.
-#[cfg_attr(not(unix), allow(dead_code, reason = "an address does not work there"))]
 pub enum Task<'t> {
     Describe,
     History(Request),
@@ -203,7 +215,6 @@ pub enum Task<'t> {
     Export(Export<'t>),
 }
 
-#[cfg_attr(not(unix), allow(dead_code, reason = "an address does not work there"))]
 pub struct Export<'t> {
     pub query: &'t str,
     pub kind: FileKind,
@@ -214,14 +225,8 @@ pub struct Export<'t> {
     pub create: fn(&Path) -> Result<File>,
 }
 
-#[cfg(unix)]
 pub fn run(place: Place, task: Task<'_>) -> Result<ExitCode> {
     commands::run(place, task)
-}
-
-#[cfg(not(unix))]
-pub fn run(_: Place, _: Task<'_>) -> Result<ExitCode> {
-    bail!("the address of a server works only on macOS and Linux");
 }
 
 /// For the commands that need the file of the database.

@@ -13,7 +13,7 @@ use honk_core::{
 };
 use serde_json::{Value as Json, json};
 
-use super::link::shown;
+use crate::connections::shown;
 
 type Read<T> = Result<T, Error>;
 

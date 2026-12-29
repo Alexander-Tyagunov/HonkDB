@@ -3,13 +3,7 @@
 use anyhow::{Result, bail};
 use zeroize::Zeroizing;
 
-#[cfg(not(unix))]
-pub fn new_password() -> Result<Zeroizing<String>> {
-    bail!("use --from FILE, or --from - for the standard input")
-}
-
 /// Asks two times for the same password.
-#[cfg(unix)]
 pub fn new_password() -> Result<Zeroizing<String>> {
     let texts = ["Password", "The same password again"];
     let [first, second] = hidden(texts, "Use --from FILE, or --from - for the standard input")?;
@@ -20,10 +14,29 @@ pub fn new_password() -> Result<Zeroizing<String>> {
 }
 
 /// Asks for one secret text. `other` tells how to give it without a terminal.
-#[cfg(unix)]
 pub fn secret(text: &str, other: &str) -> Result<Zeroizing<String>> {
     let [text] = hidden([text], other)?;
     Ok(text)
+}
+
+/// The same for a process whose standard input belongs to another process, see [`crate::web_view`].
+#[cfg(windows)]
+pub fn secret_at_terminal(text: &str, other: &str) -> Result<Zeroizing<String>> {
+    if !crate::console::has_terminal() {
+        bail!("there is no terminal. {other}");
+    }
+    let [text] = windows::ask([text])?;
+    Ok(text)
+}
+
+#[cfg(windows)]
+fn hidden<const N: usize>(texts: [&str; N], other: &str) -> Result<[Zeroizing<String>; N]> {
+    use std::io::{self, IsTerminal};
+
+    if !io::stdin().is_terminal() {
+        bail!("there is no terminal. {other}");
+    }
+    windows::ask(texts)
 }
 
 /// The same for a process whose standard input belongs to another process, see [`crate::web_view`].
@@ -65,6 +78,69 @@ fn ask<const N: usize>(from: std::fs::File, texts: [&str; N]) -> Result<[Zeroizi
         }
         Ok(lines)
     })
+}
+
+/// The line editor of the shell shows a star for each character. It can leave copies of the text in the memory
+/// of this process.
+#[cfg(windows)]
+mod windows {
+    use std::borrow::Cow;
+
+    use anyhow::{Result, bail};
+    use rustyline::completion::Completer;
+    use rustyline::error::ReadlineError;
+    use rustyline::highlight::{CmdKind, Highlighter};
+    use rustyline::hint::Hinter;
+    use rustyline::history::DefaultHistory;
+    use rustyline::validate::Validator;
+    use rustyline::{Behavior, ColorMode, Config, Editor, Helper};
+    use zeroize::Zeroizing;
+
+    struct Stars;
+
+    impl Completer for Stars {
+        type Candidate = String;
+    }
+
+    impl Hinter for Stars {
+        type Hint = String;
+    }
+
+    impl Validator for Stars {}
+
+    impl Helper for Stars {}
+
+    impl Highlighter for Stars {
+        fn highlight<'l>(&self, line: &'l str, _: usize) -> Cow<'l, str> {
+            "*".repeat(line.chars().count()).into()
+        }
+
+        fn highlight_char(&self, _: &str, _: usize, _: CmdKind) -> bool {
+            true
+        }
+    }
+
+    pub fn ask<const N: usize>(texts: [&str; N]) -> Result<[Zeroizing<String>; N]> {
+        let config = Config::builder()
+            .auto_add_history(false)
+            .color_mode(ColorMode::Forced)
+            // Not the standard input, which can belong to another program.
+            .behavior(Behavior::PreferTerm)
+            .build();
+        let mut editor = Editor::<Stars, DefaultHistory>::with_config(config)?;
+        editor.set_helper(Some(Stars));
+        let mut lines = std::array::from_fn(|_| Zeroizing::new(String::new()));
+        for (text, line) in texts.iter().zip(&mut lines) {
+            match editor.readline(&format!("{text}: ")) {
+                Ok(text) => *line = Zeroizing::new(text),
+                Err(ReadlineError::Interrupted | ReadlineError::Eof) => {
+                    bail!("stopped, nothing changed")
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(lines)
+    }
 }
 
 #[cfg(unix)]

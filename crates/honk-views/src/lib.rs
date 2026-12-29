@@ -15,32 +15,27 @@
 //!
 //! `honk serve` and the desktop app use this crate, so both make the same pages.
 
+#[cfg(any(windows, test))]
+pub mod explorer;
 pub mod files;
 mod id;
-#[cfg(unix)]
 mod list;
-#[cfg(unix)]
 mod maker;
-#[cfg(unix)]
 mod reading;
 mod settings;
-#[cfg(unix)]
 mod shelf;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "../../test_dir.rs"]
 mod test_dir;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;
 mod view;
 mod website;
 
 pub use id::{Id, hex, is_hex, random};
-#[cfg(unix)]
 pub use list::Views;
-#[cfg(unix)]
 pub use maker::{CanPublish, Event, Log, Maker, Options, Running, folder, has_views};
 pub use settings::Settings;
-#[cfg(unix)]
 pub use shelf::{Label, Shelf};
 pub use view::{
     Act, Confirmed, Draft, EVERY, Listed, Listing, MAX_VIEWS, Preview, Publish, RECOMMENDED_DAYS,

@@ -44,12 +44,17 @@ mod knowledge;
 mod labels;
 mod language;
 mod large;
+mod license;
 #[cfg(unix)]
 mod live;
+#[cfg(unix)]
+mod person;
 #[cfg(unix)]
 mod remote;
 mod rename;
 mod system;
+#[cfg(unix)]
+mod tunnel;
 mod values;
 #[cfg(unix)]
 mod web_view;
@@ -185,6 +190,8 @@ impl Shop {
     }
 }
 
+/// The field for the free name of a database.
+const NAME: &str = "Name (shown only in this app)";
 /// The pictures that the documents show. The other ones are only for a look at the app.
 const IN_DOCUMENTS: [&str; 6] =
     ["blocks.png", "charts.png", "export.png", "import.png", "query.png", "records.png"];
@@ -1106,7 +1113,8 @@ fn the_charts_say_what_caused_a_change() {
     let mut shop = Shop::new("causes");
     shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
     shop.click("Charts");
-    assert!(shop.has(" of the rise in ") || shop.has(" of the fall in "), "no cause");
+    // The example data ends today, so the last month and its largest group change with the date.
+    assert!(shop.has(" the rise in ") || shop.has(" the fall in "), "no cause");
     assert!(shop.has("The top 20% of customers make "), "no share");
     if let Some(folder) = std::env::var_os("HONK_PICTURES").map(PathBuf::from) {
         for i in 0..3 {

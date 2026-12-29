@@ -70,8 +70,12 @@ async fn each_person_gets_the_list_only_after_the_sign_in() {
     let list = async || web.call(&anna, "/api/databases", &json!({})).await.json();
     assert_eq!(list().await, json!({ "here": 0, "databases": [] }));
     let all = [
-        Shown { name: "shop".into(), address: Some(format!("{}/", web.origin())) },
-        Shown { name: "office".into(), address: None },
+        Shown {
+            name: "shop".into(),
+            origin: honk_connections::Origin::Local,
+            address: Some(format!("{}/", web.origin())),
+        },
+        Shown { name: "office".into(), origin: honk_connections::Origin::Cloud, address: None },
     ];
     web.app.databases.set(List { here: 0, databases: all.to_vec() });
     assert_eq!(list().await, json!({ "here": 0, "databases": all }));

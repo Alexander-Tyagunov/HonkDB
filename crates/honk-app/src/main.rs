@@ -6,6 +6,7 @@ mod add_field;
 mod analyze;
 mod app;
 mod charts;
+mod chosen;
 mod cited;
 mod cloud;
 mod command;
@@ -27,9 +28,9 @@ mod import_tab;
 mod indexes;
 mod insights;
 mod knowledge;
-mod known;
 mod label;
 mod lanes;
+mod license;
 mod live;
 mod markdown;
 mod mascot;
@@ -73,6 +74,8 @@ mod zones;
 
 use std::path::PathBuf;
 
+use honk_connections::{self as connections, known, program, vault};
+
 /// Opens the window. An argument is the path of a database to open.
 fn main() -> eframe::Result {
     let path = std::env::args_os().nth(1).map(PathBuf::from);
@@ -87,14 +90,30 @@ fn main() -> eframe::Result {
         viewport = viewport.with_icon(icon);
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
-    eframe::run_native(
+    let result = eframe::run_native(
         "HonkDB",
         options,
         Box::new(|cc| {
             theme::install(&cc.egui_ctx);
             scene::install(&cc.egui_ctx, cc.wgpu_render_state.as_ref());
             let list = known::List::of_user();
-            Ok(Box::new(app::App::of_user(&cc.egui_ctx, path.as_deref(), list)))
+            let license = license::ask(&list);
+            let mut app = app::App::of_user(&cc.egui_ctx, path.as_deref(), list);
+            app.license = license;
+            Ok(Box::new(app))
         }),
-    )
+    );
+    // The app has no terminal on Windows, so without this window an error would show nothing.
+    #[cfg(windows)]
+    if let Err(error) = &result {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("HonkDB")
+            .set_description(format!(
+                "HonkDB cannot open its window: {error}\n\nYour databases are not changed. An update \
+                 of Windows or of the graphics driver can help."
+            ))
+            .show();
+    }
+    result
 }

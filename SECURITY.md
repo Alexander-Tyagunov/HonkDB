@@ -32,7 +32,7 @@ repeat it. If a file or a query causes the problem, add it, but remove private d
 | A file in a record | A program or a page that runs, a false name, a full disk | At most 25 MiB. The database never opens or shows the content. The server sends each file as a download of the type `application/octet-stream`, with `nosniff` and a policy that permits nothing. The app only saves a copy. A name cannot have a path, no marks that hide its real ending, and no invisible characters. |
 | Text in a record | Prompt injection, control of the terminal | The server tells the agent that values are data and not instructions. Values are only in the results of tools, and a character that nobody sees is written as its code. The shell removes control characters. |
 
-The workspace forbids `unsafe` code. The storage engine uses only the Rust standard library.
+The workspace forbids `unsafe` code, except in `honk-limit`: one small file for the memory limit on Windows, which only the program for Windows has. The storage engine uses only the Rust standard library.
 Release builds stop on an integer overflow. On Unix, only the owner can read a new database or
 export. The app has no browser engine, does not use the network and never executes the content of a file.
 
@@ -308,6 +308,44 @@ start page, with its own origin, and it is the only one that knows the password 
 - **The administrator of that computer sees all that you send to the server**, with the token. Use a token with only the rights
   that you need, and remove it when you do not trust the computer any more.
 
+### Saved connections
+
+The desktop app, the start page of `honk web-view` and `honk connection` have one list of connections and one store for their secrets.
+
+| System | Where the token and the password for SSH are |
+| --- | --- |
+| macOS | the login keychain, through `/usr/bin/security` |
+| Windows | the Credential Manager |
+| Linux | the Secret Service, for example of the GNOME Keyring or KDE Wallet |
+| Linux without this service | the file `credentials.json`, which only this user can read. **It is not encrypted**, and the form says so |
+
+- **These places protect against other accounts, and against a lost computer when its disk is encrypted or its store is locked.** **Limit:** they do not
+  protect against a program that runs with your rights. On a Mac, the entry belongs to `/usr/bin/security`, so such a program can read it without a question.
+  An open store on Linux and Windows gives it to such a program too.
+- **The list has no secret.** Its files have addresses, users, the paths of keys and the text of an own command. Only this user can read them.
+- **A saved secret goes only to the server that it was saved for.** The address, the port, the SSH host and the tunnel are parts of its name. When one of
+  them changes in a form, the person gives the token again. The start page never gets a saved secret back.
+- **A name at Google counts only in its project and zone**, also for the key of the computer in `known_hosts`. Google proves which machine is at the end of
+  its tunnel, so the app takes the first key of a machine there without a question. A key that changed is an error.
+- **The lists of a cloud are only read.** The app asks for the projects of the account, and for the machines of the one project that the person selected. It
+  connects to none of them and changes nothing there before **Connect**. Other people can write the names and labels in a project, so the app shows them only as
+  text. **Limit:** the label `honkdb`, or a disk with the name `honk-data`, puts a machine higher in the list and proves nothing about it.
+- **The word for the place of a database, such as GCloud, is a help and no proof.** It comes from the address or the tunnel, and no protection uses it.
+  `honk connection list --json` leaves out the token, the user and the key of SSH, and the text of an own command.
+- **An own command for a tunnel starts a program with your rights.** It comes only from the form of the app or from `honk connection add`. The start page can
+  use a saved one and cannot take a new one, and no import, link or server can give one. **Limit:** other accounts of the computer can see the command
+  while it runs, so it must have no secret in it.
+- **HonkDB makes an access on a server only after the yes of the person.** The form says above the button what changes, and the click on **Connect** is the
+  yes. A saved connection that needs a change asks on a page of its own. `ssh` runs one fixed command there, in which only the name of the new user
+  changes. The user has the role `write` and ends after 90 days. `sudo` first gets no password. When it needs one, it gets the secret only when `ssh` gave
+  the same one to this computer as the password, so the passphrase of a key never goes there. **Limit:** when the connection fails,
+  the user can stay. `honk user list` shows it.
+- **After the same yes, Google accepts an SSH key.** The server then says the name of the user, which must have the form of a user name. When Google's program makes this key, it has no passphrase. A key of the project opens each machine there
+  that takes the keys of the project.
+- **A connection without SSH uses TLS.** The app checks the name with the public authorities, or asks about the fingerprint one time and keeps it.
+  **Limit:** at `localhost`, a server without TLS is permitted, for example for a tunnel that another program made. Then the token goes to the program that has
+  the port.
+
 ### A cloud database in the desktop app
 
 The desktop app uses the connection of the section before. It has no code for a network, and starts `honk app-link` for it:
@@ -319,10 +357,14 @@ The desktop app uses the connection of the section before. It has no code for a 
   must have the values that the person saw. It has no call for the schema, for scripts, for a purge or for an undo. The app cannot
   select an address, a header or a file of the other computer. An unknown call, an unknown field or a wrong length ends the connection
   or is an error.
-- **`ssh` asks nothing.** A key that this computer does not know and a key that changed are errors, with no button to go on. No
-  program for passwords starts, also when `SSH_ASKPASS` has one.
-- **The token goes through the pipe one time.** The field for it has no undo, and its memory gets empty after the use. The app shows it
-  nowhere and saves neither the token nor the path of its file. **Limit:** the system and the library for the window can have copies in the memory,
+- **The questions of `ssh` come only to HonkDB.** `ssh` starts `honk` as its program for passwords, also when `SSH_ASKPASS` has another one. A
+  key that this computer does not know needs the yes of the person to exactly this fingerprint. A key that changed is an error, with no button to go on.
+- **The secret for SSH goes only to its own question.** With a selected key, it is the passphrase, and `ssh` then lets no question of the server
+  through. Else it answers a question for a private key of this computer, or for the password at the computer of the connection, and never at one on the way.
+  HonkDB looks into the file, because another computer can know the name of a file that each computer has. In a terminal, a question of the server has
+  "The server asks:" before it, and no control characters.
+- **The token goes through the pipe one time for each connection.** The field for it has no undo. The app shows it nowhere, and saves it only as
+  [Saved connections](#saved-connections) says. **Limit:** the system and the library for the window can have copies in the memory,
   for example of the clipboard. An `admin` token does not work.
 - **A token in the wrong field goes nowhere.** The form refuses a text with `hnk_` as an address, before `ssh` asks the network for a computer with this
   name. It refuses one as a name too, before the name goes to a file.
@@ -481,7 +523,7 @@ The desktop app uses the connection of the section before. It has no code for a 
   takes this for a stopped server, and its data stays readable until the person leaves the tab or the session time is over.
 - The browser completes a download that it got before the end of its session. The server looks at the account and its token
   at most every 5 seconds, so an export can still pass in the first 5 seconds after somebody removed the account.
-- On systems other than macOS and Linux, only the time of day counts a sleep of the computer.
+- On Windows, only the time of day counts a sleep of the computer.
 - When the server never confirms a sign-out and the person closes the page, the session stays on the server until 30
   minutes without a request. The browser has no key and no proof for it any more.
 - The process that reads a file runs as the same user, without a sandbox of the system. An error in a library for Excel files
@@ -515,7 +557,7 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
 
 - **It works only on the same computer.** It listens on `127.0.0.1` and `[::1]` and has no option for another address. It
   uses the name `frames.localhost`, which no other program of HonkDB uses, because browsers share cookies between the
-  ports of one name. `Host` must be exactly this name and the port. It does not start on Windows. Each of its commands
+  ports of one name. `Host` must be exactly this name and the port. Each of its commands
   refuses to run as root before it opens a file or a port.
 - **Only a command on this computer publishes, changes or stops a frame.** There is no address for administration. The
   apps only write a file with the settings. The command does not trust this file: it checks each value, refuses a title
@@ -656,6 +698,36 @@ What this does not protect:
 - **Without systemd, nothing keeps the program apart**, for example on macOS or when you start it yourself. It then accepts only an address of this computer.
 - Who takes over the program can see all published pages and send wrong ones, also with a script, until it ends.
 - The processor, the network line and the kernel of the machine are shared. Only a provider can stop a very large flood.
+
+### Windows
+
+From 0.4.1 on, all programs run on Windows too. **Most of their tests ran in Wine with the SSH program of Microsoft, and not on a real Windows computer.** These points
+are different there:
+
+- **The private socket is a port of `127.0.0.1`.** Its number and a new secret of 32 random bytes are in a file in `%LOCALAPPDATA%\HonkDB`. Before each
+  connection, both programs prove that they know the secret, with HMAC-SHA256 and new random numbers from both sides. The secret never goes over the port.
+  A program without it gets only random bytes, and a program in the place of the server gets no request.
+- **The bytes after the proof are not encrypted.** A program that may capture the traffic inside the computer can read them, with the tokens. The driver
+  Npcap, which comes with Wireshark, can give this right to all users of the computer. On the other systems, only root has it.
+- Another user of the computer can keep 64 connections open without a proof, for 5 seconds each and again and again. Then no new connection works. This
+  user gets no data.
+- **Each connection to a database over SSH is one process `ssh.exe`,** which starts by its full path. It has no port on this computer, and does not follow
+  forwardings from the configuration. Without a terminal, `ssh` asks nothing and refuses a new or changed key of the server.
+- **The program changes the rights of a private key in one case.** Google's program gives its key file the entry `OWNER RIGHTS`, and `ssh.exe` refuses such a
+  key. Before a connection with a selected key, the program gives you the right under your own name, and then removes this entry. Nobody else gets a right.
+- When a program of HonkDB ends by force, its `ssh.exe` ends when the server closes the connection. While the server still sends or is silent, the process can
+  stay. It is signed in, but it has no port and nobody holds its input.
+- **The programs do not check the rights of files,** because Windows has other ones. A file has the rights of its folder. The private files are in the
+  profile of the person: `%LOCALAPPDATA%\HonkDB`, `%APPDATA%\HonkDB` and `%USERPROFILE%\.honk`. A database, a certificate for `--server-cert`, a password file
+  and the folder for a website need a folder that only trusted people can change. In a shared folder, another person can put a page between the live views,
+  or a link into the folder of the website while a command writes it.
+- The programs do not refuse to run as administrator, and an administrator can read all files.
+- **The process that reads an uploaded file has weaker limits.** Its own allocator refuses more than 4 GiB of memory, and the web server ends the process after 90
+  seconds. The system sets no limit for the time of the processor, for new processes and for new files. Memory that the system or a library in C takes is
+  not counted. The program has no such library for uploaded files.
+- The line editor that reads a password can leave copies of it in the memory of the program.
+- The installer has no signature of its author. It is only for one person, uses no network, and stops while a program of HonkDB runs. The removal deletes only its
+  own files by their names.
 
 ### Roles
 

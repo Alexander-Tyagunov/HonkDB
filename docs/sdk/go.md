@@ -32,6 +32,8 @@ go version
 - Never put the token in code, in an address, in the arguments of a command or in a file of the project.
 - The text of an error has no token. An error can also have the text of the server, with names from your data. Do not
   write that text to a log.
+- A connection that you [saved in the app](../server.md#save-a-connection) or with `honk connection` is only for the programs of HonkDB. No SDK
+  reads it. Make a token of its own for each program, so that you can remove one without the others.
 
 ## The connection
 

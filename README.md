@@ -18,8 +18,8 @@
   <a href="https://github.com/Alexander-Tyagunov/HonkDB/releases/latest"><img src="https://img.shields.io/github/v/release/Alexander-Tyagunov/HonkDB?label=release&color=2f8f5b" alt="The newest release"></a>
   <a href="#state-of-the-project"><img src="https://img.shields.io/badge/state-before%201.0-d98a1f" alt="State: before version 1.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache%202.0-3f70f2" alt="Licence: Apache 2.0"></a>
-  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-1.89%20or%20later-9c6b43" alt="Rust 1.89 or later"></a>
-  <a href="Cargo.toml"><img src="https://img.shields.io/badge/unsafe-forbidden-262b42" alt="Unsafe code is forbidden in the workspace"></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-1.95%20or%20later-9c6b43" alt="Rust 1.95 or later"></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/unsafe-one%20small%20file-262b42" alt="Unsafe code is forbidden, except in the memory limit for Windows"></a>
 </p>
 
 HonkDB keeps your customers, orders and bills together in one file, and answers questions about them. You can use it
@@ -35,12 +35,13 @@ server to install and nothing to configure.
 | let an agent read your data | `honk mcp` | [The MCP server](https://honkdb.com/docs/mcp) |
 | share the data with programs and other computers | `honk serve` | [The server](https://honkdb.com/docs/server) |
 | let people work in a browser | `honk web` | [The web app](https://honkdb.com/docs/web) |
+| open a database in a cloud with one click | the desktop app or `honk web-view` | [Saved connections](https://honkdb.com/docs/server#in-the-desktop-app) |
 | use it from your program | an [SDK](#sdks) | [SDKs](https://honkdb.com/sdk) |
 
 ## Try it
 
-[honkdb.com/download](https://honkdb.com/download) has the desktop app for macOS on Apple silicon, and the command `honk`
-for macOS, Linux and Windows, with their checksums. For a server on your own computer, there is also a
+[honkdb.com/download](https://honkdb.com/download) has the desktop app and the command `honk`
+for macOS on Apple silicon, Linux and Windows, with their checksums. For a server on your own computer, there is also a
 [Docker image](#share-it).
 
 To build HonkDB from the source code, you need [Rust](https://rustup.rs). The first build takes some minutes:
@@ -207,7 +208,7 @@ flowchart LR
 - **The test of this.** A simulation cuts the power at each step, with lost, torn and reordered writes, and opens the
   file again.
 - **Readers** work on one snapshot and do not wait for the writer. There is one writer at a time.
-- **The storage** uses only the standard library of Rust. All crates of this repository forbid `unsafe` code.
+- **The storage** uses only the standard library of Rust. The crates of this repository forbid `unsafe` code. The one exception is a small file that limits memory on Windows.
 
 [File format](docs/format.md) has each byte of the file, and
 [Parallel use and crashes](https://honkdb.com/docs/parallel-use) says when a write is safe.
@@ -235,7 +236,7 @@ says what to do then. Try it with a copy of your data first.
 | macOS on Apple silicon | the automatic tests of 0.4.0 passed on a real Mac, those of the web app in Chrome |
 | Linux on x86-64 | the automatic tests of 0.4.0 passed in a cloud, in containers and a virtual machine |
 | Linux on ARM | the programs of 0.3.0 work in containers with Ubuntu 22.04 and Debian 12 |
-| Windows | the command `honk`. All 1,115 tests that run there passed with 0.4.0 on December 28, 2026 |
+| Windows | the installer and the app of 0.4.1 run on a real Windows computer, but most of their tests ran in Wine. The command of 0.4.0 passed its 1,115 tests on a real one |
 | Google Cloud | 0.2.0 and the update to 0.3.0 tried in December 2026, with sample data on one ARM machine with Debian 12. The server was open only through SSH |
 | AWS and Azure | the commands of the guides were compared with the official documents. Start with sample data |
 | Encryption of the file | **experimental**. Also use the encryption of the disk, and do not trust this alone with data that must stay secret |
@@ -272,4 +273,5 @@ cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings
 
 ## Licence
 
-[Apache 2.0](LICENSE)
+[Apache 2.0](LICENSE). The desktop app also has a [user agreement](AGREEMENT.txt): you use HonkDB at your own risk. The installer for Windows and the first start of the
+app show it.

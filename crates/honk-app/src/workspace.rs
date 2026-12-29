@@ -22,7 +22,7 @@ use crate::history::HistoryView;
 use crate::import::Import;
 use crate::indexes::Indexes;
 use crate::knowledge::Knowledge;
-use crate::live::{self, LiveViews};
+use crate::live::LiveViews;
 use crate::notes::NoteForm;
 use crate::plot::PlotView;
 use crate::query::QueryView;
@@ -99,7 +99,7 @@ impl Workspace {
             Database::File(_) => {
                 path.file_name().unwrap_or_default().to_string_lossy().into_owned()
             }
-            Database::Cloud(cloud) => cloud.place().host.clone(),
+            Database::Cloud(cloud) => cloud.place().computer().to_owned(),
         };
         let first =
             db.read().ok().and_then(|s| Some(s.catalog().collections.first()?.name.clone()));
@@ -263,7 +263,7 @@ impl Workspace {
                 self.export = Some(ExportView::new(query, values));
             }
             Action::Share(picture) => {
-                self.share = Some(ShareView::new(*picture, live::can_be(&self.db)));
+                self.share = Some(ShareView::new(*picture));
             }
             Action::Renamed { collection, now } => {
                 if let Some(panel) = &mut self.record {
@@ -440,7 +440,7 @@ impl Workspace {
         let is_editing = self.record.as_ref().is_some_and(RecordPanel::is_editing);
         let text = if is_editing { "Drop my edits and connect again" } else { "Connect again" };
         if button(ui, icon::PLUGS, text, Look::Main).clicked() {
-            actions.push(Action::Reconnect(cloud.place().clone()));
+            actions.push(Action::Reconnect(Box::new(cloud.place().clone())));
         }
         ui.add_space(8.0);
     }

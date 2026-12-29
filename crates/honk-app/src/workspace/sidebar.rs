@@ -10,7 +10,7 @@ use crate::app::Action;
 use crate::command::Command;
 use crate::data::Snapshot;
 use crate::help;
-use crate::live;
+use crate::label::Colored;
 use crate::mascot;
 use crate::theme::{icons, palette, strong};
 use crate::tree::{DOT, Listed, Pick, Shown, Tree, sidebar};
@@ -53,9 +53,7 @@ impl Workspace {
             if nav(ui, icon::CLOCK_COUNTER_CLOCKWISE, "History", "", is_history) {
                 self.view = View::History;
             }
-            if live::can_be(&self.db)
-                && nav(ui, icon::BROADCAST, "Live views", "", self.view == View::LiveViews)
-            {
+            if nav(ui, icon::BROADCAST, "Live views", "", self.view == View::LiveViews) {
                 self.open_live();
             }
             // Other programs change this database, and the app does not see it.
@@ -88,6 +86,7 @@ impl Workspace {
                 }
                 ui.add_space(8.0);
             }
+            // Only a file on this computer has a Web view here.
             if is_file && nav(ui, icon::BROWSER, "Open Web view", "", false) {
                 actions.extend(self.open_web_view());
             }

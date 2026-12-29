@@ -126,6 +126,8 @@ async fn a_test_refuses_what_the_page_refuses() {
     frames.check_silent(&frame, &frames.reason(&frame.id).await);
 }
 
+// Windows has no such rights: there, the folder of the person is private.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_test_needs_the_private_files_of_the_owner() {
     let frames = Frames::start().await;

@@ -14,7 +14,7 @@ use crate::term;
 /// Write a collection, or the result of a query, as an Excel, CSV or JSON file
 #[derive(clap::Args)]
 pub struct Args {
-    /// The file, or the address of a server, <ssh://HOST> or <http://127.0.0.1:7600>
+    /// The file, or the address of a server: saved:NAME, <ssh://HOST> or <http://127.0.0.1:7600>
     pub db: PathBuf,
     /// The name of a collection, or a query in HonkQuery such as 'orders | where status = "paid"'
     query: String,

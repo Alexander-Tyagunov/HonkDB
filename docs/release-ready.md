@@ -94,7 +94,7 @@ account.
 | X4 | T | An admin who lost the token makes a new one on the machine, while the server is stopped | `token.rs` and `serve/tests.rs` | done |
 | X5 | R | Encryption at rest: a decision, a reviewed design, and then the code or a clear "not in this release" | [encryption.md](encryption.md), the vectors of RFC 8452 and RFC 9106, power cuts and changed bytes in `crypt/tests.rs` | part: the code is there and says "experimental". Another AI agent [looked for mistakes](reviews/encryption.md), but no person who knows cryptography has reviewed it |
 | X6 | T | No known vulnerability in a dependency. Each exception has a reason and an end date | `cargo deny` in `check-all.sh code`, which a person runs before each push | part: 4 libraries have no maintainer. Each has an end date in `deny.toml` |
-| X7 | T | No `unsafe` code in our crates | `forbid(unsafe_code)` | done |
+| X7 | T | No `unsafe` code in our crates, except in `honk-limit`, the memory limit on Windows | `forbid(unsafe_code)`, and the proof and the tests of `honk-limit` | done |
 | X8 | R | Fuzzing of files, queries, imports and requests: 10 minutes before a release (`FUZZ_SECONDS=600 scripts/check-all.sh fuzz`), and one run until 30 minutes give no new coverage | December 2026, up to 3 hours for each target without a fault in the database: 52 million queries, 2.2 million files, 1.8 million imports, 0.5 million lists of changes. The new targets: 600,000 Excel files and 480,000 recipes without a finding, after the correction of one fault in each | part: 30 minutes without new coverage for the ids and for encrypted files. The others still found a little |
 | X9 | T | An independent review of the network protocol, the tokens and each cryptographic design | [review of the server](reviews/server.md), by an AI agent that did not write the code | part: no person from outside |
 | X10 | R | Releases have checksums, a signature, a list of components (SBOM) and a build record | `scripts/release.sh`, tried with a trial key: a changed file, changed checksums and another key all fail. Two builds gave the same programs for Linux and the Mac. On a Mac, the folder must be the same too. See [releases.md](releases.md) | part: the owner must make the real key |
@@ -184,7 +184,7 @@ start it before each push.
 | macOS, ARM | yes | yes | Real hardware and a real disk. Also fuzzing, speed and power cuts |
 | Linux, ARM | yes | yes | In Docker on the Mac |
 | Linux, x86-64 | yes | yes | In Docker on the Mac, in emulation |
-| Windows, x86-64 | yes, for `windows-gnu` | yes, on GitHub | **1,115 tests passed on December 28, 2026, at `abedeb89`, without the desktop app.** Before, 10 failed at `a4d7af9f`. No person has used it on a PC. File locks, syncs, the replacement of an open file and the rights of files can behave in another way |
+| Windows, x86-64 | yes, for `windows-gnu` | yes, on GitHub | **1,115 tests passed on December 28, 2026, at `abedeb89`, without the desktop app.** Before, 10 failed at `a4d7af9f`. The tests of 0.4.1 ran in Wine on Linux. On a real Windows computer, the installer and the desktop app were only tried by hand. File locks, syncs, the replacement of an open file and the rights of files can behave in another way |
 
 ## Order of the work
 

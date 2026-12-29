@@ -158,15 +158,13 @@ impl Picture {
 }
 
 impl ShareView {
-    /// `has_views` says if the database can have live views.
-    pub fn new(mut picture: Picture, has_views: bool) -> Self {
+    pub fn new(mut picture: Picture) -> Self {
         let shows = picture.shows.take();
-        let view = shows.as_ref().filter(|_| has_views);
-        let view = view.and_then(|shows| view_form(&picture.title, shows));
+        let view = shows.as_ref().and_then(|shows| view_form(&picture.title, shows));
         let is_heatmap =
             matches!(&shows, Some(Framed::Plot { plot, .. }) if plot.kind == Kind::Heatmap);
-        // Only a frame can show blocks in 3D. Its program does not run on Windows.
-        let shows = shows.filter(|_| cfg!(unix) && (view.is_none() || is_heatmap));
+        // Only a frame can show blocks in 3D.
+        let shows = shows.filter(|_| view.is_none() || is_heatmap);
         Self {
             view,
             frame: shows.map(|shows| FrameForm::new(&picture.title, shows)),

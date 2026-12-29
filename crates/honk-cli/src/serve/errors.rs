@@ -40,7 +40,6 @@ impl Code {
     pub const WRONG_SIGNATURE: Self = Self("wrong_signature", StatusCode::FORBIDDEN);
     pub const KEY_REUSED: Self = Self("key_reused", StatusCode::CONFLICT);
     pub const NO_BACKUP_DIR: Self = Self("no_backup_dir", StatusCode::CONFLICT);
-    #[cfg(unix)]
     pub const NO_VIEWS: Self = Self("no_views", StatusCode::CONFLICT);
     pub const DISK_FULL: Self = Self("disk_full", StatusCode::INSUFFICIENT_STORAGE);
     pub const INTERNAL: Self = Self("internal", StatusCode::INTERNAL_SERVER_ERROR);

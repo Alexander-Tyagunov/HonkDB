@@ -21,6 +21,7 @@ use honk_core::{
 };
 use serde_json::{Value as Json, json};
 
+use crate::connections::steps::Step;
 use crate::data::Snapshot;
 use crate::values::Values;
 
@@ -28,7 +29,9 @@ mod link;
 mod schema;
 mod views;
 
-pub use link::{Connecting, Lost, Place, Token, sentence, shown};
+pub use crate::connections::text::sentence;
+pub use crate::connections::{Place, Secrets, shown};
+pub use link::{Connecting, Lost, Refused, Unknown, Wanted};
 use link::{Link, until};
 use schema::Schema;
 pub use schema::Written;
@@ -193,12 +196,13 @@ impl Cloud {
     pub fn open(
         ctx: &Context,
         honk: &Path,
-        place: Place,
-        token: &Token,
+        wanted: &mut Wanted,
         connecting: &Connecting,
-    ) -> Result<Self, String> {
-        let link = Link::start(ctx, honk, &place, token, connecting)?;
+    ) -> Result<Self, Refused> {
+        let (link, proof) = Link::start(ctx, honk, wanted, connecting)?;
+        let place = wanted.place.clone().with_proof(proof);
         let schema = read_schema(&link).map_err(|error| error.to_string())?;
+        connecting.steps.end(Step::Database);
         let state = State {
             schema: Arc::new(schema),
             generation: 1,

@@ -11,20 +11,29 @@
 //! With `ssh://HOST`, the socket is the one of our own `ssh`, and the server is on another computer. `ssh`
 //! proves that computer. Only a certificate also proves the server on it.
 //!
+//! On Windows, the socket is a port where both ends prove that they know a secret of this user, and the
+//! connection of `ssh` is a pipe to it.
+//!
+//! The desktop app also reaches a server directly over a network, always with TLS, see
+//! [`crate::remote::reach`].
+//!
 //! A command at the terminal can also use a port of this computer without TLS, as other clients of the
 //! server do. Nothing proves that program then, and the command says so. `honk web` never does this.
 //!
 //! A program of the same user passes the first check. It can also read the database file.
 
+use std::fmt;
 use std::fs;
 use std::io::Read;
-#[cfg(unix)]
 use std::net::Ipv4Addr;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+#[cfg(unix)]
+use anyhow::bail;
+use anyhow::{Context, Result};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::pem::PemObject;
@@ -35,11 +44,18 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
+#[cfg(any(windows, test))]
+use crate::remote::pipe::Way;
 /// The name that `honk serve` gives its socket.
-#[cfg(unix)]
 pub use crate::serve::socket::HOST as SOCKET;
 /// The `Host` that the server accepts at a port.
-const LOCAL: &str = "127.0.0.1";
+pub const LOCAL: &str = "127.0.0.1";
+const CONNECT_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
+/// The way to another computer can be slow, and a name can have several addresses.
+pub const FAR_TIME: Duration = Duration::from_secs(20);
+/// The time between the file of a socket and the first connection that it takes.
+#[cfg(unix)]
+const LISTEN_TIME: Duration = Duration::from_secs(2);
 /// The most bytes of a path that each system permits for a socket.
 #[cfg(unix)]
 const MOST_PATH: usize = 103;
@@ -53,9 +69,9 @@ pub type Stream = Box<dyn Link>;
 
 #[derive(Clone)]
 pub enum Server {
-    #[cfg(unix)]
     Socket {
         dir: PathBuf,
+        #[cfg(unix)]
         user: u32,
     },
     /// The socket of `ssh`, which leads to a port of `127.0.0.1` on another computer.
@@ -66,12 +82,22 @@ pub enum Server {
         /// With `--server-cert`. There is no way back to a connection without TLS.
         connector: Option<TlsConnector>,
     },
+    /// The same without a socket. It has the certificate too.
+    #[cfg(any(windows, test))]
+    Piped(Arc<Way>),
     Pinned {
         address: SocketAddr,
         connector: TlsConnector,
     },
+    /// A server that the desktop app reaches directly. It always has TLS.
+    Far {
+        host: String,
+        port: u16,
+        connector: TlsConnector,
+        /// The `Host` of the requests.
+        name: String,
+    },
     /// A port of this computer without a proof, only for [`crate::remote`].
-    #[cfg(unix)]
     Here {
         port: u16,
     },
@@ -88,16 +114,21 @@ impl Server {
         Ok(Self::Socket { dir, user: rustix::process::geteuid().as_raw() })
     }
 
-    #[cfg(not(unix))]
-    pub fn socket(_: PathBuf) -> Result<Self> {
-        bail!("this system has no Unix sockets. Use --server with --server-cert")
+    #[cfg(windows)]
+    pub fn socket(dir: PathBuf) -> Result<Self> {
+        Ok(Self::Socket { dir })
+    }
+
+    /// On Windows, each connection has a `ssh` of its own.
+    #[cfg(any(windows, test))]
+    pub fn piped(way: Arc<Way>) -> Self {
+        Self::Piped(way)
     }
 
     /// `dir` is the folder with the socket of `ssh`.
     #[cfg(unix)]
-    pub fn tunnel(dir: PathBuf, cert: Option<CertificateDer<'static>>) -> Result<Self> {
-        let connector = cert.map(pinned).transpose()?;
-        Ok(Self::Tunnel { dir, user: rustix::process::geteuid().as_raw(), connector })
+    pub fn tunnel(dir: PathBuf, connector: Option<TlsConnector>) -> Self {
+        Self::Tunnel { dir, user: rustix::process::geteuid().as_raw(), connector }
     }
 
     pub fn pinned(address: SocketAddr, file: &Path) -> Result<Self> {
@@ -105,7 +136,6 @@ impl Server {
     }
 
     /// A port of `127.0.0.1`. Without a certificate, the connection has no TLS.
-    #[cfg(unix)]
     pub fn here(port: u16, cert: Option<CertificateDer<'static>>) -> Result<Self> {
         match cert {
             Some(cert) => {
@@ -117,36 +147,57 @@ impl Server {
     }
 
     /// The only `Host` that the server accepts here.
-    pub fn host(&self) -> &'static str {
+    pub fn host(&self) -> &str {
         match self {
-            #[cfg(unix)]
             Self::Socket { .. } => SOCKET,
             #[cfg(unix)]
             Self::Tunnel { .. } => LOCAL,
-            #[cfg(unix)]
+            #[cfg(any(windows, test))]
+            Self::Piped(_) => LOCAL,
+            Self::Far { name, .. } => name,
             Self::Here { .. } => LOCAL,
             Self::Pinned { .. } => LOCAL,
+        }
+    }
+
+    /// The time for [`Self::connect`].
+    pub fn patience(&self) -> Duration {
+        match self {
+            #[cfg(any(windows, test))]
+            Self::Piped(way) => way.patience(),
+            Self::Far { .. } => FAR_TIME,
+            _ => CONNECT_TIME,
         }
     }
 
     /// Connects and checks who answers. It sends no data of a person.
     pub async fn connect(&self) -> Result<Stream> {
         match self {
+            #[cfg(windows)]
+            Self::Socket { dir } => Ok(Box::new(crate::serve::socket::connect(dir).await?)),
             #[cfg(unix)]
             Self::Socket { dir, user } => Ok(Box::new(connect_own(dir, *user).await?)),
+            #[cfg(any(windows, test))]
+            Self::Piped(way) => way.connect().await,
             #[cfg(unix)]
             Self::Tunnel { dir, user, connector } => {
-                let stream = connect_own(dir, *user).await?;
+                let stream = connect_new(dir, *user).await?;
                 match connector {
                     Some(connector) => secure(connector, Ipv4Addr::LOCALHOST.into(), stream).await,
                     None => Ok(Box::new(stream)),
                 }
             }
-            #[cfg(unix)]
             Self::Here { port } => {
                 let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, *port)).await?;
                 stream.set_nodelay(true)?;
                 Ok(Box::new(stream))
+            }
+            Self::Far { host, port, connector, .. } => {
+                let stream = TcpStream::connect((host.as_str(), *port)).await;
+                let stream = stream.with_context(|| format!("cannot reach {host}, port {port}"))?;
+                stream.set_nodelay(true)?;
+                let name = ServerName::try_from(host.clone())?;
+                Ok(Box::new(connector.connect(name, stream).await?))
             }
             Self::Pinned { address, connector } => {
                 let stream = TcpStream::connect(address).await?;
@@ -167,10 +218,36 @@ async fn connect_own(dir: &Path, user: u32) -> Result<tokio::net::UnixStream> {
     Ok(stream)
 }
 
+/// The same for the socket of `ssh`. Its file is there a moment before `ssh` listens, and the system refuses a
+/// connection in between. So this tries again, for a short time only: a socket that `ssh` left behind refuses too.
+#[cfg(unix)]
+async fn connect_new(dir: &Path, user: u32) -> Result<tokio::net::UnixStream> {
+    let start = tokio::time::Instant::now();
+    loop {
+        let error = match connect_own(dir, user).await {
+            Ok(stream) => return Ok(stream),
+            Err(error) => error,
+        };
+        let is_refused = error
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::ConnectionRefused);
+        if !is_refused || start.elapsed() > LISTEN_TIME {
+            return Err(error);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 /// Checks the certificate of the server at the other end.
 async fn secure(to: &TlsConnector, address: IpAddr, stream: impl Link + 'static) -> Result<Stream> {
     let stream = to.connect(ServerName::IpAddress(address.into()), stream).await;
     Ok(Box::new(stream.context("the server is not the one of --server-cert, or of the key ring")?))
+}
+
+/// The same at the other end of `ssh`.
+#[cfg(any(windows, test))]
+pub async fn secure_here(to: &TlsConnector, stream: impl Link + 'static) -> Result<Stream> {
+    secure(to, Ipv4Addr::LOCALHOST.into(), stream).await
 }
 
 /// Reads the certificate of a server from a PEM file. In a chain, it is the first one.
@@ -180,12 +257,20 @@ pub fn certificate(file: &Path) -> Result<CertificateDer<'static>> {
 }
 
 /// The certificate stays the same until the next start, so a changed file is never used by itself.
-fn pinned(cert: CertificateDer<'static>) -> Result<TlsConnector> {
+pub fn pinned(cert: CertificateDer<'static>) -> Result<TlsConnector> {
+    connector(Box::new(move |other, _, _| *other == cert))
+}
+
+/// Decides about a certificate, with the others of its chain and the time of now.
+pub type Rule = dyn Fn(&CertificateDer<'_>, &[CertificateDer<'_>], UnixTime) -> bool + Send + Sync;
+
+/// A connection counts only with a certificate that the rule accepts, and when the server has its key.
+pub fn connector(rule: Box<Rule>) -> Result<TlsConnector> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut config = ClientConfig::builder_with_provider(Arc::clone(&provider))
         .with_protocol_versions(&[&TLS13])?
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(Pinned { cert, provider }))
+        .with_custom_certificate_verifier(Arc::new(Checked { rule, provider }))
         .with_no_client_auth();
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     Ok(Arc::new(config).into())
@@ -247,23 +332,27 @@ fn check_rights(path: &Path, data: &fs::Metadata, users: &[u32], others: u32) ->
     Ok(())
 }
 
-/// Accepts one certificate and no other one.
-#[derive(Debug)]
-struct Pinned {
-    cert: CertificateDer<'static>,
+struct Checked {
+    rule: Box<Rule>,
     provider: Arc<CryptoProvider>,
 }
 
-impl ServerCertVerifier for Pinned {
+impl fmt::Debug for Checked {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Checked")
+    }
+}
+
+impl ServerCertVerifier for Checked {
     fn verify_server_cert(
         &self,
         cert: &CertificateDer<'_>,
-        _: &[CertificateDer<'_>],
+        chain: &[CertificateDer<'_>],
         _: &ServerName<'_>,
         _: &[u8],
-        _: UnixTime,
+        now: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
-        if *cert == self.cert {
+        if (self.rule)(cert, chain, now) {
             Ok(ServerCertVerified::assertion())
         } else {
             Err(CertificateError::ApplicationVerificationFailure.into())
@@ -293,5 +382,44 @@ impl ServerCertVerifier for Pinned {
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         self.provider.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    use super::*;
+
+    /// `ssh` makes the file of its socket, and listens a moment later. A socket that nobody has any more is the same
+    /// for the one who connects.
+    #[tokio::test]
+    async fn a_socket_can_listen_a_moment_after_its_file_is_there() {
+        let dir = std::env::temp_dir().join(format!("honk-listen-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let user = fs::metadata(&dir).unwrap().uid();
+        let path = dir.join(SOCKET);
+        let listen = || std::os::unix::net::UnixListener::bind(&path).unwrap();
+
+        drop(listen());
+        let refused = connect_own(&dir, user).await.unwrap_err();
+        let refused = refused.downcast_ref::<std::io::Error>().map(std::io::Error::kind);
+        assert_eq!(refused, Some(std::io::ErrorKind::ConnectionRefused));
+        let late = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            fs::remove_file(&path).unwrap();
+            // Both calls are in this function, so no try comes between them.
+            listen()
+        };
+        let (stream, listener) = tokio::join!(connect_new(&dir, user), late);
+        assert!(stream.is_ok(), "{:?}", stream.err());
+
+        // A socket that stays dead is an error, and not a wait for ever.
+        drop(listener);
+        let start = tokio::time::Instant::now();
+        assert!(connect_new(&dir, user).await.is_err());
+        assert!(start.elapsed() < LISTEN_TIME * 3);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

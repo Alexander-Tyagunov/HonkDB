@@ -17,7 +17,11 @@ pub fn new_secret() -> Result<String> {
 }
 
 pub fn hash(secret: &str) -> String {
-    hex(digest(&SHA256, secret.as_bytes()).as_ref())
+    hash_bytes(secret.as_bytes())
+}
+
+pub fn hash_bytes(bytes: &[u8]) -> String {
+    hex(digest(&SHA256, bytes).as_ref())
 }
 
 /// Reads hexadecimal digits, or returns `None` for another text.

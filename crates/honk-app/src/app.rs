@@ -7,12 +7,14 @@ use eframe::egui::{
 };
 use honk_plot::Plot;
 
+use crate::chosen;
 use crate::cited::{Citation, CitedQuery};
 use crate::cloud::Place;
 use crate::data::Database;
 use crate::entry::{self, Entry, Screen, absolute, known};
 use crate::known::{Known, List};
 use crate::label::{All, Label};
+use crate::license::License;
 use crate::notes::{NoteForm, Spot};
 use crate::share::{self, Picture};
 use crate::shot;
@@ -21,7 +23,7 @@ use crate::task::{FILE_FAULT, Task, finished};
 use crate::theme::{palette, shadow};
 use crate::tree::{self, Pick, Tree};
 use crate::values::Values;
-use crate::web_view::{Closed, Programs, WebView};
+use crate::web_view::{Closed, Programs, StartPage, WebView};
 use crate::workspace::Workspace;
 
 mod label;
@@ -53,6 +55,12 @@ pub struct App {
     saving: Option<Task<Result<String, String>>>,
     /// A page of the web on its way to the browser.
     opening: Option<Task<Result<(), String>>>,
+    /// The secrets of removed connections on their way out.
+    forgetting: Vec<Option<Task<Result<(), String>>>>,
+    /// The start page in the browser.
+    start_page: StartPage,
+    /// Until the person agrees, the window shows only this.
+    pub license: Option<License>,
     pub programs: Programs,
 }
 
@@ -100,8 +108,8 @@ pub enum Action {
     Close,
     /// Reads all data of a database on another computer again.
     Reload,
-    /// Asks for the token again, after the connection to another computer ended.
-    Reconnect(Place),
+    /// Connects again, after the connection to another computer ended.
+    Reconnect(Box<Place>),
     /// Writes the file again in the newest format, and opens it.
     Upgrade,
 }
@@ -121,6 +129,9 @@ impl App {
             notice: None,
             saving: None,
             opening: None,
+            forgetting: Vec::new(),
+            start_page: StartPage::default(),
+            license: None,
             programs: Programs::default(),
         };
         if let Some(path) = path {
@@ -139,15 +150,16 @@ impl App {
 
     /// Makes the app of this person, in the theme that they selected.
     pub fn of_user(ctx: &Context, path: Option<&Path>, list: List) -> Self {
-        ctx.set_theme(list.theme());
+        ctx.set_theme(chosen::theme(&list));
         Self::new(path).with_list(list)
     }
 
     /// Shows the databases of this list too, and keeps it up to date. None of them opens by itself: an open file
     /// is not free for other programs.
     pub fn with_list(mut self, list: List) -> Self {
+        self.programs.list = list.clone();
         self.list = list;
-        self.theme = self.list.theme();
+        self.theme = chosen::theme(&self.list);
         match self.list.labels().read() {
             Ok(labels) => self.labels = labels,
             Err(error) => self.notice = Some((error, WARNING_TIME)),
@@ -218,16 +230,24 @@ impl App {
         let theme = ui.ctx().options(|options| options.theme_preference);
         if theme != self.theme {
             self.theme = theme;
-            if let Err(error) = self.list.save_theme(theme) {
+            if let Err(error) = chosen::save(&self.list, theme) {
                 self.tell(ui, error, WARNING_TIME);
             }
         }
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
+        if let Some(license) = &mut self.license {
+            if license.show(ui) {
+                self.license = None;
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
         self.keep_theme(ui);
         self.open_dropped(ui);
         self.follow(ui);
+        self.follow_forgetting(ui);
         let tree = entry::tree(&self.databases, self.shown);
         if let Some(at) = self.shown {
             let entry = &mut self.databases[at];
@@ -253,14 +273,23 @@ impl App {
             if self.shown.is_none()
                 && let Some(done) = self.start.show(ui, &self.programs)
             {
-                self.start = Start::default();
+                let notice = std::mem::take(&mut self.start).notice;
                 match done {
+                    Done::Saved(place, label) => {
+                        self.add(Known::Cloud(place.clone()), Screen::Closed);
+                        if let Some(at) = self.shown {
+                            self.saved(ui, at, place, &label);
+                        }
+                    }
                     Done::Open(db, path, label) => self.add_open(ui, db, &path, label),
                     Done::Files(paths) => {
                         for path in paths {
                             self.open_file(ui, &path);
                         }
                     }
+                }
+                if let Some(notice) = notice {
+                    self.tell(ui, notice, WARNING_TIME);
                 }
             }
         }
@@ -308,8 +337,19 @@ impl App {
         });
         if let Some(closed) = closed {
             self.web_view_closed(ui, at, closed);
-        } else if let Some(Done::Open(db, path, label)) = done {
-            self.opened(ui, at, db, &path, label);
+        } else if let Some(done) = done {
+            let notice = match &mut self.databases[at].screen {
+                Screen::Opening(start) => start.notice.take(),
+                _ => None,
+            };
+            match done {
+                Done::Open(db, path, label) => self.opened(ui, at, db, &path, label),
+                Done::Saved(place, label) => self.saved(ui, at, place, &label),
+                Done::Files(_) => {}
+            }
+            if let Some(notice) = notice {
+                self.tell(ui, notice, WARNING_TIME);
+            }
         } else if let Screen::Opening(start) = &self.databases[at].screen
             && start.is_over()
         {
@@ -320,6 +360,12 @@ impl App {
 
     /// Follows the work for the databases that the window does not show.
     fn follow(&mut self, ui: &Ui) {
+        if std::mem::take(&mut self.start.wants_browser) {
+            self.start_page.open(ui, &self.programs);
+        }
+        if let Some((text, is_error)) = self.start_page.poll(ui, &self.programs) {
+            self.tell(ui, text, if is_error { WARNING_TIME } else { NOTICE_TIME });
+        }
         for at in 0..self.databases.len() {
             match &mut self.databases[at].screen {
                 Screen::Opening(start) => {
@@ -342,12 +388,25 @@ impl App {
         if db.file().is_some_and(honk_core::Database::is_recovered) {
             self.tell(ui, RECOVERED, WARNING_TIME);
         }
-        let entry = &mut self.databases[at];
-        // The person can correct the address in the question for the token.
         let known = known(&db, path);
+        self.databases[at].screen = Screen::Open(Box::new(Workspace::new(db, path)));
+        self.moved(ui, at, &known, label);
+    }
+
+    /// The person changed a connection, or made a new one, and did not open it.
+    fn saved(&mut self, ui: &Ui, at: usize, place: Place, label: &Label) {
+        self.databases[at].screen = Screen::Closed;
+        self.moved(ui, at, &Known::Cloud(place), Some(label.clone()));
+        self.shown = None;
+        self.tell(ui, "Saved. Select it in the list to open it.", NOTICE_TIME);
+    }
+
+    /// Gives a database of the list another place, and saves it.
+    fn moved(&mut self, ui: &Ui, at: usize, known: &Known, label: Option<Label>) {
+        let entry = &mut self.databases[at];
+        // The person can correct the address.
         let old = std::mem::replace(&mut entry.known, known.clone());
-        entry.screen = Screen::Open(Box::new(Workspace::new(db, path)));
-        let is_same = old.is_same(&known);
+        let is_same = old.is_same(known);
         // The label goes with a corrected address. But a database that has one already keeps it: with the label of a
         // test, a person could change the wrong database.
         let own = self.labels.get(&known.key()).filter(|own| !own.is_empty());
@@ -359,11 +418,12 @@ impl App {
             None => (!is_same).then(|| entry.label.clone()),
         });
         let removed = if is_same { Ok(()) } else { self.list.remove(&old) };
-        if let Err(error) = removed.and_then(|()| self.list.add(&known)) {
+        if let Err(error) = removed.and_then(|()| self.list.add(known)) {
             self.tell(ui, error, WARNING_TIME);
         }
         if !is_same {
             self.labels.remove(&old.key());
+            self.forget_secrets(ui, &old);
         }
         if let Some(label) = label {
             self.set_label(ui, at, &label);
@@ -396,7 +456,7 @@ impl App {
             Action::Close => self.close(at),
             Action::Reconnect(place) => {
                 entry.screen =
-                    Screen::Opening(Box::new(Start::connect_again(place, entry.label.clone())));
+                    Screen::Opening(Box::new(Start::connect_again(*place, entry.label.clone())));
             }
             Action::Reload => workspace.reload(),
             Action::WebView if workspace.is_encrypted() => self.tell(ui, NO_WEB_VIEW, NOTICE_TIME),
@@ -438,6 +498,7 @@ impl App {
             | Pick::Collection(key, _)
             | Pick::Close(key)
             | Pick::Label(key)
+            | Pick::Edit(key)
             | Pick::Forget(key) => *key,
         };
         // It is gone when an earlier action of this frame removed it.
@@ -456,6 +517,7 @@ impl App {
             }
             Pick::Close(_) => self.close(at),
             Pick::Label(_) => self.ask_label(at),
+            Pick::Edit(_) => self.edit(at),
             Pick::Forget(_) => self.forget(ui, at),
             Pick::Add | Pick::NewCollection => {}
         }
@@ -468,6 +530,7 @@ impl App {
             return;
         }
         let entry = self.databases.remove(at);
+        self.forget_secrets(ui, &entry.known);
         self.shown = match self.shown {
             Some(shown) if shown == at => None,
             Some(shown) if shown > at => Some(shown - 1),
@@ -481,6 +544,39 @@ impl App {
         });
         if let Err(error) = removed {
             self.tell(ui, error, WARNING_TIME);
+        }
+    }
+
+    /// Removes the saved token and password of a connection.
+    fn forget_secrets(&mut self, ui: &Ui, known: &Known) {
+        if let Known::Cloud(place) = known {
+            let (vault, list) = (self.programs.vault.clone(), self.list.clone());
+            let place = place.clone();
+            let task = Task::start(ui.ctx(), move || vault.remove(&place, &list));
+            self.forgetting.push(Some(task));
+        }
+    }
+
+    /// Says when the token of a removed connection is still there.
+    fn follow_forgetting(&mut self, ui: &Ui) {
+        let mut errors = Vec::new();
+        self.forgetting.retain_mut(|task| {
+            errors.extend(finished(task).and_then(Result::err));
+            task.is_some()
+        });
+        for error in errors {
+            self.tell(ui, error, WARNING_TIME);
+        }
+    }
+
+    /// Shows a connection in its form. An open one closes first.
+    fn edit(&mut self, at: usize) {
+        self.close(at);
+        let entry = &mut self.databases[at];
+        if let (Known::Cloud(place), Screen::Closed) = (&entry.known, &entry.screen) {
+            let start = Start::edit(place.clone(), entry.label.clone());
+            entry.screen = Screen::Opening(Box::new(start));
+            self.shown = Some(at);
         }
     }
 

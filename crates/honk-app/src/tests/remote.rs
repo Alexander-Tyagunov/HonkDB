@@ -12,12 +12,13 @@ use super::*;
 use crate::cloud::Place;
 use crate::known::{Known, List};
 use crate::label::{Label, Tint};
+use crate::vault::Vault;
 use crate::web_view::Programs;
 
 #[path = "../../../honk-cli/tests/common/dir.rs"]
 mod dir;
 #[path = "../../../honk-cli/tests/common/shop.rs"]
-mod shop;
+pub mod shop;
 
 #[path = "../../../honk-cli/tests/common/typed.rs"]
 mod typed;
@@ -75,12 +76,16 @@ impl Remote {
             program.display()
         );
         shop::program(&honk, &script);
-        ui.state_mut().programs = Programs { honk, ..Programs::default() };
+        ui.state_mut().programs = Programs {
+            honk,
+            vault: Vault::File(near.join("credentials.json")),
+            ..Programs::default()
+        };
         ui.run_steps(30);
         Self { shop: Shop { dir: near, ui }, far, same }
     }
 
-    fn token(&self, role: &str) -> String {
+    pub fn token(&self, role: &str) -> String {
         fs::read_to_string(self.far.dir.join(role)).unwrap().trim().to_owned()
     }
 
@@ -110,28 +115,62 @@ impl Remote {
         self.elsewhere("/v1/query", &body).contains("\"rows\":[[")
     }
 
-    fn change(&mut self, label: &str, text: &str) {
-        self.shop.ui.get_by_label_contains(label).focus();
+    /// The field with exactly this name, or else the one that has it in its name.
+    fn field<'a>(&'a self, label: &'a str) -> egui_kittest::Node<'a> {
+        let ui = &self.shop.ui;
+        ui.query_by_label(label).unwrap_or_else(|| ui.get_by_label_contains(label))
+    }
+
+    /// Whether the person sees all texts with these parts, up to their ends.
+    pub fn all_in_window(&self, texts: &[&str]) {
+        let window = self.shop.ui.ctx.content_rect();
+        for text in texts {
+            let nodes: Vec<_> = self.shop.ui.query_all_by_label_contains(text).collect();
+            assert!(!nodes.is_empty(), "{text}");
+            for node in nodes {
+                assert!(window.contains_rect(node.rect()), "{text}: {:?}", node.rect());
+            }
+        }
+    }
+
+    pub fn change(&mut self, label: &str, text: &str) {
+        self.field(label).focus();
         self.shop.ui.run_steps(2);
         self.shop.ui.key_press_modifiers(Modifiers::COMMAND, Key::A);
         self.shop.ui.run_steps(2);
-        self.shop.ui.get_by_label_contains(label).type_text(text);
+        self.field(label).type_text(text);
         self.shop.ui.run_steps(2);
     }
 
-    fn write(&mut self, label: &str, text: &str) {
-        let input = self.shop.ui.get_by_label_contains(label);
+    pub fn write(&mut self, label: &str, text: &str) {
+        let input = self.field(label);
         input.focus();
         self.shop.ui.run_steps(2);
-        self.shop.ui.get_by_label_contains(label).type_text(text);
+        self.field(label).type_text(text);
         self.shop.ui.run_steps(2);
+    }
+
+    /// Lets the false `ssh` go on after it started. A saved connection first reads its token on another thread, and a
+    /// later frame starts `ssh`, so the window draws during the wait.
+    pub fn let_ssh_go(&mut self) {
+        self.wait_for_ssh();
+        self.far.connect();
+    }
+
+    pub fn wait_for_ssh(&mut self) {
+        let start = Instant::now();
+        while !self.far.dir.join("words").exists() {
+            assert!(start.elapsed() < Duration::from_secs(20), "no ssh started");
+            self.shop.ui.run_steps(1);
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 
     fn says(&self, text: &str) -> bool {
         self.shop.ui.query_all_by_label_contains(text).next().is_some()
     }
 
-    fn click(&mut self, label: &str) {
+    pub fn click(&mut self, label: &str) {
         self.shop.ui.get_by_label(label).click();
         self.shop.ui.run_steps(30);
     }
@@ -149,14 +188,44 @@ impl Remote {
     /// Fills the form and connects.
     fn ask(&mut self, token: &str) {
         self.click("Connect to a cloud database");
-        self.write("Computer", PLACE);
+        self.with_ssh(PLACE);
         self.write("Token", token);
         self.click("Connect");
     }
 
+    /// The way with `ssh`, with all fields. Most people need no token there.
+    fn with_ssh(&mut self, place: &str) {
+        self.click("SSH");
+        assert!(!self.shop.has("Token"));
+        self.write("SSH host", place);
+        self.click("Advanced");
+    }
+
+    /// The way of a person who has a token.
+    fn with_address(&mut self, host: &str, port: &str) {
+        self.click("Address and token");
+        self.write("Host", host);
+        self.change("Port", port);
+    }
+
+    /// The app as after its next start, with the same list, vault and programs.
+    pub fn restart(&mut self, file: &Path) {
+        let programs = self.shop.ui.state().programs.clone();
+        let list = List::at(file.to_owned());
+        let programs = Programs { list: list.clone(), ..programs };
+        self.shop.ui = harness(App::new(None).with_list(list), Theme::Light);
+        self.shop.ui.state_mut().programs = programs;
+        self.shop.ui.run_steps(5);
+    }
+
+    /// The end of the `ssh` from before, so that the test sees the next one.
+    pub fn next_ssh(&self) {
+        let _ = fs::remove_file(self.far.dir.join("words"));
+    }
+
     pub fn connect(&mut self, role: &str) {
         self.ask(&self.token(role));
-        self.far.connect();
+        self.let_ssh_go();
         self.wait("orders");
     }
 }
@@ -221,13 +290,13 @@ fn a_query_means_the_same_in_a_cloud_database() {
     let mut remote = Remote::start("app-language", &[], language::fill);
     language::allow_all_signs(&remote.shop);
     remote.ask(&remote.token("read"));
-    remote.far.connect();
+    remote.let_ssh_go();
     remote.wait("things");
     language::check(&mut remote.shop);
 }
 
 #[test]
-fn an_ended_connection_keeps_the_data_and_asks_for_the_token_again() {
+fn an_ended_connection_keeps_the_data_and_connects_again() {
     let mut remote = Remote::new("app-ends");
     remote.connect("write");
     remote.shop.go(Action::Browse { collection: "customers".into(), filter: String::new() });
@@ -242,14 +311,10 @@ fn an_ended_connection_keeps_the_data_and_asks_for_the_token_again() {
     remote.wait(&name);
     remote.far.is_clean();
 
+    // The token is saved, so nothing asks for it.
+    remote.next_ssh();
     remote.click("Connect again");
-    assert!(remote.shop.has_input(PLACE));
-    let token = remote.token("write");
-    assert!(!remote.shop.has_input(&token));
-    fs::remove_file(remote.far.dir.join("words")).unwrap();
-    remote.write("Token", &token);
-    remote.click("Connect");
-    remote.far.connect();
+    remote.let_ssh_go();
     remote.wait("orders");
 }
 
@@ -257,27 +322,30 @@ fn an_ended_connection_keeps_the_data_and_asks_for_the_token_again() {
 fn a_connection_that_does_not_open_says_why() {
     let mut remote = Remote::new("app-refused");
     remote.ask("not a token");
-    remote.far.connect();
     remote.wait("This is not a token of honk serve.");
-    remote.far.is_clean();
-
-    // An admin token can change the server, so it does not belong in a window with data.
-    fs::remove_file(remote.far.dir.join("words")).unwrap();
-    let token = remote.token("admin");
-    remote.write("Token", &token);
+    assert!(!remote.far.dir.join("words").exists(), "no ssh started");
+    remote.change("Token", "hnk_wrong");
     remote.click("Connect");
-    remote.far.connect();
-    remote.wait("admin");
-    assert!(!remote.shop.has(&token));
+    remote.let_ssh_go();
+    remote.wait("the token");
+    remote.far.is_clean();
+    assert!(!remote.shop.dir.join("credentials.json").exists(), "a wrong token is not saved");
 
     // Nobody answers, and the person does not want to wait.
-    fs::remove_file(remote.far.dir.join("words")).unwrap();
+    remote.next_ssh();
     let token = remote.token("read");
-    remote.write("Token", &token);
+    remote.change("Token", &token);
     remote.click("Connect");
+    remote.wait_for_ssh();
     remote.far.words();
+    remote.wait("Sign in to the server with SSH");
+    assert!(!remote.shop.has("SSH host"), "nothing to fill in now");
     remote.click("Cancel");
     remote.far.is_clean();
+    // What the person wrote stays.
+    remote.wait("Ready to connect");
+    assert!(remote.shop.has_input(PLACE));
+    remote.click("Cancel");
     remote.wait("Create a demo shop");
 }
 
@@ -308,14 +376,13 @@ fn a_cloud_database_stands_next_to_a_file_and_the_list_has_no_token() {
     for role in ["read", "write"] {
         assert!(!text.contains(&remote.token(role)), "{text}");
     }
-    // After the next start, the person gives the token again.
-    remote.shop.ui = harness(App::new(None).with_list(List::at(file)), Theme::Light);
-    remote.shop.ui.state_mut().programs = programs;
-    remote.shop.ui.run_steps(5);
+    // After the next start, one click opens it.
+    remote.next_ssh();
+    remote.restart(&file);
     remote.click(PLACE);
-    assert!(remote.shop.has_input(PLACE) && remote.shop.has("Token"));
-    remote.click("Cancel");
-    assert!(remote.shop.has("Create a demo shop"));
+    remote.let_ssh_go();
+    remote.wait("customers");
+    assert!(!remote.shop.has("Token"));
 }
 
 /// One password for two people of a server on this computer. The first one is an admin.
@@ -344,10 +411,12 @@ fn the_key_ring_opens_all_its_databases_with_one_password() {
     remote.click("Connect to a cloud database");
     let (ada, bo) = (format!("{here}, as ada"), format!("{here}, as bo"));
     remote.wait(&bo);
-    // The list came after the fields, and the first one still takes a paste.
+    // The first field takes a paste, without a click.
+    remote.click("SSH");
     remote.shop.ui.event(Event::Paste(PLACE.into()));
     remote.shop.ui.run_steps(2);
     assert!(remote.shop.has_input(PLACE));
+    remote.click("Another way to connect");
     remote.click(&ada);
     remote.wait("Password of your key ring");
     remote.write("Password of your key ring", "not the password");
@@ -506,12 +575,12 @@ fn the_form_gives_a_name_and_a_color_and_has_a_guide() {
     let guide = Path::new("https://honkdb.com/docs/server#in-the-desktop-app");
     assert_eq!(*OPENED.lock().unwrap(), [guide]);
 
-    remote.write("Computer", PLACE);
+    remote.with_ssh(PLACE);
     remote.write("Token", &remote.token("write"));
-    remote.write("Name, optional. Only this app shows it", "my website");
+    remote.write(NAME, "my website");
     remote.click("Red");
     remote.click("Connect");
-    remote.far.connect();
+    remote.let_ssh_go();
     remote.wait("orders");
     assert!(remote.shop.has("Database anna@db.example.com, my website, red"));
     // The question before a delete names the real computer, and not the name.
@@ -534,13 +603,15 @@ fn the_form_gives_a_name_and_a_color_and_has_a_guide() {
     remote.shop.ui = harness(App::new(None).with_list(List::at(file.clone())), Theme::Light);
     remote.shop.ui.state_mut().programs = programs;
     remote.shop.ui.run_steps(5);
-    remote.click("my website, red");
-    assert!(remote.shop.has_input(PLACE) && remote.shop.has_input("my website"));
-    fs::remove_file(remote.far.dir.join("words")).unwrap();
-    remote.change("Computer", "bob@db.example.com");
-    remote.write("Token", &remote.token("read"));
+    remote.click("More for my website");
+    remote.click("Edit connection");
+    remote.wait("Edit the connection");
+    remote.click("Advanced");
+    assert!(remote.shop.has_input("anna") && remote.shop.has_input("my website"));
+    remote.next_ssh();
+    remote.change("SSH user", "bob");
     remote.click("Connect");
-    remote.far.connect();
+    remote.let_ssh_go();
     remote.wait("orders");
     assert!(remote.shop.has("Database bob@db.example.com, my website, red"));
     let labels = fs::read_to_string(remote.shop.dir.join("labels.json")).unwrap();
@@ -553,8 +624,9 @@ fn a_corrected_address_keeps_the_label_that_is_there() {
     let mut remote = Remote::new("app-label-kept");
     let file = remote.shop.dir.join("databases.json");
     let list = List::at(file.clone());
-    let cloud =
-        |host: &str| Known::Cloud(Place { host: host.into(), port: 7600, cert: None, login: None });
+    let cloud = |host: &str| {
+        Known::Cloud(Place { host: host.into(), port: 7600, cert: None, login: None, net: None })
+    };
     let (live, test) = (cloud(PLACE), cloud("test.example.com"));
     let label = |name: &str, color| Label { name: name.into(), color: Some(color) };
     let (live_label, test_label) = (label("live", Tint::Red), label("test", Tint::Green));
@@ -568,14 +640,16 @@ fn a_corrected_address_keeps_the_label_that_is_there() {
         remote.shop.ui = harness(App::new(None).with_list(List::at(file.clone())), Theme::Light);
         remote.shop.ui.state_mut().programs = programs.clone();
         remote.shop.ui.run_steps(5);
+        // This one is from 0.4.0, which saved no token. So the app asks one last time.
         remote.click("test, green");
-        remote.change("Computer", PLACE);
+        remote.wait("Give it one last time");
+        remote.change("SSH host", PLACE);
         if let Some(name) = new {
-            remote.change("Name, optional", name);
+            remote.change("Name (shown", name);
         }
         remote.write("Token", &remote.token("read"));
         remote.click("Connect");
-        remote.far.connect();
+        remote.let_ssh_go();
         remote.wait("orders");
         let expected = new.map_or(live_label.clone(), |name| label(name, Tint::Green));
         let color = if new.is_some() { "green" } else { "red" };
@@ -588,6 +662,141 @@ fn a_corrected_address_keeps_the_label_that_is_there() {
         remote.far.is_clean();
         fs::remove_file(remote.far.dir.join("words")).unwrap();
     }
+}
+
+/// What a person expects: write it one time, and then only open it.
+#[test]
+fn a_connection_is_saved_one_time_and_opens_after_a_restart() {
+    let mut remote = Remote::new("app-saved");
+    let file = remote.shop.dir.join("databases.json");
+    let secrets = remote.shop.dir.join("credentials.json");
+    remote.restart(&file);
+    // Without `ssh`: the host, the port and the token.
+    let (host, port) = remote.far.address.rsplit_once(':').unwrap();
+    let (host, port) = (host.to_owned(), port.to_owned());
+    remote.click("Connect to a cloud database");
+    remote.with_address(&host, &port);
+    remote.write("Token", &remote.token("read"));
+    remote.click("Save");
+    remote.wait("Saved. Select it in the list to open it.");
+    for _ in 0..2 {
+        remote.restart(&file);
+        remote.click(&host);
+        remote.wait("customers");
+        assert!(!remote.shop.has("Token"));
+    }
+    assert!(!remote.far.dir.join("words").exists(), "no ssh");
+    // The list of 0.4.0 has only what it can read.
+    let list = |name: &str| fs::read_to_string(remote.shop.dir.join(name)).unwrap();
+    assert!(!list("databases.json").contains(&host) && list("connections.json").contains(&host));
+    assert!(!list("connections.json").contains("hnk_"));
+
+    // Another token, with the rights to write.
+    remote.click(&format!("More for {host}"));
+    remote.click("Edit connection");
+    remote.wait("Edit the connection");
+    assert!(remote.shop.has_input(&host) && remote.shop.has_input(&port));
+    remote.change("Token", &remote.token("admin"));
+    remote.click("Connect");
+    remote.wait("customers");
+    remote.shop.go(Action::Browse { collection: "customers".into(), filter: String::new() });
+    remote.wait("Add record");
+
+    // Without a saved token, the app asks each time.
+    remote.click(&format!("More for {host}"));
+    remote.click("Edit connection");
+    remote.wait("Edit the connection");
+    remote.click("Advanced");
+    remote.click("Save the token and the password on this computer");
+    remote.click("Connect");
+    remote.wait("customers");
+    assert!(!fs::read_to_string(&secrets).unwrap().contains(&host));
+    remote.restart(&file);
+    remote.click(&host);
+    remote.wait("Give it one last time");
+    remote.write("Token", &remote.token("read"));
+    remote.click("Connect");
+    remote.wait("customers");
+    assert!(fs::read_to_string(&secrets).unwrap().contains(&host));
+
+    // The saved token is only for its own server.
+    remote.click(&format!("More for {host}"));
+    remote.click("Edit connection");
+    remote.wait("Edit the connection");
+    remote.change("Host", "localhost");
+    remote.click("Connect");
+    remote.wait("do not go there");
+    remote.click("Connect");
+    remote.wait("Paste a token");
+    remote.click("Cancel");
+
+    // Its secrets go away with it.
+    remote.click(&format!("More for {host}"));
+    remote.click("Remove from the list");
+    let end = Instant::now() + Duration::from_secs(20);
+    while fs::read_to_string(&secrets).unwrap().contains(&host) {
+        assert!(Instant::now() < end, "the token stays");
+        std::thread::sleep(Duration::from_millis(5));
+        remote.shop.ui.run_steps(2);
+    }
+    remote.restart(&file);
+    assert!(!remote.shop.has(&host));
+}
+
+/// The certificate of `honk serve` can have any name. The person compares it one time.
+#[test]
+fn a_server_with_its_own_certificate_is_trusted_one_time() {
+    let made = rcgen::generate_simple_self_signed(vec!["honkdb".into()]).unwrap();
+    let dir = crate::test_dir::TestDir::new("app-cert");
+    let write = |name: &str, text: String| {
+        shop::private(&dir.join(name), text.as_bytes());
+        dir.join(name).display().to_string()
+    };
+    let (cert, key) =
+        (write("cert", made.cert.pem()), write("key", made.signing_key.serialize_pem()));
+    let mut remote = Remote::with_options("app-trust", &["--tls-cert", &cert, "--tls-key", &key]);
+    let file = remote.shop.dir.join("databases.json");
+    remote.restart(&file);
+    let (host, port) = remote.far.address.rsplit_once(':').unwrap();
+    let (host, port) = (host.to_owned(), port.to_owned());
+    remote.click("Connect to a cloud database");
+    remote.with_address(&host, &port);
+    remote.write("Token", &remote.token("read"));
+    remote.click("Connect");
+    remote.wait("Trust this server?");
+    assert!(!remote.shop.dir.join("credentials.json").exists());
+    remote.click("Trust and connect");
+    remote.wait("customers");
+    remote.restart(&file);
+    remote.click(&host);
+    remote.wait("customers");
+
+    // Another certificate than before stops it, and the person decides again.
+    let path = remote.shop.dir.join("connections.json");
+    let text = fs::read_to_string(&path).unwrap();
+    let at = text.find("\"proof\": \"").unwrap() + 10;
+    let text = format!("{}{}{}", &text[..at], "0".repeat(64), &text[at + 64..]);
+    fs::write(&path, text).unwrap();
+    remote.restart(&file);
+    remote.click(&host);
+    remote.wait("The server has another certificate");
+    remote.click("Cancel");
+
+    // Through `ssh`, which proved the computer, nobody has to compare. 0.4.0 can still open this one.
+    if !remote.shop.has("Connect to a cloud database") {
+        remote.click("Add a database");
+    }
+    remote.ask(&remote.token("read"));
+    remote.let_ssh_go();
+    remote.wait("customers");
+    let list = fs::read_to_string(&file).unwrap();
+    assert!(list.contains(PLACE) && !list.contains("proof"), "{list}");
+    assert!(fs::read_to_string(&path).unwrap().contains(PLACE));
+    remote.next_ssh();
+    remote.restart(&file);
+    remote.click(PLACE);
+    remote.let_ssh_go();
+    remote.wait("customers");
 }
 
 /// `ssh` would ask the network for a computer with the name of the token, and a name goes to a file.
@@ -603,31 +812,56 @@ fn a_token_in_the_wrong_field_goes_nowhere() {
     assert!(token.starts_with("hnk_"));
 
     remote.click("Connect to a cloud database");
+    remote.click("Address and token");
     remote.write("Token", &token);
+    remote.click("Another way to connect");
+    remote.click("SSH");
     for place in [token.clone(), format!("anna@{token}"), format!("ssh://{token}/")] {
-        remote.change("Computer, as for ssh", &place);
+        remote.change("SSH host", &place);
         remote.click("Connect");
-        assert!(remote.says("under Computer is a token"));
+        assert!(remote.says("The text of the host is a token"));
     }
-    remote.change("Computer, as for ssh", PLACE);
-    remote.change("Name, optional. Only", &token);
+    remote.change("SSH host", PLACE);
+    // The app showed all fields, because the wrong one can be there.
+    remote.change("Name (shown", &token);
     remote.click("Connect");
     assert!(remote.says("The name is a token"));
     assert!(!remote.far.dir.join("words").exists(), "no ssh started");
 
     // The token is still in its own field, so the person corrects only the name.
-    remote.change("Name, optional. Only", "my website");
+    remote.change("Name (shown", "my website");
     remote.click("Connect");
-    remote.far.connect();
+    remote.let_ssh_go();
     remote.wait("orders");
     remote.click("More for my website");
     remote.click("Name and color");
-    remote.change("Name, optional. Only", &token);
+    remote.change("Name (shown", &token);
     remote.click("Save");
     assert!(remote.says("The name is a token"));
     remote.click("Cancel");
     let labels = fs::read_to_string(remote.shop.dir.join("labels.json")).unwrap();
     assert!(labels.contains("my website") && !labels.contains("hnk_"), "{labels}");
+}
+
+/// A server without the package cannot make a token. The form then has the field for one.
+#[cfg(unix)]
+#[test]
+fn a_server_that_makes_no_token_asks_for_one() {
+    let mut remote = Remote::new("app-no-token");
+    let honk = remote.shop.dir.join("false-honk");
+    let advice = crate::connections::access::advice("sudo: unknown user honkdb").unwrap();
+    shop::program(&honk, &format!("#!/bin/sh\necho 'honk: {advice}' >&2\nexit 1\n"));
+    remote.shop.ui.state_mut().programs.honk = honk;
+    remote.click("Connect to a cloud database");
+    remote.click("SSH");
+    remote.write("SSH host", PLACE);
+    remote.click("Connect");
+    remote.wait("The app cannot make a token on this server.");
+    assert!(!remote.shop.has("hnk_"));
+    remote.click("Enter a token");
+    remote.shop.ui.run_steps(10);
+    let token = remote.shop.ui.get_by_role_and_label(Role::PasswordInput, "Token");
+    assert!(token.is_focused());
 }
 
 /// Writes the pictures of a connected app into `target/screenshots`.
@@ -638,13 +872,13 @@ fn take_remote_screenshots() {
     fs::create_dir_all(&folder).unwrap();
     let mut remote = Remote::new("app-picture");
     remote.click("Connect to a cloud database");
-    remote.write("Computer", PLACE);
+    remote.with_ssh(PLACE);
     remote.write("Token", &remote.token("write"));
-    remote.write("Name, optional. Only this app shows it", "my website");
+    remote.write(NAME, "my website");
     remote.click("Green");
     picture(&mut remote.shop.ui, false, &folder.join("cloud-connect.png"));
     remote.click("Connect");
-    remote.far.connect();
+    remote.let_ssh_go();
     remote.wait("orders");
     let filter = "total > 100".into();
     remote.shop.go(Action::Browse { collection: "orders".into(), filter });

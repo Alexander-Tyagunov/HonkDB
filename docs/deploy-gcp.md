@@ -168,10 +168,17 @@ decides what the machine can do
 ([scopes](https://docs.cloud.google.com/compute/docs/access/service-accounts)).
 
 ```bash
-gcloud compute instances create honk --zone=$ZONE --machine-type=e2-small --network=honk --image-family=debian-12 --image-project=debian-cloud --service-account=honk@$PROJECT.iam.gserviceaccount.com --scopes=cloud-platform --shielded-secure-boot --shielded-vtpm --shielded-integrity-monitoring --create-disk=name=honk-data,device-name=honk-data,size=20GB,type=pd-balanced,auto-delete=no
+gcloud compute instances create honk --zone=$ZONE --machine-type=e2-small --network=honk --image-family=debian-12 --image-project=debian-cloud --service-account=honk@$PROJECT.iam.gserviceaccount.com --scopes=cloud-platform --shielded-secure-boot --shielded-vtpm --shielded-integrity-monitoring --labels=honkdb=server --create-disk=name=honk-data,device-name=honk-data,size=20GB,type=pd-balanced,auto-delete=no
 ```
 
 ([instances create](https://docs.cloud.google.com/sdk/gcloud/reference/compute/instances/create))
+
+The label `honkdb` puts this machine at the top of [the list in the app](server.md#log-in-via-cloud-provider). The app also knows a machine by a disk with the
+device name `honk-data`, so a server from an earlier version of this guide needs no label. For another machine with HonkDB, you can add it:
+
+```bash
+gcloud compute instances add-labels MY-MACHINE --zone=$ZONE --labels=honkdb=server
+```
 
 **A limit of this guide:** each program on the machine can use the service account of the machine. So someone who takes over such a program can do
 what the account can: add backups, and read the key of step 8. The package closes the address of the
@@ -216,7 +223,14 @@ The tunnel for step 3 is ([ssh](https://docs.cloud.google.com/sdk/gcloud/referen
 gcloud compute ssh honk --zone=$ZONE --tunnel-through-iap -- -N -L 7600:127.0.0.1:7600
 ```
 
-For the web app and the shell on your computer, `honk web-view ssh://honk` and `honk shell ssh://honk`
+**In the desktop app and in the web interface, you need no tunnel and no settings file:** select **Log in via cloud provider** in
+[the form](server.md#log-in-via-cloud-provider), then your project and your server. In a terminal, save the same connection with:
+
+```bash
+honk connection add shop --ssh honk --google-project $PROJECT --google-zone $ZONE --new-token
+```
+
+To use the name `ssh://honk` in place of a saved connection, `honk web-view ssh://honk` and `honk shell ssh://honk`
 [make their own tunnel](server.md#use-it-from-your-computer-over-ssh). They use `ssh` and not `gcloud`, so the machine needs an entry in
 `~/.ssh/config`. This shows the command that `gcloud` runs, and connects to nothing:
 

@@ -10,7 +10,6 @@ use crate::remote::RemoteArgs;
 use crate::remote::address::is_remote;
 use crate::target::Target;
 use crate::values::Form;
-#[cfg(unix)]
 use crate::web::upstream::Call;
 use crate::{notes, owner, term};
 
@@ -168,7 +167,6 @@ impl Command {
                 };
                 let text = match Target::open(&db, &remote, open)? {
                     Target::File(db) => notes::answer(&request.find(&db.read()?)?, Form::default()),
-                    #[cfg(unix)]
                     Target::Remote(mut client) => {
                         client.get(Call::Recall, request.json().as_bytes())?
                     }
@@ -209,7 +207,6 @@ impl Command {
                         writer.sign(owner::BY, None);
                         writer.forget(id, note_version, true)
                     })?,
-                    #[cfg(unix)]
                     mut target @ Target::Remote(_) => {
                         let change = json!({ "op": "forget", "id": id.to_string(), "version": note_version });
                         target.send(&change, false, Form::default())?;

@@ -1,0 +1,36 @@
+HONKDB USER AGREEMENT
+
+Please read this before you install or use HonkDB. "HonkDB" is the desktop
+app, the command honk, and all files that come with them.
+
+1. Your own decision and your own risk. You install and use HonkDB by your
+   own decision and at your own risk.
+
+2. As is. HonkDB comes "as is", without a warranty of any kind. Nobody
+   promises that it has no faults, that it fits your purpose, or that it
+   keeps your data safe.
+
+3. No responsibility. The author and the contributors of HonkDB are not
+   responsible for any action of the software, or for any damage from the
+   software or from its use. This includes data that is lost, changed or
+   seen by other people, damage to computers, servers, networks and other
+   infrastructure, work that stops, lost money, and claims of other people.
+
+4. No claims and no legal action. You give up all claims against the author
+   and the contributors that come from HonkDB or from its use. You also give
+   up the right to sue them, or to start another legal action against them,
+   because of such claims.
+
+5. Your data. You are responsible for your data, and for copies of it that
+   you can restore.
+
+6. If you do not agree. Do not install HonkDB. If you have it already, stop
+   using it and remove it.
+
+7. The law. All of this applies to the fullest extent that the law allows.
+   Where the law forbids a part, that part applies as far as it is allowed,
+   and all other parts stay valid.
+
+8. The license. HonkDB is under the Apache License 2.0, which follows this
+   agreement. The agreement does not change the license, and does not take
+   away a right that the license gives you to copy, change or share HonkDB.

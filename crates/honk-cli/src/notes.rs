@@ -42,7 +42,6 @@ pub struct Request {
 
 impl Request {
     /// The body of a `/v1/recall`.
-    #[cfg(unix)]
     pub fn json(&self) -> String {
         json!({
             "text": self.text, "topic": self.topic, "about": self.about, "record": self.record,

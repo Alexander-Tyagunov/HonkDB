@@ -76,7 +76,6 @@ impl Command {
                 let place = Place { collection, id, field };
                 match target::Target::open(&db, &remote, open)? {
                     target::Target::File(db) => drop(place.save(&db, file, owner::author())?),
-                    #[cfg(unix)]
                     target::Target::Remote(mut client) => client.save_file(&place, &file)?,
                 }
                 term::line(format_args!("saved {shown}"))?;
@@ -90,7 +89,6 @@ impl Command {
                             .with_context(|| format!("cannot write {}", to.display()))?;
                         file.to_string()
                     }
-                    #[cfg(unix)]
                     target::Target::Remote(mut client) => {
                         let content = client.file(&place)?;
                         client
