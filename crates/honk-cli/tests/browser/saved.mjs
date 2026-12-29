@@ -162,14 +162,19 @@ test("a machine in Google Cloud fills the form, and nothing changes before the p
   await page.click("#add");
   await page.wait("#host");
   await page.click("#has-ssh");
-  const isHidden = (id) => page.run((id) => document.getElementById(id).closest(".part").hidden, id);
+  const isHidden = (id) => page.run((id) => document.getElementById(id).offsetParent === null, id);
   assert.equal(await isHidden("project"), true, "each other server needs none of this");
   await page.click("#way-google");
-  assert.equal(await isHidden("project"), false);
+  assert.ok((await isHidden("project")) && (await isHidden("ssh-user")) && (await isHidden("token")), "the account knows all of it");
+  await page.click("#connect");
+  await until(async () => /Sign in with Google above/.test(await page.text(".problem")), "the next step");
   await page.click("#google");
-  await page.wait(".machines button");
+  // The only machine is selected at once, and only Connect is left.
+  await page.wait(".machines input:checked");
   assert.match(await page.text("#machines"), /Signed in as anna@example\.com/);
-  await page.click(".machines button");
+  assert.equal(await isHidden("project"), true);
+  assert.equal(await page.run(() => document.getElementById("connection-name").value), "honk-1");
+  assert.equal(await page.run(() => document.getElementById("error").hidden), true, "the message is no longer true");
   const fields = () => page.run(() => ["machine", "project", "zone"].map((id) => document.getElementById(id).value));
   assert.deepEqual(await fields(), ["honk-1", "shop-1", "us-central1-a"]);
   if (process.env.SHOTS) await page.screenshot(path.join(process.env.SHOTS, "google.png"));
@@ -186,6 +191,7 @@ test("a machine in Google Cloud fills the form, and nothing changes before the p
   await page.click("#edit");
   await page.wait("#host");
   assert.deepEqual(await fields(), ["honk-1", "shop-1", "us-central1-a"]);
+  assert.equal(await isHidden("project"), true, "a problem of the account needs no field");
   // A page never sets a program.
   await page.click("#way-command");
   await fill(page, { "ssh-host": "db.example.com" });

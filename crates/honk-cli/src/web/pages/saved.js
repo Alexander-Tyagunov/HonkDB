@@ -78,22 +78,35 @@ function connectionForm(known, keys, note) {
   const way = () => radios.find(({ input }) => input.checked).input.value;
   const machines = make("div", { className: "part", id: "machines" });
   const wayHint = make("p", { className: "hint", textContent: "Only for a server without a public address." });
-  const googlePart = make("div", { className: "part" }, machines, parts.machine.line, pair(parts.project, parts.zone), make("p", { className: "hint", textContent: WHERE }));
+  // The account of Google knows all that is necessary, so the fields are there only for a person who wants them.
+  const byHand = check("by-hand", "Enter by hand", Boolean(google && !known.has_token));
+  byHand.input.addEventListener("change", () => draw());
+  const machinePart = make("div", { className: "part" }, parts.machine.line, pair(parts.project, parts.zone), make("p", { className: "hint", textContent: WHERE }));
+  const googlePart = make("div", { className: "part" }, machines, byHand.line, machinePart);
+  const loginPart = make("div", { className: "part" }, pair(parts.user, parts.sshPort), parts.secret.line, parts.key.line);
+  const isGoogle = () => hasSsh.input.checked && way() === "google";
   const commandPart = make("p", { className: "hint" }, ...(command ? [make("code", { textContent: command }), " "] : []), COMMAND);
   const sshPart = make("div", { className: "part" }, make("div", { className: "ways", role: "radiogroup", ariaLabel: "The way to the SSH host" }, ...radios.map(({ line }) => line)),
-    wayHint, googlePart, parts.sshHost.line, commandPart, pair(parts.user, parts.sshPort), parts.secret.line, parts.key.line);
-  listMachines(machines, ({ name, project, zone }) => {
+    wayHint, googlePart, parts.sshHost.line, commandPart, loginPart);
+  const databasePart = make("div", { className: "part" }, pair(parts.host, parts.port), parts.token.line, tokenHelp,
+    button({ text: "Use a file with the token", look: "quiet", id: "choose-token" }, () => file.click()), file);
+  const current = () => ({ name: parts.machine.input.value, project: parts.project.input.value, zone: parts.zone.input.value });
+  listMachines(machines, current, ({ name, project, zone }) => {
+    // The person can write another name for the connection at each time.
+    if ([current().name, ""].includes(parts.name.input.value)) parts.name.input.value = name;
     for (const [part, value] of [["machine", name], ["project", project], ["zone", zone]]) parts[part].input.value = value;
+    parts.machine.input.dispatchEvent(new Event("change", { bubbles: true }));
   });
   const draw = () => {
-    const isGoogle = way() === "google";
+    const isSimple = isGoogle() && !byHand.input.checked;
+    for (const part of [machinePart, loginPart, databasePart]) part.hidden = isSimple;
     sshPart.hidden = !hasSsh.input.checked;
     wayHint.hidden = way() === "direct";
-    googlePart.hidden = !isGoogle;
-    parts.sshHost.line.hidden = isGoogle;
+    googlePart.hidden = !isGoogle();
+    parts.sshHost.line.hidden = isGoogle();
     commandPart.hidden = way() !== "command";
-    parts.user.input.placeholder = isGoogle ? "optional" : "anna";
-    parts.key.input.placeholder = isGoogle ? "Google's key" : "~/.ssh/id_ed25519";
+    parts.user.input.placeholder = isGoogle() ? "optional" : "anna";
+    parts.key.input.placeholder = isGoogle() ? "Google's key" : "~/.ssh/id_ed25519";
     parts.token.input.placeholder = saved(known?.has_token) || (hasSsh.input.checked ? "optional: HonkDB can make one" : "hnk_…");
     tokenText.textContent = hasSsh.input.checked
       ? "You have none, and the server is yours? Leave this empty. HonkDB makes one there, after your yes."
@@ -116,11 +129,19 @@ function connectionForm(known, keys, note) {
   const value = (part) => part.input.value;
   return {
     parts,
-    lines: [parts.name.line, hasSsh.line, sshPart, pair(parts.host, parts.port), parts.token.line, tokenHelp,
-      button({ text: "Use a file with the token", look: "quiet", id: "choose-token" }, () => file.click()), file,
-      keeps.line, ...(note ? [make("p", { className: "hint", textContent: note })] : [])],
+    lines: [parts.name.line, hasSsh.line, sshPart, databasePart, keeps.line, ...(note ? [make("p", { className: "hint", textContent: note })] : [])],
     /** What only the person can correct. */
-    problem: () => (hasSsh.input.checked && way() === "command" && !command ? COMMAND : ""),
+    problem() {
+      if (hasSsh.input.checked && way() === "command" && !command) return COMMAND;
+      if (!isGoogle() || current().name.trim()) return "";
+      if (byHand.input.checked) return "Write the name of the machine.";
+      return machines.querySelector("input") ? "Select your server above." : "Sign in with Google above and select your server.";
+    },
+    /** Shows all fields, when one of them needs a correction. */
+    showAll() {
+      byHand.input.checked ||= Boolean(current().name);
+      draw();
+    },
     draft(id) {
       // Only a connection of version 0.4.0 reads the settings files of ssh, and only for the same host.
       const host = way() === "google" ? value(parts.machine) : value(parts.sshHost);
@@ -128,14 +149,15 @@ function connectionForm(known, keys, note) {
       const proxy = { direct: null, command: command && { command }, google: { google: { project: value(parts.project), zone: value(parts.zone) } } }[way()];
       const ssh = hasSsh.input.checked
         ? { host, port: value(parts.sshPort), user: value(parts.user), key: value(parts.key).trim() || null, proxy, settings } : null;
-      return { id, name: value(parts.name), fields: { host: value(parts.host), port: value(parts.port), ssh },
+      return { id, name: value(parts.name).trim() || (isGoogle() ? value(parts.machine).trim() : ""), fields: { host: value(parts.host), port: value(parts.port), ssh },
         token: value(parts.token), secret: ssh ? value(parts.secret) : "", keeps: keeps.input.checked };
     },
   };
 }
 
-/** The button that finds the machines of a Google account. Google asks for the sign-in in a page of its own. */
-function listMachines(place, select) {
+/** The button that finds the machines of a Google account. Google asks for the sign-in in a page of its own. The only
+ * machine is selected at once. `current` gives the one of the form. */
+function listMachines(place, current, select) {
   const look = async (is_new) => {
     place.replaceChildren(make("p", { role: "status", textContent: "Looking for your machines. If Google opens a page, sign in there." }));
     let found;
@@ -145,16 +167,23 @@ function listMachines(place, select) {
       found = { failed: error.message };
     }
     if (found.failed) return start(make("p", { className: "problem", role: "alert", textContent: found.failed }), ...helpOf(found.help, () => look(true)));
-    const rows = found.machines.map((machine) => make("li", {}, button({ text: machine.name, look: "quiet" }, () => {
-      select(machine);
-      start();
-    }), ` ${machine.zone}, ${machine.project}`));
+    if (found.machines.length === 1) select(found.machines[0]);
+    const now = current();
+    const rows = found.machines.map((machine) => {
+      const checked = ["name", "project", "zone"].every((part) => machine[part] === now[part]);
+      const input = make("input", { type: "radio", name: "one-machine", checked });
+      input.addEventListener("change", () => select(machine));
+      const where = make("span", { className: "hint", textContent: `${machine.zone}, ${machine.project}` });
+      return make("li", {}, make("label", { className: "check" }, input, machine.name, where));
+    });
     place.replaceChildren(make("p", { className: "hint", textContent: `Signed in as ${found.account}` }),
+      ...(rows.length > 1 ? [make("p", { textContent: "Select your server:" })] : []),
       ...(rows.length ? [make("ul", { className: "machines" }, ...rows)] : [make("p", { textContent: "This account has no machine that runs." })]),
       button({ text: "Use another account", look: "quiet" }, () => look(true)));
   };
-  const start = (...lines) => place.replaceChildren(...lines, button({ text: "Sign in with Google and select it", look: "quiet", id: "google" }, () => look(false)));
-  start();
+  const start = (...lines) => place.replaceChildren(...lines, button({ text: "Sign in with Google and select your server", look: "quiet", id: "google" }, () => look(false)));
+  const { name, project, zone } = current();
+  start(...(name ? [make("p", { textContent: `Your server: ${name} (${zone}, ${project})` })] : []));
 }
 
 /** What helps when Google's program is missing, or has no account. */
@@ -224,7 +253,10 @@ export function savedPage({ put, reason, leave, mascot }) {
   function showForm(one, known, message = "", old = null) {
     const form = old ?? connectionForm(known, keys, note);
     const problem = problemLine();
-    if (message) showError(problem, { message });
+    if (message) {
+      showError(problem, { message });
+      form.showAll();
+    }
     const send = (path) => {
       const mistake = form.problem();
       if (mistake) return showError(problem, { message: mistake });
@@ -246,6 +278,8 @@ export function savedPage({ put, reason, leave, mascot }) {
         button({ text: "Cancel", look: "ghost", id: "cancel" }, () => showList().catch(fail)),
         button({ text: "Save", look: "quiet", id: "save" }, () => send("/api/save")),
         make("button", { className: "main", id: "connect", textContent: "Connect" })));
+    // A message is about what was there before.
+    element.addEventListener("change", () => showError(problem, null));
     element.addEventListener("submit", (event) => {
       event.preventDefault();
       send("/api/connect");

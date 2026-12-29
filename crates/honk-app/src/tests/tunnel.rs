@@ -8,10 +8,17 @@ use super::remote::Remote;
 use super::*;
 use crate::known::List;
 use crate::test_dir::TestDir;
+use eframe::egui::accesskit::Role;
+
+/// The least size of the window in `main.rs`.
+const SMALLEST: Vec2 = Vec2::new(900.0, 560.0);
 
 /// The false program says what the real one says, and writes each of its commands to a file.
 const GCLOUD: &str = r#"#!/bin/sh
 echo "$*" >> "$GOOGLE/words"
+case "$*$(cat "$GOOGLE/one" 2>/dev/null)" in
+"compute instances list --project=shop-1 "*one) echo '[{"name":"honk-1","status":"RUNNING","zone":"us-central1-a"}]'; exit ;;
+esac
 case "$*" in
 "auth list "*) if [ -e "$GOOGLE/account" ]
     then echo '[{"account":"anna@example.com","status":"ACTIVE"}]'; else echo '[]'; fi ;;
@@ -67,6 +74,10 @@ fn the_steps() {
     remote.click("Connect through SSH");
     assert!(!remote.shop.has("Project ID"), "each other server needs none of this");
     remote.click(option);
+    assert!(!remote.shop.has("Project ID"), "the account fills them in");
+    remote.click("Connect");
+    remote.wait("Sign in with Google above and select your server.");
+    remote.click("Enter by hand");
     take(&mut remote, "tunnel-1-fields.png");
     remote.write("Name of the machine", "honk-1");
     remote.write("Project ID", "shop-1");
@@ -100,7 +111,7 @@ fn the_steps() {
     // After the next start, one click opens it, and Google changes nothing more.
     remote.restart(&file);
     remote.next_ssh();
-    remote.click("anna_example_com@honk-1");
+    remote.click("honk-1");
     remote.far.connect();
     remote.wait("orders");
     assert_eq!(words().lines().count(), count);
@@ -111,14 +122,40 @@ fn the_steps() {
     remote.click("Connect to a cloud database");
     remote.click("Connect through SSH");
     remote.click(option);
-    remote.click("Sign in with Google and select it");
+    remote.click("Sign in with Google and select your server");
     remote.wait("Signed in as anna@example.com");
     take(&mut remote, "tunnel-3-list.png");
     assert!(remote.shop.has("other") && !remote.shop.has("old"));
-    remote.click("honk-1");
-    assert!(["honk-1", "shop-1", "us-central1-a"].iter().all(|text| remote.shop.has_input(text)));
+    remote.click("Connect");
+    remote.wait("Select your server above.");
+    remote.shop.ui.get_by_role_and_label(Role::RadioButton, "honk-1").click();
+    remote.shop.ui.run_steps(3);
+    assert!(remote.shop.has_input("honk-1"), "the connection has the name of the machine");
+    remote.click("Enter by hand");
+    assert!(["shop-1", "us-central1-a"].iter().all(|text| remote.shop.has_input(text)));
+    remote.click("Enter by hand");
     take(&mut remote, "tunnel-4-filled.png");
     remote.click("Connect");
     remote.wait("The database gets a new user");
     take(&mut remote, "tunnel-5-what-will-change.png");
+
+    // The only machine is selected at once, so only Connect is left. In the smallest window, all of it is visible.
+    fs::write(google.join("one"), "one").unwrap();
+    remote.restart(&file);
+    remote.shop.ui.set_size(SMALLEST);
+    remote.shop.ui.run_steps(30);
+    take(&mut remote, "tunnel-6-start.png");
+    remote.click("Connect to a cloud database");
+    remote.click("Connect through SSH");
+    remote.click(option);
+    remote.click("Sign in with Google and select your server");
+    remote.wait("Signed in as anna@example.com");
+    take(&mut remote, "tunnel-7-only-one.png");
+    let window = remote.shop.ui.ctx.content_rect();
+    for (role, label) in [(Role::RadioButton, "honk-1"), (Role::Button, "Connect")] {
+        let part = remote.shop.ui.get_by_role_and_label(role, label).rect();
+        assert!(window.contains_rect(part), "{label}: {part}");
+    }
+    remote.click("Connect");
+    remote.wait("The database gets a new user");
 }

@@ -610,8 +610,8 @@ The desktop app refuses a token with the role `admin`. See [Tokens](#tokens) for
 
 Under **Connect through SSH** are two more ways. Both are off, and most servers do not need them.
 
-- **Google Cloud tunnel:** for a machine on Google Cloud that has no external address. Select **Sign in with Google and select it**, or type the three
-  values. In the Google Cloud console, **Compute Engine > VM instances** shows the name and the zone of the machine, and the list of projects at the top of
+- **Google Cloud tunnel:** for a machine on Google Cloud that has no external address. Select **Sign in with Google and select your server**. When the
+  account has only one machine, the app selects it at once, and only **Connect** is left. With **Enter by hand**, you type the three values. In the Google Cloud console, **Compute Engine > VM instances** shows the name and the zone of the machine, and the list of projects at the top of
   the page shows the project ID. This way needs [Google's program `gcloud`](https://cloud.google.com/sdk/docs/install), and the app says so when it is
   not there. You need no key and no user: after your yes, Google accepts a key of this computer. A key that
   Google's program makes has no passphrase, and a key of the project opens each machine there that takes the keys of the project.

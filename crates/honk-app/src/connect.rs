@@ -34,8 +34,8 @@ use tunnel::SignIn;
 
 /// How to get from nothing to a database in this window.
 const GUIDE: &str = "https://honkdb.com/docs/server#in-the-desktop-app";
-/// The height of the title, the buttons and the space around them.
-const ROOM: f32 = 250.0;
+/// The height under the fields: the buttons and the space around them.
+const ROOM: f32 = 110.0;
 /// The most height of an error, with its space.
 const ERROR: f32 = 116.0;
 
@@ -227,6 +227,7 @@ impl Connect {
                 let keeps = trying.keeps;
                 self.form = Form::of(&trying.place, label, Some(trying.secrets));
                 self.form.keeps = keeps;
+                self.form.show_all();
                 self.error = Some(format!(
                     "SSH needs an answer, or refused the one that it got: {question}"
                 ));
@@ -356,11 +357,16 @@ impl Connect {
             }
             // The buttons stay in the window, also in a small one.
             let room = ROOM + if self.error.is_some() { ERROR } else { 0.0 };
-            let height = (ui.ctx().content_rect().height() - room).max(160.0);
+            let height = ui.ctx().content_rect().bottom() - ui.cursor().top().max(0.0) - room;
+            let height = height.max(160.0);
             let fields = ScrollArea::vertical().id_salt("fields").max_height(height);
             let enter = fields.show(ui, |ui| {
                 let show = |ui: &mut Ui| {
+                    let had_machine = self.form.has_machine();
                     let enter = self.form.show(ui);
+                    if self.form.has_machine() != had_machine {
+                        self.error = None;
+                    }
                     self.note.show(ui, &programs.vault);
                     enter
                 };
@@ -399,9 +405,11 @@ impl Connect {
 
     /// Connects, or only saves what is in the form.
     fn start(&mut self, ui: &Ui, programs: &Programs, connects: bool) {
+        self.form.complete();
         let (place, secrets) = match self.form.place() {
             Ok(parts) => parts,
             Err(error) => {
+                self.form.show_all();
                 self.error = Some(error.into());
                 return;
             }
@@ -409,6 +417,7 @@ impl Connect {
         if self.stored.as_ref().is_some_and(|stored| stored.is_for_another(&place, &secrets)) {
             self.stored = None;
             self.form.forget_secrets();
+            self.form.show_all();
             self.error = Some(MOVED.into());
             return;
         }

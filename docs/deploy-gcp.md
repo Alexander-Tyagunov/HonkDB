@@ -220,7 +220,7 @@ gcloud compute ssh honk --zone=$ZONE --tunnel-through-iap -- -N -L 7600:127.0.0.
 [the form](server.md#a-server-without-a-public-address), and then the machine. In a terminal, save the same connection with:
 
 ```bash
-honk connection add shop --ssh honk --google-project "$(gcloud config get-value project)" --google-zone "$ZONE" --new-token
+honk connection add shop --ssh honk --google-project $PROJECT --google-zone $ZONE --new-token
 ```
 
 To use the name `ssh://honk` in place of a saved connection, `honk web-view ssh://honk` and `honk shell ssh://honk`

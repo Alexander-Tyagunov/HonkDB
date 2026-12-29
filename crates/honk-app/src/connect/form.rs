@@ -37,6 +37,9 @@ const COMMAND: &str = "A program that connects its input and output with the SSH
                        Direct, with localhost and that port.";
 /// How a person gets a token.
 const TOKENS: &str = "https://honkdb.com/docs/server#where-the-token-comes-from";
+const BY_HAND: &str =
+    "Shows the fields for the machine, the SSH user and key, the port of the database and a token.";
+const KEEPS: &str = "Save the token and the password on this computer";
 const LAST_TIME: &str =
     "This connection has no saved token yet. Give it one last time, and the app keeps it.";
 
@@ -61,6 +64,8 @@ pub struct Form {
     google: Google,
     machine: String,
     picker: Picker,
+    /// Shows the fields that the account fills in.
+    by_hand: bool,
     /// The SSH host of a connection from version 0.4.0, for which `ssh` reads its settings files. This stays only for
     /// the same host. A new connection never uses them.
     kept: Option<String>,
@@ -94,6 +99,7 @@ impl Default for Form {
             google: Google::default(),
             machine: String::new(),
             picker: Picker::default(),
+            by_hand: false,
             kept: None,
             secret: Zeroizing::new(String::with_capacity(4 * LONGEST_SECRET)),
             cert: None,
@@ -140,7 +146,10 @@ impl Form {
                 form.token.push_str(&token);
                 form.secret.push_str(&ssh);
             }
-            None => form.note = Some(LAST_TIME.into()),
+            None => {
+                form.note = Some(LAST_TIME.into());
+                form.by_hand = true;
+            }
         }
         form
     }
@@ -188,9 +197,17 @@ impl Form {
                 ui.label(muted("Only for a server without a public address."));
             }
             if self.way == Way::Google {
-                if let Some(machine) = self.picker.show(ui) {
+                let current = Machine { name: self.machine.clone(), google: self.google.clone() };
+                if let Some(machine) = self.picker.show(ui, &current) {
+                    // The person can write another name for the connection at each time.
+                    if self.label.name.is_empty() || self.label.name == self.machine {
+                        self.label.name.clone_from(&machine.name);
+                    }
                     (self.machine, self.google) = (machine.name, machine.google);
                 }
+                ui.checkbox(&mut self.by_hand, "Enter by hand").on_hover_text(BY_HAND);
+            }
+            if self.way == Way::Google && self.by_hand {
                 let (machine, port) = (&mut self.machine, &mut self.ssh_port);
                 ui.horizontal(|ui| {
                     let input = TextEdit::singleline(machine).hint_text("my-machine");
@@ -205,7 +222,7 @@ impl Form {
                     field(ui, "Zone", input, half);
                 });
                 ui.label(muted(WHERE));
-            } else {
+            } else if self.way != Way::Google {
                 let (host, port) = (&mut self.ssh_host, &mut self.ssh_port);
                 ui.horizontal(|ui| {
                     let input = TextEdit::singleline(host).hint_text(ADDRESS);
@@ -224,19 +241,27 @@ impl Form {
             if self.is_unknown {
                 problem(ui, UNKNOWN);
             }
-            let (user, secret) = (&mut self.ssh_user, &mut self.secret);
-            let name = if self.key.is_some() { "Passphrase of the key" } else { "SSH password" };
-            ui.horizontal(|ui| {
-                let hint = if self.way == Way::Google { "optional" } else { "anna" };
-                field(ui, "SSH user", TextEdit::singleline(user).hint_text(hint), half);
-                let input = TextEdit::singleline(&mut **secret)
-                    .password(true)
-                    .char_limit(LONGEST_SECRET)
-                    .hint_text("only if it needs one");
-                let secret = field(ui, name, input, half);
-                forget(ui, &secret);
-            });
-            show_keys(ui, keys, &mut self.key, self.way == Way::Google);
+            if self.way != Way::Google || self.by_hand {
+                let (user, secret) = (&mut self.ssh_user, &mut self.secret);
+                let name =
+                    if self.key.is_some() { "Passphrase of the key" } else { "SSH password" };
+                ui.horizontal(|ui| {
+                    let hint = if self.way == Way::Google { "optional" } else { "anna" };
+                    field(ui, "SSH user", TextEdit::singleline(user).hint_text(hint), half);
+                    let input = TextEdit::singleline(&mut **secret)
+                        .password(true)
+                        .char_limit(LONGEST_SECRET)
+                        .hint_text("only if it needs one");
+                    let secret = field(ui, name, input, half);
+                    forget(ui, &secret);
+                });
+                show_keys(ui, keys, &mut self.key, self.way == Way::Google);
+            }
+        }
+        if self.is_simple() {
+            ui.add_space(4.0);
+            ui.checkbox(&mut self.keeps, KEEPS);
+            return enter;
         }
         // Most databases listen only at their own computer, so `ssh` finds them there.
         let (name, hint) = match self.has_ssh {
@@ -295,8 +320,30 @@ impl Form {
             problem(ui, error);
         }
         ui.add_space(4.0);
-        ui.checkbox(&mut self.keeps, "Save the token and the password on this computer");
+        ui.checkbox(&mut self.keeps, KEEPS);
         enter
+    }
+
+    /// The account of Google knows all that is necessary, so no field is there.
+    fn is_simple(&self) -> bool {
+        self.has_ssh && self.way == Way::Google && !self.by_hand
+    }
+
+    /// Before the work starts. Without a name, the connection gets the one of its machine.
+    pub fn complete(&mut self) {
+        if self.has_ssh && self.way == Way::Google && self.label.name.trim().is_empty() {
+            self.machine.trim().clone_into(&mut self.label.name);
+        }
+    }
+
+    /// Whether the person selected or wrote a machine.
+    pub fn has_machine(&self) -> bool {
+        !self.machine.is_empty()
+    }
+
+    /// Shows all fields, when one of them needs a correction.
+    pub fn show_all(&mut self) {
+        self.by_hand |= !self.machine.is_empty();
     }
 
     /// The first address that a person writes is the one of the computer, so it stays the one to reach.
@@ -316,6 +363,13 @@ impl Form {
     /// What the person wrote. The program checks the address again, before `ssh` gets it.
     pub fn place(&self) -> Result<(Place, Secrets), &'static str> {
         self.label.check()?;
+        if self.has_ssh && self.way == Way::Google && self.machine.trim().is_empty() {
+            return Err(match (self.by_hand, self.picker.has_list()) {
+                (true, _) => "Write the name of the machine.",
+                (_, true) => "Select your server above.",
+                _ => "Sign in with Google above and select your server.",
+            });
+        }
         let place = self.fields().place(self.old.as_ref(), self.cert.clone())?;
         let token = match token_in(&self.token) {
             Some(token) => token,

@@ -30,10 +30,23 @@ impl Drop for Picker {
 }
 
 impl Picker {
-    /// Returns the machine that the person selects.
-    pub fn show(&mut self, ui: &mut Ui) -> Option<Machine> {
+    /// Whether the machines of the account are there, so that the person can select one.
+    pub fn has_list(&self) -> bool {
+        self.found.as_ref().is_some_and(|found| !found.all.is_empty())
+    }
+
+    /// Returns the machine that the person selects. The only one is selected at once. `current` is the one of the form.
+    pub fn show(&mut self, ui: &mut Ui, current: &Machine) -> Option<Machine> {
+        let mut selected = None;
+        let mut is_first = false;
         match finished(&mut self.listing) {
-            Some(Ok(found)) => self.found = Some(found),
+            Some(Ok(found)) => {
+                if let [only] = &*found.all {
+                    selected = Some(only.clone());
+                }
+                is_first = true;
+                self.found = Some(found);
+            }
             Some(Err(error)) => self.error = Some(google::plain(error)),
             None => {}
         }
@@ -49,17 +62,21 @@ impl Picker {
             problem(ui, error);
             show_install(ui, error);
         }
-        let mut selected = None;
         let mut is_new = false;
         if let Some(found) = &self.found {
             ui.label(RichText::new(format!("Signed in as {}", found.account)).color(muted));
             if found.all.is_empty() {
                 ui.label("This account has no machine that runs.");
             }
-            ScrollArea::vertical().id_salt("machines").max_height(130.0).show(ui, |ui| {
+            if found.all.len() > 1 {
+                ui.label("Select your server:");
+            }
+            let chosen = selected.as_ref().unwrap_or(current).clone();
+            let list = ScrollArea::vertical().id_salt("machines").max_height(130.0);
+            let list = list.show(ui, |ui| {
                 for machine in &found.all {
                     ui.horizontal(|ui| {
-                        if button(ui, icon::CLOUD, &machine.name, Look::Quiet).clicked() {
+                        if ui.radio(*machine == chosen, &machine.name).clicked() {
                             selected = Some(machine.clone());
                         }
                         let Google { project, zone } = &machine.google;
@@ -67,16 +84,25 @@ impl Picker {
                     });
                 }
             });
+            if is_first {
+                // In a small window, the list can be under the edge.
+                ui.scroll_to_rect(list.inner_rect, None);
+            }
             is_new = true;
+        } else if !current.name.is_empty() {
+            let Machine { name, google: Google { project, zone } } = current;
+            ui.label(format!("Your server: {name}"));
+            ui.label(RichText::new(format!("{zone}, {project}")).color(muted));
         }
-        let name = if is_new { "Use another account" } else { "Sign in with Google and select it" };
+        let name = if is_new {
+            "Use another account"
+        } else {
+            "Sign in with Google and select your server"
+        };
         if button(ui, icon::SIGN_IN, name, Look::Quiet).clicked() {
             (self.found, self.error) = (None, None);
             let signing = self.signing.clone();
             self.listing = Some(Task::start(ui.ctx(), move || google::machines(&signing, is_new)));
-        }
-        if selected.is_some() {
-            self.found = None;
         }
         selected
     }
