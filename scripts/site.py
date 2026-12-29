@@ -129,7 +129,7 @@ HASHES = {
     "live.js": "85f9754f71880acaf7e77b29c45006f0e253ecfb217007a2e620d879c342fc1c",
     "main.js": "aa0be3a4f23eb7d79a8e56fed0dfb5d1c85cac9a1ef6701513b2921d677e171d",
     "pages/404.html": "1b3ea8dd276497ff5505ac13c9ec0274efe5ec7121ffde3bf8940488303cad9e",
-    "pages/download.html": "890d1e04209890b563dd5d94e923089701d392a308db8da9eacc15425d94275b",
+    "pages/download.html": "adf3eb34fc80ddc27f78ef08380a7aabd0d5ca7e79918ef4ac380a2660b22ee2",
     "pages/footer.html": "c635cca760185bb71eb3066c0b6bb5120e600d8ee8de24ecdb74fdcb58b0cbb5",
     "pages/sdk.html": "dc798800cae0559525ac7aa4a29d5195b75bc30b17ccbc34c0417d852af3cbf7",
     "pages/status.html": "a5188163af996b6a96d4d1c241e47c6c4753d659d74bcf7a470142cb5afbfc9f",

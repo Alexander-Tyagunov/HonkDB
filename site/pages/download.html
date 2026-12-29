@@ -30,10 +30,15 @@ sudo apt install ./@DEB@</code></pre>
 @IF WINDOWS@
 <h2 id="windows">Windows</h2>
 @FILES WINDOWS@
+@END@
+@IF WINDOWS COMMAND@
 <p>The file has the command <code>honk</code>. The desktop app and the web app are for macOS and Linux. <a href="docs/install.html#windows">Install</a> has the steps.</p>
 @END@
+@IF WINDOWS APP@
+<p><strong>The app and the installer are new on Windows</strong>, and they did not run on a Windows computer before this release. Start with sample data or with a copy of your database. <a href="docs/install.html#windows">Install</a> has the steps.</p>
+@END@
 @IF UNSIGNED WINDOWS@
-<p>Windows can ask you to confirm the first start, because the file has no signature yet. First <a href="#check">check the file</a>.</p>
+<p>Windows can ask you to confirm the first start, because the files have no signature yet. First <a href="#check">check the file</a>.</p>
 @END@
 @IF RELEASE@
 <h2 id="check">Check a file</h2>

@@ -61,6 +61,14 @@ class Release(unittest.TestCase):
         page = site_docs.pages(START, "", self.read(lambda release: release["files"].append(windows)))["download.html"].decode()
         self.assertIn("The file has the command <code>honk</code>.", page)
         self.assertNotIn("no file for Windows", page)
+        self.assertNotIn("new on Windows", page)
+
+    def test_the_app_for_windows_says_what_is_new(self):
+        app = [file("honk.exe", "windows", "x86_64", "installer", 3), file("honk.zip", "windows", "x86_64", "app", 4)]
+        page = site_docs.pages(START, "", self.read(lambda release: release["files"].extend(app)))["download.html"].decode()
+        for text in ("Installer for the app and the command", "did not run on a Windows computer before this release", "no signature yet"):
+            self.assertIn(text, page)
+        self.assertNotIn("The desktop app and the web app are for macOS and Linux", page)
 
     def test_the_image_is_there_only_when_it_is_public(self):
         for public in (True, False):
