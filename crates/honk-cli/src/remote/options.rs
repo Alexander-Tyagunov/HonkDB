@@ -47,6 +47,9 @@ pub fn answers(has_terminal: bool) -> &'static [&'static str] {
     }
 }
 
+/// `ssh` says this when the other computer did not take the person.
+pub const REFUSED: &str = "Permission denied (";
+
 /// With [`super::asks`], which answers each question one time.
 pub const ASKS: [&str; 3] =
     ["StrictHostKeyChecking=ask", "BatchMode=no", "NumberOfPasswordPrompts=1"];

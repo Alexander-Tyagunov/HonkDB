@@ -25,6 +25,8 @@ pub mod options;
 #[cfg(any(windows, test))]
 pub mod pipe;
 pub mod reach;
+#[cfg(any(windows, test))]
+pub mod rights;
 pub mod saved;
 #[cfg(unix)]
 pub mod tunnel;
