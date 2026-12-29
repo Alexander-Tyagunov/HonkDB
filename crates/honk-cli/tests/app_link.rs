@@ -404,7 +404,7 @@ case "$*" in
 esac
 "#;
     common::shop::program(&shop.dir.join("bin/ssh"), false_ssh);
-    fs::write(shop.dir.join("id_ed25519"), "").unwrap();
+    fs::write(shop.dir.join("id_ed25519"), "-----BEGIN OPENSSH PRIVATE KEY-----\n").unwrap();
     let key = shop.dir.join("id_ed25519").to_str().unwrap().to_owned();
     let file = |name: &str| fs::read_to_string(shop.dir.join(name)).unwrap_or_default();
     let make = |question: &str, more: &[&str]| {

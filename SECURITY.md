@@ -355,7 +355,9 @@ The desktop app uses the connection of the section before. It has no code for a 
 - **The questions of `ssh` come only to HonkDB.** `ssh` starts `honk` as its program for passwords, also when `SSH_ASKPASS` has another one. A
   key that this computer does not know needs the yes of the person to exactly this fingerprint. A key that changed is an error, with no button to go on.
 - **The secret for SSH goes only to its own question.** With a selected key, it is the passphrase, and `ssh` then lets no question of the server
-  through. Else it answers a question for a key file of this computer, or for the password at the computer of the connection, and never at one on the way.
+  through. Else it answers a question for a private key of this computer, or for the password at the computer of the connection, and never at one on the way.
+  HonkDB looks into the file, because another computer can know the name of a file that each computer has. In a terminal, a question of the server has
+  "The server asks:" before it, and no control characters.
 - **The token goes through the pipe one time for each connection.** The field for it has no undo. The app shows it nowhere, and saves it only as
   [Saved connections](#saved-connections) says. **Limit:** the system and the library for the window can have copies in the memory,
   for example of the clipboard. An `admin` token does not work.

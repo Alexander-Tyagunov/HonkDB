@@ -9,12 +9,14 @@ use honk_connections::{Known, List, Place, Proxy, Vault};
 use zeroize::Zeroizing;
 
 use super::address::Address;
+use super::asks::is_for_key;
 use super::client::Secret;
 use super::host::Host;
 use super::link::name;
 use super::reach::{Reached, To, Unknown, reach};
 use super::{Place as Remote, RemoteArgs};
 use crate::field;
+use crate::term::one_line;
 use crate::web::secret::ServerToken;
 
 /// So many questions can come before a connection: about the computer, the certificate and two passwords.
@@ -143,13 +145,19 @@ impl WayThere {
                     self.place = self.place.clone().with_proof(Some(fingerprint.clone()));
                 }
                 Some(Unknown::Secret { question }) => {
-                    self.ssh = (self.secret)(question, "Save it with honk connection add")?;
+                    self.ssh = (self.secret)(&shown(question), "Save it with honk connection add")?;
                 }
                 None => return Err(error),
             }
         }
         bail!("there is no connection after {MOST_QUESTIONS} answers")
     }
+}
+
+/// The other computer can write a question, so the person sees who asks, and no control characters.
+fn shown(question: &str) -> String {
+    let text = one_line(question);
+    if is_for_key(question) { text } else { format!("The server asks: {text}") }
 }
 
 fn trust(text: &str, fingerprint: &str) -> Result<()> {
@@ -189,4 +197,19 @@ pub fn to(place: Place, trusted: Option<String>) -> Result<To> {
         trusted,
         cert: place.cert.clone(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_question_of_the_server_shows_who_asks_and_has_no_control_characters() {
+        assert_eq!(shown("(anna@db) Code: "), "The server asks: (anna@db) Code: ");
+        let text = shown("a\u{1b}[2Jb\nc\u{202e}");
+        assert!(text.starts_with("The server asks: a"));
+        assert!(!text.contains(crate::term::is_hidden), "{text}");
+        // This file is not here, so another computer wrote the text.
+        assert!(shown("Enter passphrase for key '/not/here': ").starts_with("The server asks: "));
+    }
 }

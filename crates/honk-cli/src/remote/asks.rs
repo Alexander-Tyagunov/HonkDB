@@ -6,7 +6,7 @@
 //!
 //! - The password goes only to the computer of the connection. A computer on the way, as with `ProxyJump`,
 //!   does not get it.
-//! - The passphrase of a key stays on this computer. It answers only a question that names a key file here. `ssh` puts
+//! - The passphrase of a key stays on this computer. It answers only a question that names a private key here. `ssh` puts
 //!   the user and the computer before each question that comes from the other side. Versions before 8.5 do not, so with a
 //!   selected key no such question can come, see [`super::options::Route::end`].
 //! - The key of a new computer needs the yes of the person to exactly this key. The answer is its
@@ -17,10 +17,11 @@
 use std::borrow::Cow;
 use std::env;
 use std::ffi::{OsStr, OsString};
-#[cfg(unix)]
+#[cfg(any(unix, test))]
 use std::fs;
+use std::fs::File;
 use std::future::poll_fn;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -161,22 +162,41 @@ impl Answers {
     }
 }
 
-/// Whether `ssh` asks for the passphrase of a file that is here. It shows at most 100 bytes of the path.
-fn is_for_key(question: &str) -> bool {
+/// Whether `ssh` asks for the passphrase of a private key that is here. It shows at most 100 bytes of the path.
+pub fn is_for_key(question: &str) -> bool {
     let path = question.strip_prefix("Enter passphrase for key '");
     let path = path.and_then(|rest| rest.trim_end().strip_suffix("':"));
     path.is_some_and(|path| {
         let file = Path::new(path);
-        file.is_absolute() && (file.is_file() || path.len() >= 99 && is_start(file))
+        file.is_absolute() && (is_private_key(file) || path.len() >= 99 && is_start(file))
     })
 }
 
-/// Whether the name of a file begins with this path.
+/// Whether the name of a private key begins with this path.
 fn is_start(path: &Path) -> bool {
     let (Some(folder), Some(start)) = (path.parent(), path.file_name()) else { return false };
     let Ok(files) = folder.read_dir() else { return false };
     let start = start.to_string_lossy();
-    files.flatten().any(|file| file.file_name().to_string_lossy().starts_with(&*start))
+    files.flatten().any(|file| {
+        file.file_name().to_string_lossy().starts_with(&*start) && is_private_key(&file.path())
+    })
+}
+
+/// Another computer can know the name of a file that each computer has, but not the name of a private key.
+/// Each format that `ssh` reads has this line. Other text can come before it.
+fn is_private_key(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    let Ok(file) = File::open(path) else { return false };
+    let mut start = Zeroizing::new(Vec::new());
+    if file.take(MOST).read_to_end(&mut start).is_err() {
+        return false;
+    }
+    start.split(|byte| *byte == b'\n').any(|line| {
+        let line = line.trim_ascii_end();
+        line.starts_with(b"-----BEGIN ") && line.ends_with(b"PRIVATE KEY-----")
+    })
 }
 
 /// The fingerprint in the question about the key of a new computer.
@@ -338,12 +358,30 @@ mod tests {
 
     #[test]
     fn a_secret_goes_only_to_its_question() {
-        let here = env::current_exe().unwrap();
-        let here = format!("Enter passphrase for key '{:.100}': ", here.display());
+        let folder = Folder::of_command().unwrap();
+        let ask = |name: &str, text: &str| {
+            let file = folder.join(name);
+            fs::write(&file, text).unwrap();
+            format!("Enter passphrase for key '{:.100}': ", file.display())
+        };
+        let here = ask("id", "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaA\n");
+        let on_windows = ask("rsa", "-----BEGIN ENCRYPTED PRIVATE KEY-----\r\nMII\r\n");
+        let after_text = ask("pem", "Bag Attributes\n-----BEGIN RSA PRIVATE KEY-----\n");
+        let long = ask(&"k".repeat(120), "-----BEGIN EC PRIVATE KEY-----\n");
+        // Another computer knows the names of such files.
+        let passwd = ask("passwd", "root:x:0:0:root:/root:/bin/sh\n");
+        let public = ask("id.pub", "-----BEGIN PUBLIC KEY-----\n");
+        let long_text = ask(&"t".repeat(120), "text\n");
         for (question, with_key, without) in [
             ("anna@db.example.com's password: ", false, true),
             ("(anna@db.example.com) Password: ", false, true),
             (&here, true, true),
+            (&on_windows, true, true),
+            (&after_text, true, true),
+            (&long, true, true),
+            (&passwd, false, false),
+            (&public, false, false),
+            (&long_text, false, false),
             // A server can write this text, but it does not know a file of this computer.
             ("Enter passphrase for key '/home/nobody/.ssh/not-here': ", false, false),
             ("Enter passphrase for the server: ", false, false),
