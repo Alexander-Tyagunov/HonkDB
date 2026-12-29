@@ -1,5 +1,6 @@
 //! False database servers. None of them can get a byte of a request.
 
+#[cfg(unix)]
 use std::os::unix::fs::symlink;
 use std::sync::Mutex;
 
@@ -10,6 +11,7 @@ use tokio_rustls::TlsAcceptor;
 use zeroize::Zeroizing;
 
 use super::*;
+#[cfg(unix)]
 use crate::web::identity::check_peer;
 use crate::web::secret::ServerToken;
 use crate::web::upstream::Call;
@@ -25,6 +27,7 @@ async fn send(server: Server) -> Result<u16, String> {
 }
 
 /// Accepts connections, and saves all that it gets.
+#[cfg(unix)]
 fn record(listener: UnixListener) -> Arc<Mutex<Vec<u8>>> {
     let got = Arc::new(Mutex::new(Vec::new()));
     let all = Arc::clone(&got);
@@ -42,6 +45,7 @@ fn record(listener: UnixListener) -> Arc<Mutex<Vec<u8>>> {
 }
 
 /// WEB-19, SRV-24
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_socket_of_another_user_gets_nothing() {
     let dir = new_dir();
@@ -80,6 +84,7 @@ async fn a_socket_of_another_user_gets_nothing() {
 }
 
 /// WEB-19, SRV-24: the directory is correct, and only the kernel knows about the other user.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_user_at_the_other_end_decides() {
     let dir = new_dir();
@@ -180,12 +185,15 @@ async fn only_the_server_with_the_certificate_and_its_key_gets_a_token() {
     assert!(asked.lock().unwrap().is_empty());
 
     // Who can change the certificate can take the place of the server.
-    fs::set_permissions(&pin, fs::Permissions::from_mode(0o620)).unwrap();
-    assert!(Server::pinned(first, &pin).is_err());
-    fs::set_permissions(&pin, fs::Permissions::from_mode(0o600)).unwrap();
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap();
-    assert!(Server::pinned(first, &pin).is_err());
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    #[cfg(unix)]
+    {
+        fs::set_permissions(&pin, fs::Permissions::from_mode(0o620)).unwrap();
+        assert!(Server::pinned(first, &pin).is_err());
+        fs::set_permissions(&pin, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(Server::pinned(first, &pin).is_err());
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    }
     assert!(Server::pinned(first, &dir).is_err());
     fs::write(&pin, "nothing").unwrap();
     assert!(Server::pinned(first, &pin).is_err());

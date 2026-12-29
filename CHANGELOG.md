@@ -11,7 +11,12 @@ content. See [Before you use a newer version](docs/backup.md#before-you-use-a-ne
 
 ## 0.4.1
 
-Only the desktop app and the documents change. The files, the commands and the server are as in 0.4.0.
+The files, the commands and the API are as in 0.4.0. The desktop app changes, and Windows gets all features of macOS and Linux.
+
+- **Windows has an installer** with the desktop app and the command. These work there now, as on macOS and Linux: cloud databases over SSH, `honk login`, the Web
+  view and `honk web`, live views, live frames, `--socket` and `honk content publish`. The app and the installer ran in Wine, and not yet on a real Windows
+  computer, so try them with sample data first. See [Windows](docs/install.md#windows).
+- The archives for Linux have the desktop app too.
 
 - Copy and paste work between the app and other programs, in each field. Before, a text from another program, such as a
   token, did not arrive, and a copied citation, link or password did not leave the app.

@@ -1106,7 +1106,8 @@ fn the_charts_say_what_caused_a_change() {
     let mut shop = Shop::new("causes");
     shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
     shop.click("Charts");
-    assert!(shop.has(" of the rise in ") || shop.has(" of the fall in "), "no cause");
+    // The example data ends today, so the last month and its largest group change with the date.
+    assert!(shop.has(" the rise in ") || shop.has(" the fall in "), "no cause");
     assert!(shop.has("The top 20% of customers make "), "no share");
     if let Some(folder) = std::env::var_os("HONK_PICTURES").map(PathBuf::from) {
         for i in 0..3 {

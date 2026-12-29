@@ -12,7 +12,8 @@ the database server  -- finished pages -->  the program for live views  -->  you
 **Your network decides who can open a live view.** HonkDB does not know its readers. Everybody who reaches the port
 and has the link can read, copy and keep the numbers.
 
-It works on Linux and macOS, and not on Windows.
+On Windows, keep the database in a folder that only you can change: the program cannot see who wrote a page, so another person who can write to the
+folder could show a page of their own.
 
 ## Switch it on
 

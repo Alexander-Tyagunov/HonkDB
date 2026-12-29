@@ -81,7 +81,6 @@ pub struct App {
     /// Long changes stop when this is `true`.
     pub is_stopping: Arc<AtomicBool>,
     pub(super) clock: Clock,
-    #[cfg(unix)]
     pub(super) views: Option<super::views::Board>,
 }
 
@@ -147,7 +146,6 @@ impl App {
             is_ready,
             is_stopping: Arc::default(),
             clock: Clock::default(),
-            #[cfg(unix)]
             views: None,
         }
     }
@@ -234,7 +232,6 @@ impl App {
         if let (Route::Export, Some(user)) = (route, ready.user.clone()) {
             return self.export(ready, &user).await;
         }
-        #[cfg(unix)]
         if route == Route::ChangeViews {
             return self.change_views(ready).await;
         }
@@ -253,9 +250,7 @@ impl App {
         let take = async |kind| self.limits.take(&user, kind, 1).await.ok_or_else(Reply::busy);
         let sight = client.author.sight.clone();
         match route {
-            #[cfg(unix)]
             Route::Views => self.list_views(&client).await,
-            #[cfg(unix)]
             Route::ChangeViews => Err(Reply::crashed()),
             Route::Health | Route::Ready | Route::Export | Route::Join => Err(Reply::crashed()),
             Route::Sign => self.sign_value(&client),

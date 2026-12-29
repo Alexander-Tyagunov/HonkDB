@@ -237,10 +237,6 @@ impl Start {
                     "With your key ring, or over SSH with a token",
                 ),
             ] {
-                // The program that connects needs macOS or Linux.
-                if choice == Choice::Connect && !cfg!(unix) {
-                    continue;
-                }
                 if show_choice(ui, icon, name, more, choice == Choice::Open) {
                     files = self.choose(ui, choice);
                 }

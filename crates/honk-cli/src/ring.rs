@@ -10,17 +10,11 @@
 //! - [`join`] talks to a server: a computer joins, or gets new keys.
 //! - [`commands`] is `honk login`, and [`for_app`] opens the ring for the desktop app.
 
-#[cfg(unix)]
 pub mod commands;
-#[cfg(unix)]
 pub mod file;
-#[cfg(unix)]
 pub mod for_app;
-#[cfg(unix)]
 pub mod join;
-#[cfg(any(unix, test))]
 pub mod keys;
 #[cfg(all(unix, test))]
 mod tests;
-#[cfg(unix)]
 mod tries;

@@ -19,9 +19,7 @@
 //! frame of another form ends the connection.
 
 use std::collections::HashMap;
-use std::fs::File;
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
-use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,7 +30,6 @@ use anyhow::{Context, Result, bail};
 use honk_core::Zone;
 use honk_import::{FileKind, Step};
 use honk_views::files::private;
-use rustix::fs::{FileType, fstat};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 use tokio::runtime::Handle;
@@ -44,6 +41,7 @@ use super::RemoteArgs;
 use super::client::{self, Access, Client};
 use super::lines::Lines;
 use super::tunnel::{Questions, Tunnel};
+use crate::console;
 use crate::files::Place;
 use crate::names;
 use crate::values;
@@ -130,7 +128,7 @@ struct Frame {
 }
 
 pub fn run(args: &Args) -> Result<ExitCode> {
-    if !is_pipe(io::stdin()) || !is_pipe(io::stdout()) {
+    if !console::has_program() {
         bail!("this command is only for the desktop app. Use honk shell ssh://HOST");
     }
     let (frames, out) = mpsc::channel();
@@ -152,10 +150,6 @@ async fn end(tunnel: Option<&mut Tunnel>) -> Option<anyhow::Error> {
     Some(tunnel.lost())
 }
 
-pub fn is_pipe(file: impl AsFd) -> bool {
-    fstat(file).is_ok_and(|data| FileType::from_raw_mode(data.st_mode) == FileType::Fifo)
-}
-
 fn connect(args: &Args, frames: &mpsc::Sender<Frame>) -> Result<()> {
     let say = |head: Json| {
         frames.send(Frame { head, answer: None }).context("the app does not listen any more")
@@ -172,7 +166,7 @@ fn connect(args: &Args, frames: &mpsc::Sender<Frame>) -> Result<()> {
     // From the start, because the app can go away while `ssh` still connects.
     let has_token = place.token_file.is_some();
     // Not `io::stdin()` itself, because its buffer would keep the token.
-    let mut input = File::from(io::stdin().as_fd().try_clone_to_owned()?);
+    let mut input = console::input()?;
     thread::spawn(move || {
         let result = (|| {
             if !has_token {

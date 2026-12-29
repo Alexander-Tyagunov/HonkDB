@@ -81,7 +81,6 @@ impl Host {
     }
 
     /// The argument of `ssh` for the user and the computer.
-    #[cfg(any(unix, test))]
     pub fn target(&self) -> String {
         let user = self.user.as_ref().map(|user| format!("{user}@")).unwrap_or_default();
         format!("{user}{}", self.name)

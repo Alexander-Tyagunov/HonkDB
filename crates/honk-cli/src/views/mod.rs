@@ -11,6 +11,7 @@
 
 mod port;
 mod share;
+#[cfg(unix)]
 mod stream;
 #[cfg(test)]
 mod tests;

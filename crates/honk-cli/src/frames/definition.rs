@@ -12,7 +12,7 @@ use honk_core::{Date, sync_parent};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use honk_views::files::lock;
+use honk_views::files::{lock, put};
 use honk_views::{is_hex, origin};
 
 use super::kept::Kept;
@@ -220,7 +220,7 @@ impl Folder {
         let (path, next) = (self.file(id, TOKEN), self.file(id, NEXT_TOKEN));
         remove_if_there(&next)?;
         write_new(&next, token)?;
-        fs::rename(&next, &path)?;
+        put(&next, &path)?;
         sync_parent(&path)?;
         self.edit(id, |old| {
             let key_sha256 = std::mem::take(&mut old.key_sha256);

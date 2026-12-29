@@ -481,7 +481,7 @@ The desktop app uses the connection of the section before. It has no code for a 
   takes this for a stopped server, and its data stays readable until the person leaves the tab or the session time is over.
 - The browser completes a download that it got before the end of its session. The server looks at the account and its token
   at most every 5 seconds, so an export can still pass in the first 5 seconds after somebody removed the account.
-- On systems other than macOS and Linux, only the time of day counts a sleep of the computer.
+- On Windows, only the time of day counts a sleep of the computer.
 - When the server never confirms a sign-out and the person closes the page, the session stays on the server until 30
   minutes without a request. The browser has no key and no proof for it any more.
 - The process that reads a file runs as the same user, without a sandbox of the system. An error in a library for Excel files
@@ -515,7 +515,7 @@ starts it. [docs/frames.md](docs/frames.md) shows how to use it.
 
 - **It works only on the same computer.** It listens on `127.0.0.1` and `[::1]` and has no option for another address. It
   uses the name `frames.localhost`, which no other program of HonkDB uses, because browsers share cookies between the
-  ports of one name. `Host` must be exactly this name and the port. It does not start on Windows. Each of its commands
+  ports of one name. `Host` must be exactly this name and the port. Each of its commands
   refuses to run as root before it opens a file or a port.
 - **Only a command on this computer publishes, changes or stops a frame.** There is no address for administration. The
   apps only write a file with the settings. The command does not trust this file: it checks each value, refuses a title
@@ -656,6 +656,34 @@ What this does not protect:
 - **Without systemd, nothing keeps the program apart**, for example on macOS or when you start it yourself. It then accepts only an address of this computer.
 - Who takes over the program can see all published pages and send wrong ones, also with a script, until it ends.
 - The processor, the network line and the kernel of the machine are shared. Only a provider can stop a very large flood.
+
+### Windows
+
+From 0.4.1 on, all programs run on Windows too. **They ran in Wine with the SSH program of Microsoft, and not yet on a real Windows computer.** These points
+are different there:
+
+- **The private socket is a port of `127.0.0.1`.** Its number and a new secret of 32 random bytes are in a file in `%LOCALAPPDATA%\HonkDB`. Before each
+  connection, both programs prove that they know the secret, with HMAC-SHA256 and new random numbers from both sides. The secret never goes over the port.
+  A program without it gets only random bytes, and a program in the place of the server gets no request.
+- **The bytes after the proof are not encrypted.** A program that may capture the traffic inside the computer can read them, with the tokens. The driver
+  Npcap, which comes with Wireshark, can give this right to all users of the computer. On the other systems, only root has it.
+- Another user of the computer can keep 64 connections open without a proof, for 5 seconds each and again and again. Then no new connection works. This
+  user gets no data.
+- **Each connection to a database over SSH is one process `ssh.exe`,** which starts by its full path. It has no port on this computer, and does not follow
+  forwardings from the configuration. Without a terminal, `ssh` asks nothing and refuses a new or changed key of the server.
+- When a program of HonkDB ends by force, its `ssh.exe` ends when the server closes the connection. While the server still sends or is silent, the process can
+  stay. It is signed in, but it has no port and nobody holds its input.
+- **The programs do not check the rights of files,** because Windows has other ones. A file has the rights of its folder. The private files are in the
+  profile of the person: `%LOCALAPPDATA%\HonkDB`, `%APPDATA%\HonkDB` and `%USERPROFILE%\.honk`. A database, a certificate for `--server-cert`, a password file
+  and the folder for a website need a folder that only trusted people can change. In a shared folder, another person can put a page between the live views,
+  or a link into the folder of the website while a command writes it.
+- The programs do not refuse to run as administrator, and an administrator can read all files.
+- **The process that reads an uploaded file has weaker limits.** Its own allocator refuses more than 4 GiB of memory, and the web server ends the process after 90
+  seconds. The system sets no limit for the time of the processor, for new processes and for new files. Memory that the system or a library in C takes is
+  not counted. The program has no such library for uploaded files.
+- The line editor that reads a password can leave copies of it in the memory of the program.
+- The installer has no signature of its author. It is only for one person, uses no network, and stops while a program of HonkDB runs. The removal deletes only its
+  own files by their names.
 
 ### Roles
 

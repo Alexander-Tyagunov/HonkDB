@@ -1,5 +1,6 @@
 //! The findings of the security review of the first version. Each test failed before its correction.
 
+#[cfg(unix)]
 use std::os::unix::fs::symlink;
 use std::time::Instant;
 
@@ -142,6 +143,7 @@ async fn idle_connections_do_not_stop_a_person_who_is_signed_in() {
 }
 
 /// WEB-18: the rights of the accounts file change while the server runs.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn an_open_accounts_file_refuses_everybody() {
     let web = Web::start().await;

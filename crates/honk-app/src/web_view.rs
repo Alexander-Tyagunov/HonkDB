@@ -7,7 +7,9 @@
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, Stdio};
+#[cfg(unix)]
+use std::process::Command;
+use std::process::{Child, ChildStdout, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -16,6 +18,7 @@ use egui_phosphor::regular as icon;
 use honk_core::{Database, Error, StoreError};
 use serde_json::Value as Json;
 
+use crate::program;
 use crate::ring::Ring;
 use crate::task::{Task, finished};
 use crate::theme::{palette, title};
@@ -230,7 +233,7 @@ fn stop(mut child: Child) {
 
 fn start(honk: &Path, database: &Path) -> Result<(Server, ChildStdout), String> {
     wait_until_free(database)?;
-    let mut child = Command::new(honk)
+    let mut child = program::honk(honk)
         .arg("web-view")
         // A relative path can start with a hyphen.
         .arg(std::path::absolute(database).map_err(|e| e.to_string())?)
@@ -310,10 +313,9 @@ fn browser(page: &Path) -> io::Result<()> {
     check(Command::new("xdg-open").arg(page).status()?)
 }
 
-/// Explorer returns an error also when it opened the page.
 #[cfg(windows)]
 fn browser(page: &Path) -> io::Result<()> {
-    Command::new("explorer").arg(page).status().map(|_| ())
+    honk_views::explorer::open(page)
 }
 
 #[cfg(unix)]

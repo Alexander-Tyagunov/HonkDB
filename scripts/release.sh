@@ -7,7 +7,7 @@
 #   scripts/release.sh verify FOLDER [ALLOWED_SIGNERS]
 #
 # "build" needs macOS on ARM, Docker and a commit without changes. ONLY="macos linux-arm64" builds a
-# part, and ONLY=windows needs the Git Bash of Windows. Two builds of one commit give the same files for
+# part, and ONLY=windows needs Linux with MinGW-w64 and NSIS from 3.12 on. Two builds of one commit give the same files for
 # Linux, so other people can compare them.
 set -eu
 start=$PWD
@@ -88,28 +88,51 @@ macos() {
     flags="--remap-path-prefix=$home=/home --remap-path-prefix=$(pwd -P)=/src"
     CFLAGS="-ffile-prefix-map=$home=/home -ffile-prefix-map=$(pwd -P)=/src" RUSTFLAGS=$flags \
         cargo build --release --locked -p honk-cli -p honk-app --target-dir target/publish
-    if grep -qaF "$home" target/publish/release/honk target/publish/release/honk-app; then
+    if grep -qaF "$home/" target/publish/release/honk target/publish/release/honk-app; then
         fail "a program has the path of the home folder"
     fi
     pack macos-arm64 target/publish/release/honk target/publish/release/honk-app
     dmg target/publish/release/honk target/publish/release/honk-app
 }
 
-# Only the command. The desktop app is not in it, because nobody tried its window on Windows.
+# The command and the app, as an archive and as an installer. Both have the same programs.
 windows() {
-    # The programs need no other file, also not the library of the compiler.
-    home=$(cygpath -w ~)
-    flags="-C target-feature=+crt-static --remap-path-prefix=$home=/home --remap-path-prefix=$(cygpath -w "$PWD")=/src"
-    HONK_COMMIT=$commit RUSTFLAGS=$flags cargo build --release --locked -p honk-cli --target-dir target/publish
+    target=x86_64-pc-windows-gnu
+    nsis=$(makensis -NOCONFIG -VERSION) || fail "NSIS is missing"
+    # Older ones have errors in how the installer uses its temporary folder.
+    printf '%s\n' v3.12 "${nsis%%-*}" | sort -VC || fail "NSIS $nsis is too old"
+    home=$(cd ~ && pwd -P)
+    # The programs need no other file, also not the library of the compiler, and have no time in them.
+    flags="-C target-feature=+crt-static -C link-arg=-Wl,--no-insert-timestamp"
+    flags="$flags --remap-path-prefix=$home=/home --remap-path-prefix=$(pwd -P)=/src"
+    HONK_COMMIT=$commit RUSTFLAGS=$flags \
+        CFLAGS_x86_64_pc_windows_gnu="-ffile-prefix-map=$home=/home -ffile-prefix-map=$(pwd -P)=/src" \
+        cargo build --release --locked -p honk-cli -p honk-app --target $target --target-dir target/publish
     # In the folder with this name, so that nothing lands loose in Downloads.
     name=honkdb-$version-windows-x86_64
-    if grep -qaF "$home" target/publish/release/honk.exe; then
-        fail "a program has the path of the home folder"
-    fi
-    mkdir "$out/$name"
-    cp target/publish/release/honk.exe LICENSE README.md CHANGELOG.md SECURITY.md "$out/THIRD-PARTY.txt" "$out/$name"
-    (cd "$out" && 7z a -bd -tzip "$name.zip" "$name")
-    rm -r "${out:?}/$name"
+    folder=$out/$name
+    mkdir "$folder"
+    cp "target/publish/$target/release/honk.exe" LICENSE README.md CHANGELOG.md SECURITY.md "$out/THIRD-PARTY.txt" "$folder"
+    cp "target/publish/$target/release/honk-app.exe" "$folder/HonkDB.exe"
+    for file in honk.exe HonkDB.exe; do
+        if grep -qaF "$home/" "$folder/$file"; then
+            fail "$file has the path of the home folder"
+        fi
+        if x86_64-w64-mingw32-objdump -p "$folder/$file" | grep -iE 'DLL Name: (lib|vcruntime|msvcp)'; then
+            fail "$file needs a library that Windows does not have"
+        fi
+    done
+    grep -qaF "$commit" "$folder/honk.exe" || fail "honk.exe is not from this commit"
+    time=$(git log -1 --format=%ct "$commit")
+    icon=$out/HonkDB.ico
+    cp assets/mascot/HonkDB.ico "$icon"
+    touch -d "@$time" "$icon" "$folder"/* "$folder"
+    SOURCE_DATE_EPOCH=$time makensis -V2 -WX -NOCONFIG "-DVERSION=$version" "-DFILES=$PWD/$folder" \
+        "-DICON=$PWD/$icon" "-DOUT=$PWD/$out/$name-setup.exe" packaging/windows/honkdb.nsi
+    (cd "$out" && find "$name" | LC_ALL=C sort | TZ=UTC zip -X -q "$name.zip" -@)
+    # For the record of the build.
+    (cd "$folder" && shasum -a 256 HonkDB.exe honk.exe) >"$out/windows-programs"
+    rm -r "${out:?}/$name" "$icon"
 }
 
 linux() {
@@ -120,9 +143,9 @@ linux() {
         -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" -e RUSTUP_TOOLCHAIN=1.100.1 \
         -e HONK_COMMIT="$commit" "$from" \
         sh -euc 'mkdir /src && cd /src && tar -x
-            cargo build --release --locked -p honk-cli && cp target/release/honk /out/
+            cargo build --release --locked -p honk-cli -p honk-app && cp target/release/honk target/release/honk-app /out/
             packaging/deb/build.sh /out/honk /out/THIRD-PARTY.txt '"$version $1"' /out'
-    pack "linux-$1" "$out/$1/honk"
+    pack "linux-$1" "$out/$1/honk" "$out/$1/honk-app"
     mv "$out/$1/honkdb_${version}_$1.deb" "$out"
     rm -r "${out:?}/$1"
 }
@@ -132,14 +155,8 @@ build() {
     test -z "$(git status --porcelain)" || fail "commit your changes first"
     rm -rf "$out"
     mkdir -p "$out"
-    # Python for Windows ends each line with another sign and writes another code than UTF-8, and "join" compares the
-    # files. Not "python | tr", because "sh" does not see an error of the first program.
-    export PYTHONUTF8=1
-    scripts/parts-list.py honk-cli honk-app >"$out/parts"
-    scripts/parts-list.py --licenses honk-cli honk-app >"$out/licenses"
-    tr -d '\r' <"$out/parts" >"$out/honkdb-$version-parts.cdx.json"
-    tr -d '\r' <"$out/licenses" >"$out/THIRD-PARTY.txt"
-    rm "$out/parts" "$out/licenses"
+    scripts/parts-list.py honk-cli honk-app >"$out/honkdb-$version-parts.cdx.json"
+    scripts/parts-list.py --licenses honk-cli honk-app >"$out/THIRD-PARTY.txt"
     test -s "$out/honkdb-$version-parts.cdx.json" && test -s "$out/THIRD-PARTY.txt" || fail "no list of the libraries"
     # All at one time. "wait" with a number gives the error of that build.
     builds=
@@ -169,7 +186,10 @@ build() {
         for part in ${ONLY:-macos linux-arm64 linux-amd64}; do
             case $part in
             macos) echo "compiler for macOS: $(rustc --version), macOS $(sw_vers -productVersion)" ;;
-            windows) echo "compiler for Windows: $(rustc --version)" ;;
+            windows)
+                echo "compiler for Windows: $(rustc --version), $(x86_64-w64-mingw32-gcc --version | head -1)"
+                echo "installer: NSIS $(makensis -NOCONFIG -VERSION)"
+                ;;
             linux-arm64) echo "image for Linux on ARM: $arm64" ;;
             linux-amd64) echo "image for Linux on Intel and AMD: $amd64" ;;
             esac
@@ -181,16 +201,16 @@ build() {
                 echo "  $(tar -xzOf "$archive" "$file" | shasum -a 256 | cut -d' ' -f1)  $file"
             done
         done
-        for archive in "$out"/*.zip; do
-            test -e "$archive" || continue
-            echo "  $(unzip -p "$archive" '*/honk.exe' | shasum -a 256 | cut -d' ' -f1)  $(basename "$archive" .zip)/honk.exe"
-        done
+        if test -e "$out/windows-programs"; then
+            sed "s/^/  /; s/  \([Hh]onk\)/  honkdb-$version-windows-x86_64\/\1/" "$out/windows-programs"
+            echo "the installer has the same programs"
+        fi
         if test -e "$out/signed"; then
             echo "sha256 of each program in the disk image, after its signature:"
             sed 's/^/  /' "$out/signed"
         fi
     } >"$out/BUILD.txt"
-    rm -f "$out/signed"
+    rm -f "$out/signed" "$out/windows-programs"
     (cd "$out" && shasum -a 256 -- * >SHA256SUMS)
     cat "$out/SHA256SUMS"
 }

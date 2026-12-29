@@ -2,6 +2,7 @@
 
 mod backup;
 mod changes;
+mod console;
 mod content;
 mod describe;
 #[cfg(test)]
@@ -9,9 +10,7 @@ mod documents;
 mod export;
 mod field;
 mod files;
-#[cfg(unix)]
 mod folder;
-#[cfg(unix)]
 mod frames;
 mod history;
 mod image;
@@ -38,14 +37,14 @@ mod term;
 #[cfg(test)]
 #[path = "../../test_dir.rs"]
 mod test_dir;
+#[cfg(all(test, windows))]
+mod test_windows;
 mod token;
 mod users;
 mod values;
-#[cfg(unix)]
 mod views;
 mod visible;
 mod web;
-#[cfg(unix)]
 mod web_view;
 
 use std::io::{self, Write};
@@ -226,26 +225,17 @@ enum Command {
     /// Give people a web page for a database that `honk serve` has open
     Web(web::Args),
     /// Holds `ssh` for the commands with <ssh://HOST>, which start this themselves
-    #[cfg(unix)]
     #[command(hide = true)]
+    #[cfg(unix)]
     SshGuard(remote::tunnel::Guard),
     /// Connects the desktop app with <ssh://HOST>. Only the app starts this
-    #[cfg(unix)]
     #[command(hide = true)]
     AppLink(remote::link::Args),
     /// Opens the key ring for the desktop app. Only the app starts this
-    #[cfg(unix)]
     #[command(hide = true)]
     AppRing,
     /// Open the Web view of a database: the web app in the browser of this computer, without an account
-    #[cfg(unix)]
     WebView(web_view::Args),
-    /// Works only on macOS and Linux
-    #[cfg(not(unix))]
-    WebView {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
-        words: Vec<String>,
-    },
     /// Reads or writes one file for `honk web`, which starts this itself
     #[command(hide = true)]
     WebFile {
@@ -255,38 +245,17 @@ enum Command {
     #[command(subcommand)]
     WebAccount(web::accounts::Command),
     /// Show live charts in the pages of other websites, only on this computer
-    #[cfg(unix)]
     #[command(subcommand)]
     Frames(frames::Command),
-    /// Works only on macOS and Linux
-    #[cfg(not(unix))]
-    Frames {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
-        words: Vec<String>,
-    },
     /// Show live views of a database to other people, at a port that has no way to the data
-    #[cfg(unix)]
     #[command(subcommand)]
     Views(views::Command),
-    /// Works only on macOS and Linux
-    #[cfg(not(unix))]
-    Views {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
-        words: Vec<String>,
-    },
     /// Encrypt a database, and make or change its password or key file
     #[command(subcommand)]
     Key(key::Command),
     /// Join a database on another computer, and keep its keys in a key ring with one password
-    #[cfg(unix)]
     #[command(subcommand)]
     Login(ring::commands::Command),
-    /// Works only on macOS and Linux
-    #[cfg(not(unix))]
-    Login {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
-        words: Vec<String>,
-    },
     /// Add, show, change and remove the users of `honk serve`
     #[command(subcommand)]
     User(users::Command),
@@ -315,9 +284,7 @@ impl Command {
             Self::Schema(owner::SchemaCommand::Apply { db, .. }) => is_remote(db),
             Self::History(args) => is_remote(&args.db),
             Self::User(command) => is_remote(command.db()),
-            #[cfg(unix)]
             Self::WebView(args) => args.dbs.iter().all(|db| is_remote(db)),
-            #[cfg(unix)]
             Self::AppLink(_) => true,
             _ => false,
         }
@@ -341,9 +308,9 @@ fn main() -> ExitCode {
                 | Command::Frames { .. }
                 | Command::Views { .. }
         );
-    #[cfg(unix)]
     let needs_key = needs_key
         && match &command {
+            #[cfg(unix)]
             Command::SshGuard(_) => false,
             Command::WebView(args) => !args.is_many(&key),
             _ => true,
@@ -369,7 +336,6 @@ fn is_broken_pipe(error: &anyhow::Error) -> bool {
     error.downcast_ref::<io::Error>().is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe)
 }
 
-#[cfg_attr(not(unix), allow(unused_variables, reason = "honk web-view does not work there"))]
 fn run(command: Command, key: &key::KeyArgs) -> Result<ExitCode> {
     match command {
         Command::New { db } => {
@@ -381,9 +347,7 @@ fn run(command: Command, key: &key::KeyArgs) -> Result<ExitCode> {
         Command::Export(args) => export::run(&args)?,
         #[cfg(unix)]
         Command::SshGuard(args) => return remote::tunnel::guard(&args),
-        #[cfg(unix)]
         Command::AppLink(args) => return remote::link::run(&args),
-        #[cfg(unix)]
         Command::AppRing => return ring::for_app::run(),
         Command::Describe { db, remote } => {
             if let Some(place) = remote.place(&db)? {
@@ -471,24 +435,12 @@ fn run(command: Command, key: &key::KeyArgs) -> Result<ExitCode> {
         }
         Command::Key(command) => key::run(command)?,
         Command::User(command) => users::run(command)?,
-        #[cfg(unix)]
         Command::Login(command) => ring::commands::run(command)?,
-        #[cfg(not(unix))]
-        Command::Login { .. } => bail!("honk login works only on macOS and Linux"),
         Command::Web(args) => web::run(args)?,
         Command::WebAccount(command) => web::accounts::run(command)?,
-        #[cfg(unix)]
         Command::WebView(args) => return web_view::run(&args, key, open_with_cache),
-        #[cfg(not(unix))]
-        Command::WebView { .. } => bail!("honk web-view works only on macOS and Linux"),
-        #[cfg(unix)]
         Command::Frames(command) => frames::run(command)?,
-        #[cfg(not(unix))]
-        Command::Frames { .. } => bail!("honk frames works only on macOS and Linux"),
-        #[cfg(unix)]
         Command::Views(command) => views::run(&command)?,
-        #[cfg(not(unix))]
-        Command::Views { .. } => bail!("honk views works only on macOS and Linux"),
         Command::WebFile { work } => return Ok(web::files::run(work)),
     }
     Ok(ExitCode::SUCCESS)

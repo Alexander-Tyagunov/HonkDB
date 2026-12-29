@@ -84,7 +84,7 @@ fn this_process() -> Option<Process> {
     Some(Process { users, has_rights: false })
 }
 
-/// The web app does not start on other systems, see [`super::check_listen`].
+/// Windows has no such user. An administrator has the usual rights until the person agrees to more.
 #[cfg(not(unix))]
 fn this_process() -> Option<Process> {
     Some(Process { users: Vec::new(), has_rights: false })

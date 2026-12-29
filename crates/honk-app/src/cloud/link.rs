@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -19,6 +19,7 @@ use serde_json::{Value as Json, json};
 use zeroize::Zeroizing;
 
 use crate::cited::with_codes;
+use crate::program;
 
 /// The requests that can be on their way at one time. The program refuses more.
 const AT_ONE_TIME: usize = 8;
@@ -158,7 +159,7 @@ impl Link {
         token: &Token,
         connecting: &Connecting,
     ) -> Result<Self, String> {
-        let mut command = Command::new(honk);
+        let mut command = program::honk(honk);
         command.arg("app-link");
         if !place.is_here() {
             command.arg("--server-port").arg(place.port.to_string());

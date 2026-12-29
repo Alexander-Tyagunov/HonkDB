@@ -2,8 +2,13 @@
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
-use std::fs::{self, File, Permissions};
-use std::io::{self, Write};
+use std::fs;
+#[cfg(unix)]
+use std::fs::{File, Permissions};
+use std::io;
+#[cfg(unix)]
+use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -30,6 +35,7 @@ impl Stand {
         let dir = TestDir::new(name);
         let folder = dir.join("pages");
         fs::create_dir(&folder).unwrap();
+        #[cfg(unix)]
         fs::set_permissions(&folder, Permissions::from_mode(0o750)).unwrap();
         let shelf = Shelf::open(&folder).unwrap();
         let id = Id::new().unwrap();
@@ -130,6 +136,7 @@ async fn the_port_shows_a_page_under_its_rules_and_all_else_is_one_answer() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_page_that_nobody_may_see_is_gone() {
     let stand = Stand::open("views-gone").await;
@@ -245,6 +252,7 @@ async fn requests_with_wrong_names_leave_places_and_traffic_for_the_readers() {
     assert!(busy > 0 && bytes as f64 <= most, "{missing} answers, {busy} times busy");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_folder_that_others_can_change_is_refused() {
     let dir = TestDir::new("views-folder");

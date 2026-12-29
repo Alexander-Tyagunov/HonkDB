@@ -330,7 +330,7 @@ you can read the section and compare. `--json` prints what the agent gets.
 With `--allow-writes`, the agent of `honk mcp` can also add, change and delete records. `--role` and `--user` work as
 in `query`.
 
-`honk web` works on macOS and Linux. `--listen 127.0.0.1:PORT` selects another port, and `--tls-cert` with `--tls-key`
+`--listen 127.0.0.1:PORT` selects another port, and `--tls-cert` with `--tls-key`
 turns TLS on for the browser. Do not use it without `--tls-cert` on a computer that other people use. `web-account add`
 takes `--role`, `--days`, and `--from FILE` for a password in a file. [The web app](web.md) describes all of this.
 

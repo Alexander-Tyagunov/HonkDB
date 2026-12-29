@@ -160,8 +160,18 @@ pub fn connect(
 ) -> Result<(Option<Tunnel>, Server)> {
     Ok(match &place.address {
         Address::Ssh(host) => {
-            let tunnel = Tunnel::open(host.clone(), place.port, questions)?;
-            let server = Server::tunnel(tunnel.folder.to_path_buf(), certificate)?;
+            #[cfg(unix)]
+            let (tunnel, server) = {
+                let tunnel = Tunnel::open(host.clone(), place.port, questions)?;
+                let server = Server::tunnel(tunnel.folder.to_path_buf(), certificate)?;
+                (tunnel, server)
+            };
+            #[cfg(windows)]
+            let (tunnel, server) = {
+                let tunnel = Tunnel::open(host.clone(), place.port, certificate, questions)?;
+                let server = Server::piped(tunnel.way());
+                (tunnel, server)
+            };
             (Some(tunnel), server)
         }
         Address::Socket(folder) => (None, Server::socket(folder.clone())?),

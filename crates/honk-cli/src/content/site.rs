@@ -9,21 +9,23 @@
 //! a second list in [`NEW`], so that the next run can go on after a power cut.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
-use std::io::{ErrorKind, Read, Write};
-use std::os::fd::OwnedFd;
+use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use aws_lc_rs::digest;
 use honk_content::{MEDIA, check_path, json_for_page};
-use rustix::fs::{AtFlags, Dir, FlockOperation, Mode, OFlags, flock, mkdirat, openat, renameat};
-use rustix::fs::{CWD, unlinkat};
-use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 
+use folder::Folder;
+
 use crate::token::hex;
+
+#[cfg_attr(unix, path = "folder.rs")]
+#[cfg_attr(windows, path = "folder_windows.rs")]
+mod folder;
 
 /// The list of all files. No document can have this name, because a path has no dot.
 pub const LIST: &str = "content.list.json";
@@ -31,8 +33,6 @@ pub const LIST: &str = "content.list.json";
 const NEW: &str = ".honk-new";
 /// The most bytes of a list.
 const MAX_LIST: u64 = 256 << 20;
-const FOLDER: OFlags =
-    OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
 
 /// A file in the list.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -55,8 +55,8 @@ pub struct Done {
 
 pub struct Site {
     path: PathBuf,
-    root: OwnedFd,
-    new: OwnedFd,
+    root: Folder,
+    new: Folder,
     /// The names of the files that an earlier run wrote.
     own: BTreeSet<String>,
     /// All files of the new site.
@@ -76,17 +76,14 @@ impl Site {
             }
             _ => {}
         }
-        // The person typed this path, so it can go through a link. Nothing below it can.
-        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-        let root = openat(CWD, path, flags, Mode::empty()).with_context(shown)?;
-        match flock(&root, FlockOperation::NonBlockingLockExclusive) {
-            Err(Errno::WOULDBLOCK) => bail!("another command writes to {} now", path.display()),
-            result => result.with_context(shown)?,
-        }
-        let new = inner(&root, NEW, true).with_context(shown)?.context("there is no folder")?;
+        let root = Folder::open(path).with_context(shown)?;
+        let root =
+            root.with_context(|| format!("another command writes to {} now", path.display()))?;
+        let new = root.inner(NEW, true).with_context(shown)?.context("there is no folder")?;
         let mut own = BTreeSet::new();
         for (folder, name) in [(&root, LIST), (&new, LIST)] {
-            if let Some(content) = read(folder, name, MAX_LIST)
+            if let Some(content) = folder
+                .read(name, MAX_LIST)
                 .with_context(|| format!("cannot read {name} in {}", path.display()))?
             {
                 let list: List = serde_json::from_slice(&content).with_context(|| {
@@ -113,11 +110,9 @@ impl Site {
 
     /// Removes the files of a run that did not end. The second list stays.
     fn clean(&self) -> Result<()> {
-        for entry in Dir::read_from(&self.new)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            if name.to_bytes().iter().all(u8::is_ascii_digit) {
-                unlinkat(&self.new, name, AtFlags::empty())?;
+        for name in self.new.names()? {
+            if name.bytes().all(|b| b.is_ascii_digit()) {
+                self.new.remove(&name)?;
             }
         }
         Ok(())
@@ -149,7 +144,8 @@ impl Site {
             return Ok(());
         }
         let number = self.staged.len();
-        write(&self.new, &number.to_string(), content)
+        self.new
+            .write(&number.to_string(), content)
             .with_context(|| format!("cannot write to {}", self.path.display()))?;
         self.staged.insert(name.to_owned(), number);
         Ok(())
@@ -174,10 +170,10 @@ impl Site {
         let (folder, last) = split(name);
         let folder = match folder {
             Some(folder) => self.folder(folder, false).with_context(shown)?,
-            None => Some(self.root.try_clone()?),
+            None => Some(self.root.again()?),
         };
         let Some(folder) = folder else { return Ok(None) };
-        let content = read(&folder, last, u64::MAX).with_context(shown)?;
+        let content = folder.read(last, u64::MAX).with_context(shown)?;
         ensure!(
             content.is_none() || self.own.contains(name),
             "{} has a file {name} that is not from this command. Move it, or use another folder",
@@ -186,10 +182,10 @@ impl Site {
         Ok(content)
     }
 
-    fn folder(&self, path: &str, make: bool) -> Result<Option<OwnedFd>> {
-        let mut folder = self.root.try_clone()?;
+    fn folder(&self, path: &str, make: bool) -> Result<Option<Folder>> {
+        let mut folder = self.root.again()?;
         for part in path.split('/') {
-            match inner(&folder, part, make)? {
+            match folder.inner(part, make)? {
                 Some(next) => folder = next,
                 None => return Ok(None),
             }
@@ -221,9 +217,10 @@ impl Site {
             let (folder, last) = split(name);
             let folder = match folder {
                 Some(folder) => self.folder(folder, true)?.context("there is no folder")?,
-                None => self.root.try_clone()?,
+                None => self.root.again()?,
             };
-            renameat(&self.new, number.to_string(), &folder, last)
+            self.new
+                .move_to(&number.to_string(), &folder, last)
                 .with_context(|| format!("cannot write {name}"))?;
         }
         list["files"] = json!(self.files.values().collect::<Vec<_>>());
@@ -232,34 +229,33 @@ impl Site {
         for name in self.own.iter().filter(|name| !self.files.contains_key(*name)) {
             removed += usize::from(self.remove(name)?);
         }
-        unlinkat(&self.new, LIST, AtFlags::empty())?;
+        self.new.remove(LIST)?;
         Ok(Done { written: self.staged.len(), removed })
     }
 
-    fn replace_list(&self, folder: &OwnedFd, list: &Json) -> Result<()> {
+    fn replace_list(&self, folder: &Folder, list: &Json) -> Result<()> {
         // It has a number, so that the next run removes it when this one stops here.
         let name = self.staged.len().to_string();
-        write(&self.new, &name, json_for_page(&list.to_string()).as_bytes())?;
-        Ok(renameat(&self.new, &name, folder, LIST)?)
+        self.new.write(&name, json_for_page(&list.to_string()).as_bytes())?;
+        Ok(self.new.move_to(&name, folder, LIST)?)
     }
 
     /// Removes a file of an earlier run, and the folders that are empty after it.
     fn remove(&self, name: &str) -> Result<bool> {
         let (folder, last) = split(name);
-        let Some(mut folder) = folder else { return unlink(&self.root, last) };
+        let Some(mut folder) = folder else { return Ok(self.root.remove(last)?) };
         let Some(open) = self.folder(folder, false)? else { return Ok(false) };
-        let is_removed = unlink(&open, last)?;
+        let is_removed = open.remove(last)?;
         loop {
             let (outer, last) = split(folder);
             let open = match outer {
                 Some(outer) => self.folder(outer, false)?,
-                None => Some(self.root.try_clone()?),
+                None => Some(self.root.again()?),
             };
             let Some(open) = open else { break };
-            match unlinkat(&open, last, AtFlags::REMOVEDIR) {
-                // Another file is in it.
-                Err(Errno::NOTEMPTY | Errno::EXIST) => break,
-                result => result?,
+            // Another file can be in it.
+            if !open.remove_folder(last)? {
+                break;
             }
             let Some(outer) = outer else { break };
             folder = outer;
@@ -272,7 +268,7 @@ impl Drop for Site {
     /// After an error, the new files go away. The second list stays when files moved already.
     fn drop(&mut self) {
         let _ = self.clean();
-        let _ = unlinkat(&self.root, NEW, AtFlags::REMOVEDIR);
+        let _ = self.root.remove_folder(NEW);
     }
 }
 
@@ -306,49 +302,4 @@ fn check_name(name: &str) -> Result<()> {
         || (sha256.len() == 64 && is_hex && is_media(name, sha256));
     ensure!(is_good, "'{}' is not a name for a file of the site", honk_core::cut(name));
     Ok(())
-}
-
-/// Opens a folder in a folder. A link is an error.
-fn inner(folder: &OwnedFd, name: &str, make: bool) -> Result<Option<OwnedFd>> {
-    if make {
-        match mkdirat(folder, name, Mode::from_raw_mode(0o755)) {
-            Err(Errno::EXIST) => {}
-            result => result?,
-        }
-    }
-    match openat(folder, name, FOLDER, Mode::empty()) {
-        Err(Errno::NOENT) => Ok(None),
-        Err(Errno::LOOP | Errno::NOTDIR) => bail!("{name} is a link or a file, and not a folder"),
-        result => Ok(Some(result?)),
-    }
-}
-
-/// Reads a usual file. A link is an error, and a pipe must not make this wait.
-fn read(folder: &OwnedFd, name: &str, most: u64) -> Result<Option<Vec<u8>>> {
-    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let file = match openat(folder, name, flags, Mode::empty()) {
-        Err(Errno::NOENT) => return Ok(None),
-        Err(Errno::LOOP) => bail!("{name} is a link"),
-        file => File::from(file?),
-    };
-    let data = file.metadata()?;
-    ensure!(data.is_file(), "{name} is not a usual file");
-    ensure!(data.len() <= most, "{name} is too large");
-    let mut content = Vec::new();
-    file.take(most).read_to_end(&mut content)?;
-    Ok(Some(content))
-}
-
-/// Writes a new file that everybody can read, as a web server must.
-fn write(folder: &OwnedFd, name: &str, content: &[u8]) -> Result<()> {
-    let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let mut file = File::from(openat(folder, name, flags, Mode::from_raw_mode(0o644))?);
-    Ok(file.write_all(content)?)
-}
-
-fn unlink(folder: &OwnedFd, name: &str) -> Result<bool> {
-    match unlinkat(folder, name, AtFlags::empty()) {
-        Err(Errno::NOENT) => Ok(false),
-        result => Ok(result.map(|()| true)?),
-    }
 }

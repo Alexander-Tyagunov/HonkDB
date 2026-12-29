@@ -3,21 +3,17 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-#[cfg(unix)]
 use anyhow::Context;
 use anyhow::Result;
 use clap::{Args, Subcommand};
-#[cfg(unix)]
 use serde::Deserialize;
 
 use super::look::look_for;
 use super::orders::{Done, Order, Shown, list};
 use super::{APP_DAYS, Knowledge, people};
 use crate::remote::RemoteArgs;
-#[cfg(unix)]
 use crate::remote::client::{Access, Client, Refused};
 use crate::term;
-#[cfg(unix)]
 use crate::web::upstream::Call;
 
 #[derive(Subcommand)]
@@ -101,7 +97,6 @@ pub enum Command {
     /// Let a user publish live views, or take this right away with --off. An admin always has it
     ///
     /// Everybody whom the network lets reach the port of live views can read them, without an account.
-    #[cfg(unix)]
     Publish {
         #[command(flatten)]
         at: At,
@@ -148,17 +143,13 @@ pub struct End {
 /// The users of a file here, or of a server on another computer.
 enum Place {
     File(PathBuf),
-    #[cfg(unix)]
     Remote(Box<Client>),
 }
 
 impl Place {
     fn open(at: At, is_change: bool) -> Result<Self> {
         match at.remote.place_to_sign(&at.db, is_change)? {
-            #[cfg(unix)]
             Some(place) => Ok(Self::Remote(Box::new(Client::new(Access::open(place)?)?))),
-            #[cfg(not(unix))]
-            Some(_) => anyhow::bail!("ssh:// works only on macOS and Linux"),
             None => Ok(Self::File(at.db)),
         }
     }
@@ -166,7 +157,6 @@ impl Place {
     fn list(&mut self) -> Result<Vec<Shown>> {
         match self {
             Self::File(db) => list(db),
-            #[cfg(unix)]
             Self::Remote(client) => {
                 #[derive(Deserialize)]
                 struct Users {
@@ -187,7 +177,6 @@ impl Place {
                 }
                 order.run(db)
             }
-            #[cfg(unix)]
             Self::Remote(client) => {
                 let answered = client.sign(Call::ChangeUsers, &serde_json::to_vec(order)?)?;
                 serde_json::from_str(&answered.map_err(Refused::into_error)?)
@@ -209,7 +198,6 @@ impl Command {
             | Self::Invite { at, .. }
             | Self::Forget { at, .. }
             | Self::Remove { at, .. } => &at.db,
-            #[cfg(unix)]
             Self::Publish { at, .. } => &at.db,
         }
     }
@@ -245,7 +233,6 @@ pub fn run(command: Command) -> Result<()> {
         Command::Token { at, name } => (at, Order::Token { name }),
         Command::Invite { at, name, end_others } => (at, Order::Invite { name, end_others }),
         Command::Forget { at, name, computer } => (at, Order::Forget { name, computer }),
-        #[cfg(unix)]
         Command::Publish { at, name, off } => {
             let (role, knowledge, days) = (None, None, None);
             let publish = Some(!off);
@@ -282,7 +269,6 @@ pub fn run(command: Command) -> Result<()> {
     {
         eprintln!("'{}' is an admin, who can always use and add the notes of agents", user.name);
     }
-    #[cfg(unix)]
     if let Place::File(db) = &place {
         say_stop(db, &order, done.user.as_ref())?;
     }
@@ -323,7 +309,6 @@ fn line(user: &Shown) -> String {
 }
 
 /// Tells how many live views end with the right of a user.
-#[cfg(unix)]
 fn say_stop(db: &Path, order: &Order, user: Option<&Shown>) -> Result<()> {
     let has_lost = match order {
         Order::Remove { .. } => true,

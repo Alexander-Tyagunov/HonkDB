@@ -203,7 +203,9 @@ async fn a_key_is_only_good_at_the_private_socket() {
         assert!(!answer.body.contains("lfp_"));
     }
 
+    #[cfg(unix)]
     let path = frames.folder.path().join(SOCKET);
+    #[cfg(unix)]
     assert_eq!(fs::symlink_metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
     let good = frames.raw_socket(&request("POST", "/pass", SOCKET, &head, &body)).await;
     assert_eq!(good.status, 200, "{}", good.body);
@@ -252,10 +254,13 @@ fn root_hears_it_before_the_program_opens_anything() {
 async fn only_one_program_uses_a_folder_that_others_cannot_open() {
     let frames = Frames::start().await;
     assert!(Socket::new(frames.folder.path()).await.is_err(), "a program runs already");
-    let open = frames.dir.join("open");
-    fs::create_dir(&open).unwrap();
-    fs::set_permissions(&open, fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(Socket::new(&open).await.is_err(), "others can open the folder");
+    #[cfg(unix)]
+    {
+        let open = frames.dir.join("open");
+        fs::create_dir(&open).unwrap();
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(Socket::new(&open).await.is_err(), "others can open the folder");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

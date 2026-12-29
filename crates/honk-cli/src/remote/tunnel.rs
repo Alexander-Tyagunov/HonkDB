@@ -22,6 +22,8 @@ use rustix::process::{Pid, Signal, kill_process};
 use tokio::signal::unix::{SignalKind, signal};
 
 use super::host::Host;
+pub use super::options::Questions;
+use super::options::{FIXED, NEW, answers};
 use crate::folder::Folder;
 use crate::web::identity::SOCKET;
 use crate::web_view::{START_PAGE, input_end};
@@ -30,36 +32,8 @@ const LOOK: Duration = Duration::from_millis(50);
 /// `ssh` can end the program of a `ProxyCommand` in this time.
 const END: Duration = Duration::from_secs(2);
 
-/// The settings that the configuration of the person must not change. The first value counts for `ssh`,
-/// and the command line comes first.
-///
-/// - The key of the other computer is always checked, and only the person can trust a new one.
-/// - Another `ssh` must not carry this connection, or it would stay after our end.
-/// - The other computer gets no agent, no screen and no ticket, and starts nothing here or there.
-/// - Only this user can open the socket. `ssh` ends when it cannot make it, or when the line is dead.
-const FIXED: [&str; 18] = [
-    "NoHostAuthenticationForLocalhost=no",
-    "VerifyHostKeyDNS=no",
-    "ControlMaster=no",
-    "ControlPath=none",
-    "ForwardAgent=no",
-    "ForwardX11=no",
-    "Tunnel=no",
-    "GSSAPIDelegateCredentials=no",
-    "PermitLocalCommand=no",
-    "RemoteCommand=none",
-    "StreamLocalBindMask=0177",
-    "StreamLocalBindUnlink=no",
-    "ExitOnForwardFailure=yes",
-    "ServerAliveInterval=15",
-    "ServerAliveCountMax=3",
-    // With yes, our own forwarding would go away too.
-    "ClearAllForwardings=no",
-    "RequestTTY=no",
-    "EscapeChar=none",
-];
-/// Versions before 8.7 do not know it. Then a configuration cannot have it either.
-const NEW: &str = "ForkAfterAuthentication=no";
+/// With yes, our own forwarding would go away too.
+const FORWARDS: &str = "ClearAllForwardings=no";
 
 /// Holds the connection of `honk` to another computer, and ends it. Only `honk` starts this
 #[derive(clap::Args)]
@@ -70,15 +44,6 @@ pub struct Guard {
     /// Without a question, also when there is a terminal or a program that asks in a window
     #[arg(long)]
     silent: bool,
-}
-
-/// Who answers when `ssh` asks for a password or for the key of a new computer.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Questions {
-    /// The person at the terminal, when there is one.
-    Terminal,
-    /// Nobody. The desktop app has no place for them, also when a terminal started it.
-    Never,
 }
 
 pub struct Tunnel {
@@ -162,13 +127,8 @@ fn find_ssh() -> Result<PathBuf> {
 
 fn arguments(guard: &Guard, host: &Host, has_terminal: bool, knows_new: bool) -> Vec<OsString> {
     let mut all: Vec<OsString> = vec!["-N".into(), "-T".into()];
-    // Without a terminal, nobody can look at the key of a new computer or type a password.
-    let asks: &[&str] = if has_terminal {
-        &["StrictHostKeyChecking=ask"]
-    } else {
-        &["StrictHostKeyChecking=yes", "BatchMode=yes"]
-    };
-    for option in FIXED.iter().chain(asks).chain(knows_new.then_some(&NEW)) {
+    let asks = answers(has_terminal);
+    for option in FIXED.iter().chain([&FORWARDS]).chain(asks).chain(knows_new.then_some(&NEW)) {
         all.extend(["-o".into(), (*option).into()]);
     }
     let mut forward = guard.folder.join(SOCKET).into_os_string();

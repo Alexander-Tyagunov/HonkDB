@@ -50,7 +50,7 @@ digits and signs of an English keyboard: programs can write `é` in two ways, an
 the file.
 
 The program warns when other users of the computer can read the password file or the key file. On Windows,
-a new key file has the rights of its folder.
+it does not warn, and a new key file has the rights of its folder.
 
 After a power cut in `honk key remove`, a file with the ending `.upgrade` or `.upgrade.partial` can stay.
 It is not encrypted. Run the command again, or delete it.

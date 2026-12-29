@@ -1,11 +1,15 @@
 //! The findings of the second security review. Each test failed before its correction.
 
+#[cfg(unix)]
 use std::os::unix::fs::symlink;
+#[cfg(unix)]
 use std::thread;
 
 use super::*;
+#[cfg(unix)]
 use crate::web::accounts::Change;
 
+#[cfg(unix)]
 const NEW: &str = "a completely new sentence";
 
 impl Web {
@@ -176,6 +180,7 @@ async fn the_removal_of_an_account_can_run_again_after_each_failure() {
 }
 
 /// WEB-18: somebody exchanges the accounts file while a change of the password waits for its lock.
+#[cfg(unix)]
 #[test]
 fn a_change_of_the_password_does_not_use_an_exchanged_file() {
     let dir = new_dir();

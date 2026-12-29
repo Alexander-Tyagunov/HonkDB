@@ -12,7 +12,9 @@ mod many;
 
 use std::io::{self, BufReader, IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::ExitCode;
+#[cfg(unix)]
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::sync_channel;
 use std::thread;
@@ -167,7 +169,7 @@ fn serve_both(
     web::refuse_root()?;
     let server = serve::Private::open(db, args.among(), open)?;
     let roles: Arc<dyn Roles> = Arc::new(Owned(server.database()));
-    let folder = Folder::new(&std::env::temp_dir())?;
+    let folder = Folder::of_command()?;
     let password = Zeroizing::new(hex(&random::<16>()?));
     let accounts = folder.join(NAME);
     // The accounts are always beside a database, so this file stands for one.
@@ -403,6 +405,12 @@ fn show_browser(start: &Path, address: &str, password: &str, databases: usize) -
 
 /// Google Chrome comes first, because the app is tested there.
 fn open_browser(page: PathBuf) {
+    #[cfg(windows)]
+    let open = move || {
+        // The person sees where the page is.
+        let _ = honk_views::explorer::open(&page);
+    };
+    #[cfg(not(windows))]
     let open = move || {
         let tries: &[&[&str]] = if cfg!(target_os = "macos") {
             &[&["/usr/bin/open", "-a", "Google Chrome"], &["/usr/bin/open"]]
@@ -422,7 +430,20 @@ fn open_browser(page: PathBuf) {
     thread::spawn(open);
 }
 
+/// The window of the terminal closed.
+#[cfg(windows)]
+pub fn hangup() -> impl Future<Output = ()> {
+    let close = tokio::signal::windows::ctrl_close();
+    async {
+        match close {
+            Ok(mut close) => drop(close.recv().await),
+            Err(_) => std::future::pending().await,
+        }
+    }
+}
+
 /// The window of the Terminal closed.
+#[cfg(unix)]
 pub fn hangup() -> impl Future<Output = ()> {
     use tokio::signal::unix::{SignalKind, signal};
     let hangup = signal(SignalKind::hangup());
@@ -449,6 +470,7 @@ mod tests {
     #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
     use std::fs;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
@@ -457,8 +479,11 @@ mod tests {
     fn only_this_user_can_read_the_password() {
         let folder = Folder::new(&std::env::temp_dir()).unwrap();
         let page = start_page(&folder, "http://a.localhost:1/", "secret").unwrap();
-        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        assert_eq!((mode(&folder), mode(&page)), (0o700, 0o600));
+        #[cfg(unix)]
+        {
+            let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!((mode(&folder), mode(&page)), (0o700, 0o600));
+        }
         let text = fs::read_to_string(&page).unwrap();
         assert!(text.contains("replace(\"http://a.localhost:1/#web-view=secret\")"), "{text}");
         let path = folder.to_path_buf();

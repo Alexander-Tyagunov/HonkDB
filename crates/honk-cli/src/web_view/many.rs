@@ -13,12 +13,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Error, Result, anyhow, bail};
-use rustix::process::Signal;
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use zeroize::Zeroizing;
@@ -38,6 +36,11 @@ use crate::web::home::ring::Joined;
 use crate::web::home::{Home, Side, Way};
 use crate::web::identity::Server;
 use crate::web::{self, StartPage};
+#[cfg(windows)]
+use crate::{
+    console,
+    remote::{pipe, tunnel::Questions},
+};
 use crate::{log, term};
 
 /// A server finishes its requests for up to 10 seconds, and then it closes its file.
@@ -113,9 +116,13 @@ pub fn run(args: &Args, key: &KeyArgs, is_told: &mut bool) -> Result<()> {
     runtime.block_on(async {
         // Ctrl-Z would stop this process and not the one that asks for a token, and the shell would come
         // back with a terminal that does not show typed text.
-        let asks = remotes > 0 && !args.remote.has_token();
-        let _pause =
-            asks.then(|| signal(SignalKind::from_raw(Signal::TSTP.as_raw()))).transpose()?;
+        #[cfg(unix)]
+        let _pause = {
+            use tokio::signal::unix::{SignalKind, signal};
+            let pause = SignalKind::from_raw(rustix::process::Signal::TSTP.as_raw());
+            let asks = remotes > 0 && !args.remote.has_token();
+            asks.then(|| signal(pause)).transpose()?
+        };
         let mut all = Vec::new();
         for (db, name) in args.dbs.iter().zip(&names) {
             // One after the other: each can ask in the terminal, and none gets a pipe of another one.
@@ -138,6 +145,8 @@ pub fn run(args: &Args, key: &KeyArgs, is_told: &mut bool) -> Result<()> {
 /// ask the person for something.
 async fn begin(mut command: Command) -> Result<Started> {
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true);
+    #[cfg(windows)]
+    console::stay_quiet(&mut command);
     let mut child = command.spawn().context("cannot start this program again")?;
     let input = child.stdin.take().context("no input")?;
     let mut output = BufReader::new(child.stdout.take().context("no output")?);
@@ -186,7 +195,7 @@ async fn serve(
     let (signal, hangup) = (stop_signal(), hangup());
     let password = Zeroizing::new(hex(&random::<16>()?));
     let opened = StartPage::open(NAME, &password, shown);
-    let opened = opened.and_then(|opened| Ok((opened, Folder::new(&std::env::temp_dir())?)));
+    let opened = opened.and_then(|opened| Ok((opened, Folder::of_command()?)));
     let ((page, sides), folder) = match opened {
         Ok(opened) => opened,
         Err(error) => {
@@ -241,6 +250,15 @@ fn way(started: &Started, db: &Path, joined: Option<(Place, Entry)>) -> Result<W
     };
     let certificate = client::certificate_of(&entry, &place)?;
     let server = match &place.address {
+        // The process of the database has the pipes of its connections, so this one makes its own.
+        #[cfg(windows)]
+        Address::Ssh(host) => {
+            started.folder.as_ref().context("there is no connection of ssh")?;
+            let asks = pipe::can_ask(Questions::Terminal, console::has_terminal());
+            let to = (host.clone(), place.port);
+            Server::piped(pipe::Way::open(pipe::find_ssh()?, to, certificate, asks)?)
+        }
+        #[cfg(unix)]
         Address::Ssh(_) => {
             let folder = started.folder.clone().context("there is no connection of ssh")?;
             Server::tunnel(folder, certificate)?

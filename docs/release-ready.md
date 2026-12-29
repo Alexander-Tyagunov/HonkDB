@@ -184,7 +184,7 @@ start it before each push.
 | macOS, ARM | yes | yes | Real hardware and a real disk. Also fuzzing, speed and power cuts |
 | Linux, ARM | yes | yes | In Docker on the Mac |
 | Linux, x86-64 | yes | yes | In Docker on the Mac, in emulation |
-| Windows, x86-64 | yes, for `windows-gnu` | yes, on GitHub | **1,115 tests passed on December 28, 2026, at `abedeb89`, without the desktop app.** Before, 10 failed at `a4d7af9f`. No person has used it on a PC. File locks, syncs, the replacement of an open file and the rights of files can behave in another way |
+| Windows, x86-64 | yes, for `windows-gnu` | yes, on GitHub | **1,115 tests passed on December 28, 2026, at `abedeb89`, without the desktop app.** Before, 10 failed at `a4d7af9f`. The programs of 0.4.1, the desktop app and the installer ran in Wine on Linux, and not on a real Windows computer. File locks, syncs, the replacement of an open file and the rights of files can behave in another way |
 
 ## Order of the work
 

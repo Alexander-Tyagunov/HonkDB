@@ -30,7 +30,7 @@ writes there belongs to `root`, and then the server cannot open it.
 
 ### A socket and no port
 
-On Linux and macOS, the server can use a Unix socket:
+The server can use a private socket:
 
 ```bash
 honk serve shop.honk --socket ~/.honk-run
@@ -48,6 +48,19 @@ server before it sends a token. Use the socket when other people have an account
 - The name for `Host` is `honk.sock`. The API, the tokens and the limits are the same as with a port.
 - The path of the socket can have at most 103 bytes.
 - With `--socket` and `--listen` together, 64 connections are only for the socket, and 448 for the port.
+
+### A socket on Windows
+
+Windows has no Unix socket with rights. There, `--socket` takes a free port of `127.0.0.1`, and writes its number and a new secret to a file in
+`%LOCALAPPDATA%\HonkDB`, which only you, the system and administrators can read. Before the first request, both programs prove that they know the secret,
+and none of them sends it. So a program of another user cannot use the socket, and cannot take the place of the server.
+
+The programs of HonkDB do this by themselves. Your own program needs the steps of [the example for live frames](frames.md#the-example-on-windows).
+
+**The requests are not encrypted.** Who may capture the traffic inside the computer can read them, also the tokens. Usually, this is only an administrator. The
+driver Npcap, which comes with Wireshark, can give this right to all users. So select **Restrict Npcap driver's access to Administrators only** when you install it.
+
+Another user can also keep the port busy, so that new connections fail. This user gets no data.
 
 ## Tokens
 
@@ -455,7 +468,7 @@ honk shell ssh://HOST
 ```
 
 `HOST` is what you give to `ssh`: a name from `~/.ssh/config`, or an address such as `anna@db.example.com:2222`. This works
-on macOS and Linux with these commands:
+with these commands:
 
 | Command | Effect |
 | --- | --- |
@@ -509,7 +522,7 @@ Some things to know:
 
 ### In the desktop app
 
-On macOS and Linux, the desktop app opens the same database in its own windows: select **Connect to a cloud database** on the
+The desktop app opens the same database in its own windows: select **Connect to a cloud database** on the
 start page or under **Add a database**. The question mark in that form opens this page.
 
 #### Connect for the first time

@@ -161,7 +161,7 @@ fn listen_now(address: SocketAddr) -> io::Result<TcpListener> {
 }
 
 /// The computer does not have this kind of address. Each other error is a reason to stop.
-fn is_missing(error: &io::Error) -> bool {
+pub fn is_missing(error: &io::Error) -> bool {
     #[cfg(unix)]
     let is_unsupported =
         error.raw_os_error() == Some(rustix::io::Errno::AFNOSUPPORT.raw_os_error());

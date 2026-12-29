@@ -19,12 +19,12 @@ use serde_json::{Value as Json, json};
 
 use super::limits::{Stop, limit};
 use super::{role_limits, user};
+use crate::console;
 
 /// Smaller than for the own files of a person: several people can use the web server.
 pub const LIMITS: Limits =
     Limits { file: 64 << 20, unpacked: 512 << 20, cells: 5_000_000, text: 256 << 20 };
 /// The largest file that an export writes.
-#[cfg(unix)]
 pub const MOST_EXPORT: u64 = 256 << 20;
 /// The file and this text about it are in one file, so the text needs an end.
 const MOST_JOB: u64 = 128 << 20;
@@ -181,7 +181,6 @@ impl Schema {
 
     /// The schema without the fields that have a type this program does not know. Who needs one of them
     /// then gets the error for a field that is not there.
-    #[cfg(unix)]
     pub fn without_unknown_types(mut self) -> Self {
         for part in &mut self.collections {
             part.fields.retain(|field| field.field().is_ok());
@@ -238,12 +237,10 @@ pub fn run_with(
     std::panic::set_hook(Box::new(|_| {}));
     LIMITS.set();
     let result = match work {
-        Work::Read => standard_input()
+        Work::Read => console::input()
             .map_err(Error::from)
             .and_then(|file| read(file, &mut BufWriter::new(io::stdout().lock()))),
-        Work::Write => {
-            standard_output().map_err(Error::from).and_then(|file| write(io::stdin().lock(), file))
-        }
+        Work::Write => console::output().map_err(Error::from).and_then(write_checked),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -252,6 +249,18 @@ pub fn run_with(
             ExitCode::FAILURE
         }
     }
+}
+
+fn write_checked(file: File) -> Result<()> {
+    #[cfg(windows)]
+    let own = file.try_clone()?;
+    write(io::stdin().lock(), file)?;
+    // The other systems stop the process at this size.
+    #[cfg(windows)]
+    if own.metadata()?.len() > MOST_EXPORT {
+        return Err(io::Error::from(io::ErrorKind::FileTooLarge).into());
+    }
+    Ok(())
 }
 
 /// The message and the hint for the person.
@@ -275,28 +284,6 @@ pub fn explain(error: &Error) -> Json {
     let text = error.to_string();
     let end = hint.as_ref().map(|hint| format!(" ({hint})")).unwrap_or_default();
     json!({ "message": text.strip_suffix(&end).unwrap_or(&text), "hint": hint })
-}
-
-#[cfg(unix)]
-fn standard_input() -> io::Result<File> {
-    use std::os::fd::AsFd;
-    Ok(io::stdin().as_fd().try_clone_to_owned()?.into())
-}
-
-#[cfg(unix)]
-fn standard_output() -> io::Result<File> {
-    use std::os::fd::AsFd;
-    Ok(io::stdout().as_fd().try_clone_to_owned()?.into())
-}
-
-#[cfg(not(unix))]
-fn standard_input() -> io::Result<File> {
-    Err(io::ErrorKind::Unsupported.into())
-}
-
-#[cfg(not(unix))]
-fn standard_output() -> io::Result<File> {
-    Err(io::ErrorKind::Unsupported.into())
 }
 
 /// Adds a job to the end of an uploaded file, with its length in the last 8 bytes.

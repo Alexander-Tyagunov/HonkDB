@@ -13,7 +13,6 @@ const CPU_TIME: u64 = 60;
 #[cfg(unix)]
 const CPU_REST: u64 = 2;
 /// The memory that a file process can take.
-#[cfg(unix)]
 pub const MEMORY: u64 = 4 << 30;
 
 /// Why a file process ends before it reads the first byte. The file is not the reason.
@@ -29,18 +28,16 @@ pub enum Stop {
     Refused,
     Different,
     Ignored,
-    System,
 }
 
 impl Stop {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::Root,
         Self::Rights,
         Self::UnknownRights,
         Self::Refused,
         Self::Different,
         Self::Ignored,
-        Self::System,
     ];
 
     pub fn code(self) -> u8 {
@@ -60,7 +57,6 @@ impl Stop {
             Self::Refused => "the system refuses one of its limits",
             Self::Different => "the system changed one of its limits",
             Self::Ignored => "the system does not follow the limit for the memory",
-            Self::System => "it works only on macOS and Linux",
         }
     }
 }
@@ -104,7 +100,11 @@ pub fn limit_with(work: Work, system: &System<'_>) -> Result<(), Stop> {
             return Err(Stop::Different);
         }
     }
-    // A system can accept a limit and not follow it. This asks for addresses, and uses no memory.
+    check_memory()
+}
+
+/// A system can accept a limit and not follow it. This asks for addresses, and uses no memory.
+fn check_memory() -> Result<(), Stop> {
     let too_much = usize::try_from(MEMORY + (1 << 30)).unwrap_or(usize::MAX);
     let mut memory = Vec::<u8>::new();
     if std::hint::black_box(&mut memory).try_reserve_exact(too_much).is_ok() {
@@ -141,7 +141,26 @@ fn used_addresses(_: &System<'_>) -> Result<u64, Stop> {
     Ok(0)
 }
 
-#[cfg(not(unix))]
+/// The memory of this program. Only [`limit`] sets a limit, so all other commands have none.
+///
+/// Windows has limits for a process too, but only with `unsafe`. This one counts each byte that the
+/// program takes and gives back. `limit` runs before a second thread starts. With one thread, the
+/// program never has more than the limit: each request takes its bytes from the rest first, and a
+/// request that is larger than the rest fails.
+#[cfg(windows)]
+#[global_allocator]
+static ALLOCATOR: cap::Cap<std::alloc::System> = cap::Cap::new(std::alloc::System, usize::MAX);
+
+/// Sets the limit for the memory. The web server ends the process after its time, and the process
+/// checks the size of its own file.
+///
+/// With an error, the process must not touch the file.
+#[cfg(windows)]
 pub fn limit(_: Work) -> Result<(), Stop> {
-    Err(Stop::System)
+    let most = usize::try_from(MEMORY).map_err(|_| Stop::Refused)?;
+    ALLOCATOR.set_limit(most).map_err(|()| Stop::Refused)?;
+    if ALLOCATOR.limit() != most {
+        return Err(Stop::Different);
+    }
+    check_memory()
 }

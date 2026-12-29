@@ -72,8 +72,11 @@ impl Board {
         let board =
             board.inspect_err(|error| log::error(&format!("live views are off: {error:#}")));
         // A quote ends the text for the shell, and starts it again after a quote with a sign before it.
-        let quoted = folder.display().to_string().replace('\'', r"'\''");
-        let command = Some(format!("honk views serve --from '{quoted}'"));
+        #[cfg(unix)]
+        let quoted = format!("'{}'", folder.display().to_string().replace('\'', r"'\''"));
+        #[cfg(windows)]
+        let quoted = quoted_for_windows(&folder.display().to_string());
+        let command = Some(format!("honk views serve --from {quoted}"));
         Some(Self { address: Some(LOCAL.to_owned()), command, ..board.ok()? })
     }
 
@@ -176,6 +179,29 @@ impl Board {
         }
         Ok(answer)
     }
+}
+
+/// A path for the shells of Windows. The old one knows only double quotes. In these, PowerShell runs `$(...)`,
+/// and it ends a text also at the typographic quotes. No path has a normal double quote.
+#[cfg(any(windows, test))]
+fn quoted_for_windows(path: &str) -> String {
+    let is_quote = |sign: char| matches!(sign, '\'' | '\u{2018}'..='\u{201b}');
+    if !path.contains(|sign: char| matches!(sign, '$' | '`' | '\u{201c}'..='\u{201f}')) {
+        return format!("\"{path}\"");
+    }
+    let inner = path.chars().flat_map(|sign| [sign].repeat(1 + usize::from(is_quote(sign))));
+    format!("'{}'", inner.collect::<String>())
+}
+
+#[cfg(test)]
+#[test]
+fn a_folder_cannot_run_a_command_in_powershell() {
+    assert_eq!(quoted_for_windows(r"C:\my data's"), r#""C:\my data's""#);
+    assert_eq!(quoted_for_windows(r"C:\$(calc)'s"), r"'C:\$(calc)''s'");
+    assert_eq!(
+        quoted_for_windows("C:\\\u{201d};calc\u{2019}"),
+        "'C:\\\u{201d};calc\u{2019}\u{2019}'"
+    );
 }
 
 fn refuse_role(client: &Client) -> Step<()> {

@@ -22,7 +22,7 @@ use crate::history::HistoryView;
 use crate::import::Import;
 use crate::indexes::Indexes;
 use crate::knowledge::Knowledge;
-use crate::live::{self, LiveViews};
+use crate::live::LiveViews;
 use crate::notes::NoteForm;
 use crate::plot::PlotView;
 use crate::query::QueryView;
@@ -263,7 +263,7 @@ impl Workspace {
                 self.export = Some(ExportView::new(query, values));
             }
             Action::Share(picture) => {
-                self.share = Some(ShareView::new(*picture, live::can_be(&self.db)));
+                self.share = Some(ShareView::new(*picture));
             }
             Action::Renamed { collection, now } => {
                 if let Some(panel) = &mut self.record {

@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -12,7 +13,9 @@ use std::time::{Duration, Instant};
 use honk_core::{Database, Field, Role, Type, Writer};
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpStream, UnixListener, UnixStream};
+use tokio::net::TcpStream;
+#[cfg(unix)]
+use tokio::net::{UnixListener, UnixStream};
 use tokio::task::{AbortHandle, JoinSet};
 
 use super::api::App;
@@ -20,6 +23,8 @@ use super::commands::{self, Origin};
 use super::definition::{Folder, Id};
 use super::pause;
 use crate::serve::socket::Socket;
+#[cfg(windows)]
+use crate::test_windows::{PermissionsExt, UnixListener, UnixStream};
 use crate::users;
 use crate::web::identity::SOCKET;
 use crate::web::memory::Memory;
@@ -161,6 +166,7 @@ impl Frames {
 
     fn stop_server(&self) {
         self.proxy.abort();
+        #[cfg(unix)]
         fs::remove_file(self.dir.join("run").join(SOCKET)).unwrap();
     }
 

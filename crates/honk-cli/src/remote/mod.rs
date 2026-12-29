@@ -4,7 +4,7 @@
 //! 1. [`address`] reads the address, and [`host`] the one of `ssh://HOST`. Its parts become arguments of a
 //!    program.
 //! 2. For another computer, [`tunnel`] starts `ssh`, which connects a private socket here with the port of
-//!    the server there.
+//!    the server there. On Windows, each connection has a `ssh` of its own, see `pipe.rs`.
 //! 3. [`client`] asks for a token and sends the requests of a command. The token decides what a person
 //!    can read, as for each client of the server.
 //! 4. [`link`] does the same for the desktop app, which has no code for a network.
@@ -13,25 +13,25 @@
 //! here or to the server.
 
 pub mod address;
-#[cfg(unix)]
 pub mod client;
-#[cfg(unix)]
 pub mod commands;
 pub mod host;
-#[cfg(unix)]
 pub mod import;
-#[cfg(unix)]
 mod lines;
-#[cfg(unix)]
 pub mod link;
+mod options;
+#[cfg(any(windows, test))]
+pub mod pipe;
 #[cfg(unix)]
+pub mod tunnel;
+#[cfg(windows)]
+#[path = "tunnel_windows.rs"]
 pub mod tunnel;
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-#[cfg(unix)]
 use anyhow::Context;
 use anyhow::{Result, bail};
 use clap::builder::{PathBufValueParser, TypedValueParser};
@@ -61,7 +61,6 @@ pub struct RemoteArgs {
 }
 
 /// Where a server is, and how to know it.
-#[cfg_attr(not(unix), allow(dead_code, reason = "an address does not work there"))]
 pub struct Place {
     pub address: Address,
     /// The port of the server on its computer. A socket has none.
@@ -74,7 +73,6 @@ pub struct Place {
     pub signs: bool,
 }
 
-#[cfg(unix)]
 impl Place {
     /// How the key ring calls this server. Each address of one server is another entry.
     pub fn id(&self) -> Result<String> {
@@ -99,13 +97,11 @@ impl Place {
 }
 
 impl RemoteArgs {
-    #[cfg(unix)]
     pub fn has_token(&self) -> bool {
         self.token_file.is_some()
     }
 
     /// The same options for another start of this program.
-    #[cfg(unix)]
     pub fn again(&self) -> Vec<std::ffi::OsString> {
         let mut args = Vec::new();
         for (name, file) in
@@ -173,7 +169,6 @@ impl RemoteArgs {
 
 impl Place {
     /// For the programs that need the connection of `ssh`.
-    #[cfg(unix)]
     pub fn needs_ssh(&self) -> Result<()> {
         if !matches!(self.address, Address::Ssh(_)) {
             bail!(
@@ -186,7 +181,6 @@ impl Place {
 }
 
 /// What a command wants from the server.
-#[cfg_attr(not(unix), allow(dead_code, reason = "an address does not work there"))]
 pub enum Task<'t> {
     Describe,
     History(Request),
@@ -203,7 +197,6 @@ pub enum Task<'t> {
     Export(Export<'t>),
 }
 
-#[cfg_attr(not(unix), allow(dead_code, reason = "an address does not work there"))]
 pub struct Export<'t> {
     pub query: &'t str,
     pub kind: FileKind,
@@ -214,14 +207,8 @@ pub struct Export<'t> {
     pub create: fn(&Path) -> Result<File>,
 }
 
-#[cfg(unix)]
 pub fn run(place: Place, task: Task<'_>) -> Result<ExitCode> {
     commands::run(place, task)
-}
-
-#[cfg(not(unix))]
-pub fn run(_: Place, _: Task<'_>) -> Result<ExitCode> {
-    bail!("the address of a server works only on macOS and Linux");
 }
 
 /// For the commands that need the file of the database.

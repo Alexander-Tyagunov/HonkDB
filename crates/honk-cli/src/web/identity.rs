@@ -11,6 +11,9 @@
 //! With `ssh://HOST`, the socket is the one of our own `ssh`, and the server is on another computer. `ssh`
 //! proves that computer. Only a certificate also proves the server on it.
 //!
+//! On Windows, the socket is a port where both ends prove that they know a secret of this user, and the
+//! connection of `ssh` is a pipe to it.
+//!
 //! A command at the terminal can also use a port of this computer without TLS, as other clients of the
 //! server do. Nothing proves that program then, and the command says so. `honk web` never does this.
 //!
@@ -18,13 +21,15 @@
 
 use std::fs;
 use std::io::Read;
-#[cfg(unix)]
 use std::net::Ipv4Addr;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+#[cfg(unix)]
+use anyhow::bail;
+use anyhow::{Context, Result};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::pem::PemObject;
@@ -35,11 +40,13 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
+#[cfg(any(windows, test))]
+use crate::remote::pipe::Way;
 /// The name that `honk serve` gives its socket.
-#[cfg(unix)]
 pub use crate::serve::socket::HOST as SOCKET;
 /// The `Host` that the server accepts at a port.
 const LOCAL: &str = "127.0.0.1";
+const CONNECT_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 /// The most bytes of a path that each system permits for a socket.
 #[cfg(unix)]
 const MOST_PATH: usize = 103;
@@ -53,9 +60,9 @@ pub type Stream = Box<dyn Link>;
 
 #[derive(Clone)]
 pub enum Server {
-    #[cfg(unix)]
     Socket {
         dir: PathBuf,
+        #[cfg(unix)]
         user: u32,
     },
     /// The socket of `ssh`, which leads to a port of `127.0.0.1` on another computer.
@@ -66,12 +73,14 @@ pub enum Server {
         /// With `--server-cert`. There is no way back to a connection without TLS.
         connector: Option<TlsConnector>,
     },
+    /// The same without a socket. It has the certificate too.
+    #[cfg(any(windows, test))]
+    Piped(Arc<Way>),
     Pinned {
         address: SocketAddr,
         connector: TlsConnector,
     },
     /// A port of this computer without a proof, only for [`crate::remote`].
-    #[cfg(unix)]
     Here {
         port: u16,
     },
@@ -88,9 +97,15 @@ impl Server {
         Ok(Self::Socket { dir, user: rustix::process::geteuid().as_raw() })
     }
 
-    #[cfg(not(unix))]
-    pub fn socket(_: PathBuf) -> Result<Self> {
-        bail!("this system has no Unix sockets. Use --server with --server-cert")
+    #[cfg(windows)]
+    pub fn socket(dir: PathBuf) -> Result<Self> {
+        Ok(Self::Socket { dir })
+    }
+
+    /// On Windows, each connection has a `ssh` of its own.
+    #[cfg(any(windows, test))]
+    pub fn piped(way: Arc<Way>) -> Self {
+        Self::Piped(way)
     }
 
     /// `dir` is the folder with the socket of `ssh`.
@@ -105,7 +120,6 @@ impl Server {
     }
 
     /// A port of `127.0.0.1`. Without a certificate, the connection has no TLS.
-    #[cfg(unix)]
     pub fn here(port: u16, cert: Option<CertificateDer<'static>>) -> Result<Self> {
         match cert {
             Some(cert) => {
@@ -119,21 +133,34 @@ impl Server {
     /// The only `Host` that the server accepts here.
     pub fn host(&self) -> &'static str {
         match self {
-            #[cfg(unix)]
             Self::Socket { .. } => SOCKET,
             #[cfg(unix)]
             Self::Tunnel { .. } => LOCAL,
-            #[cfg(unix)]
+            #[cfg(any(windows, test))]
+            Self::Piped(_) => LOCAL,
             Self::Here { .. } => LOCAL,
             Self::Pinned { .. } => LOCAL,
+        }
+    }
+
+    /// The time for [`Self::connect`].
+    pub fn patience(&self) -> Duration {
+        match self {
+            #[cfg(any(windows, test))]
+            Self::Piped(way) => way.patience(),
+            _ => CONNECT_TIME,
         }
     }
 
     /// Connects and checks who answers. It sends no data of a person.
     pub async fn connect(&self) -> Result<Stream> {
         match self {
+            #[cfg(windows)]
+            Self::Socket { dir } => Ok(Box::new(crate::serve::socket::connect(dir).await?)),
             #[cfg(unix)]
             Self::Socket { dir, user } => Ok(Box::new(connect_own(dir, *user).await?)),
+            #[cfg(any(windows, test))]
+            Self::Piped(way) => way.connect().await,
             #[cfg(unix)]
             Self::Tunnel { dir, user, connector } => {
                 let stream = connect_own(dir, *user).await?;
@@ -142,7 +169,6 @@ impl Server {
                     None => Ok(Box::new(stream)),
                 }
             }
-            #[cfg(unix)]
             Self::Here { port } => {
                 let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, *port)).await?;
                 stream.set_nodelay(true)?;
@@ -173,6 +199,12 @@ async fn secure(to: &TlsConnector, address: IpAddr, stream: impl Link + 'static)
     Ok(Box::new(stream.context("the server is not the one of --server-cert, or of the key ring")?))
 }
 
+/// The same at the other end of `ssh`.
+#[cfg(any(windows, test))]
+pub async fn secure_here(to: &TlsConnector, stream: impl Link + 'static) -> Result<Stream> {
+    secure(to, Ipv4Addr::LOCALHOST.into(), stream).await
+}
+
 /// Reads the certificate of a server from a PEM file. In a chain, it is the first one.
 pub fn certificate(file: &Path) -> Result<CertificateDer<'static>> {
     CertificateDer::from_pem_slice(&read_pin(file)?)
@@ -180,7 +212,7 @@ pub fn certificate(file: &Path) -> Result<CertificateDer<'static>> {
 }
 
 /// The certificate stays the same until the next start, so a changed file is never used by itself.
-fn pinned(cert: CertificateDer<'static>) -> Result<TlsConnector> {
+pub fn pinned(cert: CertificateDer<'static>) -> Result<TlsConnector> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut config = ClientConfig::builder_with_provider(Arc::clone(&provider))
         .with_protocol_versions(&[&TLS13])?

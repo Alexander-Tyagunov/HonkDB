@@ -6,13 +6,14 @@
 
 use std::io::{self, Read, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::cloud::{Place, sentence};
+use crate::program;
 
 /// The longest password that a key ring takes, in bytes.
 pub const LONGEST_PASSWORD: usize = 256;
@@ -75,10 +76,6 @@ struct Server {
 impl Ring {
     /// The databases that this computer joined.
     pub fn list(&self, honk: &Path) -> Result<Vec<Place>, String> {
-        // Such an address works only on macOS and Linux.
-        if !cfg!(unix) {
-            return Ok(Vec::new());
-        }
         let servers = self.ask(honk, &Task::List)?.servers.ok_or(WRONG)?;
         Ok(servers.into_iter().map(place).collect())
     }
@@ -124,7 +121,7 @@ impl Ring {
 impl Program {
     /// `honk` has a full path.
     fn start(honk: &Path) -> Result<Self, String> {
-        let mut command = Command::new(honk);
+        let mut command = program::honk(honk);
         command.arg("app-ring").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         let mut child = command.spawn().map_err(|error| {
             format!("Cannot start {}: {error}. Install HonkDB again.", honk.display())

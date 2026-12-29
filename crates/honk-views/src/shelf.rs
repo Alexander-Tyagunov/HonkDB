@@ -4,9 +4,10 @@
 //! reads, and has no other way to the data. `ID.view` has one line of JSON, the [`Label`], and then
 //! the page. Both are one file, so a page never goes out under the rules of another one.
 
-use std::fs::{self, OpenOptions, Permissions};
+use std::fs;
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -15,7 +16,7 @@ use honk_core::sync_parent;
 use honk_plot::MAX_LIVE_PAGE;
 use serde::{Deserialize, Serialize};
 
-use crate::files::{open_usual, remove_if_there};
+use crate::files::{open_usual, private, put, remove_if_there};
 use crate::{Id, website};
 
 const FORMAT: u32 = 1;
@@ -61,14 +62,22 @@ impl Label {
 /// The folder with the pages.
 pub struct Shelf {
     folder: PathBuf,
-    /// The user of the database server.
+    /// The user of the database server. On Windows, only the rights of the folder protect it.
+    #[cfg(unix)]
     owner: u32,
 }
 
 impl Shelf {
     /// Makes a folder for only this user when there is none, and opens it.
     pub fn make(folder: &Path) -> Result<Self> {
-        match fs::DirBuilder::new().mode(0o700).create(folder) {
+        let new = fs::DirBuilder::new();
+        #[cfg(unix)]
+        let new = {
+            let mut new = new;
+            new.mode(0o700);
+            new
+        };
+        match new.create(folder) {
             Err(error) if error.kind() != ErrorKind::AlreadyExists => {
                 return Err(error).with_context(|| format!("cannot make {}", folder.display()));
             }
@@ -83,19 +92,31 @@ impl Shelf {
         let data = fs::symlink_metadata(&folder);
         let data = data.with_context(|| format!("cannot read {}", folder.display()))?;
         ensure!(data.is_dir(), "{} is not a folder", folder.display());
+        #[cfg(unix)]
         ensure!(
             data.mode() & 0o022 == 0,
             "other users can change {0}. Run: chmod go-w {0}",
             folder.display()
         );
-        Ok(Self { owner: data.uid(), folder })
+        Ok(Self {
+            #[cfg(unix)]
+            owner: data.uid(),
+            folder,
+        })
+    }
+
+    fn is_own(&self, data: &fs::Metadata) -> bool {
+        #[cfg(unix)]
+        return data.uid() == self.owner;
+        #[cfg(not(unix))]
+        data.is_file()
     }
 
     /// The label and the page, or an error when no reader may see it.
     pub fn read(&self, id: &Id) -> Result<(Label, Vec<u8>)> {
         let file = open_usual(&self.folder.join(format!("{id}{PAGE}")))?;
         let file = file.context("there is no such page")?;
-        ensure!(file.metadata()?.uid() == self.owner, "the page belongs to another user");
+        ensure!(self.is_own(&file.metadata()?), "the page belongs to another user");
         let most = MOST_LABEL + MAX_LIVE_PAGE;
         let mut text = Vec::new();
         file.take(most as u64 + 1).read_to_end(&mut text)?;
@@ -119,7 +140,7 @@ impl Shelf {
             // The two clocks are one, but its last digits can differ.
             if at < now + SKEW { Duration::ZERO } else { SILENCE }
         });
-        data.uid() == self.owner && age < SILENCE
+        self.is_own(&data) && age < SILENCE
     }
 }
 
@@ -140,15 +161,16 @@ impl Shelf {
 
     fn replace(&self, path: &Path, new: &Path, parts: &[&[u8]]) -> Result<()> {
         remove_if_there(new)?;
-        let file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(new);
+        let file = private().create_new(true).open(new);
         let mut file = file.with_context(|| format!("cannot make {}", new.display()))?;
         // Also with the strict umask of the service. The folder says which group this is.
-        file.set_permissions(Permissions::from_mode(0o640))?;
+        #[cfg(unix)]
+        file.set_permissions(fs::Permissions::from_mode(0o640))?;
         for part in parts {
             file.write_all(part)?;
         }
         file.sync_all()?;
-        fs::rename(new, path)?;
+        put(new, path)?;
         Ok(sync_parent(path)?)
     }
 

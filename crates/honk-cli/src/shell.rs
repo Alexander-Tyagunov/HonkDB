@@ -12,7 +12,6 @@ use rustyline::DefaultEditor;
 use rustyline::error::ReadlineError;
 use serde_json::{Value as Json, json};
 
-#[cfg(unix)]
 use crate::remote::commands;
 use crate::switch::Next;
 use crate::target::Target;
@@ -112,13 +111,11 @@ fn new(target: &Target, text: &str) -> Result<Next> {
 fn schema(target: &mut Target) -> Result<String> {
     match target {
         Target::File(db) => Ok(describe::text(&db.read()?, true)?),
-        #[cfg(unix)]
         Target::Remote(client) => commands::describe(client),
     }
 }
 
 /// Prints the rows, or the error in the query. An error of this function ends the shell.
-#[cfg_attr(not(unix), allow(unused_variables, reason = "a file knows its zone"))]
 fn query(target: &mut Target, query: &str, zone: Zone) -> Result<()> {
     match target {
         Target::File(db) => {
@@ -129,7 +126,6 @@ fn query(target: &mut Target, query: &str, zone: Zone) -> Result<()> {
                 Err(error) => term::line(format_args!("error: {error}"))?,
             }
         }
-        #[cfg(unix)]
         Target::Remote(client) => match commands::rows(client, query, MAX_ROWS, zone)? {
             Ok(result) => table::print(&result, &mut term::out())?,
             Err(refusal) => print_error(query, refusal.place, &refusal.error)?,

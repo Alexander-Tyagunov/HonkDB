@@ -38,6 +38,7 @@ mod paint;
 mod plates;
 mod plot;
 mod plot_controls;
+mod program;
 mod query;
 mod record;
 mod records;
@@ -87,7 +88,7 @@ fn main() -> eframe::Result {
         viewport = viewport.with_icon(icon);
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
-    eframe::run_native(
+    let result = eframe::run_native(
         "HonkDB",
         options,
         Box::new(|cc| {
@@ -96,5 +97,18 @@ fn main() -> eframe::Result {
             let list = known::List::of_user();
             Ok(Box::new(app::App::of_user(&cc.egui_ctx, path.as_deref(), list)))
         }),
-    )
+    );
+    // The app has no terminal on Windows, so without this window an error would show nothing.
+    #[cfg(windows)]
+    if let Err(error) = &result {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("HonkDB")
+            .set_description(format!(
+                "HonkDB cannot open its window: {error}\n\nYour databases are not changed. An update \
+                 of Windows or of the graphics driver can help."
+            ))
+            .show();
+    }
+    result
 }

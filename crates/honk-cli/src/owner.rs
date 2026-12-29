@@ -412,7 +412,6 @@ pub fn undo(target: &mut Target, change: u64) -> Result<()> {
             term::line(format_args!("took back change {change}: {count} records"))?;
             undone.keeps_schema
         }
-        #[cfg(unix)]
         Target::Remote(_) => {
             let undo = json!({ "op": "undo", "change": change });
             let answer = target.send(&undo, false, Form::EXACT)?;
@@ -478,7 +477,6 @@ fn purge(target: &mut Target, name: &str, id: u64) -> Result<()> {
                 Some(text) => anyhow!("{text}. {DAMAGE_HELP}"),
                 None => error.into(),
             })?,
-        #[cfg(unix)]
         Target::Remote(_) => {
             let change = json!({ "op": "purge", "collection": name, "id": id.to_string() });
             target.send(&change, false, Form::EXACT)?;

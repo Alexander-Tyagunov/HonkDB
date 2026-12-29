@@ -218,6 +218,6 @@ not measure the time that a graphics card needs for the dots.
   before anybody else does.
 - The server has no mark for a token that can only read. `honk frames` decides it from
   `/v1/info` and `/v1/schema`, and takes each answer that is not clear as a right to write.
-- `honk frames` needs the socket of `honk serve`, so it does not run on Windows.
+- `honk frames` needs the socket of `honk serve`. On Windows, this is a port with a proof of a secret on both sides.
 - A live view never has a new name of a group by itself, because the program cannot know who opens the page. The program
   knows the names only for a plot of a collection, so a query of a person cannot become such a page.

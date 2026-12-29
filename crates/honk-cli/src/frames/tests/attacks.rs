@@ -205,6 +205,7 @@ async fn a_change_ends_all_pages_of_the_earlier_version() {
     assert!(numbers.contains("Another title") && !numbers.contains("north"), "{numbers}");
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_definition_that_nobody_can_trust_shows_nothing() {
     let frames = Frames::start().await;
