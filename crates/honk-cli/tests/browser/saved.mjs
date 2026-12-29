@@ -4,6 +4,7 @@
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { after, afterEach, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -125,14 +126,94 @@ test("a person can cancel a connection that does not come", { skip }, async () =
   const { page, program } = await enter();
   await page.click("#add");
   await page.wait("#host");
-  // A tunnel that waits for ever.
-  await fill(page, { host: "10.255.255.1", port: "7600", token });
+  // This server takes a connection and never answers.
+  const silent = net.createServer(() => {}).listen(0, "127.0.0.1");
+  await new Promise((done) => silent.once("listening", done));
+  silent.unref();
+  await fill(page, { host: "127.0.0.1", port: String(silent.address().port), token });
   await page.click("#connect");
   await page.wait("#cancel");
   const children = () => fs.readFileSync(`/proc/${program.child.pid}/task/${program.child.pid}/children`, "utf8").trim();
   await until(() => children() !== "", "the process");
   await page.click("#cancel");
   await page.wait("#host");
-  assert.equal(await page.run(() => document.querySelector("#host").value), "10.255.255.1");
+  assert.equal(await page.run(() => document.querySelector("#host").value), "127.0.0.1");
   await until(() => children() === "", "the end of the process");
+});
+
+/** Says what the real program says, and writes each of its commands to a file. */
+const GCLOUD = `#!/bin/sh
+echo "$*" >> "$HOME/gcloud-words"
+case "$*" in
+"auth list "*) if [ -e "$HOME/account" ]; then echo '[{"account":"anna@example.com","status":"ACTIVE"}]'; else echo '[]'; fi ;;
+"auth login "*) touch "$HOME/account" ;;
+"projects list "*) echo '[{"projectId":"shop-1"}]' ;;
+"compute instances list --project=shop-1 "*) echo '[{"name":"honk-1","status":"RUNNING","zone":"us-central1-a"}]' ;;
+"compute ssh honk-1 "*) echo 'ERROR: (gcloud.compute.ssh) run: $ gcloud auth login' >&2; exit 1 ;;
+*) echo "ERROR: (gcloud) no" >&2; exit 1 ;;
+esac
+`;
+
+test("a machine in Google Cloud fills the form, and nothing changes before the person agrees", { skip }, async () => {
+  const bin = path.join(data.dir, "bin");
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, "gcloud"), GCLOUD, { mode: 0o700 });
+  const { page } = await enter();
+  await page.click("#add");
+  await page.wait("#host");
+  await page.click("#has-ssh");
+  const isHidden = (id) => page.run((id) => document.getElementById(id).closest(".part").hidden, id);
+  assert.equal(await isHidden("project"), true, "each other server needs none of this");
+  await page.click("#way-google");
+  assert.equal(await isHidden("project"), false);
+  await page.click("#google");
+  await page.wait(".machines button");
+  assert.match(await page.text("#machines"), /Signed in as anna@example\.com/);
+  await page.click(".machines button");
+  const fields = () => page.run(() => ["machine", "project", "zone"].map((id) => document.getElementById(id).value));
+  assert.deepEqual(await fields(), ["honk-1", "shop-1", "us-central1-a"]);
+  if (process.env.SHOTS) await page.screenshot(path.join(process.env.SHOTS, "google.png"));
+  await page.click("#connect");
+  await page.wait("#changes");
+  assert.match(await page.text("#changes"), /SSH key of this computer.*new user, \S+\. .*90 days/s);
+  const words = () => fs.readFileSync(path.join(data.dir, "gcloud-words"), "utf8");
+  assert.ok(!words().includes("compute ssh"), words());
+  if (process.env.SHOTS) await page.screenshot(path.join(process.env.SHOTS, "changes.png"));
+  await page.click("#agree");
+  await page.wait("#sign-in-google");
+  const text = await page.text("#error");
+  assert.ok(/You are not signed in to Google/.test(text) && !/gcloud auth/.test(text), text);
+  await page.click("#edit");
+  await page.wait("#host");
+  assert.deepEqual(await fields(), ["honk-1", "shop-1", "us-central1-a"]);
+  // A page never sets a program.
+  await page.click("#way-command");
+  await fill(page, { "ssh-host": "db.example.com" });
+  await page.click("#connect");
+  await until(async () => /only the desktop app/.test(await page.text("#error")), "the reason");
+});
+
+// Run it by hand with a real server from the package:
+// HONK_HOST=10.0.0.7 HONK_USER=anna HONK_PASSWORD=x node --test --test-name-pattern="needs only an address" saved.mjs
+// `ssh` takes the home folder from the account, so the account must not know the server.
+const { HONK_HOST: far, HONK_USER: user, HONK_PASSWORD: password } = process.env;
+test("a new person needs only an address", { skip: skip || !far }, async () => {
+  const { page, program } = await enter();
+  await page.click("#add");
+  await page.wait("#host");
+  await fill(page, { host: far });
+  await page.click("#has-ssh");
+  await fill(page, { "ssh-user": user, "ssh-secret": password });
+  await page.click("#connect");
+  await page.wait("#changes");
+  assert.match(await page.text("#changes"), /new user/);
+  await page.click("#agree");
+  await page.wait("#trust");
+  await page.click("#trust");
+  await isOpen(page);
+  for (const name of ["databases.json", "connections.json"]) assert.ok(!read(name).includes("hnk_"), name);
+  await program.stop();
+  const second = await enter();
+  await second.page.click(".saved li button");
+  await isOpen(second.page);
 });

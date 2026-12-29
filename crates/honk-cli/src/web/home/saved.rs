@@ -6,8 +6,9 @@
 //!
 //! A program for the tunnel comes only from the desktop app. A request to this page can keep it and never bring one.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::Error;
 use honk_connections::fields::{Fields, token_in};
@@ -21,6 +22,7 @@ use serde_json::{Value as Json, json};
 use tokio::sync::{mpsc, oneshot};
 use zeroize::Zeroizing;
 
+use super::access::{Prepared, failed};
 use super::message::Hidden;
 use super::page::Home;
 use super::users::refused;
@@ -37,6 +39,9 @@ pub struct Saved {
     pub list: List,
     pub vault: Vault,
     pub wishes: mpsc::Sender<Wish>,
+    /// The tokens that the page made on a server, until the first good connection. The key is the name of the
+    /// connection.
+    pub made: Mutex<HashMap<String, Zeroizing<String>>>,
 }
 
 /// A database that must open. When nobody waits for the answer any more, its process ends.
@@ -48,6 +53,8 @@ pub struct Wish {
     pub secrets: Option<Secrets>,
     /// The fingerprint of a new computer that the person accepted.
     pub trust: Option<String>,
+    /// The server must first add a user with this name. The person agreed to it.
+    pub makes: Option<String>,
     pub answer: oneshot::Sender<Result<Begun, Refusal>>,
 }
 
@@ -80,17 +87,17 @@ struct Draft {
 }
 
 /// A connection that is ready for a start.
-struct Ready {
-    known: Known,
+pub(super) struct Ready {
+    pub known: Known,
     /// The connection from before, when the person changed it.
     old: Option<Known>,
     label: Label,
-    secrets: Option<Secrets>,
+    pub secrets: Option<Secrets>,
     keeps: bool,
 }
 
 /// The name of a connection for the page. It stays the same when another window changes the list.
-fn id_of(known: &Known) -> String {
+pub(super) fn id_of(known: &Known) -> String {
     hash(&match known.key() {
         Key::File(path) => json!(["file", path.to_string_lossy()]).to_string(),
         Key::Cloud { ssh, to, port, login } => json!(["cloud", ssh, to, port, login]).to_string(),
@@ -147,7 +154,7 @@ impl Draft {
             }
             let is_new = |proxy: &Proxy| Some(proxy) != old_place.and_then(Place::proxy);
             if ssh.proxy.as_ref().is_some_and(|p| matches!(p, Proxy::Command(_)) && is_new(p)) {
-                return Err(refused("Only the desktop app can set a program for the tunnel."));
+                return Err(refused("Only the desktop app can set a command for the tunnel."));
             }
         }
         let cert = old_place.and_then(|place| place.cert.clone());
@@ -169,7 +176,9 @@ impl Draft {
             false => None,
         };
         let (old_token, old_ssh) = saved.map(|saved| (saved.token, saved.ssh)).unzip();
-        let token = token_in(&token.0).or(old_token).ok_or_else(|| {
+        // The owner of a server that `ssh` reaches can get one there, see [`super::access`].
+        let none = fields.ssh.is_some().then(Zeroizing::default);
+        let token = token_in(&token.0).or(old_token).or(none).ok_or_else(|| {
             refused(if old.is_some() && !is_same {
                 "The address is another one now, so paste the token again."
             } else {
@@ -208,12 +217,14 @@ impl Ready {
 }
 
 /// The store of the system can ask the person for a password, and that takes time.
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Step<T> + Send + 'static) -> Step<T> {
+pub(super) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Step<T> + Send + 'static,
+) -> Step<T> {
     tokio::task::spawn_blocking(work).await.map_err(|_| broken("the work with the list stopped"))?
 }
 
 impl Home {
-    fn own(&self) -> Step<&Saved> {
+    pub(super) fn own(&self) -> Step<&Saved> {
         self.saved.as_ref().ok_or_else(nothing)
     }
 
@@ -284,8 +295,13 @@ impl Home {
             trust: Option<String>,
             /// The same for the certificate of the server.
             proof: Option<String>,
+            /// The person agreed to the changes at the server and at Google, with this name for the new user.
+            access: Option<String>,
+            /// The saved token ended, so the server must make a new one.
+            #[serde(default)]
+            renews: bool,
         }
-        let Args { id, draft, trust, proof: accepted } = parse(body)?;
+        let Args { id, draft, trust, proof: accepted, access, renews } = parse(body)?;
         if let (Some(id), None) = (&id, &draft)
             && let Some(at) = self.running(id)
         {
@@ -313,6 +329,13 @@ impl Home {
         let Some(mut ready) = ready.await? else {
             return Ok(Reply::json(&json!({ "needs_token": true })));
         };
+        if let Some(secrets) = ready.secrets.as_mut().filter(|_| renews) {
+            secrets.token = Zeroizing::default();
+        }
+        let makes = match self.prepare(&mut ready, access).await? {
+            Prepared::Ready(makes) => makes,
+            Prepared::Asks(answer) => return Ok(answer),
+        };
         if let (Some(_), Known::Cloud(place)) = (&accepted, &ready.known) {
             ready.known = Known::Cloud(place.clone().with_proof(accepted));
         }
@@ -323,6 +346,7 @@ impl Home {
             known: ready.known.clone(),
             secrets: ready.secrets.clone(),
             trust,
+            makes,
             answer,
         };
         let sent = self.own()?.wishes.send(wish).await;
@@ -333,8 +357,12 @@ impl Home {
             Err(Refusal { unknown: Some(unknown), .. }) => {
                 return Ok(Reply::json(&json!({ "unknown": unknown })));
             }
-            Err(Refusal { text, .. }) => return Ok(failed(&text)),
+            Err(Refusal { text, .. }) => return Ok(failed(&text, &ready.known)),
         };
+        if let Some(secrets) = &mut ready.secrets {
+            self.take_token(&id_of(&ready.known), &mut secrets.token);
+            self.forget_token(&id_of(&ready.known));
+        }
         let (list, vault) = self.list_and_vault()?;
         // The database is open, so an error here is only a note.
         let saved = blocking(move || Ok(ready.save(&list, &vault, proof).err())).await?;
@@ -353,6 +381,9 @@ impl Home {
         blocking(move || {
             let ready = draft.ready(&list, &vault)?;
             let Known::Cloud(place) = &ready.known else { return Err(nothing()) };
+            if ready.secrets.as_ref().is_some_and(|secrets| secrets.token.is_empty()) {
+                return Err(refused("Paste a token, or press Connect and HonkDB makes one."));
+            }
             let proof = place.proof().map(str::to_owned);
             let known = ready.save(&list, &vault, proof).map_err(|error| refused(&error))?;
             Ok(Reply::json(&json!({ "id": id_of(&known) })))
@@ -383,10 +414,6 @@ impl Home {
 #[serde(deny_unknown_fields)]
 struct Id {
     id: String,
-}
-
-fn failed(text: &str) -> Reply {
-    Reply::json(&json!({ "failed": text }))
 }
 
 impl From<Error> for Refusal {

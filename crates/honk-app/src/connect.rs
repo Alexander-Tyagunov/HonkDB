@@ -11,7 +11,7 @@ use egui_phosphor::regular as icon;
 use zeroize::Zeroizing;
 
 use crate::cloud::{Cloud, Connecting, Place, Refused, Secrets, Unknown, add_user, shown};
-use crate::connections::Proxy;
+use crate::connections::access::TOKEN_ENDED;
 use crate::connections::access::user;
 use crate::connections::errors::UNKNOWN;
 use crate::connections::google::{Machine, accept_key, plain};
@@ -33,8 +33,6 @@ use tunnel::SignIn;
 const GUIDE: &str = "https://honkdb.com/docs/server#in-the-desktop-app";
 /// The height of the title, the buttons and the space around them.
 const ROOM: f32 = 250.0;
-/// A part of the text of `honk app-link` and of [`crate::cloud`].
-const TOKEN_ENDED: &str = "does not accept this token";
 /// The most height of an error, with its space.
 const ERROR: f32 = 116.0;
 
@@ -273,8 +271,7 @@ impl Connect {
                     }
                 }
             }
-            // Google proved who has the other end of its tunnel, so nobody has to compare the key of a new computer.
-            let takes_new = matches!(trying.place.proxy(), Some(Proxy::Google(_)));
+            let takes_new = trying.place.proves_computer();
             let new_key = |refused: &Refused| match &refused.unknown {
                 Some(Unknown::Computer { fingerprint, .. }) if takes_new => {
                     Some(fingerprint.clone())

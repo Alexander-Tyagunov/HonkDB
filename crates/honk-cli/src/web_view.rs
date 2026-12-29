@@ -8,6 +8,7 @@
 //! With `ssh://HOST`, only the web app runs here, see [`there`]. Else a start page signs the person in,
 //! and each database has its own process, see [`many`].
 
+mod access;
 mod many;
 pub mod saved;
 mod there;

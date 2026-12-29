@@ -162,6 +162,9 @@ a.button { padding: 8px 14px; border-radius: 8px; background: var(--press); colo
 .some .line select { width: auto; flex: none; }
 .users .check { display: flex; gap: 8px; }
 .users .check input { width: auto; flex: none; }
+.ways { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+#changes { margin: 0; padding-left: 18px; display: grid; gap: 6px; list-style: disc; }
+.machines { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .user-list { display: grid; gap: 6px; max-height: 60vh; overflow: auto; }
 .user-list details { padding: 10px 14px; border-radius: 8px; background: var(--quiet); overflow-wrap: anywhere; }
 .user-list summary { cursor: pointer; }

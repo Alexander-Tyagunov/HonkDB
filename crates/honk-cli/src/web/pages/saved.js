@@ -10,6 +10,8 @@ const SSH_PORT = "22";
 const HERE = "localhost";
 const ADDRESS_HINT = "203.0.113.10 or db.example.com";
 const GUIDE = "https://honkdb.com/docs/web#your-saved-connections";
+const WHERE = "In the Google Cloud console, Compute Engine > VM instances shows the name and the zone of the machine. The list of projects at the top of the page has the project ID.";
+const COMMAND = "For your safety, only the desktop app can set or change this command. This page then connects with it.";
 const TOKENS = "https://honkdb.com/docs/server#where-the-token-comes-from";
 const LAST_TIME = "This connection has no saved token yet. Give it one last time, and HonkDB keeps it.";
 
@@ -27,12 +29,16 @@ const pair = (...fields) => make("div", { className: "pair" }, ...fields.map(({ 
 function connectionForm(known, keys) {
   const { host = "", port = PORT, ssh = null } = known?.fields ?? {};
   const before = ssh;
+  const { google = null, command = null } = ssh?.proxy ?? {};
   const saved = (has) => (has ? "saved. Leave this empty to keep it" : "");
   const parts = {
     host: field("host", "Host", { value: host, placeholder: ADDRESS_HINT }),
     port: field("port", "Port", { value: port, inputMode: "numeric" }),
     token: secret("token", "Token", { placeholder: saved(known?.has_token) || "hnk_…", maxLength: 1000 }),
-    sshHost: field("ssh-host", "SSH host", { value: ssh?.host ?? "", placeholder: ADDRESS_HINT }),
+    machine: field("machine", "Name of the machine", { value: google ? ssh.host : "", placeholder: "my-machine" }),
+    project: field("project", "Project ID", { value: google?.project ?? "", placeholder: "my-project-123" }),
+    zone: field("zone", "Zone", { value: google?.zone ?? "", placeholder: "us-central1-a" }),
+    sshHost: field("ssh-host", "SSH host", { value: google ? "" : ssh?.host ?? "", placeholder: ADDRESS_HINT }),
     sshPort: field("ssh-port", "SSH port", { value: ssh?.port ?? SSH_PORT, inputMode: "numeric" }),
     user: field("ssh-user", "SSH user", { value: ssh?.user ?? "", placeholder: "anna" }),
     secret: secret("ssh-secret", "SSH password, or passphrase of the key", {
@@ -43,7 +49,8 @@ function connectionForm(known, keys) {
   const choice = make("datalist", { id: "keys" }, ...keys.map((value) => make("option", { value })));
   parts.key.input.setAttribute("list", "keys");
   parts.key.line.append(choice);
-  const tokenHelp = make("p", { className: "hint" }, "The key to this database. The person who runs it makes a token there, and sees it one time. ",
+  const tokenText = make("span");
+  const tokenHelp = make("p", { className: "hint" }, tokenText, " ",
     make("a", { href: TOKENS, target: "_blank", rel: "noopener noreferrer", textContent: "Where do I get one?" }));
   const file = make("input", { type: "file", id: "token-file", hidden: true });
   file.addEventListener("change", async () => {
@@ -61,9 +68,36 @@ function connectionForm(known, keys) {
   };
   const hasSsh = check("has-ssh", "Connect through SSH", Boolean(ssh));
   const keeps = check("keeps", "Save the token and the password on this computer", true);
-  const sshPart = make("div", { className: "part" }, pair(parts.sshHost, parts.sshPort), pair(parts.user, parts.secret), parts.key.line);
+  const ways = { direct: "Direct", google: "Google Cloud tunnel", command: "Custom tunnel command" };
+  const start = google ? "google" : command ? "command" : "direct";
+  const radios = Object.entries(ways).map(([value, text]) => {
+    const input = make("input", { type: "radio", name: "way", id: `way-${value}`, value, checked: value === start });
+    input.addEventListener("change", () => draw());
+    return { input, line: make("label", { className: "check" }, input, text) };
+  });
+  const way = () => radios.find(({ input }) => input.checked).input.value;
+  const machines = make("div", { className: "part", id: "machines" });
+  const wayHint = make("p", { className: "hint", textContent: "Only for a server without a public address." });
+  const googlePart = make("div", { className: "part" }, machines, parts.machine.line, pair(parts.project, parts.zone), make("p", { className: "hint", textContent: WHERE }));
+  const commandPart = make("p", { className: "hint" }, ...(command ? [make("code", { textContent: command }), " "] : []), COMMAND);
+  const sshPart = make("div", { className: "part" }, make("div", { className: "ways", role: "radiogroup", ariaLabel: "The way to the SSH host" }, ...radios.map(({ line }) => line)),
+    wayHint, googlePart, parts.sshHost.line, commandPart, pair(parts.user, parts.sshPort), parts.secret.line, parts.key.line);
+  listMachines(machines, ({ name, project, zone }) => {
+    for (const [part, value] of [["machine", name], ["project", project], ["zone", zone]]) parts[part].input.value = value;
+  });
   const draw = () => {
+    const isGoogle = way() === "google";
     sshPart.hidden = !hasSsh.input.checked;
+    wayHint.hidden = way() === "direct";
+    googlePart.hidden = !isGoogle;
+    parts.sshHost.line.hidden = isGoogle;
+    commandPart.hidden = way() !== "command";
+    parts.user.input.placeholder = isGoogle ? "optional" : "anna";
+    parts.key.input.placeholder = isGoogle ? "Google's key" : "~/.ssh/id_ed25519";
+    parts.token.input.placeholder = saved(known?.has_token) || (hasSsh.input.checked ? "optional: HonkDB can make one" : "hnk_…");
+    tokenText.textContent = hasSsh.input.checked
+      ? "You have none, and the server is yours? Leave this empty. HonkDB makes one there, after your yes."
+      : "The key to this database. The person who runs it makes a token there, and sees it one time.";
     parts.host.line.firstChild.textContent = hasSsh.input.checked ? "Database host, as the SSH host sees it" : "Host";
     parts.host.input.placeholder = hasSsh.input.checked ? HERE : ADDRESS_HINT;
   };
@@ -85,15 +119,49 @@ function connectionForm(known, keys) {
     lines: [parts.name.line, hasSsh.line, sshPart, pair(parts.host, parts.port), parts.token.line, tokenHelp,
       button({ text: "Use a file with the token", look: "quiet", id: "choose-token" }, () => file.click()), file,
       keeps.line],
+    /** What only the person can correct. */
+    problem: () => (hasSsh.input.checked && way() === "command" && !command ? COMMAND : ""),
     draft(id) {
-      // A way from before stays with its host. A new connection needs a real address.
-      const kept = before && value(parts.sshHost).trim() === before.host ? before : null;
+      // Only a connection of version 0.4.0 reads the settings files of ssh, and only for the same host.
+      const host = way() === "google" ? value(parts.machine) : value(parts.sshHost);
+      const settings = way() !== "google" && host.trim() === before?.host ? before.settings : false;
+      const proxy = { direct: null, command: command && { command }, google: { google: { project: value(parts.project), zone: value(parts.zone) } } }[way()];
       const ssh = hasSsh.input.checked
-        ? { host: value(parts.sshHost), port: value(parts.sshPort), user: value(parts.user), key: value(parts.key).trim() || null, proxy: kept?.proxy ?? null, settings: kept?.settings ?? false } : null;
+        ? { host, port: value(parts.sshPort), user: value(parts.user), key: value(parts.key).trim() || null, proxy, settings } : null;
       return { id, name: value(parts.name), fields: { host: value(parts.host), port: value(parts.port), ssh },
         token: value(parts.token), secret: ssh ? value(parts.secret) : "", keeps: keeps.input.checked };
     },
   };
+}
+
+/** The button that finds the machines of a Google account. Google asks for the sign-in in a page of its own. */
+function listMachines(place, select) {
+  const look = async (is_new) => {
+    place.replaceChildren(make("p", { role: "status", textContent: "Looking for your machines. If Google opens a page, sign in there." }));
+    let found;
+    try {
+      found = await call("/api/google", { is_new });
+    } catch (error) {
+      found = { failed: error.message };
+    }
+    if (found.failed) return start(make("p", { className: "problem", role: "alert", textContent: found.failed }), ...helpOf(found.help, () => look(true)));
+    const rows = found.machines.map((machine) => make("li", {}, button({ text: machine.name, look: "quiet" }, () => {
+      select(machine);
+      start();
+    }), ` ${machine.zone}, ${machine.project}`));
+    place.replaceChildren(make("p", { className: "hint", textContent: `Signed in as ${found.account}` }),
+      ...(rows.length ? [make("ul", { className: "machines" }, ...rows)] : [make("p", { textContent: "This account has no machine that runs." })]),
+      button({ text: "Use another account", look: "quiet" }, () => look(true)));
+  };
+  const start = (...lines) => place.replaceChildren(...lines, button({ text: "Sign in with Google and select it", look: "quiet", id: "google" }, () => look(false)));
+  start();
+}
+
+/** What helps when Google's program is missing, or has no account. */
+function helpOf(help, signIn) {
+  if (!help) return [];
+  if (help === "sign_in") return [button({ text: "Sign in to Google", look: "quiet", id: "sign-in-google" }, signIn)];
+  return [make("a", { className: "link", href: help, target: "_blank", rel: "noopener noreferrer", textContent: "Get Google's program" })];
 }
 
 /** `put(...)` fills the page, `reason(error)` gives the text of an error, and `leave()` signs out. */
@@ -157,6 +225,8 @@ export function savedPage({ put, reason, leave, mascot }) {
     const problem = problemLine();
     if (message) showError(problem, { message });
     const send = (path) => {
+      const mistake = form.problem();
+      if (mistake) return showError(problem, { message: mistake });
       const draft = form.draft(one?.id ?? null);
       if (path === "/api/save") return save(draft);
       return connect({ draft }, one, (text, need) => showForm(one, known, text, form, need));
@@ -203,14 +273,15 @@ export function savedPage({ put, reason, leave, mascot }) {
       if (end.signal.aborted) return;
       return edits ? edits(reason(error)) : fail(error);
     }
-    const { unknown, needs_token, failed } = answer;
+    const { unknown, needs_token, failed, access, help, renews } = answer;
     if (needs_token) return edit(one, LAST_TIME).catch(fail);
     if (unknown?.secret) {
       const text = `SSH needs an answer, or refused the one that it got: ${unknown.secret.question}`;
       return edits ? edits(text) : edit(one, text).catch(fail);
     }
     if (unknown) return askTrust(unknown, again, back);
-    showProblem(failed, again, edits ? () => edits("") : one?.can_edit ? () => edit(one).catch(fail) : null);
+    if (access) return askAccess(access, again, back);
+    showProblem({ failed, help, renews }, again, edits ? () => edits("") : one?.can_edit ? () => edit(one).catch(fail) : null);
   }
 
   async function visit({ database, problem }) {
@@ -236,9 +307,29 @@ export function savedPage({ put, reason, leave, mascot }) {
       button({ text: "Cancel", look: is_changed ? "main" : "quiet", id: "cancel" }, back));
   }
 
-  function showProblem(text, again, edits) {
+  /** Shows what changes outside of this computer, before anything changes. */
+  function askAccess({ user, days, google }, again, back) {
+    const changes = [];
+    if (google) changes.push("Google accepts an SSH key of this computer for your account or project. When this computer has none, Google's program makes one.");
+    if (user) changes.push(`The database gets a new user, ${user}. It can read and change the data, and ends after ${days} days.`);
+    changes.push("This computer saves the access, so you do not have to look for a key or a token.");
+    put(make("h1", { textContent: "Connect to your server" }), make("p", { textContent: "With Connect, HonkDB does this:" }),
+      make("ul", { id: "changes" }, ...changes.map((textContent) => make("li", { textContent }))),
+      button({ text: "Connect", look: "main", id: "agree" }, () => again({ access: user ?? "" })),
+      button({ text: "Back", look: "quiet", id: "cancel" }, back));
+  }
+
+  function showProblem({ failed: text, help, renews }, again, edits) {
+    const signIn = async () => {
+      put(make("h1", { textContent: "Sign in to Google" }), make("p", { role: "status", textContent: "Sign in on the page that Google opens." }),
+        button({ text: "Cancel", look: "quiet", id: "cancel" }, () => showList().catch(fail)));
+      const { failed } = await call("/api/google", { is_new: true });
+      return failed ? showProblem({ failed }, again, edits) : again();
+    };
     put(make("h1", { textContent: "There is no connection" }), make("p", { id: "error", className: "long", role: "alert", textContent: text }),
-      button({ text: "Try again", look: "main", id: "again" }, () => again()),
+      ...helpOf(help, () => signIn().catch(fail)),
+      ...(renews ? [button({ text: "Get a new access", look: "main", id: "renew" }, () => again({ renews: true, access: undefined }))] : []),
+      button({ text: "Try again", look: renews ? "quiet" : "main", id: "again" }, () => again()),
       ...(edits ? [button({ text: "Edit", look: "quiet", id: "edit" }, edits)] : []),
       button({ text: "Back to the list", look: "quiet", id: "cancel" }, () => showList().catch(fail)));
   }

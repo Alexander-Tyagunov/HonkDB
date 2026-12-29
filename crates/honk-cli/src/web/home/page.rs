@@ -561,6 +561,7 @@ impl Home {
             "/api/sign-out" => self.sign_out(id).await,
             "/api/saved" => self.saved().await,
             "/api/connection" => self.connection(&body).await,
+            "/api/google" => self.google(&body).await,
             "/api/connect" => self.connect(&body).await,
             "/api/save" => self.save(&body).await,
             "/api/forget" => self.forget(&body).await,
@@ -569,7 +570,7 @@ impl Home {
     }
 }
 
-pub(super) const API: [&str; 16] = [
+pub(super) const API: [&str; 17] = [
     "/api/sign-in",
     "/api/challenge",
     "/api/resume",
@@ -583,6 +584,7 @@ pub(super) const API: [&str; 16] = [
     "/api/sign-out",
     "/api/saved",
     "/api/connection",
+    "/api/google",
     "/api/connect",
     "/api/save",
     "/api/forget",

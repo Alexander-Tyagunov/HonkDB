@@ -23,7 +23,7 @@ use tokio::task::JoinSet;
 use zeroize::Zeroizing;
 
 use super::many::{Started, follow, start, watch_one, way};
-use super::{Args, NAME, hangup, input_end, show_browser, start_page, tell, there};
+use super::{Args, NAME, access, hangup, input_end, show_browser, start_page, tell, there};
 use crate::console;
 use crate::folder::Folder;
 use crate::remote::client;
@@ -58,7 +58,7 @@ pub fn run(args: &Args, is_told: &mut bool) -> Result<()> {
         let (signal, hangup) = (stop_signal(), hangup());
         let password = Zeroizing::new(hex_of(&random::<16>()?));
         let (wishes, mut wished) = mpsc::channel(MOST_WISHES);
-        let saved = Saved { list: List::of_user(), vault: Vault::default(), wishes };
+        let saved = Saved { list: List::of_user(), vault: Vault::default(), wishes, made: Default::default() };
         let page = StartPage::saving(NAME, &password, saved)?;
         let folder = Folder::of_command()?;
         let (home, address) = (Arc::clone(&page.home), page.address.clone());
@@ -102,13 +102,23 @@ pub fn run(args: &Args, is_told: &mut bool) -> Result<()> {
 
 /// Starts the process of a connection, and has it until its end.
 async fn open(home: Arc<Home>, wish: Wish, mut ends: watch::Receiver<bool>) {
-    let Wish { id, name, known, secrets, trust, mut answer } = wish;
+    let Wish { id, name, known, mut secrets, trust, makes, mut answer } = wish;
     let begun = tokio::select! {
         biased;
         // The person selected Cancel, or closed the page. The end of the process ends `ssh`.
         () = answer.closed() => return,
         () = async { drop(ends.wait_for(|ends| *ends).await) } => return,
-        begun = begin(&known, secrets, trust) => begun,
+        begun = async {
+            if let (Some(user), Known::Cloud(place), Some(secrets)) = (makes, &known, &mut secrets) {
+                match access::make(place, &secrets.ssh, trust.as_deref(), &user).await? {
+                    Ok(token) => secrets.token = token,
+                    Err(refusal) => return Ok(Err(refusal)),
+                }
+                // A later error must not lose it: the server has the user now.
+                home.keep_token(&id, &secrets.token);
+            }
+            begin_known(&known, secrets, trust).await
+        } => begun,
     };
     let (started, way) = match begun.unwrap_or_else(|error| Err(error.into())) {
         Ok(begun) => begun,
@@ -130,6 +140,22 @@ async fn open(home: Arc<Home>, wish: Wish, mut ends: watch::Receiver<bool>) {
 }
 
 type Opened = (Started, Way);
+
+/// Connects, and takes the key of a new computer when Google proves it.
+async fn begin_known(
+    known: &Known,
+    secrets: Option<Secrets>,
+    trust: Option<String>,
+) -> Result<Result<Opened, Refusal>> {
+    let begun = begin(known, secrets.clone(), trust).await?;
+    match (known, begun) {
+        (Known::Cloud(place), Err(refusal)) => match access::proved_key(place, &refusal) {
+            Some(key) => begin(known, secrets, Some(key)).await,
+            None => Ok(Err(refusal)),
+        },
+        (_, begun) => Ok(begun),
+    }
+}
 
 /// The outer error is one of this program.
 async fn begin(

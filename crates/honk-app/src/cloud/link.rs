@@ -21,7 +21,7 @@ use zeroize::Zeroizing;
 use crate::connections::errors::Errors;
 use crate::connections::place::is_token;
 use crate::connections::text::sentence;
-use crate::connections::{Place, Proxy, Secrets, hex, program, shown};
+use crate::connections::{Place, Secrets, hex, program, shown};
 
 /// The requests that can be on their way at one time. The program refuses more.
 const AT_ONE_TIME: usize = 8;
@@ -133,53 +133,6 @@ impl Connecting {
     }
 }
 
-/// The program for this place. The token and the password are never in it.
-fn command(
-    honk: &Path,
-    place: &Place,
-    trust: Option<&str>,
-    new_user: Option<&str>,
-) -> Result<Command, Refused> {
-    let mut command = program::quiet(honk);
-    command.arg("app-link");
-    if !place.is_here() {
-        command.arg("--server-port").arg(place.port.to_string());
-    }
-    if let Some(login) = &place.login {
-        command.arg(format!("--login={login}"));
-    }
-    if let Some(cert) = &place.cert {
-        command.arg("--server-cert").arg(cert);
-    }
-    let (ssh, key, to) = place.way();
-    if ssh.is_some() && place.login.is_none() {
-        command.arg(format!("--to={to}"));
-    }
-    if let Some(key) = key {
-        command.arg("--ssh-key").arg(key);
-    }
-    if ssh.is_some() && place.login.is_none() && place.has_settings() {
-        command.arg("--ssh-settings");
-    }
-    let proxy = match place.proxy() {
-        Some(Proxy::Google(google)) => Some(google.command()?),
-        Some(Proxy::Command(command)) => Some(command.clone()),
-        None => None,
-    };
-    for (name, value) in [
-        ("known", place.proof()),
-        ("trust", trust),
-        ("ssh-proxy", proxy.as_deref()),
-        ("add-user", new_user),
-    ] {
-        if let Some(value) = value {
-            command.arg(format!("--{name}={value}"));
-        }
-    }
-    command.arg("--").arg(place.address());
-    Ok(command)
-}
-
 type Parts = (Child, ChildStdin, ChildStdout, Errors);
 
 fn spawn(mut command: Command, honk: &Path) -> Result<Parts, Refused> {
@@ -205,7 +158,7 @@ pub fn add_user(
     name: &str,
     connecting: &Connecting,
 ) -> Result<Zeroizing<String>, Refused> {
-    let command = command(honk, place, trust, Some(name))?;
+    let command = program::app_link(honk, place, trust, Some(name))?;
     let (child, input, output, errors) = spawn(command, honk)?;
     *lock(&connecting.0) = Some(child);
     let none = Secrets { token: Zeroizing::default(), ssh: secrets.ssh.clone() };
@@ -235,7 +188,7 @@ impl Link {
         if secrets.token.is_empty() {
             return Err("This is not a token of honk serve.".into());
         }
-        let command = command(honk, place, trust, None)?;
+        let command = program::app_link(honk, place, trust, None)?;
         let (child, input, output, errors) = spawn(command, honk)?;
         *lock(&connecting.0) = Some(child);
         let result = greet(input, output, secrets).map_err(|refused| match refused.unknown {

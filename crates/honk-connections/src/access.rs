@@ -1,5 +1,7 @@
 //! The command that gives this computer access to a database on a server, for the owner of the server.
 
+/// The part of an error of the server when the time of a token is over, or somebody removed it.
+pub const TOKEN_ENDED: &str = "does not accept this token";
 /// The new user of the database ends after this time.
 pub const DAYS: u32 = 90;
 /// The file of the package for Ubuntu and Debian.

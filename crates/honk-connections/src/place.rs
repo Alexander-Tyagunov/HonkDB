@@ -118,6 +118,11 @@ impl Place {
         self.simplest()
     }
 
+    /// Google proves who has the other end of its tunnel, so nobody has to compare the key of a new computer.
+    pub fn proves_computer(&self) -> bool {
+        matches!(self.proxy(), Some(Proxy::Google(_)))
+    }
+
     /// The same computer of `ssh` with the user and the key that it accepted.
     pub fn with_login(mut self, user: &str, key: PathBuf) -> Self {
         if let Some(ssh) = self.net.as_mut().and_then(|net| net.ssh.as_mut()) {
