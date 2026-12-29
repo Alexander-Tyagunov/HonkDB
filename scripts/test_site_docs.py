@@ -66,7 +66,7 @@ class Release(unittest.TestCase):
     def test_the_app_for_windows_says_what_is_new(self):
         app = [file("honk.exe", "windows", "x86_64", "installer", 3), file("honk.zip", "windows", "x86_64", "app", 4)]
         page = site_docs.pages(START, "", self.read(lambda release: release["files"].extend(app)))["download.html"].decode()
-        for text in ("Installer for the app and the command", "did not run on a Windows computer before this release", "no signature yet"):
+        for text in ("Installer for the app and the command", "most of their tests ran in Wine", "no signature yet"):
             self.assertIn(text, page)
         self.assertNotIn("The desktop app and the web app are for macOS and Linux", page)
 
@@ -74,6 +74,12 @@ class Release(unittest.TestCase):
         for public in (True, False):
             page = site_docs.pages(START, "", self.read(lambda r, public=public: r.update(docker=public)))["download.html"]
             self.assertEqual(b"docker run" in page, public)
+        for image, version in ((True, "1.2.3"), ("1.2.0", "1.2.0")):
+            page = site_docs.pages(START, "", self.read(lambda r, image=image: r.update(docker=image)))["status.html"].decode()
+            self.assertIn(f'<span data-live="docker">{version}</span>', page)
+        for wrong in ("", "latest", "<b>", None, 1):
+            with self.assertRaises((AssertionError, TypeError)):
+                self.read(lambda r, wrong=wrong: r.update(docker=wrong))
 
     def test_without_a_release_the_page_says_how_to_build(self):
         page = site_docs.pages(START)["download.html"].decode()
