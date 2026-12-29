@@ -67,7 +67,7 @@ fn talk(mut stream: TcpStream) {
 
 fn open(program: PathBuf, port: u16) -> Result<Arc<Way>> {
     let host = Host::read(Path::new("ssh://anna@db:2222")).unwrap().unwrap();
-    Way::open(program, (host, port), None, false)
+    Way::open(program, Route::new(host, port), None, false)
 }
 
 fn started(dir: &Path) -> Vec<u32> {
@@ -183,7 +183,7 @@ fn without_an_answer_there_is_no_connection() {
 #[test]
 fn the_address_is_the_last_argument_and_nothing_can_open_a_port() {
     let host = Host::read(Path::new("ssh://anna@db:2222")).unwrap().unwrap();
-    let all = arguments(&host, 7600, false, true);
+    let all = arguments(&Route::new(host.clone(), 7600), false, true).unwrap();
     let end = ["-W", "127.0.0.1:7600", "-p", "2222", "--", "anna@db"];
     assert_eq!(all[all.len() - 6..], end);
     for option in ["ClearAllForwardings=yes", "StrictHostKeyChecking=yes", "BatchMode=yes", NEW] {
@@ -192,7 +192,7 @@ fn the_address_is_the_last_argument_and_nothing_can_open_a_port() {
     for option in FIXED {
         assert!(all.contains(&option.into()), "{option}");
     }
-    let all = arguments(&host, 7600, true, false);
+    let all = arguments(&Route::new(host, 7600), true, false).unwrap();
     assert!(all.contains(&"StrictHostKeyChecking=ask".into()) && !all.contains(&NEW.into()));
 }
 
@@ -248,7 +248,7 @@ fn a_real_sshd_connects_and_a_changed_key_stops() {
     let ssh = program(&dir, &wrapper);
     let open = |port| {
         let host = Host::read(Path::new("ssh://db")).unwrap().unwrap();
-        Way::open(ssh.clone(), (host, port), None, false)
+        Way::open(ssh.clone(), Route::new(host, port), None, false)
     };
 
     trust("host");

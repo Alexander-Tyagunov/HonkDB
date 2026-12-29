@@ -164,5 +164,5 @@ impl Program {
 fn place(Server { address, port, name }: Server) -> Place {
     let host = address.strip_prefix("ssh://").map(str::to_owned).unwrap_or(address);
     // A server on this computer has its port in the address.
-    Place { host, port: port.unwrap_or(7600), cert: None, login: Some(name) }
+    Place { host, port: port.unwrap_or(7600), cert: None, login: Some(name), net: None }
 }

@@ -14,11 +14,15 @@
 //! On Windows, the socket is a port where both ends prove that they know a secret of this user, and the
 //! connection of `ssh` is a pipe to it.
 //!
+//! The desktop app also reaches a server directly over a network, always with TLS, see
+//! [`crate::remote::reach`].
+//!
 //! A command at the terminal can also use a port of this computer without TLS, as other clients of the
 //! server do. Nothing proves that program then, and the command says so. `honk web` never does this.
 //!
 //! A program of the same user passes the first check. It can also read the database file.
 
+use std::fmt;
 use std::fs;
 use std::io::Read;
 use std::net::Ipv4Addr;
@@ -45,8 +49,10 @@ use crate::remote::pipe::Way;
 /// The name that `honk serve` gives its socket.
 pub use crate::serve::socket::HOST as SOCKET;
 /// The `Host` that the server accepts at a port.
-const LOCAL: &str = "127.0.0.1";
+pub const LOCAL: &str = "127.0.0.1";
 const CONNECT_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
+/// The way to another computer can be slow, and a name can have several addresses.
+pub const FAR_TIME: Duration = Duration::from_secs(20);
 /// The most bytes of a path that each system permits for a socket.
 #[cfg(unix)]
 const MOST_PATH: usize = 103;
@@ -80,6 +86,14 @@ pub enum Server {
         address: SocketAddr,
         connector: TlsConnector,
     },
+    /// A server that the desktop app reaches directly. It always has TLS.
+    Far {
+        host: String,
+        port: u16,
+        connector: TlsConnector,
+        /// The `Host` of the requests.
+        name: String,
+    },
     /// A port of this computer without a proof, only for [`crate::remote`].
     Here {
         port: u16,
@@ -110,9 +124,8 @@ impl Server {
 
     /// `dir` is the folder with the socket of `ssh`.
     #[cfg(unix)]
-    pub fn tunnel(dir: PathBuf, cert: Option<CertificateDer<'static>>) -> Result<Self> {
-        let connector = cert.map(pinned).transpose()?;
-        Ok(Self::Tunnel { dir, user: rustix::process::geteuid().as_raw(), connector })
+    pub fn tunnel(dir: PathBuf, connector: Option<TlsConnector>) -> Self {
+        Self::Tunnel { dir, user: rustix::process::geteuid().as_raw(), connector }
     }
 
     pub fn pinned(address: SocketAddr, file: &Path) -> Result<Self> {
@@ -131,13 +144,14 @@ impl Server {
     }
 
     /// The only `Host` that the server accepts here.
-    pub fn host(&self) -> &'static str {
+    pub fn host(&self) -> &str {
         match self {
             Self::Socket { .. } => SOCKET,
             #[cfg(unix)]
             Self::Tunnel { .. } => LOCAL,
             #[cfg(any(windows, test))]
             Self::Piped(_) => LOCAL,
+            Self::Far { name, .. } => name,
             Self::Here { .. } => LOCAL,
             Self::Pinned { .. } => LOCAL,
         }
@@ -148,6 +162,7 @@ impl Server {
         match self {
             #[cfg(any(windows, test))]
             Self::Piped(way) => way.patience(),
+            Self::Far { .. } => FAR_TIME,
             _ => CONNECT_TIME,
         }
     }
@@ -173,6 +188,13 @@ impl Server {
                 let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, *port)).await?;
                 stream.set_nodelay(true)?;
                 Ok(Box::new(stream))
+            }
+            Self::Far { host, port, connector, .. } => {
+                let stream = TcpStream::connect((host.as_str(), *port)).await;
+                let stream = stream.with_context(|| format!("cannot reach {host}, port {port}"))?;
+                stream.set_nodelay(true)?;
+                let name = ServerName::try_from(host.clone())?;
+                Ok(Box::new(connector.connect(name, stream).await?))
             }
             Self::Pinned { address, connector } => {
                 let stream = TcpStream::connect(address).await?;
@@ -213,11 +235,19 @@ pub fn certificate(file: &Path) -> Result<CertificateDer<'static>> {
 
 /// The certificate stays the same until the next start, so a changed file is never used by itself.
 pub fn pinned(cert: CertificateDer<'static>) -> Result<TlsConnector> {
+    connector(Box::new(move |other, _, _| *other == cert))
+}
+
+/// Decides about a certificate, with the others of its chain and the time of now.
+pub type Rule = dyn Fn(&CertificateDer<'_>, &[CertificateDer<'_>], UnixTime) -> bool + Send + Sync;
+
+/// A connection counts only with a certificate that the rule accepts, and when the server has its key.
+pub fn connector(rule: Box<Rule>) -> Result<TlsConnector> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut config = ClientConfig::builder_with_provider(Arc::clone(&provider))
         .with_protocol_versions(&[&TLS13])?
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(Pinned { cert, provider }))
+        .with_custom_certificate_verifier(Arc::new(Checked { rule, provider }))
         .with_no_client_auth();
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     Ok(Arc::new(config).into())
@@ -279,23 +309,27 @@ fn check_rights(path: &Path, data: &fs::Metadata, users: &[u32], others: u32) ->
     Ok(())
 }
 
-/// Accepts one certificate and no other one.
-#[derive(Debug)]
-struct Pinned {
-    cert: CertificateDer<'static>,
+struct Checked {
+    rule: Box<Rule>,
     provider: Arc<CryptoProvider>,
 }
 
-impl ServerCertVerifier for Pinned {
+impl fmt::Debug for Checked {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Checked")
+    }
+}
+
+impl ServerCertVerifier for Checked {
     fn verify_server_cert(
         &self,
         cert: &CertificateDer<'_>,
-        _: &[CertificateDer<'_>],
+        chain: &[CertificateDer<'_>],
         _: &ServerName<'_>,
         _: &[u8],
-        _: UnixTime,
+        now: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
-        if *cert == self.cert {
+        if (self.rule)(cert, chain, now) {
             Ok(ServerCertVerified::assertion())
         } else {
             Err(CertificateError::ApplicationVerificationFailure.into())

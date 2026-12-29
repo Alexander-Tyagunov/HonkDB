@@ -21,9 +21,10 @@ use anyhow::{Context, Result, bail};
 use rustix::process::{Pid, Signal, kill_process};
 use tokio::signal::unix::{SignalKind, signal};
 
+use super::asks;
 use super::host::Host;
 pub use super::options::Questions;
-use super::options::{FIXED, NEW, answers};
+use super::options::{ASKS, FIXED, NEW, Route, answers};
 use crate::folder::Folder;
 use crate::web::identity::SOCKET;
 use crate::web_view::{START_PAGE, input_end};
@@ -44,6 +45,25 @@ pub struct Guard {
     /// Without a question, also when there is a terminal or a program that asks in a window
     #[arg(long)]
     silent: bool,
+    /// The computer of the server, as the other computer sees it
+    #[arg(long, default_value = super::options::LOCAL)]
+    to: String,
+    #[arg(long)]
+    key: Option<PathBuf>,
+    #[arg(long)]
+    proxy: Option<String>,
+    /// The folder of the program that answers the questions of `ssh`
+    #[arg(long)]
+    asks: Option<PathBuf>,
+}
+
+impl Guard {
+    fn route(&self) -> Result<Route> {
+        let host = Host::read(&self.host)?.context("this is not an address for ssh")?;
+        let (to, key, asks) = (self.to.clone(), self.key.clone(), self.asks.clone());
+        let proxy = self.proxy.clone();
+        Ok(Route { host, to, port: self.port, key, proxy, asks })
+    }
 }
 
 pub struct Tunnel {
@@ -55,18 +75,27 @@ pub struct Tunnel {
 impl Tunnel {
     /// Returns when the socket is there. `ssh` can ask the person for a password before that, so this has
     /// no limit of time.
-    pub fn open(host: Host, port: u16, questions: Questions) -> Result<Self> {
+    pub fn open(route: Route, questions: Questions) -> Result<Self> {
         let temp = env::temp_dir();
         check_folder(&temp)?;
         let folder = Folder::new(&temp)?;
         let mut guard = Command::new(env::current_exe()?);
-        guard.arg("ssh-guard").arg(format!("ssh://{host}")).arg(port.to_string()).arg(&*folder);
+        guard.arg("ssh-guard").arg(format!("ssh://{}", route.host));
+        guard.arg(route.port.to_string()).arg(&*folder).arg(format!("--to={}", route.to));
+        if let Some(proxy) = &route.proxy {
+            guard.arg(format!("--proxy={proxy}"));
+        }
+        for (name, path) in [("--key", &route.key), ("--asks", &route.asks)] {
+            if let Some(path) = path {
+                guard.arg(name).arg(path);
+            }
+        }
         if questions == Questions::Never {
             guard.arg("--silent");
         }
         guard.stdin(Stdio::piped()).stdout(Stdio::null());
         let guard = guard.spawn().context("cannot start the process for ssh")?;
-        let mut tunnel = Self { guard, folder, host };
+        let mut tunnel = Self { guard, folder, host: route.host };
         while !tunnel.folder.join(SOCKET).exists() {
             if tunnel.is_over() {
                 bail!("there is no SSH connection to {}", tunnel.host);
@@ -114,7 +143,7 @@ fn check_folder(folder: &Path) -> Result<()> {
 }
 
 /// The program `ssh` from a full path of `PATH`. A relative one can be a folder of somebody else.
-fn find_ssh() -> Result<PathBuf> {
+pub fn find_ssh() -> Result<PathBuf> {
     let path = env::var_os("PATH").unwrap_or_default();
     let is_program = |path: &PathBuf| {
         fs::metadata(path)
@@ -125,20 +154,22 @@ fn find_ssh() -> Result<PathBuf> {
     all.next().context("there is no program ssh in PATH. Install the OpenSSH client")
 }
 
-fn arguments(guard: &Guard, host: &Host, has_terminal: bool, knows_new: bool) -> Vec<OsString> {
+fn arguments(
+    folder: &Path,
+    route: &Route,
+    has_terminal: bool,
+    knows_new: bool,
+) -> Result<Vec<OsString>> {
     let mut all: Vec<OsString> = vec!["-N".into(), "-T".into()];
-    let asks = answers(has_terminal);
+    let asks = if route.asks.is_some() { &ASKS } else { answers(has_terminal) };
     for option in FIXED.iter().chain([&FORWARDS]).chain(asks).chain(knows_new.then_some(&NEW)) {
         all.extend(["-o".into(), (*option).into()]);
     }
-    let mut forward = guard.folder.join(SOCKET).into_os_string();
-    forward.push(format!(":127.0.0.1:{}", guard.port));
+    let mut forward = folder.join(SOCKET).into_os_string();
+    forward.push(format!(":{}", route.target()));
     all.extend(["-L".into(), forward]);
-    if let Some(port) = host.port {
-        all.extend(["-p".into(), port.to_string().into()]);
-    }
-    all.extend(["--".into(), host.target().into()]);
-    all
+    all.extend(route.end()?);
+    Ok(all)
 }
 
 /// The process of its own.
@@ -149,11 +180,14 @@ pub fn guard(guard: &Guard) -> Result<ExitCode> {
         let _ = fs::remove_file(guard.folder.join(name));
     }
     let _ = fs::remove_dir(&guard.folder);
+    if let Some(folder) = &guard.asks {
+        asks::remove(folder);
+    }
     result.map(|()| ExitCode::SUCCESS)
 }
 
 fn hold(guard: &Guard) -> Result<()> {
-    let host = Host::read(&guard.host)?.context("this is not an address for ssh")?;
+    let route = guard.route()?;
     check_folder(&guard.folder)?;
     if guard.silent {
         // `ssh` starts a second one for a ProxyJump, and that one does not get our options. Without this
@@ -175,8 +209,12 @@ fn hold(guard: &Guard) -> Result<()> {
         let mut hangup = signal(SignalKind::hangup())?;
         let mut quit = signal(SignalKind::quit())?;
         let mut ssh = Command::new(&ssh);
-        ssh.args(arguments(guard, &host, has_terminal, knows_new));
-        if guard.silent {
+        ssh.args(arguments(&guard.folder, &route, has_terminal, knows_new)?);
+        if let Some(folder) = &route.asks {
+            asks::prepare(folder, |name, value| {
+                ssh.env(name, value);
+            })?;
+        } else if guard.silent {
             // The same for a question in a window.
             ssh.env_remove("SSH_ASKPASS").env("SSH_ASKPASS_REQUIRE", "never");
         }
@@ -222,16 +260,25 @@ mod tests {
     #[test]
     fn the_address_is_the_last_argument_and_never_an_option() {
         let host = Host::read(Path::new("ssh://anna@db:2222")).unwrap().unwrap();
-        let guard = Guard { host: "".into(), port: 7600, folder: "/tmp/x".into(), silent: false };
-        let all = arguments(&guard, &host, false, true);
+        let (folder, mut route) = (Path::new("/tmp/x"), Route::new(host, 7600));
+        let all = arguments(folder, &route, false, true).unwrap();
         let end = ["-L", "/tmp/x/honk.sock:127.0.0.1:7600", "-p", "2222", "--", "anna@db"];
         assert_eq!(all[all.len() - 6..], end);
         assert!(all.contains(&"BatchMode=yes".into()) && all.contains(&NEW.into()));
         for option in ["NoHostAuthenticationForLocalhost=no", "VerifyHostKeyDNS=no"] {
             assert!(all.contains(&option.into()), "{option}");
         }
-        let all = arguments(&guard, &host, true, false);
+        let all = arguments(folder, &route, true, false).unwrap();
         assert!(all.contains(&"StrictHostKeyChecking=ask".into()) && !all.contains(&NEW.into()));
+        route = Route { to: "::1".into(), key: Some("/home/a%b/key".into()), ..route };
+        let all = arguments(folder, &route, false, true).unwrap();
+        let end = ["-i", "/home/a%%b/key", "-p", "2222", "--", "anna@db"];
+        assert_eq!(all[all.len() - 6..], end);
+        assert!(all.contains(&"/tmp/x/honk.sock:[::1]:7600".into()));
+        for wrong in ["key", "/home/${HOME}/key"] {
+            route.key = Some(wrong.into());
+            assert!(arguments(folder, &route, false, true).is_err(), "{wrong}");
+        }
     }
 
     #[test]

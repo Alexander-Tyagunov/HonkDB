@@ -23,7 +23,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
-use rustls::pki_types::CertificateDer;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, copy, duplex, split};
 use tokio::process::{Child, Command};
 use tokio::runtime::Runtime;
@@ -31,11 +30,11 @@ use tokio::sync::{Semaphore, watch};
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 
-use super::host::Host;
 #[cfg(windows)]
 use super::options::Questions;
-use super::options::{FIXED, NEW, answers};
-use crate::web::identity::{Stream, pinned, secure_here};
+use super::options::{ASKS, FIXED, NEW, Route, answers};
+use super::{asks, host::Host};
+use crate::web::identity::{Stream, secure_here};
 
 /// `ssh` and the program of a `ProxyCommand` can end in this time.
 const END: Duration = Duration::from_secs(2);
@@ -57,6 +56,8 @@ pub struct Way {
     arguments: Vec<OsString>,
     host: Host,
     asks: bool,
+    /// The folder of the program that answers the questions of `ssh`.
+    answers: Option<PathBuf>,
     connector: Option<TlsConnector>,
     /// One question at a time, or a few that ask nothing.
     starting: Semaphore,
@@ -71,8 +72,8 @@ impl Way {
     /// Returns when the server answered. With a terminal, `ssh` can ask the person for a password.
     pub fn open(
         program: PathBuf,
-        (host, port): (Host, u16),
-        cert: Option<CertificateDer<'static>>,
+        route: Route,
+        connector: Option<TlsConnector>,
         asks: bool,
     ) -> Result<Arc<Self>> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -88,19 +89,20 @@ impl Way {
             knows.status().await.is_ok_and(|status| status.success())
         });
         let way = Arc::new(Self {
-            arguments: arguments(&host, port, asks, knows_new),
+            arguments: arguments(&route, asks, knows_new)?,
             program,
-            host,
             asks,
-            connector: cert.map(pinned).transpose()?,
+            connector,
             starting: Semaphore::new(if asks { 1 } else { MOST_STARTING }),
             first: Mutex::default(),
             is_over: watch::Sender::new(false),
+            host: route.host,
+            answers: route.asks,
             runtime: Some(runtime),
         });
         let first = way.runtime()?.block_on(async { timeout(way.patience(), way.start()).await });
         let first = first.ok().context("the time was over").flatten().with_context(|| {
-            format!("there is no connection to port {port} of {} through SSH", way.host)
+            format!("there is no connection to port {} through SSH to {}", route.port, way.host)
         })?;
         *way.first.lock().unwrap_or_else(PoisonError::into_inner) = Some((first, Instant::now()));
         Ok(way)
@@ -131,7 +133,12 @@ impl Way {
         ssh.args(&self.arguments).kill_on_drop(true);
         // Its errors go to the same place as ours.
         ssh.stdin(Stdio::piped()).stdout(Stdio::piped());
-        if !self.asks {
+        if let Some(folder) = &self.answers {
+            asks::prepare(folder, |name, value| {
+                ssh.env(name, value);
+            })?;
+            hide(&mut ssh);
+        } else if !self.asks {
             // No question in a window either.
             ssh.env_remove("SSH_ASKPASS").env("SSH_ASKPASS_REQUIRE", "never");
             hide(&mut ssh);
@@ -249,19 +256,17 @@ async fn hello(stream: &mut DuplexStream) -> Result<()> {
     }
 }
 
-fn arguments(host: &Host, server: u16, asks: bool, knows_new: bool) -> Vec<OsString> {
+fn arguments(route: &Route, asks: bool, knows_new: bool) -> Result<Vec<OsString>> {
     let mut all: Vec<OsString> = vec!["-T".into()];
     // A forwarding of the configuration would open a port here.
     let own = ["ClearAllForwardings=yes", "ConnectTimeout=30"];
-    for option in FIXED.iter().chain(&own).chain(answers(asks)).chain(knows_new.then_some(&NEW)) {
+    let asks = if route.asks.is_some() { &ASKS } else { answers(asks) };
+    for option in FIXED.iter().chain(&own).chain(asks).chain(knows_new.then_some(&NEW)) {
         all.extend(["-o".into(), (*option).into()]);
     }
-    all.extend(["-W".into(), format!("127.0.0.1:{server}").into()]);
-    if let Some(port) = host.port {
-        all.extend(["-p".into(), port.to_string().into()]);
-    }
-    all.extend(["--".into(), host.target().into()]);
-    all
+    all.extend(["-W".into(), route.target().into()]);
+    all.extend(route.end()?);
+    Ok(all)
 }
 
 /// The `ssh.exe` of Windows, or the first one in a full path of `PATH`. A relative one, or the folder of

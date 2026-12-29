@@ -19,6 +19,7 @@ use serde_json::{Value as Json, json};
 use zeroize::Zeroizing;
 
 use crate::cited::with_codes;
+use crate::google::Google;
 use crate::program;
 
 /// The requests that can be on their way at one time. The program refuses more.
@@ -32,6 +33,8 @@ const MOST_BODY: u64 = 64 << 20;
 const MOST_TEXT: usize = 4096;
 /// `ssh` ends in this time after the program.
 const LAST_TEXT: Duration = Duration::from_secs(3);
+/// The computer of `ssh` itself.
+pub const LOCAL: &str = "127.0.0.1";
 /// How often a request looks if the person still wants it.
 const LOOK: Duration = Duration::from_millis(50);
 
@@ -46,9 +49,102 @@ pub struct Place {
     pub cert: Option<PathBuf>,
     /// The user in the key ring, which then has the token and the certificate.
     pub login: Option<String>,
+    /// Without it, `host` is the address for `ssh`, and the server is at that computer itself. Version 0.4.0 knows
+    /// only these places.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net: Option<Net>,
+}
+
+/// The way to a server. `host` is then the name of the computer of the server.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Net {
+    /// Without it, the app connects directly.
+    pub ssh: Option<Ssh>,
+    /// The SHA-256 of the certificate of the server from the last time.
+    pub proof: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ssh {
+    /// The address for `ssh`, for example `anna@db.example.com:2222`.
+    pub host: String,
+    /// The file with the private key. Without it, `ssh` uses its own settings.
+    pub key: Option<PathBuf>,
+    /// How to reach a computer without a public address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<Proxy>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Proxy {
+    Google(Google),
+    /// A program that `ssh` starts. It comes only from the field that the person fills in.
+    Command(String),
 }
 
 impl Place {
+    pub fn proxy(&self) -> Option<&Proxy> {
+        self.net.as_ref()?.ssh.as_ref()?.proxy.as_ref()
+    }
+
+    /// The computer of `ssh`, its key file, and the computer of the server as `ssh` sees it.
+    pub fn way(&self) -> (Option<&str>, Option<&Path>, &str) {
+        match &self.net {
+            _ if self.is_here() => (None, None, &self.host),
+            None => (Some(&self.host), None, LOCAL),
+            Some(net) => {
+                let ssh = net.ssh.as_ref();
+                let key = ssh.and_then(|ssh| ssh.key.as_deref());
+                (ssh.map(|ssh| ssh.host.as_str()), key, &self.host)
+            }
+        }
+    }
+
+    pub fn proof(&self) -> Option<&str> {
+        self.net.as_ref()?.proof.as_deref()
+    }
+
+    /// The same place with what the last connection found out.
+    pub fn with_proof(mut self, proof: Option<String>) -> Self {
+        if self.login.is_none() && self.proof() != proof.as_deref() {
+            let (ssh, key, to) = self.way();
+            let proxy = self.proxy().cloned();
+            let ssh = ssh.map(|host| Ssh { host: host.into(), key: key.map(Into::into), proxy });
+            (self.host, self.net) = (to.to_owned(), Some(Net { ssh, proof }));
+        }
+        self.simplest()
+    }
+
+    /// In the form of version 0.4.0, when it can say all of it.
+    pub fn simplest(self) -> Self {
+        if self.proof().is_none() { self.old().unwrap_or(self) } else { self }
+    }
+
+    /// What version 0.4.0 can know about this place. It knows no key file and no direct connection.
+    pub fn old(&self) -> Option<Self> {
+        if self.net.is_none() {
+            return Some(self.clone());
+        }
+        match self.way() {
+            (Some(ssh), None, LOCAL) if self.proxy().is_none() => {
+                let (host, cert) = (ssh.to_owned(), self.cert.clone());
+                Some(Self { host, port: self.port, cert, login: None, net: None })
+            }
+            _ => None,
+        }
+    }
+
+    /// The computer that a person knows this database by.
+    pub fn computer(&self) -> &str {
+        match self.way() {
+            (Some(ssh), _, LOCAL) => ssh,
+            (.., to) => to,
+        }
+    }
+
     /// Whether the server is on this computer, so nothing needs `ssh`.
     pub fn is_here(&self) -> bool {
         self.login.is_some() && HERE.iter().any(|scheme| self.host.starts_with(scheme))
@@ -56,14 +152,23 @@ impl Place {
 
     /// The address as the program takes it.
     pub fn address(&self) -> String {
-        if self.is_here() { self.host.clone() } else { format!("ssh://{}", self.host) }
+        match self.way() {
+            _ if self.is_here() => self.host.clone(),
+            (Some(ssh), ..) => format!("ssh://{ssh}"),
+            (None, _, to) => format!("tcp://{to}"),
+        }
     }
 
     /// For a person.
     pub fn shown(&self) -> String {
         let place = match self.is_here() {
             true => self.host.clone(),
-            false => format!("{}, port {}", self.host, self.port),
+            false => match self.way() {
+                (Some(ssh), _, to) if to != LOCAL => {
+                    format!("{to}, port {}, through {ssh}", self.port)
+                }
+                _ => format!("{}, port {}", self.computer(), self.port),
+            },
         };
         match &self.login {
             Some(login) => format!("{place}, as {login}"),
@@ -72,11 +177,44 @@ impl Place {
     }
 }
 
-/// The token of the server. It is never in an argument, a file of the app or an error.
-pub enum Token {
-    Text(Zeroizing<String>),
-    /// Only the program reads this file.
-    File(PathBuf),
+/// What only the person has. It is never in an argument or an error, and the app keeps it only in
+/// [`crate::vault`].
+#[derive(Clone)]
+pub struct Secrets {
+    pub token: Zeroizing<String>,
+    /// The password for `ssh`, or the passphrase of the key file. Empty when `ssh` needs none.
+    pub ssh: Zeroizing<String>,
+}
+
+/// Why there is no connection.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Refused {
+    pub text: String,
+    pub unknown: Option<Unknown>,
+}
+
+/// What only the person can decide or give.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unknown {
+    /// A server with a certificate that nobody proves.
+    Server { fingerprint: String, is_changed: bool },
+    /// A computer that `ssh` does not know.
+    Computer { fingerprint: String, question: String },
+    /// A password or a passphrase for `ssh`.
+    Secret { question: String },
+}
+
+impl From<String> for Refused {
+    fn from(text: String) -> Self {
+        Self { text, unknown: None }
+    }
+}
+
+impl From<&'static str> for Refused {
+    fn from(text: &'static str) -> Self {
+        text.to_owned().into()
+    }
 }
 
 /// Why a request has no answer.
@@ -156,9 +294,10 @@ impl Link {
         ctx: &Context,
         honk: &Path,
         place: &Place,
-        token: &Token,
+        secrets: &Secrets,
+        trust: Option<&str>,
         connecting: &Connecting,
-    ) -> Result<Self, String> {
+    ) -> Result<(Self, Option<String>), Refused> {
         let mut command = program::honk(honk);
         command.arg("app-link");
         if !place.is_here() {
@@ -170,8 +309,24 @@ impl Link {
         if let Some(cert) = &place.cert {
             command.arg("--server-cert").arg(cert);
         }
-        if let Token::File(file) = token {
-            command.arg("--token-file").arg(file);
+        let (ssh, key, to) = place.way();
+        if ssh.is_some() && place.login.is_none() {
+            command.arg(format!("--to={to}"));
+        }
+        if let Some(key) = key {
+            command.arg("--ssh-key").arg(key);
+        }
+        let proxy = match place.proxy() {
+            Some(Proxy::Google(google)) => Some(google.command()?),
+            Some(Proxy::Command(command)) => Some(command.clone()),
+            None => None,
+        };
+        for (name, value) in
+            [("known", place.proof()), ("trust", trust), ("ssh-proxy", proxy.as_deref())]
+        {
+            if let Some(value) = value {
+                command.arg(format!("--{name}={value}"));
+            }
         }
         command.arg("--").arg(place.address());
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -185,9 +340,13 @@ impl Link {
         };
         *lock(&connecting.0) = Some(child);
         let errors = Errors::read(errors);
-        let result = greet(input, output, token).map_err(|reason| errors.add_to(reason));
+        let result = greet(input, output, secrets).map_err(|refused| match refused.unknown {
+            // The question says it all.
+            Some(_) => refused,
+            None => errors.add_to(refused.text).into(),
+        });
         let child = lock(&connecting.0).take().ok_or("You stopped the connection.")?;
-        let (input, mut output) = match result {
+        let (input, mut output, proof) = match result {
             Ok(parts) => parts,
             Err(error) => {
                 end(child);
@@ -219,7 +378,7 @@ impl Link {
             drop(state);
             ctx.request_repaint();
         });
-        Ok(Self { input: Mutex::new(Some(input)), state, is_free: Condvar::new() })
+        Ok((Self { input: Mutex::new(Some(input)), state, is_free: Condvar::new() }, proof))
     }
 
     /// Why the connection ended, when it did.
@@ -289,10 +448,11 @@ impl Link {
 
 const STOPPED: &str = "You stopped this work.";
 
-type Ready = (ChildStdin, BufReader<ChildStdout>);
+/// The last part is the SHA-256 of the certificate of the server.
+type Ready = (ChildStdin, BufReader<ChildStdout>, Option<String>);
 
 /// The first frames, until the program is connected and knows the token.
-fn greet(mut input: ChildStdin, output: ChildStdout, token: &Token) -> Result<Ready, String> {
+fn greet(mut input: ChildStdin, output: ChildStdout, secrets: &Secrets) -> Result<Ready, Refused> {
     let mut output = BufReader::new(output);
     let version = env!("CARGO_PKG_VERSION");
     let mut is_known = false;
@@ -300,38 +460,52 @@ fn greet(mut input: ChildStdin, output: ChildStdout, token: &Token) -> Result<Re
         let (head, _) = match read_frame(&mut output) {
             Ok(Some(frame)) => frame,
             Ok(None) => return Err("There is no connection.".into()),
-            Err(error) => return Err(format!("The program honk gave a wrong answer: {error}")),
+            Err(error) => {
+                return Err(format!("The program honk gave a wrong answer: {error}").into());
+            }
         };
         if let Some(text) = head["ended"].as_str() {
-            return Err(sentence(text));
+            let unknown = Unknown::deserialize(&head["unknown"]).ok();
+            return Err(Refused { text: sentence(text), unknown });
         }
         if head["version"] == version {
             is_known = true;
-        } else if !is_known {
-            return Err(format!(
-                "The program honk next to this app has another version than {version}. Install \
-                 HonkDB again."
-            ));
-        } else if head["wants"] == "token"
-            && let Token::Text(token) = token
-        {
+            let token = &secrets.token;
             // The characters of a token need no escape. No error here shows it.
             if token.is_empty() || !token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
                 return Err("This is not a token of honk serve.".into());
             }
             // The text has its full size from the start, because one that grows leaves copies.
-            let mut line = Zeroizing::new(String::with_capacity(token.len() + 16));
-            for part in ["{\"token\":\"", token.as_str(), "\"}\n"] {
+            let secret = hex(secrets.ssh.as_bytes());
+            let mut line = Zeroizing::new(String::with_capacity(token.len() + secret.len() + 32));
+            for part in ["{\"token\":\"", token, "\",\"secret\":\"", &secret, "\"}\n"] {
                 line.push_str(part);
             }
             // The next frame says what is wrong.
             let _ = input.write_all(line.as_bytes()).and_then(|()| input.flush());
+        } else if !is_known {
+            return Err(format!(
+                "The program honk next to this app has another version than {version}. Install \
+                 HonkDB again."
+            )
+            .into());
         } else if head["ready"].is_object() {
-            return Ok((input, output));
+            return Ok((input, output, head["known"].as_str().map(str::to_owned)));
         } else {
             return Err("The program honk gave an answer that this app does not know.".into());
         }
     }
+}
+
+/// Characters that need no escape in a line. The text has its full size from the start.
+pub fn hex(bytes: &[u8]) -> Zeroizing<String> {
+    let mut text = Zeroizing::new(String::with_capacity(2 * bytes.len()));
+    for byte in bytes {
+        for digit in [byte >> 4, byte & 15] {
+            text.push(char::from(b"0123456789abcdef"[usize::from(digit)]));
+        }
+    }
+    text
 }
 
 /// `None` is the end of the output.
@@ -429,8 +603,7 @@ fn explain(reason: String, text: &str) -> String {
         "\nThe key of that computer is not the one that this computer knows. Somebody can be between \
          you and the database. Do not connect, and ask the person who runs that computer."
     } else if text.contains("host key is known for") {
-        "\nThis computer does not know that computer yet. Connect to it one time with ssh in the \
-         Terminal, compare its key there, and try again."
+        "\nThis computer does not know that computer yet."
     } else {
         ""
     };

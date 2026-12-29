@@ -5,13 +5,16 @@
 //! and then the number of bytes that its member `bytes` gives.
 //!
 //! 1. This program says its version at once. Only an app with the same version goes on.
-//! 2. It says `{"wants":"token"}` when the connection stands, and gets `{"token":"…"}`. With
-//!    `--token-file`, it reads the token itself. With `--login`, the token comes from [`crate::ring::for_app`], and
-//!    the entry of the key ring has the certificate. The server then gives an admin no more than the role `write`.
-//! 3. It says `{"ready":…}` with the answer to the call `info`. Then the app sends requests such as
+//! 2. The app sends `{"token":"…","secret":"…"}`. `secret` is the password or the passphrase for `ssh` as hexadecimal
+//!    digits, see [`super::asks`]. With `--login`, the token comes from [`crate::ring::for_app`], and the entry of the
+//!    key ring has the certificate. The server gives an admin no more than the role `write`.
+//! 3. When only the person can decide or give something, it ends with `{"ended":…,"unknown":…}`, see
+//!    [`super::reach::Unknown`]. The app then starts it again with the answer.
+//! 4. It says `{"ready":…,"known":…}` with the answer to the call `info`, and with the SHA-256 of the certificate for
+//!    the next time. Then the app sends requests such as
 //!    `{"n":1,"call":"query","bytes":20}`, and each one gets an answer with its number. Up to
 //!    [`AT_ONE_TIME`] requests can be on their way.
-//! 4. It ends when its input ends, also when the app is gone after `kill -9`. When the connection ends,
+//! 5. It ends when its input ends, also when the app is gone after `kill -9`. When the connection ends,
 //!    it says `{"ended":"…"}` first. It never connects again, and never sends a request a second time.
 //!
 //! The app can only select one of the calls in [`Task`], with `write` only change records, and with
@@ -26,7 +29,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use honk_core::Zone;
 use honk_import::{FileKind, Step};
 use honk_views::files::private;
@@ -37,19 +40,25 @@ use tokio::sync::mpsc::{Receiver, channel};
 use tokio::task::AbortHandle;
 use zeroize::Zeroizing;
 
-use super::RemoteArgs;
+use super::address::{Address, Here};
 use super::client::{self, Access, Client};
+use super::host::{Host, starts_with};
 use super::lines::Lines;
+use super::options::LOCAL;
+use super::reach::{Reached, To, Unknown, reach};
 use super::tunnel::{Questions, Tunnel};
+use super::{PORT, RemoteArgs};
 use crate::console;
 use crate::files::Place;
 use crate::names;
+use crate::token::unhex;
 use crate::values;
 use crate::web::files::write_table;
 use crate::web::memory::Memory;
 use crate::web::secret::ServerToken;
 use crate::web::upstream::{Answer, Call, NoAnswer, Opened, Upstream};
 
+const DIRECT: &str = "tcp://";
 /// The requests that can wait for an answer at one time.
 const AT_ONE_TIME: usize = 8;
 /// The most bytes of a line and of a body from the app.
@@ -66,9 +75,66 @@ const ROWS_TOLD: u64 = 5000;
 
 #[derive(clap::Args)]
 pub struct Args {
+    /// `ssh://HOST`, a server on this computer from the key ring, or `tcp://NAME` for a direct connection
     host: PathBuf,
     #[command(flatten)]
     remote: RemoteArgs,
+    /// The name of the server, as the computer of `ssh` sees it
+    #[arg(long, default_value = LOCAL)]
+    to: String,
+    /// The private key for `ssh`
+    #[arg(long)]
+    ssh_key: Option<PathBuf>,
+    /// The program that reaches the computer of `ssh`, as `ProxyCommand`. Only the person writes it.
+    #[arg(long)]
+    ssh_proxy: Option<String>,
+    /// The SHA-256 of the certificate from before
+    #[arg(long)]
+    known: Option<String>,
+    /// The fingerprint of the key of a new computer that the person accepted
+    #[arg(long)]
+    trust: Option<String>,
+}
+
+impl Args {
+    fn is_direct(&self) -> bool {
+        starts_with(&self.host, DIRECT)
+    }
+
+    fn to(&self, place: Option<&super::Place>) -> Result<To> {
+        let (ssh, host) = match place.map(|place| &place.address) {
+            Some(Address::Ssh(host)) => (Some(host.clone()), self.to.clone()),
+            Some(_) => bail!("this server needs --login"),
+            None => (
+                None,
+                self.host
+                    .to_str()
+                    .and_then(|text| text.get(DIRECT.len()..))
+                    .context("the address has a character that is not possible in it")?
+                    .to_owned(),
+            ),
+        };
+        Ok(To {
+            ssh,
+            host: name(&host)?,
+            port: self.remote.server_port.unwrap_or(PORT),
+            key: self.ssh_key.clone(),
+            proxy: self.ssh_proxy.clone(),
+            cert: self.remote.server_cert.clone(),
+            known: self.known.clone(),
+            trusted: self.trust.clone(),
+        })
+    }
+}
+
+/// The name or the address of a computer, without a user and a port, and IPv6 without brackets.
+fn name(text: &str) -> Result<String> {
+    let is_v6 = text.parse::<std::net::Ipv6Addr>().is_ok();
+    let text = if is_v6 { format!("ssh://[{text}]") } else { format!("ssh://{text}") };
+    match Host::read(Path::new(&text))? {
+        Some(Host { user: None, name, port: None }) => Ok(name),
+        _ => bail!("write only the name of the computer of the database"),
+    }
 }
 
 /// The line before a body.
@@ -136,7 +202,11 @@ pub fn run(args: &Args) -> Result<ExitCode> {
     let result = connect(args, &frames);
     let is_good = result.is_ok();
     if let Err(error) = result {
-        let _ = frames.send(Frame { head: json!({ "ended": format!("{error:#}") }), answer: None });
+        let mut head = json!({ "ended": format!("{error:#}") });
+        if let Some(unknown) = error.downcast_ref::<Unknown>() {
+            head["unknown"] = json!(unknown);
+        }
+        let _ = frames.send(Frame { head, answer: None });
     }
     drop(frames);
     let _ = writer.join();
@@ -155,23 +225,20 @@ fn connect(args: &Args, frames: &mpsc::Sender<Frame>) -> Result<()> {
         frames.send(Frame { head, answer: None }).context("the app does not listen any more")
     };
     say(json!({ "version": env!("CARGO_PKG_VERSION") }))?;
-    let place = args.remote.place(&args.host)?.context("this is not an address for ssh")?;
+    let place = if args.is_direct() { None } else { args.remote.place(&args.host)? };
+    ensure!(place.is_some() || args.is_direct(), "this is not an address of a server");
     // Without --login, the person gives a token, also when the key ring has this server.
-    let entry = if place.login.is_some() { client::joined(&place)? } else { None };
-    if entry.is_none() {
-        place.needs_ssh()?;
-    }
-    let (token, first) = mpsc::channel();
+    let joined = place.as_ref().filter(|place| place.login.is_some());
+    let entry = joined.map(client::joined).transpose()?.flatten();
+    let to = if entry.is_none() { Some(args.to(place.as_ref())?) } else { None };
+    let (secrets, first) = mpsc::channel();
     let (requests, tasks) = channel(AT_ONE_TIME);
     // From the start, because the app can go away while `ssh` still connects.
-    let has_token = place.token_file.is_some();
     // Not `io::stdin()` itself, because its buffer would keep the token.
     let mut input = console::input()?;
     thread::spawn(move || {
         let result = (|| {
-            if !has_token {
-                let _ = token.send(read_token(&mut input)?);
-            }
+            let _ = secrets.send(read_secrets(&mut input)?);
             let mut input = BufReader::new(input);
             while let Some(request) = read(&mut input)? {
                 // `serve` takes each one at once, so a full list comes from an app that does not wait.
@@ -182,25 +249,32 @@ fn connect(args: &Args, frames: &mpsc::Sender<Frame>) -> Result<()> {
         // The guard sees the end of this process. It ends `ssh` and removes the folder.
         std::process::exit(i32::from(result.is_err()));
     });
-    let ask = || {
-        say(json!({ "wants": "token" }))?;
-        first.recv().context("the app sent no token")
+    let Secrets { token, secret } = first.recv().context("the app sent no token")?;
+    let token = ServerToken::new(token).context("this is not a token of honk serve")?;
+    // On Windows, a later connection can have a question too.
+    let (tunnel, server, known, _asks) = match (entry, &place, &to) {
+        (Some(entry), Some(place), _) => {
+            let certificate = client::certificate_of(&entry, place)?;
+            let (tunnel, server) = client::connect(place, certificate, Questions::Never)?;
+            (tunnel, server, None, None)
+        }
+        (_, _, Some(to)) => {
+            let Reached { tunnel, server, known, asks } = reach(to, secret)?;
+            (tunnel, server, known, asks)
+        }
+        _ => bail!("this is not an address of a server"),
     };
-    let is_joined = entry.is_some();
-    let mut client = if let Some(entry) = entry {
-        let certificate = client::certificate_of(&entry, &place)?;
-        let link = client::connect(&place, certificate, Questions::Never)?;
-        Client::for_pages(Access::with_token(link, place, ask()?)?)?
-    } else {
-        Client::new(Access::open_with(place, Questions::Never, |_| ask())?)?
-    };
+    // Only the texts for a command use the address.
+    let address = place.map_or(Address::Here(Here { port: PORT, has_tls: true }), |p| p.address);
+    let mut client =
+        Client::for_pages(Access { tunnel, server, token, address, signer: None, login: None })?;
     let info = client.check_role("The desktop app")?;
     let Access { mut tunnel, server, token, .. } = client.into_access();
-    say(json!({ "ready": info }))?;
+    say(json!({ "ready": info, "known": known }))?;
     let runtime =
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let link = Arc::new(Link {
-        upstream: if is_joined { Upstream::for_pages(server) } else { Upstream::new(server) },
+        upstream: Upstream::for_pages(server),
         token,
         memory: Memory::new(MEMORY),
         frames: frames.clone(),
@@ -219,17 +293,29 @@ fn connect(args: &Args, frames: &mpsc::Sender<Frame>) -> Result<()> {
 
 /// The first line of the app. The error does not have the text, and no other copy of it stays in the memory.
 /// `input` must have no buffer.
-fn read_token(input: &mut impl Read) -> Result<Zeroizing<String>> {
+fn read_secrets(input: &mut impl Read) -> Result<Secrets> {
     /// It points into the line, so a token with an escape is wrong.
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
-    struct Token<'l> {
+    struct Line<'l> {
         token: &'l str,
+        #[serde(default)]
+        secret: &'l str,
     }
     let line = line(input, MOST_FIRST_LINE)?;
-    let token = serde_json::from_slice::<Token>(&line);
-    let token = token.ok().context("this is not a token")?;
-    Ok(Zeroizing::new(token.token.to_owned()))
+    let line = serde_json::from_slice::<Line>(&line);
+    let line = line.ok().context("this is not a token")?;
+    let secret = unhex(line.secret).map(Zeroizing::new);
+    let secret = secret.as_deref().and_then(|secret| std::str::from_utf8(secret).ok());
+    let secret = secret.context("this is not a password")?;
+    Ok(Secrets { token: Zeroizing::new(line.token.to_owned()), secret: secret.to_owned().into() })
+}
+
+/// What the person gave.
+struct Secrets {
+    token: Zeroizing<String>,
+    /// For `ssh`. It can be empty.
+    secret: Zeroizing<String>,
 }
 
 /// One line with a secret. It has its full size from the start, because one that grows leaves copies.
@@ -526,12 +612,13 @@ mod tests {
             "{\"token\":[\"marker\"]}\n",
             &long,
         ] {
-            let error = read_token(&mut wrong.as_bytes()).unwrap_err();
+            let error = read_secrets(&mut wrong.as_bytes()).err().unwrap();
             assert!(!format!("{error:?}").contains("marker"));
         }
         // The next request stays where it is.
-        let mut input = &b"{\"token\":\"a_b\"}\n{}"[..];
-        assert_eq!(*read_token(&mut input).unwrap(), "a_b");
+        let mut input = &b"{\"token\":\"a_b\",\"secret\":\"6122\"}\n{}"[..];
+        let secrets = read_secrets(&mut input).unwrap();
+        assert_eq!((secrets.token.as_str(), secrets.secret.as_str()), ("a_b", "a\""));
         assert_eq!(input, b"{}");
     }
 }

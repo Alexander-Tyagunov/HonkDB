@@ -21,6 +21,8 @@ allow = [
     "BSD-2-Clause",
     "BSD-3-Clause",
     "BSL-1.0",
+    # The list of the public web authorities, in webpki-roots.
+    "CDLA-Permissive-2.0",
     "ISC",
     "MIT",
     "OFL-1.1",

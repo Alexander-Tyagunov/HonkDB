@@ -27,6 +27,14 @@ serde.workspace = true
 serde_json.workspace = true
 zeroize.workspace = true
 
+# The stores for the tokens of saved connections, see src/vault.rs. macOS needs none.
+[target.'cfg(windows)'.dependencies]
+keyring-core.workspace = true
+windows-native-keyring-store.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus.workspace = true
+
 [dev-dependencies]
 honk-store.workspace = true
 rust_xlsxwriter.workspace = true
@@ -35,6 +43,7 @@ egui_kittest.workspace = true
 # The tests use the false `ssh` of honk-cli.
 [target.'cfg(unix)'.dev-dependencies]
 rustix = { workspace = true, features = ["pty"] }
+rcgen.workspace = true
 
 [lints]
 workspace = true

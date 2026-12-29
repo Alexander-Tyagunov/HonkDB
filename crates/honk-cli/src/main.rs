@@ -292,6 +292,9 @@ impl Command {
 }
 
 fn main() -> ExitCode {
+    if let Some(code) = remote::asks::answer_ssh() {
+        return code;
+    }
     let Args { key, command } = Args::parse();
     let is_new = matches!(command, Command::New { .. } | Command::Demo { .. });
     let is_remote = command.is_remote();

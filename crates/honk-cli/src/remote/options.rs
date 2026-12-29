@@ -1,5 +1,14 @@
 //! What each way to start `ssh` has in common.
 
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, ensure};
+
+use super::host::Host;
+
+pub const LOCAL: &str = "127.0.0.1";
+
 /// The settings that the configuration of the person must not change. The first value counts for `ssh`,
 /// and the command line comes first.
 ///
@@ -36,6 +45,68 @@ pub fn answers(has_terminal: bool) -> &'static [&'static str] {
     } else {
         &["StrictHostKeyChecking=yes", "BatchMode=yes"]
     }
+}
+
+/// With [`super::asks`], which answers each question one time.
+pub const ASKS: [&str; 3] =
+    ["StrictHostKeyChecking=ask", "BatchMode=no", "NumberOfPasswordPrompts=1"];
+
+/// Where `ssh` leads.
+#[derive(Clone)]
+pub struct Route {
+    pub host: Host,
+    /// The computer of the server, as the computer of `ssh` sees it.
+    pub to: String,
+    /// The port of the server.
+    pub port: u16,
+    pub key: Option<PathBuf>,
+    /// The program that carries the bytes to the computer of `ssh`, as its option `ProxyCommand`.
+    pub proxy: Option<String>,
+    /// The folder of [`super::asks::Asks`].
+    pub asks: Option<PathBuf>,
+}
+
+impl Route {
+    /// To a server on the computer of `ssh` itself.
+    pub fn new(host: Host, port: u16) -> Self {
+        Self { host, to: LOCAL.into(), port, key: None, proxy: None, asks: None }
+    }
+
+    /// The place of the server for `-L` and `-W`.
+    pub fn target(&self) -> String {
+        let is_v6 = self.to.contains(':');
+        let to = if is_v6 { format!("[{}]", self.to) } else { self.to.clone() };
+        format!("{to}:{}", self.port)
+    }
+
+    /// The end of the arguments: the key, the port and the computer.
+    pub fn end(&self) -> Result<Vec<OsString>> {
+        let mut all = Vec::new();
+        if let Some(key) = &self.key {
+            all.extend(["-o".into(), "IdentitiesOnly=yes".into(), "-i".into(), key_path(key)?]);
+        }
+        if let Some(proxy) = &self.proxy {
+            // The rest of the option is one text for `ssh`, so only a new line could begin something else.
+            ensure!(
+                !proxy.contains(char::is_control),
+                "the proxy command has a character that ssh cannot use"
+            );
+            all.extend(["-o".into(), format!("ProxyCommand={proxy}").into()]);
+        }
+        if let Some(port) = self.host.port {
+            all.extend(["-p".into(), port.to_string().into()]);
+        }
+        all.extend(["--".into(), self.host.target().into()]);
+        Ok(all)
+    }
+}
+
+/// `ssh` replaces `%` and `${}` in the path of a key.
+fn key_path(key: &Path) -> Result<OsString> {
+    let text = key.to_str().context("the path of the SSH key is not UTF-8")?;
+    ensure!(key.is_absolute(), "the path of the SSH key is not complete");
+    ensure!(!text.contains("${"), "ssh cannot use a key with ${{ in its path");
+    Ok(text.replace('%', "%%").into())
 }
 
 /// Who answers when `ssh` asks for a password or for the key of a new computer.

@@ -24,13 +24,14 @@ use zeroize::Zeroizing;
 use super::Place;
 use super::address::Address;
 use super::lines::Lines;
+use super::options::Route;
 use super::tunnel::{Questions, Tunnel};
 use crate::frames::store::token_text;
 use crate::ring::file::{self, Entry, Opener};
 use crate::ring::keys::{ConfirmKey, Keys, ToSign};
 use crate::serve::stop_signal;
 use crate::users::people::Joining;
-use crate::web::identity::{self, Server};
+use crate::web::identity::{self, Server, pinned};
 use crate::web::memory::Memory;
 use crate::web::prompt;
 use crate::web::secret::ServerToken;
@@ -89,17 +90,6 @@ impl Access {
         let token = ServerToken::new(keys.token.clone()).context("a key is damaged")?;
         let signer = Some(keys.confirm.clone());
         Ok(Self { tunnel, server, token, address: place.address, signer, login: None })
-    }
-
-    /// For a token of the key ring that another program opened.
-    pub fn with_token(
-        link: (Option<Tunnel>, Server),
-        place: Place,
-        token: Zeroizing<String>,
-    ) -> Result<Self> {
-        let (tunnel, server) = link;
-        let token = ServerToken::new(token).context("a key is damaged")?;
-        Ok(Self { tunnel, server, token, address: place.address, signer: None, login: place.login })
     }
 
     pub fn open_with(
@@ -162,13 +152,16 @@ pub fn connect(
         Address::Ssh(host) => {
             #[cfg(unix)]
             let (tunnel, server) = {
-                let tunnel = Tunnel::open(host.clone(), place.port, questions)?;
-                let server = Server::tunnel(tunnel.folder.to_path_buf(), certificate)?;
+                let tunnel = Tunnel::open(Route::new(host.clone(), place.port), questions)?;
+                let connector = certificate.map(pinned).transpose()?;
+                let server = Server::tunnel(tunnel.folder.to_path_buf(), connector);
                 (tunnel, server)
             };
             #[cfg(windows)]
             let (tunnel, server) = {
-                let tunnel = Tunnel::open(host.clone(), place.port, certificate, questions)?;
+                let connector = certificate.map(pinned).transpose()?;
+                let route = Route::new(host.clone(), place.port);
+                let tunnel = Tunnel::open(route, connector, questions)?;
                 let server = Server::piped(tunnel.way());
                 (tunnel, server)
             };

@@ -1,19 +1,16 @@
-//! The question for a database on a server: one of the key ring, or an address and a token.
+//! The question for a database on a server: its host, its port and a token, with `ssh` when it is necessary.
 //!
-//! With the key ring, the person types its password one time for all databases, see [`crate::ring`].
+//! The person gives this one time. The place goes to the list of the databases, and the token and the password go to
+//! [`crate::vault`]. After that, a click opens the database, also after the next start of the app. With the key ring,
+//! the person types its password one time for all databases, see [`crate::ring`].
 //!
-//! The app keeps only the place after its end, and never the token or the path of its file. `ssh` of the system has the keys of the person, and
 //! `honk app-link` next to the app makes the connection.
 
-use std::path::PathBuf;
-
-use eframe::egui::{
-    Key, OpenUrl, Response, RichText, ScrollArea, TextEdit, Ui, text_edit::TextEditState,
-};
+use eframe::egui::{Key, OpenUrl, RichText, ScrollArea, TextEdit, Ui};
 use egui_phosphor::regular as icon;
 use zeroize::Zeroizing;
 
-use crate::cloud::{Cloud, Connecting, Place, Token, shown};
+use crate::cloud::{Cloud, Connecting, Place, Refused, Secrets, Unknown, shown};
 use crate::label::Label;
 use crate::ring::{LONGEST_PASSWORD, Opened, empty_password};
 use crate::task::{Task, finished};
@@ -21,107 +18,213 @@ use crate::theme::palette;
 use crate::ui::{Look, button, card, heading, icon_button, problem};
 use crate::web_view::Programs;
 
+mod form;
+
+use form::{Form, WIDTH, forget};
+pub use form::{is_address, is_proxy, is_token};
+
 /// How to get from nothing to a database in this window.
 const GUIDE: &str = "https://honkdb.com/docs/server#in-the-desktop-app";
-const PORT: u16 = 7600;
-const WIDTH: f32 = 420.0;
-/// A token never needs more. A text that grows would leave copies of its parts in the memory.
-const LONGEST_TOKEN: usize = 256;
+/// The height of the title, the buttons and the space around them.
+const ROOM: f32 = 200.0;
+/// The most height of an error, with its space.
+const ERROR: f32 = 116.0;
 
+#[derive(Default)]
 pub struct Connect {
-    host: String,
-    port: String,
-    token: Zeroizing<String>,
-    token_file: Option<PathBuf>,
-    cert: Option<PathBuf>,
-    /// The name and the color in the form, and the ones from before.
-    label: Label,
+    page: Page,
+    form: Form,
     old_label: Label,
+    /// The app knows this place already. The one from before stays until the new one is good.
+    is_known: bool,
     error: Option<String>,
     has_focus: bool,
-    opening: Option<Task<Result<Step, String>>>,
+    opening: Option<Task<Result<Step, Failed>>>,
     connecting: Connecting,
     /// The databases of the key ring.
     listing: Option<Task<Result<Vec<Place>, String>>>,
     listed: Option<Result<Vec<Place>, String>>,
-    /// The person selected this database of the key ring.
-    joined: Option<Place>,
     /// The key ring needs its password.
     is_locked: bool,
-    password: Zeroizing<String>,
+    password: Option<Zeroizing<String>>,
+}
+
+#[derive(Default)]
+enum Page {
+    #[default]
+    Form,
+    /// A saved connection, which opens without a question.
+    Saved(Place),
+    /// The app reads the secrets for the form.
+    Editing(Place),
+    /// The person decides about another computer.
+    Trust(Box<Trying>, Unknown),
+    /// A database of the key ring.
+    Joined(Place),
+}
+
+/// What the app connects to.
+#[derive(Clone)]
+struct Trying {
+    place: Place,
+    secrets: Secrets,
+    keeps: bool,
+    /// The key of a new computer that the person accepted.
+    trust: Option<String>,
 }
 
 enum Step {
-    Open(Cloud),
+    /// The text says why the token is not saved.
+    Open(Box<Cloud>, Option<String>),
+    /// The person wanted only to save it.
+    Saved(Place),
+    /// The secrets for the form, or for a connection.
+    Read(Option<Secrets>),
     /// The key ring needs its password first.
     Locked,
 }
 
-pub enum Answer {
-    /// The label is there when the person changed it.
-    Open(Cloud, Option<Label>),
-    Cancel,
+struct Failed {
+    refused: Refused,
+    /// The person can decide, and then the app tries this again.
+    trying: Option<Box<Trying>>,
 }
 
-impl Default for Connect {
-    fn default() -> Self {
-        Self {
-            host: String::new(),
-            port: PORT.to_string(),
-            token: empty_token(),
-            token_file: None,
-            cert: None,
-            label: Label::default(),
-            old_label: Label::default(),
-            error: None,
-            has_focus: false,
-            opening: None,
-            connecting: Connecting::default(),
-            listing: None,
-            listed: None,
-            joined: None,
-            is_locked: false,
-            password: empty_password(),
-        }
+impl<T: Into<Refused>> From<T> for Failed {
+    fn from(refused: T) -> Self {
+        Self { refused: refused.into(), trying: None }
     }
 }
 
-fn empty_token() -> Zeroizing<String> {
-    Zeroizing::new(String::with_capacity(LONGEST_TOKEN))
+pub enum Answer {
+    /// The label is there when the person changed it. The text is a problem that does not stop the work.
+    Open(Box<Cloud>, Option<Label>, Option<String>),
+    /// It is saved, and not open.
+    Save(Place, Label),
+    Cancel,
 }
 
 impl Connect {
-    /// The same place again, after its connection ended. Without the key ring, the person gives the token
-    /// again.
+    /// A place that the app knows. It opens at once when its secrets are saved.
     pub fn again(place: Place, label: Label) -> Self {
-        let new = Self { old_label: label.clone(), label, ..Self::default() };
+        let page = if place.login.is_some() { Page::Joined(place) } else { Page::Saved(place) };
+        Self::known(page, label)
+    }
+
+    /// The form with all that is saved.
+    pub fn edit(place: Place, label: Label) -> Self {
         if place.login.is_some() {
-            return Self { joined: Some(place), ..new };
+            return Self::again(place, label);
         }
-        let Place { host, port, cert, .. } = place;
-        Self { host, port: port.to_string(), cert, ..new }
+        Self::known(Page::Editing(place), label)
+    }
+
+    fn known(page: Page, label: Label) -> Self {
+        let form = Form::with_label(label.clone());
+        Self { page, form, old_label: label, is_known: true, ..Self::default() }
     }
 
     pub fn show(&mut self, ui: &mut Ui, programs: &Programs) -> Option<Answer> {
         match finished(&mut self.opening) {
-            Some(Ok(Step::Open(cloud))) => {
+            Some(Ok(Step::Open(cloud, problem))) => {
                 // An empty form must not take the label of a database that is in the list already.
-                let label = (self.label != self.old_label).then(|| self.label.clone());
-                return Some(Answer::Open(cloud, label));
+                let label = (self.form.label != self.old_label).then(|| self.form.label.clone());
+                return Some(Answer::Open(cloud, label, problem));
             }
+            Some(Ok(Step::Saved(place))) => {
+                return Some(Answer::Save(place, self.form.label.clone()));
+            }
+            Some(Ok(Step::Read(secrets))) => self.read(ui, programs, secrets),
             Some(Ok(Step::Locked)) => (self.is_locked, self.has_focus) = (true, false),
-            Some(Err(error)) => self.error = Some(error),
+            Some(Err(failed)) => self.failed(failed),
             None => {}
         }
-        if let Some(place) = self.joined.clone() {
-            return self.show_joined(ui, &place, programs);
+        match &self.page {
+            Page::Form => self.show_form(ui, programs),
+            Page::Joined(place) => self.show_joined(ui, &place.clone(), programs),
+            Page::Saved(place) | Page::Editing(place) => {
+                self.show_saved(ui, &place.clone(), programs)
+            }
+            Page::Trust(trying, unknown) => {
+                self.show_trust(ui, trying.clone(), &unknown.clone(), programs)
+            }
         }
-        self.list(ui, programs);
+    }
+
+    /// The secrets of a saved connection are there, or nobody saved them.
+    fn read(&mut self, ui: &Ui, programs: &Programs, secrets: Option<Secrets>) {
+        let label = self.form.label.clone();
+        match (&self.page, secrets) {
+            (Page::Saved(place), Some(secrets)) => {
+                let trying = Trying { place: place.clone(), secrets, keeps: true, trust: None };
+                self.connect(ui, programs, trying);
+            }
+            (Page::Saved(place) | Page::Editing(place), secrets) => {
+                self.form = Form::of(place, label, secrets);
+                self.page = Page::Form;
+            }
+            _ => {}
+        }
+    }
+
+    fn failed(&mut self, Failed { refused, trying }: Failed) {
+        match (refused.unknown, trying) {
+            (Some(Unknown::Secret { question }), Some(trying)) => {
+                let label = self.form.label.clone();
+                let keeps = trying.keeps;
+                self.form = Form::of(&trying.place, label, Some(trying.secrets));
+                self.form.keeps = keeps;
+                self.error = Some(format!(
+                    "SSH needs an answer, or refused the one that it got: {question}"
+                ));
+                self.page = Page::Form;
+            }
+            (Some(unknown), Some(trying)) => self.page = Page::Trust(trying, unknown),
+            _ => self.error = Some(refused.text),
+        }
+    }
+
+    /// The answer of the server decides if the app saves the secrets.
+    fn connect(&mut self, ui: &Ui, programs: &Programs, trying: Trying) {
+        self.error = None;
+        self.connecting = Connecting::default();
+        let (ctx, programs) = (ui.ctx().clone(), programs.clone());
+        let connecting = self.connecting.clone();
+        self.opening = Some(Task::start(ui.ctx(), move || {
+            let Trying { place, secrets, keeps, trust } = &trying;
+            let trust = trust.as_deref();
+            let cloud =
+                Cloud::open(&ctx, &programs.honk, place.clone(), secrets, trust, &connecting);
+            match cloud {
+                Ok(cloud) => {
+                    let place = cloud.place();
+                    let saved = match keeps {
+                        true => programs.vault.save(place, secrets),
+                        false => programs.vault.remove(place),
+                    };
+                    Ok(Step::Open(Box::new(cloud), saved.err()))
+                }
+                Err(refused) => Err(Failed { refused, trying: Some(Box::new(trying)) }),
+            }
+        }));
+    }
+
+    fn show_form(&mut self, ui: &mut Ui, programs: &Programs) -> Option<Answer> {
+        if !self.is_known {
+            self.list(ui, programs);
+        }
         let mut answer = None;
         card(ui, |ui| {
             ui.set_max_width(WIDTH + 40.0);
             ui.horizontal(|ui| {
-                heading(ui, "Connect to a cloud database");
+                heading(
+                    ui,
+                    if self.is_known {
+                        "Edit the connection"
+                    } else {
+                        "Connect to a cloud database"
+                    },
+                );
                 let help = "How to set this up. Opens the guide in your browser";
                 if icon_button(ui, icon::QUESTION, help).clicked() {
                     ui.ctx().open_url(OpenUrl::new_tab(GUIDE));
@@ -130,24 +233,191 @@ impl Connect {
             ui.add_space(8.0);
             let is_connecting = self.opening.is_some();
             if !is_connecting && let Some(place) = self.show_listed(ui) {
-                self.joined = Some(place);
+                self.page = Page::Joined(place);
                 self.error = None;
             }
-            let enter = ui.add_enabled_ui(!is_connecting, |ui| self.show_fields(ui)).inner;
+            // The buttons stay in the window, also in a small one.
+            let room = ROOM + if self.error.is_some() { ERROR } else { 0.0 };
+            let height = (ui.ctx().content_rect().height() - room).max(160.0);
+            let fields = ScrollArea::vertical().id_salt("fields").max_height(height);
+            let enter = fields
+                .show(ui, |ui| ui.add_enabled_ui(!is_connecting, |ui| self.form.show(ui)).inner);
+            let enter = enter.inner;
             if let Some(error) = &self.error {
                 ui.add_space(8.0);
                 // The text of ssh can be long, and the buttons stay in the window.
-                ScrollArea::vertical().max_height(100.0).show(ui, |ui| problem(ui, error));
+                ScrollArea::vertical()
+                    .id_salt("error")
+                    .max_height(100.0)
+                    .show(ui, |ui| problem(ui, error));
             }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if is_connecting {
                     ui.spinner();
-                    ui.label(format!("Connecting to {}", self.host));
+                    ui.label("Connecting");
                 } else if button(ui, icon::PLUGS_CONNECTED, "Connect", Look::Main).clicked()
                     || enter
                 {
-                    self.start(ui, programs);
+                    self.start(ui, programs, true);
+                } else if button(ui, icon::CHECK, "Save", Look::Quiet).clicked() {
+                    self.start(ui, programs, false);
+                }
+                if button(ui, "", "Cancel", Look::Ghost).clicked() {
+                    self.connecting.stop();
+                    answer = Some(Answer::Cancel);
+                }
+            });
+        });
+        answer
+    }
+
+    /// Connects, or only saves what is in the form.
+    fn start(&mut self, ui: &Ui, programs: &Programs, connects: bool) {
+        let (place, secrets) = match self.form.place() {
+            Ok(parts) => parts,
+            Err(error) => {
+                self.error = Some(error.into());
+                return;
+            }
+        };
+        let keeps = self.form.keeps;
+        if connects {
+            return self.connect(ui, programs, Trying { place, secrets, keeps, trust: None });
+        }
+        self.error = None;
+        let vault = programs.vault.clone();
+        self.opening = Some(Task::start(ui.ctx(), move || {
+            if keeps {
+                vault.save(&place, &secrets)?;
+            } else {
+                vault.remove(&place)?;
+            }
+            Ok(Step::Saved(place))
+        }));
+    }
+
+    /// Opens a saved connection, or reads it for the form.
+    fn show_saved(&mut self, ui: &mut Ui, place: &Place, programs: &Programs) -> Option<Answer> {
+        if self.opening.is_none() && self.error.is_none() {
+            let (vault, place) = (programs.vault.clone(), place.clone());
+            self.opening = Some(Task::start(ui.ctx(), move || Ok(Step::Read(vault.read(&place)?))));
+        }
+        let mut answer = None;
+        card(ui, |ui| {
+            ui.set_max_width(WIDTH + 40.0);
+            heading(ui, "Connect");
+            ui.label(RichText::new(shown(&place.shown())).color(palette(ui).muted));
+            if let Some(error) = &self.error {
+                ui.add_space(8.0);
+                ScrollArea::vertical()
+                    .id_salt("error")
+                    .max_height(200.0)
+                    .show(ui, |ui| problem(ui, error));
+            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if self.opening.is_some() {
+                    ui.spinner();
+                    ui.label("Connecting");
+                } else {
+                    // The next frame starts it.
+                    if button(ui, icon::ARROW_CLOCKWISE, "Try again", Look::Main).clicked() {
+                        self.error = None;
+                        ui.ctx().request_repaint();
+                    }
+                    if button(ui, icon::PENCIL_SIMPLE, "Edit connection", Look::Quiet).clicked() {
+                        self.error = None;
+                        self.page = match self.page {
+                            // Its secrets cannot be read, so the person gives them again.
+                            Page::Editing(_) => {
+                                self.form = Form::of(place, self.form.label.clone(), None);
+                                Page::Form
+                            }
+                            _ => Page::Editing(place.clone()),
+                        };
+                        ui.ctx().request_repaint();
+                    }
+                }
+                if button(ui, "", "Cancel", Look::Ghost).clicked() {
+                    self.connecting.stop();
+                    answer = Some(Answer::Cancel);
+                }
+            });
+        });
+        answer
+    }
+
+    /// Asks one time about a computer or a server that this one does not know.
+    fn show_trust(
+        &mut self,
+        ui: &mut Ui,
+        mut trying: Box<Trying>,
+        unknown: &Unknown,
+        programs: &Programs,
+    ) -> Option<Answer> {
+        let (title, text, print, is_changed) = match unknown {
+            Unknown::Server { fingerprint, is_changed: false } => (
+                "Trust this server?",
+                "This is the first connection to this server, and no public authority proves its certificate. Compare \
+                 the fingerprint with the one of your server. The app remembers it, and asks again only when it \
+                 changes.",
+                fingerprint,
+                false,
+            ),
+            Unknown::Server { fingerprint, .. } => (
+                "The server has another certificate",
+                "It is not the one that this computer knows. This is normal after a new certificate on the server. \
+                 If nobody changed it, somebody can be between you and the database, and would get your token.",
+                fingerprint,
+                true,
+            ),
+            Unknown::Computer { fingerprint, .. } => (
+                "Trust this computer?",
+                "This is the first SSH connection to this computer. Compare the fingerprint with the one of your \
+                 server. SSH remembers it, and refuses another one later.",
+                fingerprint,
+                false,
+            ),
+            Unknown::Secret { .. } => return None,
+        };
+        let mut answer = None;
+        card(ui, |ui| {
+            ui.set_max_width(WIDTH + 40.0);
+            heading(ui, title);
+            ui.label(RichText::new(shown(&trying.place.shown())).color(palette(ui).muted));
+            ui.add_space(8.0);
+            if is_changed {
+                problem(ui, text);
+            } else {
+                ui.label(text);
+            }
+            ui.add_space(8.0);
+            ui.label(RichText::new("Fingerprint, SHA-256").color(palette(ui).muted));
+            ui.monospace(shown(print));
+            if let Some(error) = &self.error {
+                ui.add_space(8.0);
+                ScrollArea::vertical()
+                    .id_salt("error")
+                    .max_height(100.0)
+                    .show(ui, |ui| problem(ui, error));
+            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if self.opening.is_some() {
+                    ui.spinner();
+                    ui.label("Connecting");
+                } else if button(ui, icon::PLUGS_CONNECTED, "Trust and connect", Look::Main)
+                    .clicked()
+                {
+                    match unknown {
+                        Unknown::Server { fingerprint, .. } => {
+                            let place = trying.place.clone();
+                            trying.place = place.with_proof(Some(fingerprint.clone()));
+                        }
+                        _ => trying.trust = Some(print.clone()),
+                    }
+                    self.connect(ui, programs, *trying);
                 }
                 if button(ui, "", "Cancel", Look::Ghost).clicked() {
                     self.connecting.stop();
@@ -177,7 +447,7 @@ impl Connect {
             Ok(places) if places.is_empty() => return None,
             Ok(places) => {
                 ui.label(RichText::new("Your key ring").color(muted));
-                ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
+                ScrollArea::vertical().id_salt("ring").max_height(150.0).show(ui, |ui| {
                     for place in places {
                         let name = shown(&place.shown());
                         if button(ui, icon::KEY, &name, Look::Quiet).clicked() {
@@ -216,7 +486,10 @@ impl Connect {
             }
             if let Some(error) = &self.error {
                 ui.add_space(8.0);
-                ScrollArea::vertical().max_height(100.0).show(ui, |ui| problem(ui, error));
+                ScrollArea::vertical()
+                    .id_salt("error")
+                    .max_height(100.0)
+                    .show(ui, |ui| problem(ui, error));
             }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
@@ -228,7 +501,7 @@ impl Connect {
                     ui.spinner();
                     ui.label("Connecting");
                 } else if button(ui, icon, name, Look::Main).clicked() || enter {
-                    let password = std::mem::replace(&mut self.password, empty_password());
+                    let password = self.password.take().unwrap_or_else(empty_password);
                     if !self.is_locked {
                         self.start_joined(ui, place, programs, None);
                     } else if !password.is_empty() {
@@ -248,7 +521,7 @@ impl Connect {
     fn show_password(&mut self, ui: &mut Ui) -> bool {
         let muted = palette(ui).muted;
         let label = ui.label(RichText::new("Password of your key ring").color(muted));
-        let input = TextEdit::singleline(&mut *self.password)
+        let input = TextEdit::singleline(&mut **self.password.get_or_insert_with(empty_password))
             .password(true)
             .char_limit(LONGEST_PASSWORD)
             .desired_width(WIDTH);
@@ -277,147 +550,12 @@ impl Connect {
         let (ctx, programs, place) = (ui.ctx().clone(), programs.clone(), place.clone());
         let connecting = self.connecting.clone();
         self.opening = Some(Task::start(ui.ctx(), move || {
-            let token = match programs.ring.open(&programs.honk, &place, password.as_ref())? {
-                Opened::Token(token) => Token::Text(token),
+            let secrets = match programs.ring.open(&programs.honk, &place, password.as_ref())? {
+                Opened::Token(token) => Secrets { token, ssh: Zeroizing::default() },
                 Opened::Locked => return Ok(Step::Locked),
             };
-            Cloud::open(&ctx, &programs.honk, place, &token, &connecting).map(Step::Open)
+            let cloud = Cloud::open(&ctx, &programs.honk, place, &secrets, None, &connecting)?;
+            Ok(Step::Open(Box::new(cloud), None))
         }));
-    }
-
-    /// Returns `true` when the person pressed Enter.
-    fn show_fields(&mut self, ui: &mut Ui) -> bool {
-        let p = palette(ui);
-        let muted = |text: &str| RichText::new(text).color(p.muted);
-        let mut enter = false;
-        let mut field = |ui: &mut Ui, name: &str, input: TextEdit<'_>, width: f32| {
-            let label = ui.label(muted(name));
-            // The list of the key ring comes later, above the fields. Without a name, the field loses the focus then.
-            let input = input.id_salt(name).desired_width(width);
-            let response = ui.add(input).labelled_by(label.id);
-            enter |= response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            response
-        };
-        let input = TextEdit::singleline(&mut self.host).hint_text("anna@db.example.com");
-        let host = field(ui, "Computer, as for ssh", input, WIDTH);
-        if !self.has_focus {
-            host.request_focus();
-            self.has_focus = true;
-        }
-        ui.add_space(4.0);
-        field(
-            ui,
-            "Port of honk serve on that computer",
-            TextEdit::singleline(&mut self.port),
-            90.0,
-        );
-        ui.add_space(4.0);
-        if self.token_file.is_none() {
-            let input = TextEdit::singleline(&mut *self.token)
-                .password(true)
-                .char_limit(LONGEST_TOKEN)
-                .hint_text("hnk_…");
-            let token = field(ui, "Token, with the role read or write", input, WIDTH);
-            forget(ui, &token);
-        }
-        ui.horizontal_wrapped(|ui| {
-            file(ui, "Use a token file", "Token file", &mut self.token_file);
-            file(ui, "Choose a certificate", "Certificate", &mut self.cert);
-        });
-        ui.add_space(6.0);
-        ui.label(muted(if self.cert.is_some() {
-            "Only the server with this certificate gets the token."
-        } else {
-            "The token goes to the program at this port. SSH proves the computer, and not the program. \
-             The app does not keep the token."
-        }));
-        ui.add_space(6.0);
-        enter | self.label.edit(ui, WIDTH, false)
-    }
-
-    fn start(&mut self, ui: &Ui, programs: &Programs) {
-        self.error = None;
-        let (place, token) = match self.place() {
-            Ok(parts) => parts,
-            Err(error) => {
-                self.error = Some(error.into());
-                return;
-            }
-        };
-        self.host.clone_from(&place.host);
-        self.connecting = Connecting::default();
-        let (ctx, honk) = (ui.ctx().clone(), programs.honk.clone());
-        let connecting = self.connecting.clone();
-        self.opening = Some(Task::start(ui.ctx(), move || {
-            Cloud::open(&ctx, &honk, place, &token, &connecting).map(Step::Open)
-        }));
-    }
-
-    /// The program checks the address again, before `ssh` gets it.
-    fn place(&mut self) -> Result<(Place, Token), &'static str> {
-        self.label.check()?;
-        // `ssh` would ask the network for a computer with this name.
-        if is_token(&self.host) {
-            return Err(
-                "The text under Computer is a token. Paste it under Token, and write the address of the computer, \
-                        for example anna@db.example.com.",
-            );
-        }
-        let host = self.host.trim();
-        let host = host.strip_prefix("ssh://").unwrap_or(host).trim_end_matches('/').to_owned();
-        if !is_address(&host) {
-            return Err("Write the address as for ssh, for example anna@db.example.com.");
-        }
-        let port = self.port.trim().parse().ok().filter(|port| *port > 0);
-        let port = port.ok_or("The port is a number from 1 to 65535.")?;
-        let token = match &self.token_file {
-            Some(file) => Token::File(file.clone()),
-            None if self.token.trim().is_empty() => {
-                return Err("Paste a token, or use a token file.");
-            }
-            None => {
-                // The memory of the field gets empty when this value goes away.
-                let text = std::mem::replace(&mut self.token, empty_token());
-                Token::Text(Zeroizing::new(text.trim().to_owned()))
-            }
-        };
-        Ok((Place { host, port, cert: self.cert.clone(), login: None }, token))
-    }
-}
-
-/// Undo would keep a copy of the secret.
-fn forget(ui: &Ui, field: &Response) {
-    if let Some(mut state) = TextEditState::load(ui.ctx(), field.id) {
-        state.clear_undoer();
-        state.store(ui.ctx(), field.id);
-    }
-}
-
-/// Whether a text has a token of `honk serve` in it, also only the start of one.
-pub fn is_token(text: &str) -> bool {
-    text.contains("hnk_")
-}
-
-/// Whether `ssh` can get this text as an address and not as an option.
-pub fn is_address(host: &str) -> bool {
-    let is_plain = |c: char| c.is_ascii_alphanumeric() || "@.-_:[]".contains(c);
-    !host.is_empty() && !host.starts_with('-') && host.chars().all(is_plain)
-}
-
-/// Selects a file, or shows the one that is there.
-fn file(ui: &mut Ui, choose: &str, name: &str, path: &mut Option<PathBuf>) {
-    match path {
-        None => {
-            if button(ui, icon::FILE, choose, Look::Quiet).clicked() {
-                *path = rfd::FileDialog::new().pick_file();
-            }
-        }
-        Some(file) => {
-            let short = file.file_name().unwrap_or_default().to_string_lossy();
-            ui.label(format!("{name}: {short}")).on_hover_text(file.display().to_string());
-            if icon_button(ui, icon::X, &format!("Without {}", name.to_lowercase())).clicked() {
-                *path = None;
-            }
-        }
     }
 }

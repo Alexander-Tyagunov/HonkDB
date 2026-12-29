@@ -43,6 +43,8 @@ pub struct Listed {
     /// The complete path or address.
     pub place: String,
     pub is_cloud: bool,
+    /// The person gave its address, so it is not from the key ring.
+    pub can_edit: bool,
     pub state: State,
     pub is_expanded: bool,
     /// The collections of an open database that the window does not show. The view of the shown one has its own.
@@ -72,6 +74,8 @@ pub enum Pick {
     Close(u64),
     /// Asks for another name and color.
     Label(u64),
+    /// Shows a connection in its form.
+    Edit(u64),
     /// Takes it from the list. The database stays.
     Forget(u64),
     /// Shows the page that opens and creates databases.
@@ -269,6 +273,9 @@ impl Tree {
                 return nav(ui, icon::TAG, "Name and color", "", false)
                     .then_some(Pick::Label(database.key));
             }
+        }
+        if database.can_edit && nav(ui, icon::PENCIL_SIMPLE, "Edit connection", "", false) {
+            pick = Some(Pick::Edit(database.key));
         }
         if nav(ui, icon::TAG, "Name and color", "", false) {
             pick = Some(Pick::Label(database.key));

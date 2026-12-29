@@ -23,6 +23,7 @@ use crate::ring::Ring;
 use crate::task::{Task, finished};
 use crate::theme::{palette, title};
 use crate::ui::{Look, button, card, problem};
+use crate::vault::Vault;
 
 /// A query of this app can still have the file open for this time.
 const LAST_QUERY: Duration = Duration::from_secs(10);
@@ -40,6 +41,8 @@ pub struct Programs {
     pub browser: fn(&Path) -> io::Result<()>,
     /// The key ring of this person, for all windows of the app.
     pub ring: Ring,
+    /// The tokens of the saved connections.
+    pub vault: Vault,
 }
 
 impl Default for Programs {
@@ -47,7 +50,12 @@ impl Default for Programs {
     fn default() -> Self {
         let app = std::env::current_exe().and_then(fs::canonicalize).unwrap_or_default();
         let name = format!("honk{}", std::env::consts::EXE_SUFFIX);
-        Self { honk: app.with_file_name(name), browser, ring: Ring::default() }
+        Self {
+            honk: app.with_file_name(name),
+            browser,
+            ring: Ring::default(),
+            vault: Vault::default(),
+        }
     }
 }
 

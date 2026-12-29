@@ -34,12 +34,12 @@ use crate::web::databases::{self, MOST, MOST_LINE, Shown};
 use crate::web::home::message::{self, Down, MOST_UP, Up};
 use crate::web::home::ring::Joined;
 use crate::web::home::{Home, Side, Way};
-use crate::web::identity::Server;
+use crate::web::identity::{Server, pinned};
 use crate::web::{self, StartPage};
 #[cfg(windows)]
 use crate::{
     console,
-    remote::{pipe, tunnel::Questions},
+    remote::{options::Route, pipe, tunnel::Questions},
 };
 use crate::{log, term};
 
@@ -255,13 +255,14 @@ fn way(started: &Started, db: &Path, joined: Option<(Place, Entry)>) -> Result<W
         Address::Ssh(host) => {
             started.folder.as_ref().context("there is no connection of ssh")?;
             let asks = pipe::can_ask(Questions::Terminal, console::has_terminal());
-            let to = (host.clone(), place.port);
-            Server::piped(pipe::Way::open(pipe::find_ssh()?, to, certificate, asks)?)
+            let to = Route::new(host.clone(), place.port);
+            let connector = certificate.map(pinned).transpose()?;
+            Server::piped(pipe::Way::open(pipe::find_ssh()?, to, connector, asks)?)
         }
         #[cfg(unix)]
         Address::Ssh(_) => {
             let folder = started.folder.clone().context("there is no connection of ssh")?;
-            Server::tunnel(folder, certificate)?
+            Server::tunnel(folder, certificate.map(pinned).transpose()?)
         }
         Address::Socket(folder) => Server::socket(folder.clone())?,
         Address::Here(here) => Server::here(here.port, certificate)?,

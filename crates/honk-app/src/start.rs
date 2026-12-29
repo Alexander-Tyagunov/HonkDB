@@ -43,6 +43,8 @@ impl From<&'static str> for Failure {
 pub enum Done {
     /// A database is open. One on another computer has no path, and can have a new name or color.
     Open(Database, PathBuf, Option<Label>),
+    /// The person saved this connection and did not open it.
+    Saved(Place, Label),
     /// The person selected these files.
     Files(Vec<PathBuf>),
 }
@@ -57,6 +59,8 @@ pub struct Start {
     unlock: Option<(Unlock, Choice)>,
     /// The question for a database on another computer.
     pub connect: Option<Box<Connect>>,
+    /// A problem that did not stop the work.
+    pub notice: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -72,10 +76,18 @@ enum Choice {
 }
 
 impl Start {
-    /// Asks for the token of a place again.
+    /// Opens a connection that the app knows.
     pub fn connect_again(place: Place, label: Label) -> Self {
-        let one = Some(PathBuf::from(&place.host));
-        Self { one, connect: Some(Box::new(Connect::again(place, label))), ..Self::default() }
+        Self::connect_with(Connect::again(place, label))
+    }
+
+    /// Shows a connection in its form.
+    pub fn edit(place: Place, label: Label) -> Self {
+        Self::connect_with(Connect::edit(place, label))
+    }
+
+    fn connect_with(connect: Connect) -> Self {
+        Self { connect: Some(Box::new(connect)), ..Self::default() }
     }
 
     /// Shows why a file did not open.
@@ -138,7 +150,7 @@ impl Start {
         // The mascot and the actions stand in the middle of the window as one group.
         const GAP: f32 = 80.0;
         /// The size of the question for a cloud database, with a little space around it.
-        const FORM: eframe::egui::Vec2 = vec2(520.0, 556.0);
+        const FORM: eframe::egui::Vec2 = vec2(520.0, 800.0);
         let left = 300.0;
         let right = (window.width() - left - GAP - 48.0).min(380.0);
         let group = Rect::from_center_size(window.center(), vec2(left + GAP + right, 340.0));
@@ -163,8 +175,12 @@ impl Start {
                 // The form can be higher than a small window.
                 let shown = ScrollArea::vertical().show(ui, |ui| connect.show(ui, programs));
                 match shown.inner {
-                    Some(connect::Answer::Open(cloud, label)) => {
-                        done = Some(Done::Open(Database::Cloud(cloud), PathBuf::new(), label));
+                    Some(connect::Answer::Open(cloud, label, notice)) => {
+                        self.notice = notice;
+                        done = Some(Done::Open(Database::Cloud(*cloud), PathBuf::new(), label));
+                    }
+                    Some(connect::Answer::Save(place, label)) => {
+                        done = Some(Done::Saved(place, label));
                     }
                     Some(connect::Answer::Cancel) => self.connect = None,
                     None => {}
@@ -234,7 +250,7 @@ impl Start {
                     Choice::Connect,
                     icon::CLOUD,
                     "Connect to a cloud database",
-                    "With your key ring, or over SSH with a token",
+                    "With its host, port and token, and SSH if necessary",
                 ),
             ] {
                 if show_choice(ui, icon, name, more, choice == Choice::Open) {

@@ -88,7 +88,9 @@ impl Label {
     /// The file with the labels must have no secret, so a token in the wrong field stops here.
     pub fn check(&self) -> Result<(), &'static str> {
         if is_token(&self.name) {
-            return Err("The name is a token. The app keeps no token, so write another name.");
+            return Err(
+                "The name is a token. Write another name, because the names are in a file.",
+            );
         }
         Ok(())
     }
@@ -228,7 +230,7 @@ impl Labels {
             key != own && kept.as_ref().is_none_or(|kept| kept.contains(&key))
         });
         if !label.is_empty() {
-            labels.push(Labelled { database: known.clone(), label: label.clone() });
+            labels.push(Labelled { database: known.plain(), label: label.clone() });
         }
         if labels.len() > MOST {
             return Err(failed(format!("there is room for {MOST}")));
@@ -251,7 +253,7 @@ mod tests {
     use crate::test_dir::TestDir;
 
     fn cloud(host: &str) -> Known {
-        Known::Cloud(Place { host: host.into(), port: 7600, cert: None, login: None })
+        Known::Cloud(Place { host: host.into(), port: 7600, cert: None, login: None, net: None })
     }
 
     fn label(name: &str) -> Label {

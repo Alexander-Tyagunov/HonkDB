@@ -28,7 +28,10 @@ mod link;
 mod schema;
 mod views;
 
-pub use link::{Connecting, Lost, Place, Token, sentence, shown};
+pub use link::{
+    Connecting, LOCAL, Lost, Net, Place, Proxy, Refused, Secrets, Ssh, Unknown, hex, sentence,
+    shown,
+};
 use link::{Link, until};
 use schema::Schema;
 pub use schema::Written;
@@ -194,10 +197,12 @@ impl Cloud {
         ctx: &Context,
         honk: &Path,
         place: Place,
-        token: &Token,
+        secrets: &Secrets,
+        trust: Option<&str>,
         connecting: &Connecting,
-    ) -> Result<Self, String> {
-        let link = Link::start(ctx, honk, &place, token, connecting)?;
+    ) -> Result<Self, Refused> {
+        let (link, proof) = Link::start(ctx, honk, &place, secrets, trust, connecting)?;
+        let place = place.with_proof(proof);
         let schema = read_schema(&link).map_err(|error| error.to_string())?;
         let state = State {
             schema: Arc::new(schema),

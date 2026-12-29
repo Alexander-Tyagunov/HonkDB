@@ -5,11 +5,12 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use rustls::pki_types::CertificateDer;
+use tokio_rustls::TlsConnector;
 
-use super::host::Host;
 pub use super::options::Questions;
-use super::pipe::{Way, can_ask, find_ssh};
+use super::options::Route;
+pub use super::pipe::find_ssh;
+use super::pipe::{Way, can_ask};
 use crate::console::has_terminal;
 use crate::folder::Folder;
 
@@ -21,14 +22,13 @@ pub struct Tunnel {
 
 impl Tunnel {
     pub fn open(
-        host: Host,
-        port: u16,
-        cert: Option<CertificateDer<'static>>,
+        route: Route,
+        connector: Option<TlsConnector>,
         questions: Questions,
     ) -> Result<Self> {
         let folder = Folder::of_command()?;
         let asks = can_ask(questions, has_terminal());
-        Ok(Self { way: Way::open(find_ssh()?, (host, port), cert, asks)?, folder })
+        Ok(Self { way: Way::open(find_ssh()?, route, connector, asks)?, folder })
     }
 
     pub fn way(&self) -> Arc<Way> {

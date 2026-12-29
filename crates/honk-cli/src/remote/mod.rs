@@ -13,15 +13,17 @@
 //! here or to the server.
 
 pub mod address;
+pub mod asks;
 pub mod client;
 pub mod commands;
 pub mod host;
 pub mod import;
 mod lines;
 pub mod link;
-mod options;
+pub mod options;
 #[cfg(any(windows, test))]
 pub mod pipe;
+mod reach;
 #[cfg(unix)]
 pub mod tunnel;
 #[cfg(windows)]

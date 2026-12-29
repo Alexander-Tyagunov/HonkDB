@@ -25,23 +25,25 @@ struct App {
 }
 
 impl App {
-    fn start(shop: &Shop, more: &[&str]) -> Self {
-        let mut command = shop.command(&[&["app-link", HOST], more].concat());
-        let mut child = command.stdin(Stdio::piped()).spawn().unwrap();
+    fn start(shop: &Shop, role: &str, more: &[&str]) -> Self {
+        let mut app = Self::program(shop, &[&["app-link", HOST], more].concat());
+        let token = text(&fs::read(shop.dir.join(role)).unwrap());
+        app.send(&json!({ "token": token.trim() }), b"");
+        shop.carry(&app.child);
+        app
+    }
+
+    fn program(shop: &Shop, args: &[&str]) -> Self {
+        let mut child = shop.command(args).stdin(Stdio::piped()).spawn().unwrap();
         let (input, output) = (child.stdin.take(), child.stdout.take().unwrap());
         let mut app = Self { child, input, output: BufReader::new(output) };
         assert_eq!(app.next().0["version"], env!("CARGO_PKG_VERSION"));
-        shop.carry(&app.child);
         app
     }
 
     /// With the token of this role.
     fn open(shop: &Shop, role: &str) -> Self {
-        let mut app = Self::start(shop, &[]);
-        assert_eq!(app.next().0["wants"], "token");
-        let token = text(&fs::read(shop.dir.join(role)).unwrap());
-        app.send(&json!({ "token": token.trim() }), b"");
-        app
+        Self::start(shop, role, &[])
     }
 
     fn send(&mut self, head: &Json, body: &[u8]) {
@@ -80,9 +82,13 @@ fn the_app_reads_and_writes_through_its_link() {
     assert_eq!(app.next().0["ready"]["token"]["role"], "write");
     let words = shop.words().join(" ");
     let token = text(&fs::read(shop.dir.join("write")).unwrap());
-    assert!(words.contains("BatchMode=yes") && words.contains("StrictHostKeyChecking=yes"));
+    assert!(
+        words.contains("NumberOfPasswordPrompts=1") && words.contains("StrictHostKeyChecking=ask")
+    );
     assert!(!words.contains(token.trim()));
-    assert_eq!(fs::read_to_string(shop.dir.join("asks")).unwrap(), "never\n");
+    // Each question of `ssh` goes to this program, and never to a terminal or a window.
+    let asks = format!("force{}\n", env!("CARGO_BIN_EXE_honk"));
+    assert_eq!(fs::read_to_string(shop.dir.join("asks")).unwrap(), asks);
     let line = fs::read(format!("/proc/{}/cmdline", app.child.id()));
     assert!(!line.is_ok_and(|line| text(&line).contains(token.trim())));
 
@@ -147,11 +153,9 @@ fn the_link_ends_with_the_app_and_never_asks() {
     app.child.wait().unwrap();
     shop.is_clean();
 
-    // The app goes away while it has the question for the token.
-    let mut app = App::start(&shop, &[]);
-    app.next();
-    app.end();
-    shop.is_clean();
+    // The app goes away before it gives the token.
+    assert!(!App::program(&shop, &["app-link", HOST]).end().0);
+    assert!(!shop.dir.join("words").exists());
 
     let mut app = App::open(&shop, "read");
     app.next();
@@ -162,8 +166,11 @@ fn the_link_ends_with_the_app_and_never_asks() {
     shop.is_clean();
 
     let mut app = App::open(&shop, "admin");
-    let ended = app.next().0["ended"].to_string();
-    assert!(ended.contains("The desktop app cannot use this role"), "{ended}");
+    assert_eq!(
+        app.next().0["ready"]["token"]["role"],
+        "write",
+        "no more rights than the app needs"
+    );
     app.end();
     shop.is_clean();
 
@@ -186,7 +193,7 @@ fn the_link_says_when_nobody_knows_if_a_change_was_saved() {
     // Its answer is good for `info`. For a change, the connection ends before the answer.
     let info = br#"{"token":{"role":"write"}}"#;
     let asked = false_server(&mut shop, "HTTP/1.1 200 OK\r\nContent-Length: 26", info, 1);
-    let mut app = App::start(&shop, &["--token-file", "read"]);
+    let mut app = App::start(&shop, "read", &[]);
     assert_eq!(app.next().0["ready"]["token"]["role"], "write");
     shop.is_silent.store(true, Ordering::SeqCst);
     let before = asked.load(Ordering::SeqCst);
@@ -245,20 +252,15 @@ fn one_password_opens_the_key_ring_for_the_app() {
     assert!(nobody["wrong"].as_str().unwrap().contains("does not have this user"), "{nobody}");
 
     // The link takes the certificate from the key ring. In a window, an admin has the rights of a writer.
-    let mut app = App::start(shop, &["--login", "ada"]);
-    assert_eq!(app.next().0["wants"], "token");
+    let mut app = App::program(shop, &["app-link", HOST, "--login", "ada"]);
     app.send(&json!({ "token": first }), b"");
+    shop.carry(&app.child);
     assert_eq!(app.next().0["ready"]["token"]["role"], "write");
     let (head, _) = app.ask(&json!("query"), br#"{"query":"orders"}"#);
     assert_eq!(head["status"], 200);
     app.end();
     // A server on this computer needs no ssh.
-    let mut command = shop.command(&["app-link", "--login", "bo", "--", &here]);
-    let mut child = command.stdin(Stdio::piped()).spawn().unwrap();
-    let (input, output) = (child.stdin.take(), child.stdout.take().unwrap());
-    let mut app = App { child, input, output: BufReader::new(output) };
-    app.next();
-    assert_eq!(app.next().0["wants"], "token");
+    let mut app = App::program(shop, &["app-link", "--login", "bo", "--", &here]);
     app.send(&json!({ "token": second }), b"");
     assert_eq!(app.next().0["ready"]["token"]["role"], "read");
     assert!(!shop.dir.join("words").exists());
@@ -275,4 +277,42 @@ fn one_password_opens_the_key_ring_for_the_app() {
     let mut rest = String::new();
     assert_eq!(ring.output.read_to_string(&mut rest).unwrap(), 0, "{rest}");
     ring.end();
+}
+
+/// Asks a server directly. Returns the first frame after the token.
+fn direct(shop: &Shop, more: &[&str]) -> Json {
+    let (host, port) = shop.address.rsplit_once(':').unwrap();
+    let to = format!("tcp://{host}");
+    let mut app = App::program(shop, &[&["app-link", &to, "--server-port", port], more].concat());
+    let token = text(&fs::read(shop.dir.join("write")).unwrap());
+    app.send(&json!({ "token": token.trim() }), b"");
+    let head = app.next().0;
+    app.end();
+    assert!(!shop.dir.join("words").exists(), "no ssh");
+    head
+}
+
+#[test]
+fn a_server_without_ssh_needs_a_known_certificate() {
+    let shop = &Secure::with("direct", &[]).shop;
+    let direct = |more: &[&str]| direct(shop, more);
+    let first = direct(&[]);
+    let print = first["unknown"]["server"]["fingerprint"].as_str().unwrap().to_owned();
+    assert_eq!(first["unknown"]["server"]["is_changed"], false, "{first}");
+    let good = direct(&["--known", &print]);
+    assert_eq!((&good["ready"]["token"]["role"], &good["known"]), (&json!("write"), &json!(print)));
+    let changed = direct(&["--known", &"0".repeat(64)]);
+    assert_eq!(changed["unknown"]["server"], json!({"fingerprint": print, "is_changed": true}));
+    let file = direct(&["--server-cert", "cert"]);
+    assert_eq!(file["ready"]["token"]["role"], "write", "{file}");
+}
+
+#[test]
+fn a_server_without_encryption_is_only_good_at_this_computer() {
+    let shop = Shop::new("plain", &[]);
+    let good = direct(&shop, &[]);
+    assert_eq!((&good["ready"]["token"]["role"], &good["known"]), (&json!("write"), &Json::Null));
+    // It had a certificate before, so this can be another program.
+    let bad = direct(&shop, &["--known", &"0".repeat(64)]);
+    assert!(bad["ended"].as_str().unwrap().contains("has none now"), "{bad}");
 }
