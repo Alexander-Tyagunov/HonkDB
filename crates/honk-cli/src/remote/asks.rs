@@ -216,10 +216,41 @@ fn ask(folder: &Path, question: &OsString) -> Result<()> {
         anyhow::Ok(answer)
     })?;
     ensure!(!answer.is_empty(), "there is no answer");
-    let mut out = io::stdout().lock();
-    out.write_all(&answer)?;
+    print(&answer, io::stdout().lock())
+}
+
+/// The bytes that `ssh` reads at most. It takes the first line, and does not look at the rest.
+#[cfg(any(windows, test))]
+const READS: usize = 1023;
+
+/// `ssh.exe` reads until this program ends, or until it has [`READS`] bytes, and then asks Windows how the program
+/// ended. When the end comes during the read, `ssh.exe` can lose this result, and it sends an empty password. So it
+/// gets all bytes that it reads, and this program ends a moment later.
+#[cfg(windows)]
+fn print(answer: &[u8], mut out: impl Write) -> Result<()> {
+    out.write_all(&full(answer))?;
+    out.flush()?;
+    std::thread::sleep(Duration::from_millis(100));
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn print(answer: &[u8], mut out: impl Write) -> Result<()> {
+    out.write_all(answer)?;
     out.write_all(b"\n")?;
     Ok(out.flush()?)
+}
+
+/// The answer in a line, and empty lines up to [`READS`].
+#[cfg(any(windows, test))]
+fn full(answer: &[u8]) -> Zeroizing<Vec<u8>> {
+    let mut all = Zeroizing::new(Vec::with_capacity(READS.max(answer.len() + 1)));
+    all.extend_from_slice(answer);
+    all.push(b'\n');
+    if all.len() < READS {
+        all.resize(READS, b'\n');
+    }
+    all
 }
 
 async fn read(stream: &mut (impl AsyncRead + Unpin)) -> Result<String> {
@@ -252,6 +283,16 @@ mod tests {
             has_key,
             names,
             trusted: trusted.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn ssh_on_windows_gets_one_line_and_all_bytes_that_it_reads() {
+        for length in [0, 1, 1021, 1022, 1023, 5000] {
+            let answer = vec![b'x'; length];
+            let all = full(&answer);
+            assert_eq!(all.len(), READS.max(length + 1));
+            assert_eq!(all.split(|byte| *byte == b'\n').next(), Some(&answer[..]));
         }
     }
 
