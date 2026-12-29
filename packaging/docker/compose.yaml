@@ -6,7 +6,7 @@
 #   docker compose exec -T honk honk user add /data/main.honk app --role write
 services:
   honk:
-    image: ghcr.io/alexander-tyagunov/honkdb:0.4.0
+    image: ghcr.io/alexander-tyagunov/honkdb:0.4.1
     # Keep 127.0.0.1 here. The server has no TLS, and without this address other computers can reach the port.
     ports:
       - "127.0.0.1:7600:7600"

@@ -1,16 +1,14 @@
-# Makes the Docker image from the files of the public release, and tests it. It starts only by hand.
+# Makes the Docker image from the files of the public release, tests it, and sends it to the registry of GitHub.
 #
-# With "publish", the second job makes the same image again for both platforms and sends it to the registry of
-# GitHub, with the token of the run. It waits for a yes in the environment "release".
+# It starts only when a merge into main changes packaging/docker/release.sha256. That file has the version and the
+# checksums of the last public release, so one release gives one run. A pull request starts nothing, and a merge
+# with "[skip ci]" in its message starts nothing too. The yes of the owner to the merge is the yes to the image.
 name: Docker image
 
 on:
-  workflow_dispatch:
-    inputs:
-      publish:
-        description: Publish the image
-        type: boolean
-        default: false
+  push:
+    branches: [main]
+    paths: [packaging/docker/release.sha256]
 
 permissions:
   contents: read
@@ -39,21 +37,13 @@ jobs:
           packaging/docker/test.sh honkdb:test
 
   publish:
-    if: inputs.publish && github.ref == 'refs/heads/main'
     needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    environment: release
     permissions:
       contents: read
       packages: write
     steps:
-      # GitHub makes a missing environment without any protection. The owner sets this variable
-      # in the environment, after its reviewer and its branch.
-      - name: Stop when the environment is not ready
-        env:
-          READY: ${{ vars.RELEASE_READY }}
-        run: test "$READY" = yes
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -61,6 +51,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: packaging/docker/load-release.sh "$RUNNER_TEMP/release"
+      # Everybody can read the image, so this needs no sign-in. A new image never takes the number of a public one.
+      - name: Stop when this version is public already
+        run: |
+          version=$(sed -n 's/^# version: //p' packaging/docker/release.sha256)
+          image=ghcr.io/alexander-tyagunov/honkdb:$version
+          if answer=$(docker buildx imagetools inspect "$image" 2>&1); then
+            echo "error: $version is public already" >&2
+            exit 1
+          fi
+          echo "$answer"
+          # Any other error says nothing about the image, so the run stops then too.
+          case $answer in *"$image: not found"*) ;; *) exit 1 ;; esac
       # The builder of Docker itself cannot make one image for two platforms.
       - name: Start a builder
         run: docker buildx create --use --driver docker-container --driver-opt "image=$BUILDKIT"
@@ -74,3 +76,6 @@ jobs:
           packaging/docker/build.sh "$RUNNER_TEMP/release" --platform linux/amd64,linux/arm64 \
             -t ghcr.io/alexander-tyagunov/honkdb:latest --output type=registry,rewrite-timestamp=true
           docker logout ghcr.io
+      # copy-to-hub.sh needs this digest.
+      - name: Show the digest
+        run: docker buildx imagetools inspect ghcr.io/alexander-tyagunov/honkdb:latest

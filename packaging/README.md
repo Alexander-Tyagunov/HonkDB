@@ -95,8 +95,9 @@ own build. `docker/start.rs` is the first program in the container. It is there 
 kill, a new container with the old volume, a second server, no TLS without the option for it, a folder without rights, and three starts at the same time with one
 empty volume. `scripts/check-all.sh image` runs it with an image from the source.
 
-`docker/load-release.sh` loads the files of the public release, to make and test the image from them. The workflows **Docker image** and **Release files**
-on GitHub are switched off, and no test needs them.
+`docker/load-release.sh` loads the files of the public release, to make and test the image from them. The workflow **Docker image** does this on
+GitHub after a merge into `main` that changes `docker/release.sha256`, and then publishes the image. Nothing else starts it. The workflow **Release files** is
+switched off, and no test needs it.
 
 ## Tests of the setup for a cloud
 

@@ -68,7 +68,7 @@ file system that it cannot change, no capabilities, and at most 1 GB of memory. 
 ```yaml
 services:
   honk:
-    image: ghcr.io/alexander-tyagunov/honkdb:0.4.0
+    image: ghcr.io/alexander-tyagunov/honkdb:0.4.1
     ports:
       - "127.0.0.1:7600:7600"
     volumes:
@@ -142,7 +142,7 @@ desktop app can open the copy. They cannot open the database in the container.
 | `docker volume rm honk` | **deletes the database and its tokens for ever** |
 
 For a new version, run `docker pull ghcr.io/alexander-tyagunov/honkdb`, remove the container and start it again. In a project, write the number of the version, such as
-`ghcr.io/alexander-tyagunov/honkdb:0.4.0`, so that an update comes only when you want it.
+`ghcr.io/alexander-tyagunov/honkdb:0.4.1`, so that an update comes only when you want it.
 
 ## What to know
 
