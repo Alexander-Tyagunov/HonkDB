@@ -11,7 +11,7 @@ The client has its own repository, [honkdb-python](https://github.com/Alexander-
 examples.
 
 The client needs a server that has version 1 of the [API](../api/README.md) and sends the header
-`Honk-Request-Check` back. Use HonkDB 0.4.0 or later. The tests of the client ran with 0.4.0.
+`Honk-Request-Check` back. Use HonkDB 0.4.0 or later. The tests of the client ran with 0.4.1.
 
 ## Python version
 
