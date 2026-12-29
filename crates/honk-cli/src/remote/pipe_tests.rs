@@ -21,7 +21,8 @@ exec 3<>"/dev/tcp/${2/:/\/}" || exit 255
 cat <&3 & reader=$!
 cat <&0 >&3 & writer=$!
 trap 'kill $reader $writer; exit 255' TERM
-wait -n
+# Bash of macOS has no `wait -n`.
+while kill -0 $reader && kill -0 $writer; do sleep 0.02; done 2>/dev/null
 kill $reader $writer 2>/dev/null
 exit 0
 "#;
@@ -74,9 +75,12 @@ fn started(dir: &Path) -> Vec<u32> {
     text.lines().map(|line| line.parse().unwrap()).collect()
 }
 
+/// macOS has no `/proc`. A process that ended and waits for its parent has the state `Z`.
 fn is_running(process: u32) -> bool {
-    let state = fs::read_to_string(format!("/proc/{process}/stat")).unwrap_or_default();
-    state.rsplit(')').next().is_some_and(|rest| !rest.trim().is_empty() && !rest.starts_with(" Z"))
+    let process = process.to_string();
+    let state = std::process::Command::new("ps").args(["-o", "stat=", "-p", &process]).output();
+    let state = String::from_utf8(state.unwrap().stdout).unwrap();
+    !state.trim().is_empty() && !state.trim().starts_with('Z')
 }
 
 fn wait_until(mut is_there: impl FnMut() -> bool) {
@@ -108,6 +112,7 @@ fn each_connection_has_its_own_ssh_which_ends_with_it() {
         // The first one is there already.
         let mut first = way.connect().await.unwrap();
         assert_eq!(started(&dir).len(), 1);
+        assert!(is_running(started(&dir)[0]));
         assert!(ask(&mut first, "/one").await.ends_with("/one"));
         assert!(ask(&mut first, "/two").await.ends_with("/two"));
         let mut second = Server::piped(Arc::clone(&way)).connect().await.unwrap();
