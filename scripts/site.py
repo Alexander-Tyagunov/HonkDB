@@ -133,7 +133,7 @@ HASHES = {
     "pages/footer.html": "c635cca760185bb71eb3066c0b6bb5120e600d8ee8de24ecdb74fdcb58b0cbb5",
     "pages/sdk.html": "dc798800cae0559525ac7aa4a29d5195b75bc30b17ccbc34c0417d852af3cbf7",
     "pages/status.html": "a5188163af996b6a96d4d1c241e47c6c4753d659d74bcf7a470142cb5afbfc9f",
-    "pages/tools.html": "1af2a9fbc27b4bbf0a083c6e4cd381c29b2b06fb86342ab42723ea087159387b",
+    "pages/tools.html": "35157edeafb7c12767afa4aac1dd6e40d035859eefdca6dfa066337bb4b552e1",
     "scene.js": "d21076b12cb0598409e315b0ac42735f0c2c652aa297c646276c9e1c5d3faabb",
     "style.css": "1184f17b0367ef5807371b682752b655d4ef3e796314dd5fc666ad0b7fee7444",
     "theme.js": "0c9b8f35c61d9e9cc1bbe01acfff11b85684e8ecdd53af0b65b55bead91a725b",
