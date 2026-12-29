@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/honk-store", "crates/honk-core", "crates/honk-import", "crates/honk-content", "crates/honk-plot", "crates/honk-meaning", "crates/honk-views", "crates/honk-docs", "crates/honk-cli", "crates/honk-app"]
+members = ["crates/honk-store", "crates/honk-core", "crates/honk-import", "crates/honk-content", "crates/honk-plot", "crates/honk-meaning", "crates/honk-views", "crates/honk-docs", "crates/honk-limit", "crates/honk-connections", "crates/honk-cli", "crates/honk-app"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -12,10 +12,12 @@ repository = "https://github.com/Alexander-Tyagunov/HonkDB"
 [workspace.dependencies]
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 honk-store = { path = "crates/honk-store" }
+honk-connections = { path = "crates/honk-connections" }
 honk-core = { path = "crates/honk-core" }
 honk-import = { path = "crates/honk-import" }
 honk-content = { path = "crates/honk-content" }
 honk-docs = { path = "crates/honk-docs" }
+honk-limit = { path = "crates/honk-limit" }
 honk-meaning = { path = "crates/honk-meaning" }
 honk-plot = { path = "crates/honk-plot" }
 honk-views = { path = "crates/honk-views" }
@@ -27,7 +29,9 @@ cfb = "0.17"
 clap = { version = "4", features = ["derive"] }
 csv = "1"
 encoding_rs = "0.8.44"
-eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "wgpu", "wayland", "x11"] }
+# Without `clipboard`, copy and paste silently end at the window of the app. `links` is off, because the app opens a link
+# itself.
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "wgpu", "wayland", "x11"] }
 egui_extras = "0.38"
 egui-phosphor = "0.15"
 egui_kittest = { version = "0.38", features = ["eframe", "wgpu"] }
@@ -50,6 +54,11 @@ serde = { version = "1", features = ["derive"] }
 # Without `float_roundtrip`, a float can come back with another last digit.
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 thiserror = "2"
+# The public authorities for the certificate of a server. Older versions have an authority that is not safe any more.
+webpki-roots = "1.0.12"
+windows-native-keyring-store = { version = "1.1", default-features = false }
+keyring-core = "1.1"
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy"] }
 zeroize = "1"
 zip = { version = "9.1", default-features = false, features = ["deflate"] }
 tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }

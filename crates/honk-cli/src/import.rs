@@ -10,11 +10,9 @@ use honk_import::{
     Imported, Link, Otherwise, Recipe, Source, Step, TabRecipe, column_name, read_tabs, suggest,
 };
 
-#[cfg(unix)]
 use crate::remote;
 use crate::remote::RemoteArgs;
 use crate::target::Target;
-#[cfg(unix)]
 use crate::web::upstream::Call;
 use crate::{field, term};
 
@@ -25,7 +23,7 @@ use crate::{field, term};
 /// recipe, change it, and import with --recipe.
 #[derive(clap::Args)]
 pub struct Args {
-    /// The file of the database, or the address of a server, <ssh://HOST> or <http://127.0.0.1:7600>
+    /// The file of the database, or the address of a server: saved:NAME, <ssh://HOST> or <http://127.0.0.1:7600>
     pub db: PathBuf,
     /// A .xlsx, .xlsm, .xls, .csv, .tsv, .json or .jsonl file
     file: PathBuf,
@@ -82,14 +80,12 @@ pub fn run(args: &Args) -> Result<()> {
     let file = args.file.display();
     let tabs = read_tabs(&args.file).with_context(|| format!("cannot read {file}"))?;
     let mut target = Target::open(&args.db, &args.remote, crate::open)?;
-    #[cfg(unix)]
     let schema = match &mut target {
         Target::File(_) => None,
         Target::Remote(client) => Some(remote::import::schema(client)?),
     };
     let catalog = match &target {
         Target::File(db) => db.read()?.catalog().clone(),
-        #[cfg(unix)]
         Target::Remote(_) => schema.as_ref().context("there is no schema")?.catalog()?,
     };
     let mut out = term::out();
@@ -124,7 +120,6 @@ pub fn run(args: &Args) -> Result<()> {
             print(&recipe.run(db, tables, |_| true)?, &mut out)?;
             if is_new { crate::describe::text(&db.read()?, true)? } else { String::new() }
         }
-        #[cfg(unix)]
         Target::Remote(client) => {
             let schema = schema.context("there is no schema")?;
             remote::import::run(client, &schema, &recipe, &tabs, args.roles_can_use)?;

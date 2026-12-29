@@ -6,6 +6,7 @@
 //! | `unix:DIR` | on this computer, at the socket that `honk serve --socket DIR` makes |
 //! | `http://127.0.0.1:PORT` | on this computer, without TLS |
 //! | `https://127.0.0.1:PORT` | on this computer, with TLS and one exact certificate |
+//! | `saved:NAME` | a connection that the person saved, see [`super::saved`] |
 //!
 //! `https://NAME@127.0.0.1:PORT` also selects the user in the key ring. The name never goes to the server.
 //!
@@ -24,6 +25,7 @@ use crate::users;
 const UNIX: &str = "unix:";
 const HTTP: &str = "http://";
 const HTTPS: &str = "https://";
+pub const SAVED: &str = "saved:";
 
 pub const NO_PROOF: &str = "nobody can sign in over http://, because nothing proves the server. Use \
                             https:// or unix:DIR";
@@ -34,6 +36,8 @@ pub enum Address {
     /// The folder with the socket.
     Socket(PathBuf),
     Here(Here),
+    /// The name of a saved connection.
+    Saved(String),
 }
 
 /// A port of this computer.
@@ -45,7 +49,7 @@ pub struct Here {
 
 /// Also for an address with an error, which must not become the name of a file.
 pub fn is_remote(db: &Path) -> bool {
-    host::is_ssh(db) || [UNIX, HTTP, HTTPS].iter().any(|scheme| starts_with(db, scheme))
+    host::is_ssh(db) || [UNIX, HTTP, HTTPS, SAVED].iter().any(|scheme| starts_with(db, scheme))
 }
 
 impl Address {
@@ -62,6 +66,12 @@ impl Address {
                 bail!("write unix:DIR, with the folder of honk serve --socket DIR");
             }
             return Ok(Some((Self::Socket(folder.into()), None)));
+        }
+        if starts_with(db, SAVED) {
+            let name = db.to_str().and_then(|text| text.get(SAVED.len()..));
+            let name = name.map(str::trim).filter(|name| !name.is_empty());
+            let name = name.context("write saved:NAME, with a name from honk connection list")?;
+            return Ok(Some((Self::Saved(name.to_owned()), None)));
         }
         let has_tls = starts_with(db, HTTPS);
         if !has_tls && !starts_with(db, HTTP) {
@@ -110,6 +120,7 @@ impl Address {
             Self::Ssh(host) => host.to_string(),
             Self::Socket(folder) => folder.display().to_string(),
             Self::Here(here) => format!("127.0.0.1:{}", here.port),
+            Self::Saved(name) => name.clone(),
         }
     }
 }
@@ -123,6 +134,7 @@ impl fmt::Display for Address {
             Self::Here(Here { port, has_tls }) => {
                 write!(f, "{}127.0.0.1:{port}", if *has_tls { HTTPS } else { HTTP })
             }
+            Self::Saved(name) => write!(f, "{SAVED}{name}"),
         }
     }
 }
@@ -142,6 +154,7 @@ mod tests {
             ("ssh://anna@db:22", "ssh://anna@db:22"),
             ("unix:/run/shop", "unix:/run/shop"),
             ("Unix:run", "unix:run"),
+            ("saved:my website", "saved:my website"),
         ] {
             let (address, login) = Address::read(Path::new(text)).unwrap().unwrap();
             assert_eq!((address.to_string().as_str(), login), (same, None), "{text}");

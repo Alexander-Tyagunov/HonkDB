@@ -190,10 +190,10 @@ which of the last 20 versions have the page, and looks at fewer versions when th
 | `content.list.json` | The version, the pages and all files with their SHA-256. It is written last |
 
 - A second run writes only files that are different, and removes files of deleted pages. It never changes or removes a file that it did not write. When such a file has the name of a page, the command stops.
-- It follows no link in the folder.
+- It follows no link in the folder. On Windows, use a folder that only people you trust can change: there, another program could put a link in it while the command runs.
 - All new files are in the folder `.honk-new` until the site is complete, so an error leaves the old site as it was. After a power cut, run the command again.
 - With more than 1,000 MB, the command stops. `--max-size` changes this.
-- It works on macOS and Linux, with a file or a [server](server.md#use-it-from-your-computer-over-ssh). For a server, use a token that can only read what is published, see [Rights](#rights).
+- It works with a file or a [server](server.md#use-it-from-your-computer-over-ssh). For a server, use a token that can only read what is published, see [Rights](#rights).
 
 The command does not upload the folder. Use the program of your host for this.
 

@@ -227,7 +227,7 @@ impl RecordPanel {
             self.error = Some(NOT_COMPARED.into());
             return;
         }
-        ui.label(format!("Delete this record from the database on {}?", cloud.place().host));
+        ui.label(format!("Delete this record from the database on {}?", cloud.place().computer()));
         if schema.fields.iter().any(|field| field.ty == Type::Json) {
             let text =
                 "The server does not compare the fields with JSON. Somebody can have changed them.";
@@ -258,7 +258,7 @@ impl RecordPanel {
         schema: &Collection,
         answer: &mut PanelAnswer,
     ) {
-        let host = &cloud.place().host;
+        let host = cloud.place().computer();
         if self.sending.is_some() {
             ui.spinner();
             ui.label(format!("Waiting for {host}"));

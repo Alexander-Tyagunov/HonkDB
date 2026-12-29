@@ -312,6 +312,11 @@ you can read the section and compare. `--json` prints what the agent gets.
 | `honk login certificate ADDRESS --server-cert FILE` | uses the new certificate of a server |
 | `honk login renew` | makes new keys at all databases of the key ring. The old ones stop |
 | `honk login password` | changes the password of the key ring, and makes new keys |
+| `honk connection add NAME` | connects to a server one time and [saves the connection](server.md#save-a-connection), with its token. The desktop app and the web interface show it too |
+| `honk connection list` | shows the saved connections, and [where each database is](server.md#where-a-database-is). With `--json`, one JSON object for each |
+| `honk connection open NAME` | opens one, as `honk shell saved:NAME` does. `saved:NAME` works in each command that takes `ssh://HOST` |
+| `honk connection remove NAME` | removes one from the list, with its token. The database keeps its data |
+| `honk web-view` | opens the start page with your [saved connections](web.md#your-saved-connections) in the browser |
 | `honk web-view DB` | opens the Web view of a database, in the browser of this computer, without a server and an account. No other program can use the database until you stop it with Ctrl-C |
 | `honk web-view DB DB ...` | opens [several databases](web.md#open-several-databases), each in its own page, with one sign-in for all |
 | `honk web-view ssh://HOST` | opens the database of a server on [another computer](web.md#open-a-database-on-another-computer) in the browser of this one. After `honk login add`, the browser asks for the password of your key ring and not for a token. `unix:DIR` and `https://127.0.0.1:7600` work then too |
@@ -330,7 +335,7 @@ you can read the section and compare. `--json` prints what the agent gets.
 With `--allow-writes`, the agent of `honk mcp` can also add, change and delete records. `--role` and `--user` work as
 in `query`.
 
-`honk web` works on macOS and Linux. `--listen 127.0.0.1:PORT` selects another port, and `--tls-cert` with `--tls-key`
+`--listen 127.0.0.1:PORT` selects another port, and `--tls-cert` with `--tls-key`
 turns TLS on for the browser. Do not use it without `--tls-cert` on a computer that other people use. `web-account add`
 takes `--role`, `--days`, and `--from FILE` for a password in a file. [The web app](web.md) describes all of this.
 

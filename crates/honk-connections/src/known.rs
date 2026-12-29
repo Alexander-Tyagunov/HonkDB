@@ -1,47 +1,109 @@
 //! The list of the databases that the app knows, so that it can show them again after its next start.
 //!
-//! The file has only their places. A password, a token or the path of a file with one is never in it.
+//! The file has only their places. A password, a token or the path of a file with one is never in it. The names and
+//! colors that the person gives are in another file, see [`crate::label`].
 
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use eframe::egui::ThemePreference;
 use serde::{Deserialize, Serialize};
 
-use crate::cloud::Place;
-use crate::connect::is_address;
+use crate::label::Labels;
+use crate::place::{Place, Proxy, is_address, is_proxy};
 
 const MOST_BYTES: u64 = 1 << 20;
-const THEMES: [(&str, ThemePreference); 3] = [
-    ("system", ThemePreference::System),
-    ("light", ThemePreference::Light),
-    ("dark", ThemePreference::Dark),
-];
-const MOST: usize = 500;
+/// The most databases of the list.
+pub const MOST: usize = 500;
 const LOCK_TIME: Duration = Duration::from_secs(2);
 
 /// Where a database is.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Known {
+    /// A file on this computer.
     File(PathBuf),
+    /// A server.
     Cloud(Place),
 }
 
 impl Known {
     /// A file under another path, for example through a link, is the same one.
     pub fn is_same(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::File(a), Self::File(b)) => a == b || real(a) == real(b),
-            (Self::Cloud(a), Self::Cloud(b)) => {
-                a.host == b.host && a.port == b.port && a.login == b.login
+        self.key() == other.key()
+    }
+
+    /// Two places of one database have the same key, and no others have it.
+    pub fn key(&self) -> Key {
+        match self {
+            Self::File(path) => Key::File(real(path)),
+            Self::Cloud(place) => {
+                let (ssh, _, to) = place.way();
+                let (ssh, login) = (ssh.map(str::to_owned), place.login.clone());
+                let proxy = place.proxy().cloned();
+                Key::Cloud { ssh, proxy, to: to.to_owned(), port: place.port, login }
             }
-            _ => false,
         }
     }
+
+    /// Whether nothing in it can mean something else to `ssh` or to the system.
+    pub fn is_possible(&self) -> bool {
+        match self {
+            Self::File(path) => path.is_absolute(),
+            Self::Cloud(place) => {
+                let (ssh, key, to) = place.way();
+                let is_proof = |text: &str| {
+                    text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+                };
+                (place.is_here() || is_address(to))
+                    && ssh.is_none_or(is_address)
+                    && key.is_none_or(Path::is_absolute)
+                    && place.proof().is_none_or(is_proof)
+                    && place.proxy().is_none_or(is_proxy)
+                    && place.port > 0
+            }
+        }
+    }
+
+    /// What version 0.4.0 can read, when it can know this database.
+    fn old(&self) -> Option<Self> {
+        match self {
+            Self::File(_) => Some(self.clone()),
+            Self::Cloud(place) => place.old().map(Self::Cloud),
+        }
+    }
+
+    fn is_new(&self) -> bool {
+        matches!(self, Self::Cloud(place) if place.net.is_some())
+    }
+
+    /// In the form of version 0.4.0 when there is one. It is the same database.
+    pub fn plain(&self) -> Self {
+        self.old().unwrap_or_else(|| self.clone())
+    }
+}
+
+/// What tells databases apart.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub enum Key {
+    /// The path without links.
+    File(PathBuf),
+    /// A server.
+    Cloud {
+        /// The computer of `ssh`.
+        ssh: Option<String>,
+        /// The tunnel to it. A name can mean another computer behind another tunnel.
+        proxy: Option<Proxy>,
+        /// The computer of the server, as the one of `ssh` sees it.
+        to: String,
+        /// The port of the server.
+        port: u16,
+        /// The user in the key ring.
+        login: Option<String>,
+    },
 }
 
 /// The path without links. A file that is not there keeps its path.
@@ -49,8 +111,26 @@ fn real(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
 }
 
+/// The folder of this person for the files of the app.
+pub fn folder() -> Option<PathBuf> {
+    let var = |name| std::env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());
+    let folder = if cfg!(target_os = "macos") {
+        var("HOME").map(|home| home.join("Library/Application Support"))
+    } else if cfg!(windows) {
+        var("APPDATA")
+    } else {
+        var("XDG_CONFIG_HOME").or_else(|| Some(var("HOME")?.join(".config")))
+    };
+    folder.map(|folder| folder.join("HonkDB"))
+}
+
 /// The file with the list. Without a path, the app keeps no list.
-#[derive(Default)]
+///
+/// Version 0.4.0 refuses a list with a field that it does not know. So what it cannot know is in a second file,
+/// `connections.json`: a connection without `ssh` or with a key file, and the certificate that a server had. A
+/// connection that 0.4.0 can open is in both files, and it counts only while it is in the first one, because 0.4.0
+/// removes it only there.
+#[derive(Clone, Default)]
 pub struct List(Option<PathBuf>);
 
 #[derive(Default, Serialize, Deserialize)]
@@ -62,56 +142,54 @@ struct Content {
 impl List {
     /// The list of this person.
     pub fn of_user() -> Self {
-        let var =
-            |name| std::env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());
-        let folder = if cfg!(target_os = "macos") {
-            var("HOME").map(|home| home.join("Library/Application Support"))
-        } else if cfg!(windows) {
-            var("APPDATA")
-        } else {
-            var("XDG_CONFIG_HOME").or_else(|| Some(var("HOME")?.join(".config")))
-        };
-        Self(folder.map(|folder| folder.join("HonkDB").join("databases.json")))
+        Self(folder().map(|folder| folder.join("databases.json")))
     }
 
-    #[cfg(test)]
+    /// A list in another file.
     pub fn at(path: PathBuf) -> Self {
         Self(Some(path))
     }
 
+    /// All databases, in the order of the first time.
     pub fn read(&self) -> Result<Vec<Known>, String> {
         let Some(path) = &self.0 else { return Ok(Vec::new()) };
-        read(path).map(|content| content.databases).map_err(|error| {
-            format!(
-                "The app cannot read its list of databases: {error}. The databases are not \
-                 damaged. Delete {} to start a new list.",
-                path.display()
-            )
-        })
+        let read = |path: &Path| {
+            read(path).map(|content| content.databases).map_err(|error| {
+                format!(
+                    "The app cannot read its list of databases: {error}. The databases are not \
+                     damaged. Delete {} to start a new list.",
+                    path.display()
+                )
+            })
+        };
+        let mut all = read(path)?;
+        let mut more: HashMap<Key, Known> =
+            read(&more_of(path))?.into_iter().map(|one| (one.key(), one)).collect();
+        for one in &mut all {
+            if let Some(more) = more.remove(&one.key()) {
+                *one = more;
+            }
+        }
+        let mut more: Vec<_> = more.into_values().filter(|one| one.old().is_none()).collect();
+        more.sort_by_key(|one| match one {
+            Known::Cloud(place) => place.shown(),
+            Known::File(_) => String::new(),
+        });
+        all.append(&mut more);
+        Ok(all)
     }
 
-    /// The theme that the person selected. Without a choice, it is the one of the system.
-    pub fn theme(&self) -> ThemePreference {
-        let mut name = String::new();
-        let read = |path: &Path| fs::File::open(path)?.take(16).read_to_string(&mut name);
-        // Nothing depends on this file, so a damaged one is the same as no choice.
-        let _ = self.theme_file().as_deref().map(read);
-        let theme = THEMES.iter().find(|(one, _)| *one == name.trim());
-        theme.map_or(ThemePreference::System, |(_, theme)| *theme)
+    /// The names and colors of the databases.
+    pub fn labels(&self) -> Labels {
+        Labels(self.0.as_ref().map(|path| path.with_file_name("labels.json")))
     }
 
-    pub fn save_theme(&self, theme: ThemePreference) -> Result<(), String> {
-        let Some(path) = self.theme_file() else { return Ok(()) };
-        let name = THEMES.iter().find(|(_, one)| *one == theme).map_or("system", |(name, _)| name);
-        lock(&path)
-            .and_then(|_lock| write(&path, name.as_bytes()))
-            .map_err(|error| format!("The app cannot save the theme: {error}."))
+    /// Another file of the app, next to the list.
+    pub fn beside(&self, name: &str) -> Option<PathBuf> {
+        Some(self.0.as_ref()?.with_file_name(name))
     }
 
-    fn theme_file(&self) -> Option<PathBuf> {
-        Some(self.0.as_ref()?.with_file_name("theme.txt"))
-    }
-
+    /// Adds a database, or replaces its place.
     pub fn add(&self, known: &Known) -> Result<(), String> {
         self.change(|all| match all.iter_mut().find(|one| one.is_same(known)) {
             Some(one) => *one = known.clone(),
@@ -119,6 +197,7 @@ impl List {
         })
     }
 
+    /// Takes a database out of the list. Its data stays.
     pub fn remove(&self, known: &Known) -> Result<(), String> {
         self.change(|all| all.retain(|one| !one.is_same(known)))
     }
@@ -135,17 +214,39 @@ impl List {
         if databases.len() > MOST {
             return Err(format!("The list of databases is full: it has room for {MOST}."));
         }
-        serde_json::to_vec_pretty(&Content { databases })
-            .map_err(|error| error.to_string())
-            .and_then(|text| write(path, &text))
-            .map_err(|error| format!("The app cannot save its list of databases: {error}."))
+        let save = |path: &Path, databases| {
+            serde_json::to_vec_pretty(&Content { databases })
+                .map_err(|error| error.to_string())
+                .and_then(|text| write(path, &text))
+                .map_err(|error| format!("The app cannot save its list of databases: {error}."))
+        };
+        let more: Vec<_> = databases.iter().filter(|one| one.is_new()).cloned().collect();
+        let more_path = more_of(path);
+        if !more.is_empty() || more_path.exists() {
+            save(&more_path, more)?;
+        }
+        save(path, databases.iter().filter_map(Known::old).collect())
     }
 }
 
+fn more_of(path: &Path) -> PathBuf {
+    path.with_file_name("connections.json")
+}
+
 fn read(path: &Path) -> Result<Content, String> {
+    let Some(text) = read_text(path)? else { return Ok(Content::default()) };
+    let content: Content = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+    if content.databases.len() > MOST || !content.databases.iter().all(Known::is_possible) {
+        return Err("it has a place that is not possible".into());
+    }
+    Ok(content)
+}
+
+/// The text of a file of the app. `None` when there is no file.
+pub fn read_text(path: &Path) -> Result<Option<String>, String> {
     let file = match fs::File::open(path) {
         Ok(file) => file,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Content::default()),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.to_string()),
     };
     let mut text = String::new();
@@ -153,19 +254,11 @@ fn read(path: &Path) -> Result<Content, String> {
     if text.len() as u64 > MOST_BYTES {
         return Err("it is too large".into());
     }
-    let content: Content = serde_json::from_str(&text).map_err(|error| error.to_string())?;
-    let is_good = |known: &Known| match known {
-        Known::File(path) => path.is_absolute(),
-        Known::Cloud(place) => (place.is_here() || is_address(&place.host)) && place.port > 0,
-    };
-    if content.databases.len() > MOST || !content.databases.iter().all(is_good) {
-        return Err("it has a place that is not possible".into());
-    }
-    Ok(content)
+    Ok(Some(text))
 }
 
 /// Only one program at a time has this lock. The system gives it back also after a crash.
-fn lock(path: &Path) -> Result<fs::File, String> {
+pub fn lock(path: &Path) -> Result<fs::File, String> {
     let open = || {
         fs::create_dir_all(path.parent().unwrap_or(path))?;
         let mut options = private();
@@ -195,7 +288,11 @@ fn private() -> OpenOptions {
 }
 
 /// Writes a new file and puts it in the place of the old one, so that no half file is left.
-fn write(path: &Path, text: &[u8]) -> Result<(), String> {
+pub fn write(path: &Path, text: &[u8]) -> Result<(), String> {
+    // The next read would refuse it.
+    if text.len() as u64 > MOST_BYTES {
+        return Err("it is too large".into());
+    }
     let part = path.with_extension("part");
     let save = || {
         let mut file = private().write(true).create(true).truncate(true).open(&part)?;
@@ -215,22 +312,6 @@ mod tests {
 
     use super::*;
     use crate::test_dir::TestDir;
-
-    #[test]
-    fn a_damaged_theme_is_the_one_of_the_system() {
-        let dir = TestDir::new("app-known-theme");
-        let list = List::at(dir.join("app/databases.json"));
-        assert_eq!(list.theme(), ThemePreference::System);
-        for (name, theme) in THEMES {
-            list.save_theme(theme).unwrap();
-            assert_eq!(list.theme(), theme, "{name}");
-        }
-        for bad in [&b"dark dark dark dark"[..], b"blue", b"\xff\xfe", b""] {
-            fs::write(dir.join("app/theme.txt"), bad).unwrap();
-            assert_eq!(list.theme(), ThemePreference::System, "{bad:?}");
-        }
-        assert!(list.read().unwrap().is_empty());
-    }
 
     #[test]
     fn changes_at_the_same_time_are_all_in_the_list() {

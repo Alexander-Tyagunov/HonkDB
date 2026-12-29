@@ -12,7 +12,6 @@
 
 use std::convert::Infallible;
 use std::net::{SocketAddr, TcpListener as StdListener};
-use std::os::fd::AsFd;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,6 +31,7 @@ use tokio::net::TcpListener;
 use tokio::task::JoinSet;
 
 use super::share::{Place, Shares};
+#[cfg(unix)]
 use super::stream::Stream;
 use crate::log;
 use crate::serve::tls::Tls;
@@ -104,8 +104,13 @@ fn serve(args: &Args) -> Result<()> {
         _ => None,
     };
     let listener = if args.socket_from_system {
-        let input = std::io::stdin().as_fd().try_clone_to_owned()?;
-        StdListener::from(input)
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsFd;
+            StdListener::from(std::io::stdin().as_fd().try_clone_to_owned()?)
+        }
+        #[cfg(windows)]
+        anyhow::bail!("--socket-from-system is for systemd, which only Linux has")
     } else {
         let listener = StdListener::bind(args.listen);
         listener.with_context(|| format!("cannot listen on {}", args.listen))?
@@ -186,6 +191,8 @@ impl Port {
             let own = Arc::clone(self);
             connections.spawn(async move {
                 let work = async {
+                    // Only Linux has a service that refuses system calls.
+                    #[cfg(unix)]
                     let stream = Stream(stream);
                     match own.tls.as_ref().map(Tls::acceptor) {
                         None => own.connection(stream, &place).await,

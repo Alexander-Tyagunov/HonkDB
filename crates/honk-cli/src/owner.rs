@@ -364,7 +364,7 @@ pub fn zone(target: &mut Target, name: Option<&str>) -> Result<()> {
 /// The arguments of `honk write`.
 #[derive(Args)]
 pub struct WriteArgs {
-    /// The file, or the address of a server, <ssh://HOST> or <http://127.0.0.1:7600>
+    /// The file, or the address of a server: saved:NAME, <ssh://HOST> or <http://127.0.0.1:7600>
     pub db: PathBuf,
     /// For example: update orders where id = 7 set status = "paid"
     action: String,
@@ -412,7 +412,6 @@ pub fn undo(target: &mut Target, change: u64) -> Result<()> {
             term::line(format_args!("took back change {change}: {count} records"))?;
             undone.keeps_schema
         }
-        #[cfg(unix)]
         Target::Remote(_) => {
             let undo = json!({ "op": "undo", "change": change });
             let answer = target.send(&undo, false, Form::EXACT)?;
@@ -445,7 +444,7 @@ pub fn damaged(error: &Error) -> Option<String> {
 /// The arguments of `honk purge`.
 #[derive(Args)]
 pub struct PurgeArgs {
-    /// The file, or the address of a server, <ssh://HOST> or <http://127.0.0.1:7600>
+    /// The file, or the address of a server: saved:NAME, <ssh://HOST> or <http://127.0.0.1:7600>
     pub db: PathBuf,
     collection: String,
     id: u64,
@@ -478,7 +477,6 @@ fn purge(target: &mut Target, name: &str, id: u64) -> Result<()> {
                 Some(text) => anyhow!("{text}. {DAMAGE_HELP}"),
                 None => error.into(),
             })?,
-        #[cfg(unix)]
         Target::Remote(_) => {
             let change = json!({ "op": "purge", "collection": name, "id": id.to_string() });
             target.send(&change, false, Form::EXACT)?;

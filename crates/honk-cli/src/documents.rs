@@ -35,7 +35,7 @@ fn words(line: &str) -> Vec<Option<String>> {
 }
 
 #[test]
-#[cfg_attr(not(unix), ignore = "some commands in the documents are only for macOS and Linux")]
+#[cfg_attr(not(unix), ignore = "the examples use the paths of macOS and Linux")]
 fn the_commands_in_the_documents_exist() {
     let known = Args::command();
     let is_command = |name: &str| {

@@ -30,7 +30,7 @@ writes there belongs to `root`, and then the server cannot open it.
 
 ### A socket and no port
 
-On Linux and macOS, the server can use a Unix socket:
+The server can use a private socket:
 
 ```bash
 honk serve shop.honk --socket ~/.honk-run
@@ -48,6 +48,19 @@ server before it sends a token. Use the socket when other people have an account
 - The name for `Host` is `honk.sock`. The API, the tokens and the limits are the same as with a port.
 - The path of the socket can have at most 103 bytes.
 - With `--socket` and `--listen` together, 64 connections are only for the socket, and 448 for the port.
+
+### A socket on Windows
+
+Windows has no Unix socket with rights. There, `--socket` takes a free port of `127.0.0.1`, and writes its number and a new secret to a file in
+`%LOCALAPPDATA%\HonkDB`, which only you, the system and administrators can read. Before the first request, both programs prove that they know the secret,
+and none of them sends it. So a program of another user cannot use the socket, and cannot take the place of the server.
+
+The programs of HonkDB do this by themselves. Your own program needs the steps of [the example for live frames](frames.md#the-example-on-windows).
+
+**The requests are not encrypted.** Who may capture the traffic inside the computer can read them, also the tokens. Usually, this is only an administrator. The
+driver Npcap, which comes with Wireshark, can give this right to all users. So select **Restrict Npcap driver's access to Administrators only** when you install it.
+
+Another user can also keep the port busy, so that new connections fail. This user gets no data.
 
 ## Tokens
 
@@ -454,8 +467,10 @@ database file:
 honk shell ssh://HOST
 ```
 
+**To write all of it only one time,** [save the connection](#save-a-connection) and use `saved:NAME` in the place of `ssh://HOST`.
+
 `HOST` is what you give to `ssh`: a name from `~/.ssh/config`, or an address such as `anna@db.example.com:2222`. This works
-on macOS and Linux with these commands:
+with these commands:
 
 | Command | Effect |
 | --- | --- |
@@ -507,31 +522,208 @@ Some things to know:
 - `role` shows the old and the new rule and asks. `trigger` and `schedule` ask when an action has `where true`. A script needs `--yes`.
 - The commands that need the file itself, such as `backup` and `token`, run on the computer with the file.
 
+### Save a connection
+
+The command, the desktop app and [the web interface](web.md#your-saved-connections) have one list of saved connections. What you save in one of them is there
+in the others:
+
+```bash
+honk connection add shop --ssh anna@203.0.113.10 --ssh-key ~/.ssh/id_ed25519
+honk connection list
+honk connection open shop
+honk connection remove shop
+```
+
+`add` asks for the token, connects one time, and saves only a connection that works. After that, `saved:shop` stands for the complete connection, in all commands
+of the table above:
+
+```bash
+honk query saved:shop 'orders | take 3'
+honk web-view saved:shop
+```
+
+| Option of `add` | Effect |
+| --- | --- |
+| `--host ADDRESS`, `--port PORT` | the address and the port of the server. With `--ssh`, the address is the one that the SSH host sees, and `localhost` without this option |
+| `--ssh USER@ADDRESS:PORT` | connects through SSH, with the real address of the machine |
+| `--ssh-key FILE`, `--ssh-password` | the private key, and a question for the password or for the passphrase of the key |
+| `--new-token` | makes a token on your own server, see [Where the token comes from](#where-the-token-comes-from) |
+| `--token-file FILE` | reads the token from a private file |
+| `--google-project ID --google-zone ZONE` | uses the tunnel of Google Cloud. `--ssh` then has the name of the machine |
+| `--ssh-proxy COMMAND` | uses your own command for the tunnel, for example of AWS, see [A server without a public address](#a-server-without-a-public-address) |
+| `--server-cert FILE` | is the certificate of the server |
+| `--yes` | agrees to a new user of the database and a key at Google. Without it, the command asks |
+
+A saved connection does not read `~/.ssh/config`, except one that version 0.4.0 saved. A token with the role `admin` is refused.
+[Where the token is saved](#where-the-app-keeps-the-token) is the same as for the app.
+
+`honk connection list` shows the name, [where the database is](#where-a-database-is) and the address. With `--json`, each line is an object for another program:
+
+```json
+{"name":"shop","address":"saved:shop","where":"GCloud","host":"honk","port":7600}
+```
+
+`address` is what a command takes as the database. A file has `path` in place of `host` and `port`. The list never has a token, the user or the key of SSH, or the text of an
+own command. It also has no role, because only the server knows the role of a token.
+
 ### In the desktop app
 
-On macOS and Linux, the desktop app opens the same database in its own windows: select **Connect to a cloud database** on the
-start page or under **Add a database**.
+The desktop app opens the same database in its own windows. You need no terminal, no entry in a settings file and no name that only your computer
+knows. Select **Connect to a cloud database** on the start page or under **Add a database**. The form has these steps:
 
-**With your key ring:** the page lists each server that this computer [joined](users.md#your-key-ring), also one on this computer. Select one and type the password of your key
-ring. You type it one time, and the other databases of the key ring then open with a click. The key ring closes with the app, and after 30 minutes in which you open
-no database with it. A database that is open stays open. An admin can do no more here than with the role `write`. To change users, use [the Web view or `honk user`](users.md).
+1. Select how you reach your database: **Log in via cloud provider**, **SSH**, **Address and token** or **Another tunnel**.
+2. Fill in the few fields of this way. One line above the button says what comes next. All other fields are under **Advanced**.
+3. When the line says **Ready to connect**, select **Connect**. When this also changes something at the server or at Google, the form says so
+   above the button, before you click.
 
-**With a token:** write these values:
+The app then shows each step of the connection with its time, and opens the database. From then on, one click on the name opens it, also after a
+restart. **Edit** in the menu of the database changes each value.
+
+#### Fill in the form
+
+For **Log in via cloud provider**, see [the next part](#log-in-via-cloud-provider).
+
+With **Address and token**, the server answers at a public address:
 
 | Field | Value |
 | --- | --- |
-| Computer | the `HOST` from above, such as `anna@db.example.com:2222` |
-| Port | the port of `honk serve` on that computer, 7600 when you did not select another one |
-| Token | a [token](#tokens) with the role `read` or `write`, or a private file with it. The app refuses the role `admin` |
-| Certificate | the certificate of a server that uses TLS. No other server gets the token |
+| Host, port | the address of the server, such as `203.0.113.10` or `db.example.com`, and the port of `honk serve`: 7600, or the one that you selected |
+| Token | the key to the database, see [Where the token comes from](#where-the-token-comes-from) |
+
+Most servers let nobody reach the port of the database from outside. With **SSH**, you need these values, and no token:
+
+| Field | Value |
+| --- | --- |
+| SSH host | the public address of the machine, as the page of your cloud shows it |
+| SSH user | your user on that machine |
+| SSH password | the password of this user, or the passphrase of your private key |
+| Private key | a key from your `.ssh` folder, or another file. Without one, `ssh` uses the usual one or the password |
+
+With each way, you can also give the connection a name and a color. They are only for you, see
+[Several databases in one window](install.md#several-databases-in-one-window). With a cloud provider, the name of the server is there already.
+
+Under **Advanced** are the fields that most people leave as they are:
+
+| Field | Value |
+| --- | --- |
+| SSH port | 22 when you did not select another one |
+| Database host, port | the address of the database, as the SSH host sees it. `localhost` is right when both are on one machine |
+| Token | with SSH: one that you have already. Without it, HonkDB makes one |
+| Certificate | without SSH, only for a server with its own certificate. No other server gets the token |
+
+The first time, the app shows the fingerprint of the SSH host. Compare it with the one that your cloud or the owner of the server shows, and
+select **Trust and connect**. When another computer answers at that address later, the app refuses it.
+
+The app does not read `~/.ssh/config`. Only connections that version 0.4.0 saved still use it.
+
+### Log in via cloud provider
+
+With this way, you need no address, no key and no user name. It works for a machine on Google Cloud, also without an external address. For AWS, Azure and each
+other server, use **SSH** or [another tunnel](#a-server-without-a-public-address). The form has three steps:
+
+1. **Provider:** the app shows the Google account of this computer. When there is none, Google's page opens in your browser. **Use another account** changes it.
+2. **Project:** select the project. When your account sees only one, it is selected already. The next time, the form starts with your last project.
+3. **Database:** select your server. The machines with HonkDB come first, and all others are under **Other machines**. When there is only one with HonkDB, it is
+   selected already.
+
+With more than eight projects or machines, a field above the list finds one by a part of its name. **Look again** asks Google again.
+
+**The app only reads these lists.** It connects to no machine and changes nothing at Google before you select **Connect**. The form shows above the button what
+**Connect** changes: Google then accepts a key of this computer. A key that Google's program makes has no passphrase, and a key of the project opens each machine
+there that takes the keys of the project.
+
+**How the app knows which machine has HonkDB:** it has the label `honkdb`, or a disk with the device name `honk-data` as in
+[our guide](deploy-gcp.md#4-the-machine), or you opened it before on this computer. This is a help and no proof, because each person who can change the project can set a label. When
+no machine has such a mark, the form shows all machines that run.
+
+| The form says | What to do |
+| --- | --- |
+| Google's program `gcloud` is not on this computer | [install it](https://cloud.google.com/sdk/docs/install), and then select **Look again**. Only this way needs it |
+| You are not signed in to Google, or the sign-in ended | select **Sign in to Google**. The selected project and server stay |
+| This account sees no project | use another account, or ask the owner of the project for access |
+| No machine runs in this project | start the server in the Google Cloud console, or select another project |
+| A project is not in the list | the list has the first 1,000. Select **Enter the names by hand** |
+
+For **Enter the names by hand**, the page **Compute Engine > VM instances** of the Google Cloud console shows the name and the zone of the machine, and the list of
+projects at the top of the page shows the project ID.
+
+### Where a database is
+
+Each database in a list has a word that says where it is. The desktop app, the web interface and `honk connection list` show the same word:
+
+| Word | The database |
+| --- | --- |
+| Local | a file or a server on this computer |
+| GCloud | on Google Cloud: you selected it with your account, or its tunnel uses `gcloud` |
+| AWS | on AWS: its tunnel uses `aws`, or its address ends with `.amazonaws.com` |
+| Azure | on Azure: its tunnel uses `az`, or its address ends with `.cloudapp.azure.com` or `.cloudapp.net` |
+| Cloud | on another server |
+
+The word comes from the way of the connection. You cannot change it, and your own name and color stay as they are. An address such as `203.0.113.10` or your
+own domain says nothing about the cloud, so the word is then **Cloud**, also for a server on AWS.
+
+### Where the token comes from
+
+A token is the key to one database. It starts with `hnk_`, it belongs to one user, and it ends after 90 days. The server shows it one time and
+saves only its fingerprint, so nobody can look it up later. There are three ways to get one:
+
+- **The server is yours, and you connect through SSH:** you need none. The form says above the button what **Connect** does: it makes a new
+  user for this computer, with the role `write` and an end after 90 days, and saves its token. This needs a
+  server from [our package for Ubuntu and Debian](install.md#ubuntu-and-debian), and an SSH user who is root or can use `sudo`. With another
+  server, the app says so and shows the field for a token. When the token
+  ended, the app shows **Get a new access**, which does the same again.
+- **The server is of another person:** ask that person for a token with the role `read` or `write`, and paste it.
+- **You run the server in another way,** such as with Docker or with `honk serve` in a terminal: make the token there, with the path of your
+  database, and paste what the command prints:
+
+  ```bash
+  honk user add shop.honk desktop --role write
+  ```
+
+The desktop app refuses a token with the role `admin`. See [Tokens](#tokens) for the roles.
+
+### A server without a public address
+
+Two ways are for a server that has no address of its own: [your account at a cloud](#log-in-via-cloud-provider), and a tunnel of your own.
+
+- **Another tunnel:** a program on your computer that connects its input and output with the SSH host, the same as `ProxyCommand` of `ssh`. `%h` is
+  the SSH host, and `%p` the port. For AWS Session Manager, write the ID of the instance as the SSH host, and this command:
+
+  ```text
+  aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters portNumber=%p
+  ```
+
+  The app starts this command with your rights, each time that it connects. Write only a command that you know, and no password in it: other
+  users of your computer can see the command while it runs.
+
+For Azure Bastion, `az network bastion tunnel` opens a port on your computer. While it runs, select **SSH**, with `localhost` as the SSH host, and that
+port as the SSH port under **Advanced**.
+
+### Where the app keeps the token
+
+With **Save the token and the password on this computer**, they are in the Keychain on a Mac, in the Credential Manager on Windows, and in the
+Secret Service on Linux. A Linux computer without a Secret Service has no such place. There, they are in a file that only your user can read, and
+this file is not encrypted. The form then says so, with the path of the file. Without this option, the app asks again after a restart.
+
+A saved token goes only to the server that you saved it for. When you change the address or the tunnel in the form, give the token again.
+
+### With your key ring
+
+The page lists each server that this computer [joined](users.md#your-key-ring), also one on this computer. Select one and type the password of your
+key ring. You type it one time, and the other databases of the key ring then open with a click. The key ring closes with the app, and after 30
+minutes in which you open no database with it. A database that is open stays open. An admin can do no more here than with the role `write`. To
+change users, use [the Web view or `honk user`](users.md).
+
+#### Good to know
 
 You can read records, charts, plots, queries and the history, and export them to a file on your computer. With the role `write`, you
 can also add, change and delete records. For all other changes, such as an import, a new field, a file in a record or an undo, use
 `honk web-view ssh://HOST`. Some things are different from a file:
 
-- The app asks no question of `ssh`. Your key must work without a password, or be in the agent of your system. Connect one time in
-  a terminal first, so that your computer knows the key of the other one.
-- The name of the other computer and a cloud are always at the top left.
+- The app answers the questions of `ssh` with the password or the passphrase that you saved. A new password at the server needs a new one in
+  the form: the app then shows the form by itself.
+- The address of the other computer and a cloud are always at the top left. The name that you gave stands over the address. The question before a delete
+  has the address.
 - The app does not see when another program changes the data. **Refresh** reads it again.
 - A list shows at most 100,000 records. Use a filter to see others.
 - A save and a delete compare the values that you saw with the ones on the server. When somebody changed them, nothing is saved, and the form
@@ -539,12 +731,12 @@ can also add, change and delete records. For all other changes, such as an impor
   know a field with a type of a later version. The question before a delete says so.
 - When no answer comes to a change, the app says that nobody knows if it was saved. It never sends the change again. Load the
   record again before you try once more.
-- When the connection ends, the data that you see stays. **Connect again** asks for the token again, because the app keeps no token.
-  With the key ring, it asks for nothing, or for the password of the key ring.
-- The app keeps the address, the port and the certificate in [its list of databases](install.md#several-databases-in-one-window), so
-  after its next start you give only the token. For a database of the key ring, it keeps the address and your name there.
-- An app from the Finder does not have the `PATH` of your terminal. When `~/.ssh/config` has a `ProxyCommand`, write its program with the
-  full path.
+- When the connection ends, the data that you see stays. **Connect again** needs nothing more from you when the token is saved. With the key
+  ring, it asks for nothing, or for the password of the key ring.
+- The app keeps the address, the port and the certificate in [its list of databases](install.md#several-databases-in-one-window), and the
+  token and the password [in another place](#where-the-app-keeps-the-token). For a database of the key ring, it keeps the address and your name there.
+- A machine that you made again under the same address has another key, and `ssh` refuses it, because this can also be an attack. When you know that it is
+  your new machine, remove the line of the old key from the file `.ssh/known_hosts` in your home folder.
 
 ## Open it to other computers
 

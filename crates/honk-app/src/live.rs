@@ -24,13 +24,11 @@ use crate::web_view::Programs;
 use board::Board;
 use end::End;
 use form::{Outcome, ViewForm};
-#[cfg(unix)]
 use reader::Reader;
 
 mod board;
 mod end;
 pub mod form;
-#[cfg(unix)]
 mod reader;
 
 /// The time to the next look at the list, and the one while a view waits for its first numbers.
@@ -40,7 +38,6 @@ const WIDTH: f32 = 560.0;
 
 pub struct LiveViews {
     db: Database,
-    #[cfg_attr(not(unix), expect(dead_code, reason = "only Unix has the views of a file"))]
     path: PathBuf,
     board: Option<Result<Board, String>>,
     listing: Option<Listing>,
@@ -52,11 +49,8 @@ pub struct LiveViews {
     /// Why the browser shows no page.
     page_error: Option<String>,
     opening: Option<Task<Result<(), String>>>,
-    #[cfg(unix)]
     running: Option<honk_views::Running>,
-    #[cfg(unix)]
     reader: Option<Reader>,
-    #[cfg(unix)]
     starting: Option<Task<Result<Reader, String>>>,
 }
 
@@ -64,11 +58,6 @@ pub struct LiveViews {
 enum Dialog {
     Change(Box<ViewForm>),
     End(End),
-}
-
-/// Only this app can show the pages of a file, and only on Unix.
-pub fn can_be(db: &Database) -> bool {
-    cfg!(unix) || db.cloud().is_some()
 }
 
 /// The text with codes for the signs that nobody can see.
@@ -103,7 +92,7 @@ fn embedding(link: &str, title: &str) -> String {
 
 impl LiveViews {
     pub fn new(db: &Database, path: &Path) -> Self {
-        let views = Self {
+        let mut views = Self {
             db: db.clone(),
             path: path.to_owned(),
             board: None,
@@ -114,17 +103,11 @@ impl LiveViews {
             dialog: None,
             page_error: None,
             opening: None,
-            #[cfg(unix)]
             running: None,
-            #[cfg(unix)]
             reader: None,
-            #[cfg(unix)]
             starting: None,
         };
-        #[cfg(unix)]
-        let mut views = views;
         // Their pages are up to date from the start.
-        #[cfg(unix)]
         if db.file().is_some() && honk_views::has_views(path) {
             // The list shows the error.
             let _ = views.open();
@@ -139,10 +122,7 @@ impl LiveViews {
             Some(Dialog::End(end)) => end.is_ready(),
             None => true,
         };
-        #[cfg(unix)]
         let has_reader = self.starting.is_none();
-        #[cfg(not(unix))]
-        let has_reader = true;
         let is_waiting = |view: &Listed| view.state == State::Waiting;
         let has_all = self.listing.as_ref().is_some_and(|all| !all.views.iter().any(is_waiting));
         has_dialog && has_reader && self.loading.is_none() && (has_all || self.error.is_some())
@@ -155,13 +135,10 @@ impl LiveViews {
         }
         let board = match &self.db {
             Database::Cloud(cloud) => Ok(Board::Cloud(cloud.clone())),
-            #[cfg(unix)]
             Database::File(db) => Board::of_file(db, &self.path).map(|(board, running)| {
                 self.running = Some(running);
                 board
             }),
-            #[cfg(not(unix))]
-            Database::File(_) => Err("Live views do not work on Windows.".into()),
         };
         self.board.insert(board).clone()
     }
@@ -289,11 +266,9 @@ impl LiveViews {
         if let Some(reason) = why_not(listing) {
             ui.label(reason);
         }
-        #[cfg(unix)]
         if self.db.file().is_some() {
             return self.show_reader(ui, programs);
         }
-        let _ = programs;
         // The server can be another program, and the browser gets this address.
         let address = listing.address.as_deref().and_then(|address| origin(address).ok());
         if listing.is_on && address.is_none() {
@@ -305,7 +280,6 @@ impl LiveViews {
     }
 
     /// The switch for the port of a file. It is off until the person wants it.
-    #[cfg(unix)]
     fn show_reader(&mut self, ui: &mut Ui, programs: &Programs) -> Option<String> {
         match finished(&mut self.starting) {
             Some(Ok(reader)) => self.reader = Some(reader),

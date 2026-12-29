@@ -12,9 +12,7 @@
 //! The password goes away at once. The key for the tokens goes away after [`IDLE`] without a request, and
 //! with the app, also after `kill -9`. No answer has a key for signatures, so the app cannot change users.
 
-use std::fs::File;
-use std::io::{self, Read, Write};
-use std::os::fd::AsFd;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -27,9 +25,10 @@ use serde_json::{Value as Json, json};
 use zeroize::Zeroizing;
 
 use super::file::{self, Opener, Ring};
+use crate::console;
 use crate::remote::Place;
 use crate::remote::address::Address;
-use crate::remote::link::{is_pipe, line};
+use crate::remote::link::line;
 use crate::web::password;
 use crate::web::secret::Password;
 
@@ -56,13 +55,13 @@ struct Open {
 }
 
 pub fn run() -> Result<ExitCode> {
-    if !is_pipe(io::stdin()) || !is_pipe(io::stdout()) {
+    if !console::has_program() {
         bail!("this command is only for the desktop app. Use honk login list");
     }
     let path = file::place()?;
     // Without a buffer, because one would keep the password and the tokens.
-    let mut input = File::from(io::stdin().as_fd().try_clone_to_owned()?);
-    let mut output = File::from(io::stdout().as_fd().try_clone_to_owned()?);
+    let mut input = console::input()?;
+    let mut output = console::output()?;
     let mut say = |mut answer: Json| -> Result<()> {
         answer["bytes"] = 0.into();
         let mut line = Zeroizing::new(Vec::with_capacity(MOST_LINE));

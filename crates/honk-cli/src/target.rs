@@ -12,9 +12,7 @@ use serde_json::{Value as Json, json};
 
 use crate::changes::Changes;
 use crate::remote::address::Address;
-#[cfg(unix)]
 use crate::remote::client::{Access, Client};
-#[cfg(unix)]
 use crate::remote::commands;
 use crate::remote::{Place, RemoteArgs};
 use crate::serve::rules;
@@ -23,7 +21,6 @@ use crate::{error_json, owner};
 
 pub enum Target {
     File(Database),
-    #[cfg(unix)]
     Remote(Box<Client>),
 }
 
@@ -75,21 +72,14 @@ impl Target {
         }
     }
 
-    #[cfg(unix)]
     fn connect(place: Place) -> Result<Self> {
         Ok(Self::Remote(Box::new(Client::new(Access::open(place)?)?)))
-    }
-
-    #[cfg(not(unix))]
-    fn connect(_: Place) -> Result<Self> {
-        anyhow::bail!("the address of a server works only on macOS and Linux");
     }
 
     /// The address of a server.
     pub fn address(&self) -> Option<&Address> {
         match self {
             Self::File(_) => None,
-            #[cfg(unix)]
             Self::Remote(client) => Some(client.address()),
         }
     }
@@ -98,7 +88,6 @@ impl Target {
     pub fn login(&self) -> Option<&str> {
         match self {
             Self::File(_) => None,
-            #[cfg(unix)]
             Self::Remote(client) => client.login(),
         }
     }
@@ -107,7 +96,6 @@ impl Target {
     pub fn save(&mut self, body: &Json, form: Form) -> Result<Answered> {
         match self {
             Self::File(db) => save_here(db, body, form),
-            #[cfg(unix)]
             Self::Remote(client) => client.save(body),
         }
     }
@@ -116,7 +104,6 @@ impl Target {
     pub fn zone(&mut self) -> Result<Zone> {
         match self {
             Self::File(db) => Ok(db.read()?.catalog().zone()?),
-            #[cfg(unix)]
             Self::Remote(client) => commands::zone(client),
         }
     }
@@ -124,7 +111,6 @@ impl Target {
     pub fn triggers(&mut self) -> Result<Vec<Named>> {
         named(match self {
             Self::File(db) => rules::triggers(db.read()?.catalog()),
-            #[cfg(unix)]
             Self::Remote(client) => client.rules("triggers")?,
         })
     }
@@ -132,7 +118,6 @@ impl Target {
     pub fn schedules(&mut self) -> Result<Vec<Named>> {
         named(match self {
             Self::File(db) => rules::schedules(&db.read()?)?,
-            #[cfg(unix)]
             Self::Remote(client) => client.rules("schedules")?,
         })
     }
@@ -140,7 +125,6 @@ impl Target {
     pub fn roles(&mut self) -> Result<Vec<Named>> {
         let list = match self {
             Self::File(db) => rules::roles(db.read()?.catalog()),
-            #[cfg(unix)]
             Self::Remote(client) => client.rules("roles")?,
         };
         // Only an admin gets the list.

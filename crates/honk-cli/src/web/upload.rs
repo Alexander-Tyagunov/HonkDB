@@ -126,8 +126,16 @@ impl Files {
         command.args(["web-file", work.name()]).env_clear().current_dir("/");
         if work == Work::Write {
             // The writer for Excel files keeps the rows in a file without a name.
-            command.env("TMPDIR", std::env::temp_dir());
+            let folder = for_files().map_err(|error| broken(&error.to_string()))?;
+            command.env(if cfg!(windows) { "TMP" } else { "TMPDIR" }, folder);
         }
+        // Without its own folder, Windows cannot load all its parts into the process.
+        #[cfg(windows)]
+        if let Some(system) = std::env::var_os("SystemRoot") {
+            command.env("SystemRoot", system);
+        }
+        #[cfg(windows)]
+        command.creation_flags(crate::console::NO_WINDOW);
         command.stdin(input).stdout(output).stderr(Stdio::piped()).kill_on_drop(true);
         let child = command.spawn();
         let mut child =
@@ -310,11 +318,19 @@ fn check(work: Work, status: ExitStatus, errors: &[u8]) -> Step<()> {
     }
 }
 
+/// The folder for files without a name. On Windows, the temporary folder can be open to everybody.
+fn for_files() -> io::Result<PathBuf> {
+    #[cfg(not(windows))]
+    return Ok(std::env::temp_dir());
+    #[cfg(windows)]
+    crate::folder::own().map_err(io::Error::other)
+}
+
 /// Makes a file that only this process has. It has no name from here on, so nothing stays on the
 /// disk when the program ends, also when it is killed.
 pub fn unnamed_file() -> io::Result<File> {
     let name = random::<16>().map_err(io::Error::other)?;
-    let path = std::env::temp_dir().join(format!("honk-web-{}", hex(&name)));
+    let path = for_files()?.join(format!("honk-web-{}", hex(&name)));
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(true);
     #[cfg(unix)]

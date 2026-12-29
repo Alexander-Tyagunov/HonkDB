@@ -63,6 +63,22 @@ fn the_web_view_has_the_file_until_stop() {
 }
 
 #[test]
+fn the_start_page_opens_in_the_browser_without_a_command() {
+    let mut shop = shop("web-view-home", browser);
+    let programs = shop.ui.state().programs.clone();
+    shop.ui = harness(App::new(None), Theme::Light);
+    shop.ui.state_mut().programs = programs;
+    shop.ui.run_steps(5);
+    shop.ui.get_by_label_contains("Use HonkDB in the browser").click();
+    let end = Instant::now() + Duration::from_secs(20);
+    while !shop.has("Your saved connections are open in the browser") {
+        assert!(Instant::now() < end, "the page opens");
+        std::thread::sleep(Duration::from_millis(5));
+        shop.ui.run_steps(2);
+    }
+}
+
+#[test]
 fn a_web_view_without_a_page_says_what_to_do() {
     let mut shop = shop("web-view-page", no_browser);
     shop.open_web_view();

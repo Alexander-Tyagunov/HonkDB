@@ -16,6 +16,8 @@ use anyhow::{Context, Result, bail};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{Interval, MissedTickBehavior, interval};
 
+use crate::serve::listen::is_missing;
+
 /// The most ports to try when the person did not select one.
 const TRIES: usize = 64;
 /// The time between two tries to get `::1` on a computer that has no IPv6 now.
@@ -103,14 +105,6 @@ fn take(bind: &Bind, ip: IpAddr, port: u16) -> Result<Option<TcpListener>> {
     Ok(Some(TcpListener::from_std(listener)?))
 }
 
-fn is_missing(error: &io::Error) -> bool {
-    #[cfg(unix)]
-    if error.raw_os_error() == Some(rustix::io::Errno::AFNOSUPPORT.raw_os_error()) {
-        return true;
-    }
-    error.kind() == io::ErrorKind::AddrNotAvailable
-}
-
 /// Tells if an error of `accept` is about one connection or about a lack that can end.
 pub(super) fn is_short(error: &io::Error) -> bool {
     #[cfg(unix)]
@@ -120,6 +114,11 @@ pub(super) fn is_short(error: &io::Error) -> bool {
         if lacks.iter().any(|lack| error.raw_os_error() == Some(lack.raw_os_error())) {
             return true;
         }
+    }
+    // `WSAEMFILE` and `WSAENOBUFS`.
+    #[cfg(windows)]
+    if matches!(error.raw_os_error(), Some(10024 | 10055)) {
+        return true;
     }
     use io::ErrorKind::{ConnectionAborted, ConnectionReset, Interrupted};
     matches!(error.kind(), ConnectionAborted | ConnectionReset | Interrupted)

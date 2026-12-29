@@ -14,6 +14,7 @@ name = "honk"
 path = "src/main.rs"
 
 [dependencies]
+honk-connections.workspace = true
 honk-content.workspace = true
 honk-core.workspace = true
 honk-import.workspace = true
@@ -25,6 +26,7 @@ anyhow.workspace = true
 argon2.workspace = true
 clap.workspace = true
 aws-lc-rs.workspace = true
+webpki-roots.workspace = true
 zeroize.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
@@ -41,6 +43,10 @@ tokio-rustls.workspace = true
 [target.'cfg(unix)'.dependencies]
 # `honk web` needs a clock that counts the sleep of the computer.
 rustix = { workspace = true, features = ["system", "time"] }
+
+[target.'cfg(windows)'.dependencies]
+# The process that reads uploaded files has a limit for its memory. Other systems have one of their own.
+honk-limit.workspace = true
 
 [dev-dependencies]
 # A test writes a schema that no version saves.

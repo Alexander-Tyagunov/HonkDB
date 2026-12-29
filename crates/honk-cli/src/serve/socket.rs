@@ -1,5 +1,6 @@
 //! A Unix socket in a private folder. Only programs of the same user of this computer can reach it,
-//! and a client can check who the server is before it sends its token. A port has neither.
+//! and a client can check who the server is before it sends its token. A port has neither. Windows has
+//! a port with a proof in its place, see `socket_windows.rs`.
 
 /// The name of the server in a request over the socket.
 pub const HOST: &str = "honk.sock";
@@ -8,6 +9,12 @@ pub const HOST: &str = "honk.sock";
 pub use on_unix::check_folder;
 #[cfg(unix)]
 pub use on_unix::{Socket, Stream};
+#[cfg(windows)]
+pub use on_windows::{Socket, Stream, connect};
+
+#[cfg(windows)]
+#[path = "socket_windows.rs"]
+mod on_windows;
 
 #[cfg(unix)]
 mod on_unix {
@@ -178,30 +185,5 @@ mod on_unix {
             }
             Err(error) => Err(error).with_context(|| format!("cannot look at {shown}")),
         }
-    }
-}
-
-#[cfg(not(unix))]
-pub struct Socket;
-
-#[cfg(not(unix))]
-pub type Stream = tokio::net::TcpStream;
-
-#[cfg(not(unix))]
-#[allow(clippy::unused_async, clippy::unused_self, reason = "the other system needs them")]
-impl Socket {
-    pub async fn new(_: &std::path::Path) -> anyhow::Result<Self> {
-        anyhow::bail!("--socket works only on Linux and macOS")
-    }
-
-    pub fn path(&self) -> &std::path::Path {
-        std::path::Path::new(HOST)
-    }
-
-    pub fn poll_accept(
-        &self,
-        _: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<std::io::Result<Stream>> {
-        std::task::Poll::Pending
     }
 }

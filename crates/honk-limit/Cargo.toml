@@ -1,0 +1,22 @@
+[package]
+name = "honk-limit"
+description = "A limit for the memory of one process of HonkDB"
+version.workspace = true
+edition.workspace = true
+# For `try_update`. Only the program for Windows uses it.
+rust-version = "1.95"
+license.workspace = true
+publish = false
+repository.workspace = true
+
+# Without a dependency. This is the only package with `unsafe`, because the interface for the memory of a
+# program needs it. So it cannot take the rules of the workspace, which forbid it.
+[lints.rust]
+missing_docs = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = "deny"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+unwrap_used = "warn"

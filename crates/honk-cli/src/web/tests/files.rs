@@ -319,6 +319,82 @@ async fn a_small_excel_file_cannot_fill_the_memory() {
     assert_eq!(web.import(&anna, "look", None, CSV).await.status, 200);
 }
 
+/// WEB-21: a file within the limit for its size, which needs more memory than the process can have.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "it needs 5 GB of memory"]
+async fn a_file_that_needs_too_much_memory_ends_only_its_process() {
+    let web = Web::start().await;
+    let anna = web.sign_in("anna").await;
+    // Each pair of brackets becomes a list with its own memory.
+    let one = "[[[[]]]],";
+    let mut file = "[".to_owned() + &one.repeat((60 << 20) / one.len());
+    file.pop();
+    file.push(']');
+    let job = json!({ "act": "look", "name": "a", "extension": "json", "recipe": null });
+    let answer = web.post("/api/import", &anna.head(), &format!("{job}\n{file}")).await;
+    assert_eq!(answer.status, 422, "{}", answer.body);
+    assert!(answer.body.contains("need too much memory"), "{}", answer.body);
+    assert_eq!(web.import(&anna, "look", None, CSV).await.status, 200);
+}
+
+/// The limit for the memory on Windows counts right only for one thread, see `web/limits.rs`. The code
+/// for the files is the same on all systems, and Linux can show the threads of another process.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_file_process_has_one_thread_from_start_to_end() {
+    use std::process::{Command, Stdio};
+    use std::thread;
+    use std::time::Instant;
+
+    let dir = new_dir();
+    let job = json!({
+        "name": "a", "extension": "json", "recipe": null, "existing": null,
+        "schema": { "zone": "UTC", "collections": [],
+            "caller": { "role": "write", "database_role": null } },
+    });
+    let mut read = fs::File::options();
+    let read = read.read(true).write(true).create_new(true).open(dir.join("file"));
+    let mut read = read.unwrap();
+    read.write_all(format!("[{}{{}}]", r#"{"a":1},"#.repeat(200_000)).as_bytes()).unwrap();
+    let job = serde_json::from_value(job).unwrap();
+    crate::web::files::add_job(&mut read, &job).unwrap();
+    let export = fs::File::create_new(dir.join("export")).unwrap();
+    let start = |work: &str, input: Stdio, output: Stdio| {
+        let mut command = Command::new(program());
+        command.args(["web-file", work]).env_clear().current_dir("/");
+        command.stdin(input).stdout(output).stderr(Stdio::null()).spawn().unwrap()
+    };
+    let mut reader = start("read", read.into(), Stdio::null());
+    let mut writer = start("write", Stdio::piped(), export.into());
+    let mut lines = writer.stdin.take().unwrap();
+    // An Excel file with much text, so that the writer has work.
+    let feed = thread::spawn(move || {
+        let head = r#"{"columns":["a","b"],"types":["int","string"]}"#;
+        let job = r#"{"kind":"xlsx","name":"a","steps":[],"zone":"UTC"}"#;
+        let rows = (0..50_000).map(|row| format!("[\"{row}\",\"text {row}\"]\n"));
+        let rows = rows.collect::<String>();
+        let end = r#"{"end":true,"rows":50000}"#;
+        write!(lines, "{job}\n{head}\n{rows}{end}\n").unwrap();
+    });
+    let mut looks = [0; 2];
+    let most = Instant::now() + Duration::from_secs(60);
+    while reader.try_wait().unwrap().is_none() || writer.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < most, "a process does not end");
+        for (process, looks) in [&reader, &writer].into_iter().zip(&mut looks) {
+            let folder = format!("/proc/{}/task", process.id());
+            // A process that just ended has no folder.
+            let threads = fs::read_dir(folder).map_or(0, Iterator::count);
+            assert!(threads <= 1, "{threads}");
+            *looks += threads;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(looks.iter().all(|looks| *looks > 20), "{looks:?}");
+    feed.join().unwrap();
+    assert!(writer.wait().unwrap().success());
+    assert!(fs::read(dir.join("export")).unwrap().starts_with(b"PK"));
+}
+
 /// WEB-21: XML can name other files, and texts that grow with each use.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_xml_of_an_excel_file_reads_no_other_file_and_does_not_grow() {
@@ -353,6 +429,7 @@ async fn the_xml_of_an_excel_file_reads_no_other_file_and_does_not_grow() {
 }
 
 /// WEB-18, WEB-21, BLD-11: the process gets no secret of this one.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_file_process_gets_no_environment_and_no_name_of_a_file() {
     let dir = new_dir();
@@ -376,6 +453,7 @@ async fn the_file_process_gets_no_environment_and_no_name_of_a_file() {
 }
 
 /// WEB-21
+#[cfg(unix)]
 #[test]
 fn a_temporary_file_has_no_name_and_only_our_user_can_open_it() {
     use std::os::unix::fs::MetadataExt;
@@ -426,6 +504,7 @@ async fn an_export_is_a_download_and_needs_a_recent_password() {
 /// WEB-21: the system must refuse more memory, also on macOS, which refuses a limit that is too small.
 ///
 /// The limit is for a whole process, so this test starts itself again.
+#[cfg(unix)]
 #[test]
 fn the_file_process_has_a_limit_for_its_memory() {
     use crate::web::files::Work;

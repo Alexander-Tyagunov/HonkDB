@@ -17,9 +17,12 @@ async fn a_frame_takes_only_a_token_that_can_only_read() {
     }
     let endless = refused("endless", frames.token("endless", Write, Some("viewer"), None)).await;
     assert!(endless.contains("last day"), "{endless}");
-    let open = frames.token("open", Write, Some("viewer"), Some(1));
-    fs::set_permissions(&open, fs::Permissions::from_mode(0o644)).unwrap();
-    refused("open", open).await;
+    #[cfg(unix)]
+    {
+        let open = frames.token("open", Write, Some("viewer"), Some(1));
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o644)).unwrap();
+        refused("open", open).await;
+    }
 
     // The same role, with a right to write for one record.
     frames.set_role("read orders where total > 0; write orders where total = 1");

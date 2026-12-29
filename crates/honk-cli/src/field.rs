@@ -183,7 +183,6 @@ impl Add {
         // Nobody else can change a file that is open here.
         let (is_agreed, is_asked) = match target {
             Target::File(db) => (self.agree(db.read()?.catalog())?, true),
-            #[cfg(unix)]
             Target::Remote(_) => {
                 let tried = self.send(target, true, false)?;
                 let is_agreed = agree_to_answer(&tried, self.roles_can_use, "--roles-can-use")?;

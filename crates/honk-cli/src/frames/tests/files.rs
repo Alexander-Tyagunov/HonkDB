@@ -80,6 +80,7 @@ fn a_title_has_no_hidden_character() {
     read_prepared(&with(&file, "/title", &"é".repeat(120).into())).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn a_name_never_leaves_the_folder() {
     let dir = new_dir();
@@ -136,6 +137,7 @@ async fn a_title_with_a_command_stays_a_title() {
     assert!(!Path::new("/tmp/honk-attack").exists());
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_files_of_a_frame_are_private_and_have_only_hashes() {
     let frames = Frames::start().await;

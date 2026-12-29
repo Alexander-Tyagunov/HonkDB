@@ -43,6 +43,25 @@ an app that only reads, an app that writes, or a person there. [People and apps]
 This needs the start page, which is another address in your browser. The page of a database cannot change users, because it shows data that
 others wrote.
 
+## Your saved connections
+
+Without the name of a database, the start page lists all that you saved, and opens each with a click:
+
+```bash
+honk web-view
+```
+
+In the desktop app, **Use HonkDB in the browser** on the start page does the same, without a command. Then the page works until you close the app.
+
+- The list is the one of the desktop app and of [`honk connection`](server.md#save-a-connection). What you save in one of them is there in the others.
+- **Add a connection** has [the same form as the app](server.md#in-the-desktop-app): first how you reach the database, for example
+  [with your account at a cloud provider](server.md#log-in-via-cloud-provider), and then only the fields for it. Without a token, HonkDB can make one on your own server. The form says so above the button, before you click.
+- The word beside each name says [where the database is](server.md#where-a-database-is): Local, GCloud, AWS, Azure or Cloud.
+- **Edit** and **Remove** are in the list. The page never shows a saved token or password. When you change the address, it asks for them again.
+- A new command for a tunnel comes only from the desktop app or from `honk connection add`, because it starts a program on your computer. The page can use
+  one that is saved.
+- Each open database has its own page and process, as in the next section.
+
 ## Open several databases
 
 Name more than one database, also one on [another computer](#open-a-database-on-another-computer) or of a server on this one:
@@ -102,6 +121,8 @@ at the history before you make it again.
 
 Open the database in the desktop app and select **Open Web view**. The web app opens in your browser and signs you in. This database is
 closed in the desktop app until you select **Stop** there. This also stops when you close the desktop app.
+
+For your cloud databases, select **Use HonkDB in the browser** on the start page of the app, see [Your saved connections](#your-saved-connections).
 
 An encrypted database cannot do this yet. Close it in the app and use `honk web-view`.
 

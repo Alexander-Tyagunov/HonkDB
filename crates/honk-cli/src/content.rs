@@ -1,6 +1,5 @@
 //! The `content` command: the content of a website, and its files in a folder.
 
-#[cfg(unix)]
 mod site;
 
 use std::path::{Path, PathBuf};
@@ -16,7 +15,6 @@ use crate::serve::limits::MAX_RESPONSE;
 use crate::target::Target;
 use crate::term;
 use crate::values::Form;
-#[cfg(unix)]
 use crate::web::upstream::Call;
 
 /// The commands of `honk content`.
@@ -57,7 +55,6 @@ pub enum Command {
 }
 
 #[derive(clap::Args)]
-#[cfg_attr(not(unix), allow(dead_code, reason = "the command works only on Unix"))]
 pub struct Publish {
     pub db: PathBuf,
     /// A new folder, or one from an earlier run. Files that this command did not write stay there
@@ -125,7 +122,6 @@ impl Target {
                 let ask: Ask = serde_json::from_value(ask.clone())?;
                 Ok(answer(&db.read()?, &ask, MAX_RESPONSE, &QueryOptions::default())?)
             }
-            #[cfg(unix)]
             Self::Remote(client) => {
                 let text = client.get(Call::Content, ask.to_string().as_bytes())?;
                 serde_json::from_str(&text).context("the server answered in another form")
@@ -134,14 +130,6 @@ impl Target {
     }
 }
 
-#[cfg(not(unix))]
-impl Publish {
-    fn run(self, _: impl Fn(&Path) -> Result<Database>) -> Result<()> {
-        anyhow::bail!("honk content publish works only on macOS and Linux")
-    }
-}
-
-#[cfg(unix)]
 mod publish {
     use std::collections::BTreeSet;
     use std::path::Path;

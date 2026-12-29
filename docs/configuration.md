@@ -28,7 +28,7 @@ Without options, `honk serve shop.honk` listens only on this computer, at `127.0
 | Option | Without it | Use it |
 | --- | --- | --- |
 | `--listen ADDRESS:PORT` | `127.0.0.1:7600` | for another port, or for [other computers](server.md#open-it-to-other-computers) |
-| `--socket DIR` | no socket | on Linux and macOS, for a socket that only programs of your own user can use. The server then has a port only with `--listen`, see [A socket and no port](server.md#a-socket-and-no-port) |
+| `--socket DIR` | no socket | for a socket that only programs of your own user can use. The server then has a port only with `--listen`, see [A socket and no port](server.md#a-socket-and-no-port) |
 | `--host NAME` | clients use the address, or a name in the certificate | for another name, or an address that a proxy or a container hides. Write only the name, without `https://` and without a port. Repeat it for more names |
 | `--web-address ADDRESS` | an agent cites a section or a record without a link | for [citations](agent-docs.md#citations) that a click opens, for example `https://localhost:7700`. `honk web` then needs `--tls-cert`. `honk mcp` has this option too |
 | `--rate N` | 1000 | for another number of requests that one token can send in a second. 0 means no limit |
@@ -43,7 +43,7 @@ A changed option is valid after a new start.
 
 ## Options of the web app
 
-`honk web shop.honk` needs `--socket`, or `--server` with `--server-cert`. It works on macOS and Linux, and only for
+`honk web shop.honk` needs `--socket`, or `--server` with `--server-cert`. It works only for
 browsers on the same computer. [The web app](web.md) shows how to start it.
 
 | Option | Without it | Use it |

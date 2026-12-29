@@ -14,7 +14,7 @@ mod info;
 pub mod io;
 mod labels;
 pub mod limits;
-mod listen;
+pub mod listen;
 mod load;
 mod metrics;
 mod notify;
@@ -22,6 +22,8 @@ mod people;
 pub mod pictures;
 pub mod place;
 mod planned;
+#[cfg(any(windows, test))]
+mod proof;
 mod repeat;
 mod request;
 mod role_check;
@@ -32,7 +34,6 @@ pub mod socket;
 #[cfg(test)]
 mod tests;
 pub mod tls;
-#[cfg(unix)]
 mod views;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -80,7 +81,8 @@ pub struct Args {
     #[arg(long)]
     listen: Option<SocketAddr>,
     /// Listen on the Unix socket honk.sock in this folder. Only programs of the same user can use
-    /// it. Without --listen, the server then has no port
+    /// it. Without --listen, the server then has no port. On Windows, it is a port of this computer
+    /// that only programs of the same user can use
     #[arg(long, value_name = "DIR")]
     socket: Option<PathBuf>,
     /// The certificate chain as a PEM file. A changed file is used without a new start
@@ -119,7 +121,6 @@ pub struct Args {
     /// The requests that one token can send in a second. 0 means no limit
     #[arg(long, default_value_t = limits::RATE)]
     rate: u32,
-    #[cfg(unix)]
     #[command(flatten)]
     views: views::Args,
 }
@@ -209,13 +210,9 @@ pub fn run(args: Args, open: impl FnOnce(&Path, usize) -> Result<Database>) -> R
     if public.is_some() && args.hosts.is_empty() {
         eprintln!("clients can use this server only under its address: add --host NAME for a name");
     }
-    #[cfg(unix)]
     let views = views::Board::open(args.views, &db, &args.db, limits.query_memory);
     let mut app = App::new(db, args.db, users, limits, backups, args.web_address);
-    #[cfg(unix)]
-    {
-        app.views = views;
-    }
+    app.views = views;
     app.hosts = Hosts::new(args.hosts);
     let state = runtime.block_on(async {
         let listeners = Listeners::open(listen, args.socket.as_deref()).await?;
@@ -357,18 +354,15 @@ async fn serve(
 }
 
 /// The least memory for one of several databases of `honk web-view`, when the computer has it.
-#[cfg(unix)]
 const LEAST_SHARE: u64 = 512 << 20;
 
 /// The server of `honk web-view`: only on a socket, with tokens from another place.
-#[cfg(unix)]
 pub struct Private {
     db: Database,
     path: PathBuf,
     limits: Limits,
 }
 
-#[cfg(unix)]
 impl Private {
     /// `among` is the number of databases that one command opens. Each has its server, and they share the
     /// memory. A server with less than [`LEAST_SHARE`] would take only small requests.
@@ -437,7 +431,6 @@ fn end(runtime: tokio::runtime::Runtime, state: Result<State>) -> Result<()> {
 
 /// A server for the tests of the web app, on a socket in the folder `dir`. It runs until its task
 /// ends.
-#[cfg(unix)]
 #[cfg(test)]
 pub async fn run_for_test(
     db: Database,
@@ -539,7 +532,19 @@ pub fn stop_signal() -> impl Future<Output = ()> {
     }
 }
 
-#[cfg(not(unix))]
-pub async fn stop_signal() {
-    let _ = tokio::signal::ctrl_c().await;
+/// Ctrl-C, Ctrl-Break, and the end of the computer. From this call on, no signal is lost.
+#[cfg(windows)]
+pub fn stop_signal() -> impl Future<Output = ()> {
+    use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_shutdown};
+    let (stop, pause, end) = (ctrl_c(), ctrl_break(), ctrl_shutdown());
+    async move {
+        let (Ok(mut stop), Ok(mut pause), Ok(mut end)) = (stop, pause, end) else {
+            return std::future::pending().await;
+        };
+        tokio::select! {
+            _ = stop.recv() => {}
+            _ = pause.recv() => {}
+            _ = end.recv() => {}
+        }
+    }
 }

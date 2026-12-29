@@ -12,6 +12,7 @@ pub use honk_views::Id;
 pub use honk_views::files::remove_if_there;
 use honk_views::files::{open_own, private};
 
+#[cfg(unix)]
 use crate::web::identity::check_owner;
 
 /// More bytes are not a definition or a token.
@@ -24,9 +25,11 @@ pub struct Store(PathBuf);
 impl Store {
     /// Makes the folder when it is not there.
     pub fn open(path: &Path) -> Result<Self> {
-        use std::os::unix::fs::DirBuilderExt;
         let path = std::path::absolute(path)?;
-        let made = fs::DirBuilder::new().recursive(true).mode(0o700).create(&path);
+        let mut folder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+        let made = folder.recursive(true).create(&path);
         made.with_context(|| format!("cannot make the folder {}", path.display()))?;
         let store = Self(path);
         store.check()?;
@@ -44,7 +47,14 @@ impl Store {
     pub fn check(&self) -> Result<()> {
         let data = fs::symlink_metadata(&self.0);
         let data = data.with_context(|| format!("cannot read {}", self.0.display()))?;
-        check_owner(&self.0, &data, &[rustix::process::geteuid().as_raw()], 0o077)
+        #[cfg(unix)]
+        return check_owner(&self.0, &data, &[rustix::process::geteuid().as_raw()], 0o077);
+        // The folder is in the profile of the person, which Windows keeps from other people.
+        #[cfg(windows)]
+        {
+            anyhow::ensure!(data.is_dir(), "{} is not a folder", self.0.display());
+            Ok(())
+        }
     }
 
     pub fn path(&self) -> &Path {

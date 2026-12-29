@@ -68,7 +68,6 @@ impl Users {
     }
 
     /// Whether a user with this name can publish live views.
-    #[cfg(unix)]
     pub fn can_publish(&self, name: &str) -> Result<bool> {
         let loaded = self.load()?;
         let mut own = loaded.users.iter().filter(|user| user.name == name && !user.has_ended());

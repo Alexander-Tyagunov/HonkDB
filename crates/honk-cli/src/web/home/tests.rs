@@ -2,6 +2,7 @@
 
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
+use honk_connections::Origin;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{TryRecvError, sync_channel};
@@ -71,6 +72,7 @@ impl All {
         let port = ports.port();
         let shown = |at: usize| Shown {
             name: NAMES[at].into(),
+            origin: Origin::Local,
             address: Some(format!("http://{LABEL}.localhost:{}/", at + 1)),
         };
         let site = Site::new(port, Some(LABEL));
@@ -268,7 +270,18 @@ async fn each_route_needs_its_page_and_its_session() {
     let get = async |path: &str| {
         all.raw(&request("GET", path, &format!("{LABEL}.localhost:{}", all.port), "", "")).await
     };
-    for path in ["/", "/home.js", "/session.js", "/ui.js", "/app.css", "/inter.ttf", "/mark.svg"] {
+    for path in [
+        "/",
+        "/home.js",
+        "/saved.js",
+        "/connection.js",
+        "/cloud.js",
+        "/session.js",
+        "/ui.js",
+        "/app.css",
+        "/inter.ttf",
+        "/mark.svg",
+    ] {
         let answer = get(path).await;
         assert_eq!(answer.status, 200, "{path}");
         assert_eq!(answer.header("cross-origin-opener-policy"), Some("same-origin"));

@@ -5,7 +5,9 @@
 #![allow(clippy::unwrap_used, reason = "a failure must stop the test")]
 
 use std::collections::HashMap;
+use std::env::consts::EXE_EXTENSION;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -15,7 +17,9 @@ use std::time::Duration;
 use honk_core::{Database, History, Writer};
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
-use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
+use tokio::net::{TcpListener, TcpStream};
+#[cfg(unix)]
+use tokio::net::{UnixListener, UnixStream};
 use tokio::task::JoinSet;
 
 use self::dir::Dir;
@@ -30,12 +34,15 @@ use super::proofs::Browser;
 use super::upload::{Files, Turn};
 use super::upstream::Upstream;
 use super::{MEMORY, serve};
+#[cfg(windows)]
+use crate::test_windows::{PermissionsExt, UnixListener, UnixStream};
 use crate::token::{self, hex};
 use crate::users;
 
 mod answers;
 mod databases;
-#[path = "../../tests/common/dir.rs"]
+#[cfg_attr(unix, path = "../../tests/common/dir.rs")]
+#[cfg_attr(windows, path = "../../tests/common/dir_windows.rs")]
 pub mod dir;
 mod ends;
 mod file_limits;
@@ -43,6 +50,7 @@ mod file_races;
 mod files;
 mod identity;
 mod language;
+#[cfg(unix)]
 mod limits;
 mod new_fields;
 mod plots;
@@ -54,6 +62,7 @@ mod review;
 mod roles;
 mod second_review;
 mod sign_in;
+#[cfg(unix)]
 mod stops;
 mod views;
 
@@ -272,7 +281,8 @@ pub fn read(bytes: &[u8]) -> Answer {
 /// Cargo puts the program in a directory above the tests. How far depends on the version of Cargo.
 fn program() -> PathBuf {
     let test = std::env::current_exe().unwrap();
-    let programs = test.ancestors().skip(2).map(|dir| dir.join("honk"));
+    let programs =
+        test.ancestors().skip(2).map(|dir| dir.join("honk").with_extension(EXE_EXTENSION));
     programs
         .into_iter()
         .find(|path| path.is_file())
@@ -283,7 +293,8 @@ pub fn new_dir() -> Dir {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let next = NEXT.fetch_add(1, Ordering::Relaxed);
     // The usual directory for tests has a path that is too long for a socket.
-    Dir::new(PathBuf::from(format!("/tmp/honk-web-{}-{next}", std::process::id())))
+    let temp = if cfg!(unix) { "/tmp".into() } else { std::env::temp_dir() };
+    Dir::new(temp.join(format!("honk-web-{}-{next}", std::process::id())))
 }
 
 /// Makes the directory and the socket as `honk serve` must make them.

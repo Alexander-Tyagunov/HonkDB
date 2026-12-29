@@ -1,0 +1,26 @@
+[package]
+name = "honk-connections"
+description = "The saved connections of a person, for the desktop app and the start page of the web app"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.95"
+license.workspace = true
+publish = false
+repository.workspace = true
+
+[dependencies]
+honk-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+
+# The stores for the secrets, see src/vault.rs. macOS needs none.
+[target.'cfg(windows)'.dependencies]
+keyring-core.workspace = true
+windows-native-keyring-store.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus.workspace = true
+
+[lints]
+workspace = true

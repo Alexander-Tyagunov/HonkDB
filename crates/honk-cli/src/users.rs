@@ -126,7 +126,6 @@ impl User {
         self.last_day.is_some_and(|day| today() > day)
     }
 
-    #[cfg(unix)]
     fn can_publish(&self) -> bool {
         self.role.is_none() && (self.publish || self.access == Some(Role::Admin))
     }
@@ -284,7 +283,6 @@ impl Signed {
     }
 
     /// Whether this user can show numbers of the database to people without an account.
-    #[cfg(unix)]
     pub fn can_publish(&self) -> bool {
         self.only.is_none() && (self.publish || self.role == Role::Admin)
     }
@@ -467,7 +465,6 @@ pub fn remove_if_there(db: &Path, name: &str) -> Result<bool> {
 }
 
 /// Gives a user other rights. It has them from the next request.
-#[cfg(any(unix, test))]
 pub fn set_rights(db: &Path, name: &str, rights: Rights) -> Result<()> {
     rights.check()?;
     change(db, |file| {

@@ -1,14 +1,10 @@
 //! Where the live views of the open database are: in this program for a file, or at its server.
 
-#[cfg(unix)]
 use std::path::Path;
-#[cfg(unix)]
 use std::sync::Arc;
 
-#[cfg(unix)]
 use honk_core::QueryOptions;
 use honk_views::{Act, Id, Listing, Preview};
-#[cfg(unix)]
 use honk_views::{Maker, Options, Running, Shelf, Views, folder};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -20,14 +16,12 @@ use crate::cloud::{Cloud, Lost};
 #[derive(Clone)]
 pub enum Board {
     /// This program makes the pages while it runs.
-    #[cfg(unix)]
     File(Arc<Maker>),
     Cloud(Cloud),
 }
 
 impl Board {
     /// The views of a file, with their pages in a private folder beside it.
-    #[cfg(unix)]
     pub fn of_file(db: &honk_core::Database, path: &Path) -> Result<(Self, Running), String> {
         let start = || {
             let options = Options {
@@ -46,7 +40,6 @@ impl Board {
 
     pub fn list(&self) -> Result<Listing, String> {
         match self {
-            #[cfg(unix)]
             Self::File(maker) => {
                 let views = maker.list().map_err(|error| format!("{error:#}"))?;
                 Ok(Listing { is_on: true, can_publish: true, views, ..Listing::default() })
@@ -71,13 +64,8 @@ impl Board {
         self.act::<Done>(act).map(|done| done.id)
     }
 
-    #[cfg_attr(
-        not(unix),
-        expect(clippy::needless_pass_by_value, reason = "only the views of a file keep it")
-    )]
     fn act<T: DeserializeOwned>(&self, act: Act) -> Result<T, Lost> {
         let answer: Json = match self {
-            #[cfg(unix)]
             Self::File(maker) => maker
                 .act(act, None)
                 .map_err(|error| Lost { text: format!("{error:#}"), is_unknown: false })?,

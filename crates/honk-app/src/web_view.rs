@@ -7,7 +7,9 @@
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, Stdio};
+#[cfg(unix)]
+use std::process::Command;
+use std::process::{Child, ChildStdout, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -16,10 +18,16 @@ use egui_phosphor::regular as icon;
 use honk_core::{Database, Error, StoreError};
 use serde_json::Value as Json;
 
+use crate::known::List;
+use crate::program;
 use crate::ring::Ring;
 use crate::task::{Task, finished};
 use crate::theme::{palette, title};
 use crate::ui::{Look, button, card, problem};
+use crate::vault::Vault;
+
+mod home;
+pub use home::StartPage;
 
 /// A query of this app can still have the file open for this time.
 const LAST_QUERY: Duration = Duration::from_secs(10);
@@ -37,6 +45,10 @@ pub struct Programs {
     pub browser: fn(&Path) -> io::Result<()>,
     /// The key ring of this person, for all windows of the app.
     pub ring: Ring,
+    /// The tokens of the saved connections.
+    pub vault: Vault,
+    /// The list of the saved connections.
+    pub list: List,
 }
 
 impl Default for Programs {
@@ -44,7 +56,13 @@ impl Default for Programs {
     fn default() -> Self {
         let app = std::env::current_exe().and_then(fs::canonicalize).unwrap_or_default();
         let name = format!("honk{}", std::env::consts::EXE_SUFFIX);
-        Self { honk: app.with_file_name(name), browser, ring: Ring::default() }
+        Self {
+            honk: app.with_file_name(name),
+            browser,
+            ring: Ring::default(),
+            vault: Vault::default(),
+            list: List::default(),
+        }
     }
 }
 
@@ -88,7 +106,7 @@ impl WebView {
     /// Starts the Web view. The caller has closed the database.
     pub fn start(ui: &Ui, path: PathBuf, programs: &Programs) -> Self {
         let (honk, database) = (programs.honk.clone(), path.clone());
-        let starting = Task::start(ui.ctx(), move || start(&honk, &database));
+        let starting = Task::start(ui.ctx(), move || start(&honk, Some(&database)));
         Self {
             path,
             browser: programs.browser,
@@ -228,12 +246,16 @@ fn stop(mut child: Child) {
     }
 }
 
-fn start(honk: &Path, database: &Path) -> Result<(Server, ChildStdout), String> {
-    wait_until_free(database)?;
-    let mut child = Command::new(honk)
-        .arg("web-view")
+/// Without a database, the program shows the start page.
+fn start(honk: &Path, database: Option<&Path>) -> Result<(Server, ChildStdout), String> {
+    let mut command = program::quiet(honk);
+    command.arg("web-view");
+    if let Some(database) = database {
+        wait_until_free(database)?;
         // A relative path can start with a hyphen.
-        .arg(std::path::absolute(database).map_err(|e| e.to_string())?)
+        command.arg(std::path::absolute(database).map_err(|e| e.to_string())?);
+    }
+    let mut child = command
         .arg("--app")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -310,10 +332,9 @@ fn browser(page: &Path) -> io::Result<()> {
     check(Command::new("xdg-open").arg(page).status()?)
 }
 
-/// Explorer returns an error also when it opened the page.
 #[cfg(windows)]
 fn browser(page: &Path) -> io::Result<()> {
-    Command::new("explorer").arg(page).status().map(|_| ())
+    honk_views::explorer::open(page)
 }
 
 #[cfg(unix)]

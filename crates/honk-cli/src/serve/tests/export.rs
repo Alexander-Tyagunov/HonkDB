@@ -52,6 +52,6 @@ async fn an_export_ends_when_its_client_goes_away() {
     let (status, all) = exchange(server.connect().await, export(&server, Role::Admin)).await;
     assert!(status == 200 && all.contains(r#"{"end":true,"rows":28000}"#));
     // It did not wait for the time limit of a slow client.
-    assert!(start.elapsed() < Duration::from_secs(4));
+    assert!(start.elapsed() < Duration::from_secs(4), "{:?}", start.elapsed());
     server.stop().await;
 }

@@ -10,11 +10,11 @@ use crate::app::Action;
 use crate::command::Command;
 use crate::data::Snapshot;
 use crate::help;
-use crate::live;
+use crate::label::Colored;
 use crate::mascot;
 use crate::theme::{icons, palette, strong};
-use crate::tree::{Pick, Shown, Tree, sidebar};
-use crate::ui::{HOVER, Look, button, end_of_line, nav};
+use crate::tree::{DOT, Listed, Pick, Shown, Tree, sidebar};
+use crate::ui::{HOVER, Look, button, end_of_line, nav, start_of_line};
 
 const ICON: f32 = 22.0;
 
@@ -27,7 +27,7 @@ impl Workspace {
         actions: &mut Vec<Action>,
     ) {
         sidebar(ui, |ui| {
-            if let Some(command) = self.show_database(ui, snapshot) {
+            if let Some(command) = self.show_database(ui, snapshot, databases.current()) {
                 actions.extend(self.obey(command, snapshot));
             }
             ui.add_space(14.0);
@@ -53,9 +53,7 @@ impl Workspace {
             if nav(ui, icon::CLOCK_COUNTER_CLOCKWISE, "History", "", is_history) {
                 self.view = View::History;
             }
-            if live::can_be(&self.db)
-                && nav(ui, icon::BROADCAST, "Live views", "", self.view == View::LiveViews)
-            {
+            if nav(ui, icon::BROADCAST, "Live views", "", self.view == View::LiveViews) {
                 self.open_live();
             }
             // Other programs change this database, and the app does not see it.
@@ -88,6 +86,7 @@ impl Workspace {
                 }
                 ui.add_space(8.0);
             }
+            // Only a file on this computer has a Web view here.
             if is_file && nav(ui, icon::BROWSER, "Open Web view", "", false) {
                 actions.extend(self.open_web_view());
             }
@@ -99,12 +98,27 @@ impl Workspace {
         });
     }
 
-    /// The name of the file or of the other computer, and the menu for the whole database behind it.
-    fn show_database(&self, ui: &mut Ui, snapshot: &Snapshot) -> Option<Command> {
+    /// The name of the file or of the other computer, and the menu for the whole database behind it. A name that the
+    /// person gave stands over the real one and never replaces it.
+    fn show_database(
+        &self,
+        ui: &mut Ui,
+        snapshot: &Snapshot,
+        listed: Option<&Listed>,
+    ) -> Option<Command> {
         let p = palette(ui);
         let size = vec2(ui.available_width(), 36.0);
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-        let name = format!("Database {}", self.file_name);
+        let label = listed.map(|listed| &listed.label);
+        let given = label.map_or("", |label| label.name.as_str());
+        let tint = label.and_then(|label| label.color);
+        let mut name = format!("Database {}", self.file_name);
+        if !given.is_empty() {
+            name = format!("{name}, {given}");
+        }
+        if let Some(tint) = tint {
+            name = format!("{name}, {}", tint.name().to_lowercase());
+        }
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
         let is_open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&response));
         if response.hovered() || response.has_focus() || is_open {
@@ -123,11 +137,28 @@ impl Workspace {
         let y = rect.center().y;
         let mut clip = rect;
         clip.max.x -= 26.0;
+        if let Some(tint) = tint {
+            // Next to the name that the person gave, so that the real one has all of its line.
+            let up = if given.is_empty() { 0.0 } else { 7.0 };
+            let at = pos2(clip.right() - 8.0, y - up);
+            ui.painter().circle_filled(at, DOT, tint.color(p));
+            if given.is_empty() {
+                clip.max.x -= 18.0;
+            }
+        }
         let at = pos2(rect.left() + ICON + 18.0, y);
         let font = FontId::new(14.0, strong());
         let painter = ui.painter();
         let inside = painter.with_clip_rect(clip);
-        if is_file {
+        if !given.is_empty() {
+            let room = clip.right() - at.x;
+            let dot = if tint.is_some() { 18.0 } else { 0.0 };
+            let line = start_of_line(painter, given, font, p.ink, room - dot);
+            inside.galley(at - vec2(0.0, 7.0 + line.size().y / 2.0), line, p.ink);
+            let small = FontId::proportional(11.0);
+            let line = end_of_line(painter, &self.file_name, &small, p.muted, room);
+            inside.galley(at + vec2(0.0, 9.0 - line.size().y / 2.0), line, p.muted);
+        } else if is_file {
             let short = self.file_name.strip_suffix(".honk").unwrap_or(&self.file_name);
             inside.text(at, Align2::LEFT_CENTER, short, font, p.ink);
         } else {
@@ -141,7 +172,8 @@ impl Workspace {
         let at = pos2(rect.right() - 14.0, y);
         let font = FontId::new(14.0, icons());
         painter.text(at, Align2::CENTER_CENTER, icon::CARET_UP_DOWN, font, p.muted);
-        let response = response.on_hover_text(&self.file_name);
+        let hint = listed.map_or_else(|| self.file_name.clone(), Listed::hint);
+        let response = response.on_hover_text(hint);
         let zone = snapshot.catalog().zone().map_or("", |zone| zone.name());
         let shown = Popup::menu(&response).gap(4.0).show(|ui| {
             ui.set_width(rect.width() - 12.0);

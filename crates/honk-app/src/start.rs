@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{
-    Align, Align2, CornerRadius, FontId, Layout, Rect, RichText, Role, Sense, Ui, UiBuilder,
-    WidgetInfo, pos2, vec2,
+    Align, Align2, CornerRadius, FontId, Layout, Rect, RichText, Role, ScrollArea, Sense, Ui,
+    UiBuilder, WidgetInfo, pos2, vec2,
 };
 use egui_phosphor::regular as icon;
 use honk_core::{DEFAULT_CACHE, Secret, StoreError};
@@ -13,6 +13,7 @@ use honk_import::demo;
 use crate::cloud::Place;
 use crate::connect::{self, Connect};
 use crate::data::Database;
+use crate::label::Label;
 use crate::mascot;
 use crate::task::{Task, finished};
 use crate::theme::{fade, icons, medium, palette, title};
@@ -40,8 +41,10 @@ impl From<&'static str> for Failure {
 
 /// What the page did.
 pub enum Done {
-    /// A database is open. One on another computer has no path.
-    Open(Database, PathBuf),
+    /// A database is open. One on another computer has no path, and can have a new name or color.
+    Open(Database, PathBuf, Option<Label>),
+    /// The person saved this connection and did not open it.
+    Saved(Place, Label),
     /// The person selected these files.
     Files(Vec<PathBuf>),
 }
@@ -56,6 +59,10 @@ pub struct Start {
     unlock: Option<(Unlock, Choice)>,
     /// The question for a database on another computer.
     pub connect: Option<Box<Connect>>,
+    /// The person wants the saved connections in the browser.
+    pub wants_browser: bool,
+    /// A problem that did not stop the work.
+    pub notice: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -68,13 +75,23 @@ enum Choice {
     Upgrade,
     /// A database on another computer.
     Connect,
+    /// The start page of the Web view.
+    Browser,
 }
 
 impl Start {
-    /// Asks for the token of a place again.
-    pub fn connect_again(place: Place) -> Self {
-        let one = Some(PathBuf::from(&place.host));
-        Self { one, connect: Some(Box::new(Connect::again(place))), ..Self::default() }
+    /// Opens a connection that the app knows.
+    pub fn connect_again(place: Place, label: Label) -> Self {
+        Self::connect_with(Connect::again(place, label))
+    }
+
+    /// Shows a connection in its form.
+    pub fn edit(place: Place, label: Label) -> Self {
+        Self::connect_with(Connect::edit(place, label))
+    }
+
+    fn connect_with(connect: Connect) -> Self {
+        Self { connect: Some(Box::new(connect)), ..Self::default() }
     }
 
     /// Shows why a file did not open.
@@ -122,7 +139,7 @@ impl Start {
     /// Takes the database when it is open, also while the window shows another one.
     pub fn poll(&mut self) -> Option<Done> {
         match finished(&mut self.opening)? {
-            Ok((db, path)) => return Some(Done::Open(db.into(), path)),
+            Ok((db, path)) => return Some(Done::Open(db.into(), path, None)),
             Err(Failure::Known(path, choice, error)) => self.failed(path, choice, &error),
             Err(Failure::Fault(text)) => self.error = Some(text.to_owned()),
         }
@@ -136,19 +153,38 @@ impl Start {
         ui.painter().rect_filled(window, 0.0, palette(ui).base);
         // The mascot and the actions stand in the middle of the window as one group.
         const GAP: f32 = 80.0;
+        /// The size of the question for a cloud database, with a little space around it.
+        const FORM: eframe::egui::Vec2 = vec2(520.0, 800.0);
         let left = 300.0;
         let right = (window.width() - left - GAP - 48.0).min(380.0);
         let group = Rect::from_center_size(window.center(), vec2(left + GAP + right, 340.0));
         let half = Rect::from_min_size(group.min, vec2(left, group.height()));
         let middle = Layout::top_down(Align::Center);
-        ui.scope_builder(UiBuilder::new().max_rect(half).layout(middle), show_name);
-        let start = pos2(group.right() - right, group.top() + 20.0);
+        // In a narrow window, the form needs the room of the mascot.
+        let is_alone = self.connect.is_some() && window.width() < 1000.0;
+        if !is_alone {
+            ui.scope_builder(UiBuilder::new().max_rect(half).layout(middle), show_name);
+        }
+        let mut start = pos2(group.right() - right, group.top() + 20.0);
+        if self.connect.is_some() {
+            // The form is higher than the group. In a small window it begins higher, so that its buttons are visible.
+            start.y = start.y.min(window.bottom() - FORM.y).max(window.top() + 16.0);
+        }
+        if is_alone {
+            start.x = window.left() + ((window.width() - FORM.x) / 2.0).max(16.0);
+        }
         let half = Rect::from_min_max(start, pos2(group.right(), window.bottom()));
         ui.scope_builder(UiBuilder::new().max_rect(half), |ui| {
             if let Some(connect) = &mut self.connect {
-                match connect.show(ui, programs) {
-                    Some(connect::Answer::Open(cloud)) => {
-                        done = Some(Done::Open(Database::Cloud(cloud), PathBuf::new()));
+                // The form can be higher than a small window.
+                let shown = ScrollArea::vertical().show(ui, |ui| connect.show(ui, programs));
+                match shown.inner {
+                    Some(connect::Answer::Open(cloud, label, notice)) => {
+                        self.notice = notice;
+                        done = Some(Done::Open(Database::Cloud(*cloud), PathBuf::new(), label));
+                    }
+                    Some(connect::Answer::Save(place, label)) => {
+                        done = Some(Done::Saved(place, label));
                     }
                     Some(connect::Answer::Cancel) => self.connect = None,
                     None => {}
@@ -218,13 +254,15 @@ impl Start {
                     Choice::Connect,
                     icon::CLOUD,
                     "Connect to a cloud database",
-                    "With your key ring, or over SSH with a token",
+                    "With your cloud account, SSH, or a token",
+                ),
+                (
+                    Choice::Browser,
+                    icon::BROWSER,
+                    "Use HonkDB in the browser",
+                    "The same saved connections, in the web interface",
                 ),
             ] {
-                // The program that connects needs macOS or Linux.
-                if choice == Choice::Connect && !cfg!(unix) {
-                    continue;
-                }
                 if show_choice(ui, icon, name, more, choice == Choice::Open) {
                     files = self.choose(ui, choice);
                 }
@@ -256,6 +294,10 @@ impl Start {
             Choice::Connect => {
                 self.error = None;
                 self.connect = Some(Box::default());
+                return None;
+            }
+            Choice::Browser => {
+                self.wants_browser = true;
                 return None;
             }
             Choice::Open | Choice::Upgrade => {

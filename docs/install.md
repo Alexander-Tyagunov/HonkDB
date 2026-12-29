@@ -6,6 +6,8 @@ makes the files on your own computer, see [Releases](releases.md#make-a-release)
 | You want | Use |
 | --- | --- |
 | The app and the command on a Mac | the disk image |
+| The app and the command on Windows | [the installer](#windows) |
+| The app and the command on Linux | [the archive](#linux-without-a-package) |
 | A server for production, on a Linux machine | the Debian package. [Install in a cloud](deploy.md) has all steps for AWS, Google Cloud and Azure |
 | A server to try or to develop with, in Docker | [the image](docker.md) |
 
@@ -47,12 +49,20 @@ For a database on another computer, the app starts the `ssh` of your system, see
 | Add a database, or create one | Select **Add a database**, the plus next to **Databases**. You can choose several files at one time, or drop them on the window |
 | Go to another one | Select it or one of its collections, or type its name in **Go to** |
 | Close it, so that another program can open the file | Select **Close it** in its menu with three dots. It stays in the list |
+| Give it a name and a color, for example to see which one is your live website | Select **Name and color** in the same menu. The form for a cloud database asks for them too |
 | Take it out of the list | Select **Remove from the list** in the same menu. The app deletes no database |
 
 - Several databases can be open at the same time. Each one keeps its own page, query and edits while you look at another one.
 - After its next start, the app shows the list and opens nothing. Select a database to open it. An encrypted one asks for its password each time, and one
   on another computer for its token.
 - A database with an edit that is not saved does not close. The app shows you the edit.
+- A name and a color are only in this app on this computer. The file or the server does not change. The real address or file name stays at the top left
+  while the database is open, and the pointer shows the complete one. Two databases with the same name also show their places.
+- The word at the right of each name says [where the database is](server.md#where-a-database-is): Local, GCloud, AWS, Azure or Cloud.
+- When you correct the address of a database, its name and color go along. But when the new address is in the list already, it keeps its own ones.
+- Names and colors are in `labels.json` next to the list. An app of version 0.4.0 does not know this file. It opens the same list and shows the
+  addresses. When the app cannot read the names, it says so and still shows all databases.
+- `projects.json` next to the list has the last project that you selected at a cloud, and nothing else.
 - The list has only the paths of the files, and the address, the port and the certificate of the other computers. It has no password and no
   token. It is in `~/Library/Application Support/HonkDB` on a Mac, in `~/.config/HonkDB` on Linux, and in `%APPDATA%\HonkDB` on Windows.
 
@@ -93,27 +103,67 @@ database that the older version refuses.
 
 ## Windows
 
-The file has the command `honk`. All 1,115 tests that run on Windows passed with 0.4.0 on December 28, 2026. The desktop app, the web app, live views and
-`honk login` are for macOS and Linux. It is for Windows on Intel and AMD (`x86_64`).
+The installer has the app and the command `honk`, for Windows 10 and 11 on Intel and AMD (`x86_64`). They have the same features as on a Mac and on Linux:
+databases in a file, [cloud databases](server.md#in-the-desktop-app), [the web app](web.md), [live views](live-views.md) and [live frames](frames.md).
+
+**Try it with sample data first.** The app and the installer of 0.4.1 ran in Wine, which imitates Windows, with the SSH program of Microsoft.
+They did not run on a real Windows computer before the release. The command of 0.4.0 passed all 1,115 tests on a real one.
 
 1. Compare the checksum in PowerShell with the line of the file in `SHA256SUMS`:
 
 ```text
-Get-FileHash honkdb-VERSION-windows-x86_64.zip
+Get-FileHash honkdb-VERSION-windows-x86_64-setup.exe
 ```
 
-2. Unpack the file into a folder of your own, and open a terminal there.
-3. Make a database with example data, and ask it:
+2. Start the file. Windows can warn you, because it has no signature of its author. Continue only when the checksum is right.
+3. Open **HonkDB** in the start menu.
+
+The installer is only for you, and needs no administrator. The programs are in `%LOCALAPPDATA%\Programs\HonkDB`, and nowhere else. To use the command in
+a terminal, write its complete path:
 
 ```text
-.\honk.exe demo shop.honk
-.\honk.exe shell shop.honk
+& "$env:LOCALAPPDATA\Programs\HonkDB\honk.exe" demo shop.honk
+& "$env:LOCALAPPDATA\Programs\HonkDB\honk.exe" shell shop.honk
 ```
 
-Windows can warn you at the first start, because the program has no signature of its author. Continue only when the checksum is right.
+**A newer version:** copy each database that you need, close the app and each program that uses `honk`, and start the new installer. It stops and changes
+nothing when one of them still runs. It does not warn you when it is older than the installed version.
 
-There is no service for Windows, so use `honk serve` there only to try it, with sample data.
-The program does not look at the rights of a file there, so keep each database in a folder that only you can open.
+**To remove it,** use **Installed apps** in the settings of Windows. This deletes only the programs. Your databases stay, and so do these folders:
+
+| Folder | Content |
+| --- | --- |
+| `%APPDATA%\HonkDB` | the list of your databases with their names and colors, and the settings of the app |
+| `%USERPROFILE%\.honk` | the key ring, live frames and other private files |
+| `%LOCALAPPDATA%\HonkDB` | private files of programs that run |
+
+`honkdb-VERSION-windows-x86_64.zip` has the same two programs without an installer. Unpack it into a folder of your own.
+
+### What is different on Windows
+
+- **Only the rights of the folder protect your files.** The program does not look at the rights of a file. Keep databases, passwords, keys and
+  certificates in your profile, for example in **Documents**, or in another folder that only you can change.
+- **An administrator can read your files.** The programs do not refuse to run as administrator. Start them without it.
+- Windows has no Unix sockets with rights. `--socket` uses a port that only programs with a secret from your profile can use, see
+  [A socket on Windows](server.md#a-socket-on-windows).
+- A cloud database needs the program `ssh` of Windows. When it is missing, add **OpenSSH Client** under **Optional features** in the settings.
+  Each connection starts its own `ssh`. In the app, the form can save a password. In a terminal, use an SSH key, or `ssh` asks for the password more than once.
+- When a program ends by force, its `ssh` usually ends at once. During a long answer, or when the server does not answer, it can stay as long as the server
+  keeps the connection. It has no port, and no other program can use it.
+- There is no service for Windows, so use `honk serve` there only to try it, with sample data.
+
+## Linux without a package
+
+`honkdb-VERSION-linux-amd64.tar.gz` and `…-linux-arm64.tar.gz` have the desktop app and the command, for a desktop with X11 or Wayland and glibc 2.34 or later:
+
+```text
+sha256sum --ignore-missing -c SHA256SUMS
+tar -xzf honkdb-VERSION-linux-amd64.tar.gz
+./honkdb-VERSION-linux-amd64/honk-app
+```
+
+Keep `honk` and `honk-app` in the same folder, because the app starts `honk` for the Web view and for cloud databases. To remove them, delete the folder.
+Your databases stay where you saved them.
 
 ## Ubuntu and Debian
 

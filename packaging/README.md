@@ -12,7 +12,8 @@ How HonkDB gets to a computer, and why. [docs/install.md](../docs/install.md) is
 | `Dockerfile` and `docker/`: an image with the server, only for local development | built from the programs of a release, and tested in containers. See [the tests](#tests-of-the-docker-image) |
 | An image with the web app, for the administration | waits, see below |
 | A package for Amazon Linux and Fedora (`.rpm`) | later, with the same service |
-| `windows/`: a test of the command from the archive for Windows | see the state in [release-ready.md](../docs/release-ready.md) |
+| `windows/`: an installer for the app and the command, for one user and without the rights of an administrator | built on Linux with NSIS, and tested in Wine. **Not tested on a real Windows computer**, see [the tests](#tests-of-the-windows-installer) |
+| The app for Linux: an archive, without a package | built in the container of the other programs for Linux |
 
 ## Rules for each package
 
@@ -162,20 +163,25 @@ Use example data only, and a test folder in place of Applications:
 
 ## The app and a server on one Mac
 
-Only one process can open a file, so the app cannot look into a file that `honk serve` has. It also cannot connect
-to a server: it only opens files. With the first disk image, a person uses one of the two at a time.
-
-Two changes can remove this limit, and none is decided:
-
-- The app starts the server inside its own process, with the database that is open already. The server stops with the
-  app, as in Postgres.app.
-- The app connects to a server, as pgAdmin does. A database in a container or in a cloud needs this one.
+Only one process can open a file, so the app cannot open a file that `honk serve` has. The app can connect to a
+server on another computer, see [server.md](../docs/server.md#in-the-desktop-app).
 
 ## The image for the administration
 
 `honk web` listens only on this computer, and refuses each other address until the security rules in its
 `check_listen` are complete. In a container, a browser comes from outside, so the image cannot work before that.
 Do not go around this with a proxy in the container.
+
+## Tests of the Windows installer
+
+Use example data only:
+
+1. [windows/test-installer.sh](windows/test-installer.sh) runs in Wine: an installation, an update, an update while a program runs,
+   a removal, a removal with a wrong folder, and that a database and the settings stay. Its head says how to run it.
+2. [windows/try.ps1](windows/try.ps1) is for a person with a real Windows computer. It shows PASS, FAIL or SKIP for each check, and
+   uses only a new folder of its own.
+
+The programs and the installer have no signature, so Windows warns before the first start.
 
 ## Signatures for the Mac
 

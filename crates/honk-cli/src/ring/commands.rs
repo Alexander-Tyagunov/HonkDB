@@ -152,8 +152,10 @@ fn add(
 
 /// The name of this computer in the system, with only the characters that the server permits.
 fn this_computer() -> Result<String> {
-    let system = rustix::system::uname();
-    let name = system.nodename().to_string_lossy();
+    #[cfg(unix)]
+    let name = rustix::system::uname().nodename().to_string_lossy().into_owned();
+    #[cfg(windows)]
+    let name = std::env::var("COMPUTERNAME").unwrap_or_default();
     let is_plain = |c: &char| c.is_ascii_alphanumeric() || "-_.".contains(*c);
     let name: String = name.chars().filter(is_plain).take(64).collect();
     ensure!(!name.is_empty(), "this computer has no name. Use --computer NAME");

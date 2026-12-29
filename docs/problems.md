@@ -103,9 +103,12 @@ The desktop app shows the same messages, and these:
 
 | Message | What to do |
 | --- | --- |
-| `This computer does not know that computer yet` | run `ssh HOST` in a terminal, compare the key, and connect again |
+| `This computer does not know that computer yet` | in the app, compare the fingerprint and select **Trust and connect**. For a command, run `ssh HOST` in a terminal, compare the key, and connect again |
 | `The key of that computer is not the one that this computer knows` | do not connect. Ask the person who runs that computer if its key is new |
-| `Permission denied` | the key needs a password that the app does not ask for. Add it to the agent with `ssh-add` |
+| `Permission denied`, or `did not accept this SSH user` | the server knows no such user, or refuses the password or the key. Correct them with **Edit connection** |
+| `does not accept this token` | the token ended after its days, or somebody removed it. On your own server, select **Get a new access**. Else ask for a new token |
+| `REMOTE HOST IDENTIFICATION HAS CHANGED` | another computer answers at this address. Only when you made the machine again, remove its old line from `.ssh/known_hosts` in your home folder |
+| `This account sees no project`, or `No machine runs in this project` | see [Log in via cloud provider](server.md#log-in-via-cloud-provider) |
 | `The program honk next to this app has another version` | install HonkDB again |
 
 ## The server refuses a request

@@ -48,7 +48,6 @@ impl<E> From<InputError> for Failed<E> {
 
 /// Who sees the numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(unix), expect(dead_code, reason = "live frames need Unix"))]
 pub enum Viewer {
     /// The person whose rights the query has.
     Own,
@@ -102,7 +101,6 @@ impl Known {
 
     /// Uses only these names for the linked records of a plot, or without them the ones of today.
     /// Returns the names, for the next time.
-    #[cfg(unix)]
     pub fn keep_names(
         &mut self,
         plot: &Plot,

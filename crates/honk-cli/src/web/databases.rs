@@ -8,6 +8,7 @@
 use std::sync::{Mutex, PoisonError};
 
 use anyhow::{Result, bail};
+use honk_connections::Origin;
 use honk_core::is_invisible;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
@@ -25,6 +26,8 @@ const MOST_NAME: usize = 200;
 #[serde(deny_unknown_fields)]
 pub struct Shown {
     pub name: String,
+    /// Where the database is, in one word.
+    pub origin: Origin,
     /// `None` after the database stopped.
     pub address: Option<String>,
 }
@@ -63,7 +66,7 @@ impl List {
         if self.databases.len() > MOST || self.here >= self.databases.len() {
             bail!("the number of databases is not possible");
         }
-        for Shown { name, address } in &self.databases {
+        for Shown { name, address, .. } in &self.databases {
             if name.is_empty() || name.chars().count() > MOST_NAME || name.contains(is_hidden) {
                 bail!("a name is not possible");
             }
@@ -143,6 +146,7 @@ mod tests {
     #[test]
     fn a_list_that_is_not_possible_does_not_get_in() {
         let shown = |name: &str| Shown {
+            origin: Origin::GCloud,
             name: name.into(),
             address: Some(format!("http://{LABEL}.localhost:7700/")),
         };
@@ -177,7 +181,10 @@ mod tests {
     fn the_largest_list_fits_and_each_name_is_good() {
         let name = name(&"\"🦞\u{200b}\n".repeat(MOST_NAME));
         let address = Some(format!("http://{LABEL}.localhost:65535/"));
-        let list = List { here: MOST - 1, databases: vec![Shown { name, address }; MOST] };
+        let list = List {
+            here: MOST - 1,
+            databases: vec![Shown { name, origin: Origin::Local, address }; MOST],
+        };
         Down::read(message::line(&Down::List(list)).unwrap().as_bytes()).unwrap();
     }
 }

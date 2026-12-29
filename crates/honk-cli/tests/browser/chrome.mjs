@@ -106,7 +106,9 @@ export function port(dir, views) {
  * person is `dir`, so that no test uses a real key ring. */
 export function webView(dir, ...dbs) {
   const find = ({ out }) => out.endsWith("\n") && JSON.parse(out);
-  const options = { cwd: dir, env: { ...env, HOME: dir }, stdio: ["pipe", "pipe", "pipe"] };
+  // The programs of a test in `bin` come before the ones of the system.
+  const PATH = [path.join(dir, "bin"), env.PATH].join(path.delimiter);
+  const options = { cwd: dir, env: { ...env, HOME: dir, PATH }, stdio: ["pipe", "pipe", "pipe"] };
   return start(HONK, ["web-view", ...dbs, "--app"], find, options);
 }
 

@@ -268,8 +268,11 @@ fn the_accounts_file_has_no_secret_that_somebody_can_use() {
     accounts::add(&db, "bo", "read", 1, PASSWORD).unwrap();
     assert!(accounts::add(&db, "ANNA", "read", 1, PASSWORD).is_err(), "the same name");
     let file = dir.join("shop.honk.web-accounts");
-    let mode = fs::metadata(&file).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o600);
+    #[cfg(unix)]
+    {
+        let mode = fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
     let text = fs::read_to_string(&file).unwrap();
     assert!(!text.contains("hnk_") && !text.contains(PASSWORD));
 
@@ -308,6 +311,9 @@ fn the_accounts_file_has_no_secret_that_somebody_can_use() {
     let short = changed(&|list| list[0]["sealed"] = "00".into());
     assert!(short.open("anna", PASSWORD).unwrap().is_none());
 
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(Accounts::of(&db).check().unwrap_err().to_string().contains("chmod 600"));
+    #[cfg(unix)]
+    {
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(Accounts::of(&db).check().unwrap_err().to_string().contains("chmod 600"));
+    }
 }

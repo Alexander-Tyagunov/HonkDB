@@ -21,7 +21,7 @@ use its priority order: ownership, errors, memory and unsafe code come first.
   Use `expect` only for a broken internal invariant, and name the invariant.
 - Borrow before you clone. Accept `&str`, `&[u8]` and `&Path` in functions.
 - Use checked arithmetic on data that comes from a user or from disk.
-- `unsafe` is forbidden in the workspace.
+- `unsafe` is forbidden in the workspace. The only exception is `honk-limit`, one small file that limits the memory of a process on Windows.
 - `honk-store` uses only `std`. Get approval before you add a dependency to another crate.
 
 ## Concurrency

@@ -6,15 +6,16 @@ use std::sync::Arc;
 
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
-    Align2, Color32, ComboBox, Context, CornerRadius, FontId, Frame, Galley, Id, InnerResponse,
-    Label, Margin, Mesh, Modal, Painter, Popup, Rect, RectAlign, Response, Role, Sense, Shape,
-    Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2,
+    Align2, CollapsingHeader, Color32, ComboBox, Context, CornerRadius, FontId, Frame, Galley, Id,
+    InnerResponse, Label, Margin, Mesh, Modal, Painter, Popup, Rect, RectAlign, Response, Role,
+    Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 
 use egui_phosphor::regular::CARET_DOWN;
 use honk_core::Error;
 
 use crate::cloud::is_waiting;
+use crate::connections::errors::DETAILS;
 use crate::theme::{Palette, fade, glide, icons, medium, palette, shadow};
 
 /// The height of a control.
@@ -100,6 +101,52 @@ pub fn icon_button(ui: &mut Ui, icon: &str, name: &str) -> Response {
 pub fn focus_ring(painter: &Painter, rect: Rect, radius: CornerRadius, p: &Palette) {
     let ring = Stroke::new(2.0, p.live);
     painter.rect_stroke(rect.expand(2.0), radius, ring, StrokeKind::Outside);
+}
+
+/// One of a few large choices, as wide as its place. Its texts take more lines when they are long.
+pub fn choice(ui: &mut Ui, icon: &str, name: &str, text: &str, is_selected: bool) -> Response {
+    const SIDE: f32 = 12.0;
+    const ICON: f32 = 30.0;
+    let p = palette(ui);
+    let width = ui.available_width();
+    let room = width - ICON - 2.0 * SIDE;
+    let painter = ui.painter();
+    let name_line = painter.layout(name.to_owned(), FontId::new(14.0, medium()), p.ink, room);
+    let font = FontId::proportional(13.0);
+    let lines = painter.layout(text.to_owned(), font, p.muted, room);
+    let height = name_line.size().y + lines.size().y + 2.0 + 2.0 * 9.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    response.widget_info(|| {
+        let mut info = WidgetInfo::selected(Role::RadioButton, ui.is_enabled(), is_selected, name);
+        info.current_text_value = Some(text.to_owned());
+        info
+    });
+    let hover = fade(ui.ctx(), response.id, response.hovered() || response.has_focus());
+    let painter = ui.painter();
+    painter.rect_filled(rect, RADIUS, p.quiet.lerp_to_gamma(p.lit, hover));
+    if is_selected {
+        painter.rect_stroke(rect, RADIUS, Stroke::new(1.5, p.ink), StrokeKind::Inside);
+    }
+    let at = pos2(rect.left() + SIDE + 9.0, rect.center().y) - LIFT;
+    let ink = if is_selected { p.ink } else { p.muted.lerp_to_gamma(p.ink, hover) };
+    painter.text(at, Align2::CENTER_CENTER, icon, FontId::new(19.0, icons()), ink);
+    let top = rect.top() + 9.0;
+    let left = rect.left() + SIDE + ICON;
+    let next = top + name_line.size().y + 2.0;
+    painter.galley(pos2(left, top), name_line, p.ink);
+    painter.galley(pos2(left, next), lines, p.muted);
+    if response.has_focus() {
+        focus_ring(painter, rect, RADIUS, p);
+    }
+    response
+}
+
+/// Work that goes on, with a text that takes more lines when it is long.
+pub fn waiting(ui: &mut Ui, text: &str) {
+    ui.horizontal_top(|ui| {
+        ui.add(eframe::egui::Spinner::new().size(18.0));
+        ui.add(Label::new(text).wrap());
+    });
 }
 
 /// The frame of a card.
@@ -284,9 +331,7 @@ pub fn nav(ui: &mut Ui, icon: &str, name: &str, number: &str, selected: bool) ->
     let clip = Rect::from_min_max(rect.min, pos2(number.left() - 6.0, rect.bottom()));
     let font = FontId::new(13.5, medium());
     let at = pos2(left, y);
-    let mut job = LayoutJob::simple_singleline(name.to_owned(), font, ink);
-    job.wrap = TextWrapping::truncate_at_width((clip.right() - left).max(0.0));
-    let galley = painter.layout_job(job);
+    let galley = start_of_line(painter, name, font, ink, clip.right() - left);
     let is_cut = galley.elided;
     painter.galley(at - vec2(0.0, galley.size().y / 2.0), galley, ink);
     if response.has_focus() {
@@ -297,6 +342,19 @@ pub fn nav(ui: &mut Ui, icon: &str, name: &str, number: &str, selected: bool) ->
         response.on_hover_text(name);
     }
     is_clicked
+}
+
+/// The start of a text that is too long for its room.
+pub fn start_of_line(
+    painter: &Painter,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    room: f32,
+) -> Arc<Galley> {
+    let mut job = LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = TextWrapping::truncate_at_width(room.max(0.0));
+    painter.layout_job(job)
 }
 
 /// The end of a text that is too long for its room. The end of an address says whose computer it is, so the
@@ -321,6 +379,34 @@ pub fn end_of_line(
     }
 }
 
+/// Both ends of a computer's name that is too long for its room: the start says which computer it is, and the longer end
+/// says whose.
+pub fn ends_of_line(
+    painter: &Painter,
+    text: &str,
+    font: &FontId,
+    color: Color32,
+    room: f32,
+) -> Arc<Galley> {
+    let signs: Vec<char> = text.chars().collect();
+    let mut kept = signs.len();
+    loop {
+        let start = kept / 3;
+        let line: String = match kept == signs.len() {
+            true => text.to_owned(),
+            false => {
+                let end = &signs[signs.len() - (kept - start)..];
+                signs[..start].iter().chain(&['…']).chain(end).collect()
+            }
+        };
+        let line = painter.layout_no_wrap(line, font.clone(), color);
+        if line.size().x <= room || kept <= 1 {
+            return line;
+        }
+        kept -= 1;
+    }
+}
+
 /// The name of a view.
 pub fn heading(ui: &mut Ui, text: &str) {
     ui.add(Label::new(crate::theme::title(text, 17.0)).truncate());
@@ -333,14 +419,26 @@ pub fn caption(ui: &mut Ui, text: &str) {
     ui.label(text);
 }
 
-/// An error. The sign shows it to a person who cannot see the color.
+/// An icon in a text line. A text without this font has other letters in its place.
+pub fn sign(ui: &mut Ui, icon: &str, size: f32, ink: Color32) {
+    let text = eframe::egui::RichText::new(icon).font(FontId::new(size, icons()));
+    ui.label(text.color(ink));
+}
+
+/// An error. The sign shows it to a person who cannot see the color. The text of a program is closed under its words.
 pub fn problem(ui: &mut Ui, text: &str) {
     let p = palette(ui);
+    let (text, details) = text.split_once(DETAILS).unwrap_or((text, ""));
     ui.horizontal_top(|ui| {
         let sign = eframe::egui::RichText::new(egui_phosphor::regular::WARNING);
         ui.label(sign.font(FontId::new(16.0, icons())).color(p.cooked));
         ui.add(Label::new(eframe::egui::RichText::new(text).color(p.cooked)).wrap());
     });
+    if !details.is_empty() {
+        CollapsingHeader::new("Details").show_unindented(ui, |ui| {
+            ui.add(Label::new(eframe::egui::RichText::new(details).color(p.muted)).wrap());
+        });
+    }
 }
 
 /// Why there is no data yet. An answer that is on its way from another computer is not a problem.
