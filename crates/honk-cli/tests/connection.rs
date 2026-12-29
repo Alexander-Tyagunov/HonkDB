@@ -47,7 +47,16 @@ fn a_connection_is_saved_one_time_and_then_has_only_a_name() {
         assert!(!file(name).unwrap().contains(token.trim()), "{name}");
     }
     let (_, list, _) = run(&["connection", "list"]);
-    assert_eq!(list, format!("my shop  127.0.0.1, port {port}\n"));
+    assert_eq!(list, format!("my shop  Local   127.0.0.1, port {port}\n"));
+    let (_, list, _) = run(&["connection", "list", "--json"]);
+    let list = serde_json::from_str::<serde_json::Value>(&list).unwrap();
+    let port = port.parse::<u16>().unwrap();
+    assert_eq!(
+        list,
+        serde_json::json!({
+            "name": "my shop", "address": "saved:my shop", "where": "Local", "host": "127.0.0.1", "port": port,
+        })
+    );
 
     let query = |place: &str| run(&["query", place, "orders | select name"]);
     assert!(query("saved:my shop").1.contains("Cy"), "{:?}", query("saved:my shop"));

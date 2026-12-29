@@ -327,6 +327,11 @@ The desktop app, the start page of `honk web-view` and `honk connection` have on
   them changes in a form, the person gives the token again. The start page never gets a saved secret back.
 - **A name at Google counts only in its project and zone**, also for the key of the computer in `known_hosts`. Google proves which machine is at the end of
   its tunnel, so the app takes the first key of a machine there without a question. A key that changed is an error.
+- **The lists of a cloud are only read.** The app asks for the projects of the account, and for the machines of the one project that the person selected. It
+  connects to none of them and changes nothing there before **Connect**. Other people can write the names and labels in a project, so the app shows them only as
+  text. **Limit:** the label `honkdb`, or a disk with the name `honk-data`, puts a machine higher in the list and proves nothing about it.
+- **The word for the place of a database, such as GCloud, is a help and no proof.** It comes from the address or the tunnel, and no protection uses it.
+  `honk connection list --json` leaves out the token, the user and the key of SSH, and the text of an own command.
 - **An own command for a tunnel starts a program with your rights.** It comes only from the form of the app or from `honk connection add`. The start page can
   use a saved one and cannot take a new one, and no import, link or server can give one. **Limit:** other accounts of the computer can see the command
   while it runs, so it must have no secret in it.

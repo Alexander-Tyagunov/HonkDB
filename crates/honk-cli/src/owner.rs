@@ -364,7 +364,7 @@ pub fn zone(target: &mut Target, name: Option<&str>) -> Result<()> {
 /// The arguments of `honk write`.
 #[derive(Args)]
 pub struct WriteArgs {
-    /// The file, or the address of a server, <ssh://HOST> or <http://127.0.0.1:7600>
+    /// The file, or the address of a server: saved:NAME, <ssh://HOST> or <http://127.0.0.1:7600>
     pub db: PathBuf,
     /// For example: update orders where id = 7 set status = "paid"
     action: String,
@@ -444,7 +444,7 @@ pub fn damaged(error: &Error) -> Option<String> {
 /// The arguments of `honk purge`.
 #[derive(Args)]
 pub struct PurgeArgs {
-    /// The file, or the address of a server, <ssh://HOST> or <http://127.0.0.1:7600>
+    /// The file, or the address of a server: saved:NAME, <ssh://HOST> or <http://127.0.0.1:7600>
     pub db: PathBuf,
     collection: String,
     id: u64,

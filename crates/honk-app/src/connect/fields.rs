@@ -12,7 +12,9 @@ use egui_phosphor::regular as icon;
 use zeroize::Zeroizing;
 
 use super::form::{Form, HERE, LONGEST_SECRET, LONGEST_TOKEN, WIDTH, Way};
+use super::picker::Picker;
 use super::tunnel::WHERE;
+use crate::connections::List;
 use crate::connections::errors::UNKNOWN;
 use crate::connections::fields::token_in;
 use crate::connections::google::{Google, Machine};
@@ -41,17 +43,17 @@ const TOKENS: &str = "https://honkdb.com/docs/server#where-the-token-comes-from"
 /// Each way, with its icon and its words.
 const WAYS: [(Way, &str, &str, &str); 4] = [
     (
+        Way::Cloud,
+        icon::CLOUD,
+        "Log in via cloud provider",
+        "Select your project and your database at Google Cloud. You need no address and no key, and no token when HonkDB is \
+         there from our Linux package.",
+    ),
+    (
         Way::Ssh,
         icon::TERMINAL_WINDOW,
         "SSH",
         "You can sign in to the server with SSH. You need no token when HonkDB is there from our Linux package.",
-    ),
-    (
-        Way::Google,
-        icon::CLOUD,
-        "Google Cloud",
-        "Sign in with Google and select your server. You need no address and no key, and no token when HonkDB is there from our \
-         Linux package.",
     ),
     (Way::Address, icon::GLOBE, "Address and token", "Somebody gave you the host and a token."),
     (
@@ -85,7 +87,7 @@ impl Way {
         match self {
             Self::Address => "Connect to an address",
             Self::Ssh => "Connect with SSH",
-            Self::Google => "Connect through Google Cloud",
+            Self::Cloud => "Log in via cloud provider",
             Self::Command => "Connect through another tunnel",
         }
     }
@@ -104,7 +106,7 @@ impl Form {
     }
 
     /// The fields for the way. Returns `true` when the person pressed Enter.
-    pub fn show(&mut self, ui: &mut Ui) -> bool {
+    pub fn show(&mut self, ui: &mut Ui, list: &List) -> bool {
         let Some(way) = self.way else { return false };
         if let Some(note) = &self.note {
             ui.label(note);
@@ -117,10 +119,10 @@ impl Form {
                 let enter = self.show_command(ui);
                 enter | self.show_ssh(ui, way) | self.show_login(ui)
             }
-            Way::Google => self.show_google(ui),
+            Way::Cloud => self.show_cloud(ui, list),
         };
         // First the server, and then what the person calls it.
-        if way != Way::Google || !self.machine.is_empty() {
+        if way != Way::Cloud || !self.machine.is_empty() {
             ui.add_space(8.0);
             enter |= self.label.edit(ui, WIDTH - 16.0, false, true);
         }
@@ -195,7 +197,7 @@ impl Form {
 
     /// The person at the other computer.
     fn show_login(&mut self, ui: &mut Ui) -> bool {
-        let is_google = self.way == Some(Way::Google);
+        let is_google = self.way == Some(Way::Cloud);
         let name = if self.key.is_some() { "Passphrase of the key" } else { "SSH password" };
         let ((_, first), (secret, second)) = ui
             .horizontal(|ui| {
@@ -214,10 +216,10 @@ impl Form {
         first | second
     }
 
-    fn show_google(&mut self, ui: &mut Ui) -> bool {
+    fn show_cloud(&mut self, ui: &mut Ui, list: &List) -> bool {
         if !self.by_hand {
             let current = Machine { name: self.machine.clone(), google: self.google.clone() };
-            if let Some(machine) = self.picker.show(ui, &current, &mut self.by_hand) {
+            if let Some(machine) = self.picker.show(ui, list, &current, &mut self.by_hand) {
                 // The person can write another name for the connection at each time.
                 if self.label.name.is_empty() || self.label.name == self.machine {
                     self.label.name.clone_from(&machine.name);
@@ -225,6 +227,7 @@ impl Form {
                 if machine != current {
                     // Another machine can have another user.
                     self.ssh_user.clear();
+                    self.secret.clear();
                     self.key = None;
                 }
                 (self.machine, self.google) = (machine.name, machine.google);
@@ -245,7 +248,7 @@ impl Form {
         muted(ui, WHERE);
         if button(ui, icon::SIGN_IN, "Select it from a list", Look::Quiet).clicked() {
             self.by_hand = false;
-            self.picker.look(ui, false);
+            self.picker = Picker::default();
         }
         first | second | third
     }
@@ -290,7 +293,7 @@ impl Form {
     /// What has a good value already.
     fn show_more(&mut self, ui: &mut Ui, way: Way) -> bool {
         let mut enter = false;
-        if way == Way::Google {
+        if way == Way::Cloud {
             enter |= self.show_login(ui);
         }
         if way != Way::Address {

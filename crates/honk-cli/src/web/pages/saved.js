@@ -7,6 +7,7 @@ import { button, make, showError } from "./ui.js";
 import { showUsers } from "./users.js";
 
 const GUIDE = "https://honkdb.com/docs/web#your-saved-connections";
+const ORIGIN = "Where the database is. It comes from the way of the connection.";
 const LAST_TIME = "This connection has no saved token yet. Give it one last time, and HonkDB keeps it.";
 
 /** `put(...)` fills the page, `reason(error)` gives the text of an error, and `leave()` signs out. */
@@ -16,16 +17,18 @@ export function savedPage({ put, reason, leave, mascot }) {
   let keys = [];
   let note = null;
   let access = {};
+  let project = null;
 
   async function showList(message = "") {
     const { saved, ...found } = await call("/api/saved");
-    ({ keys, note, access } = found);
+    ({ keys, note, access, project } = found);
     const problem = problemLine();
     if (message) showError(problem, { message });
     const rows = saved.map((one) => {
       const title = make("span", { className: "names" }, make("b", { textContent: one.name }), make("small", { textContent: one.place }));
       const entry = make("button", { type: "button", className: "ghost" }, title);
       if (one.color) entry.dataset.color = one.color;
+      entry.append(make("span", { className: "origin", textContent: ` ${one.origin}`, title: ORIGIN }));
       if (one.at !== null) entry.append(make("span", { className: "count open", textContent: "open" }));
       entry.addEventListener("click", () => connect({ id: one.id }, one));
       const more = [];
@@ -95,7 +98,7 @@ export function savedPage({ put, reason, leave, mascot }) {
     };
     const own = old ?? { form: null, update: null };
     own.update = update;
-    own.form ??= connectionForm({ known, keys, note, access, changed: (mistake) => own.update?.(mistake) });
+    own.form ??= connectionForm({ known, keys, note, access, project, changed: (mistake) => own.update?.(mistake) });
     const { form } = own;
     const leave = () => {
       form.leave();
@@ -177,11 +180,10 @@ export function savedPage({ put, reason, leave, mascot }) {
       if (end.signal.aborted) return;
       return edits ? edits(reason(error)) : fail(error);
     }
-    const { unknown, needs_token, failed, access, help, renews } = answer;
+    const { unknown, question, needs_token, failed, access, help, renews } = answer;
     if (needs_token) return edit(one, LAST_TIME).catch(fail);
     if (unknown?.secret) {
-      const text = `SSH needs an answer, or refused the one that it got: ${unknown.secret.question}`;
-      return edits ? edits(text) : edit(one, text).catch(fail);
+      return edits ? edits(question) : edit(one, question).catch(fail);
     }
     if (unknown) return askTrust(unknown, again, back);
     if (access) return askAccess(access, again, back);
@@ -224,7 +226,7 @@ export function savedPage({ put, reason, leave, mascot }) {
     const signIn = async () => {
       put(make("h1", { textContent: "Sign in to Google" }), make("p", { role: "status", textContent: "Sign in on the page that Google opens." }),
         button({ text: "Cancel", look: "quiet", id: "cancel" }, () => showList().catch(fail)));
-      const { failed } = await call("/api/google", { is_new: true });
+      const { failed } = await call("/api/account", { provider: "google", is_new: true });
       return failed ? showProblem({ failed }, again, edits) : again();
     };
     put(make("h1", { textContent: "There is no connection" }), problemOf(text, { id: "error", className: "problem long" }),

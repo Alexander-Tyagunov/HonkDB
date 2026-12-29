@@ -1,7 +1,7 @@
 // The form for one connection, in steps: first the way to the database, then only what this way needs, and then it says
 // that it is ready. All other fields are under Advanced. The desktop app has the same steps and the same texts.
 
-import { call } from "./session.js";
+import { choice, cloudPicker } from "./cloud.js";
 import { button, make } from "./ui.js";
 
 const PORT = "7600";
@@ -15,13 +15,10 @@ const TOKENS = "https://honkdb.com/docs/server#where-the-token-comes-from";
 const GOOGLE_KEY = "Google accepts an SSH key of this computer. The key can open other machines of the project too. If this computer has no key, Google's program makes one without a passphrase.";
 
 const WAYS = {
+  google: ["Log in via cloud provider", "Select your project and your database at Google Cloud. You need no address and no key, and no token when HonkDB is there from our Linux package.", "Log in via cloud provider"],
   ssh: ["SSH", "You can sign in to the server with SSH. You need no token when HonkDB is there from our Linux package.", "Connect with SSH"],
-  google: ["Google Cloud", "Sign in with Google and select your server. You need no address and no key, and no token when HonkDB is there from our Linux package.", "Connect through Google Cloud"],
   address: ["Address and token", "Somebody gave you the host and a token.", "Connect to an address"],
 };
-
-/** The last list of the machines, because Google's program needs seconds for it. */
-let lastFound = null;
 
 /** An input with its name above it. */
 function field(id, text, values = {}) {
@@ -32,13 +29,6 @@ function field(id, text, values = {}) {
 const secret = (id, text, values = {}) => field(id, text, { type: "password", autocomplete: "new-password", ...values });
 const pair = (...fields) => make("div", { className: "pair" }, ...fields.map(({ line }) => line));
 const hint = (textContent) => make("p", { className: "hint", textContent });
-
-/** One of a few large buttons, with a name and a text. */
-function choice(id, name, text, action) {
-  const element = make("button", { type: "button", className: "choice", id }, make("b", { textContent: name }), make("small", { textContent: text }));
-  element.addEventListener("click", action);
-  return element;
-}
 
 /** What the next click changes outside of this computer. `user` is a new one of the database. */
 export function changesOf({ user, days, google }) {
@@ -62,10 +52,10 @@ export function helpOf(help, signIn) {
   return [make("a", { className: "button", href: help, target: "_blank", rel: "noopener noreferrer", textContent: "Get Google's program" })];
 }
 
-/** `known` is the answer to `/api/connection`, for a connection that is there. `keys` has the files of `ssh` on this
+/** `known` is the answer to `/api/connection`, for a connection that is there. `project` is the one of the last time. `keys` has the files of `ssh` on this
  * computer, and `access` has the name of the user that a server without a token gets. `changed()` runs after each
  * change of the person. */
-export function connectionForm({ known, keys, note, access, changed }) {
+export function connectionForm({ known, keys, note, access, project, changed }) {
   const { host = "", port = PORT, ssh = null } = known?.fields ?? {};
   const before = ssh;
   const { google = null, command = null } = ssh?.proxy ?? {};
@@ -119,80 +109,42 @@ export function connectionForm({ known, keys, note, access, changed }) {
   const more = make("div", { className: "part" });
   const advanced = make("details", { id: "advanced", open: Boolean(known && !known.has_token) }, make("summary", { textContent: "Advanced" }), more);
 
-  // The machines of a Google account.
-  const machines = make("div", { className: "part", id: "machines" });
-  let found = null;
-  let search = null;
+  // The account of the person at a cloud.
   let byHand = false;
-  let isChanging = false;
-  const select = ({ name, project, zone }) => {
-    // The person can write another name for the connection at each time.
-    if (["", value("machine")].includes(value("name"))) set({ name });
-    // Another machine can have another user.
-    if (name !== value("machine") || project !== value("project") || zone !== value("zone")) set({ user: "", key: "", secret: "" });
-    set({ machine: name, project, zone });
-    isChanging = false;
-    draw();
-  };
-  const look = async (is_new) => {
-    search?.abort();
-    const own = (search = new AbortController());
-    [found, lastFound] = [null, null];
-    showMachines();
-    changed();
-    let answer;
-    try {
-      answer = await call("/api/google", { is_new }, own.signal);
-    } catch (error) {
-      answer = { failed: error.message };
-    }
-    if (own.signal.aborted) return;
-    search = null;
-    found = answer;
-    if (!answer.failed) lastFound = answer;
-    if (answer.machines?.length === 1 && !value("machine")) return select(answer.machines[0]);
-    showMachines();
-    changed();
-  };
-  const hand = () => button({ text: "Enter the names by hand", look: "link", id: "by-hand" }, () => {
-    [byHand, isChanging] = [true, false];
-    draw();
+  const machine = () => ({ name: value("machine"), project: value("project"), zone: value("zone") });
+  const cloud = cloudPicker({
+    current: machine,
+    select({ name, project, zone }) {
+      const now = machine();
+      // The person can write another name for the connection at each time.
+      if (["", now.name].includes(value("name"))) set({ name });
+      // Another machine can have another user.
+      if (name !== now.name || project !== now.project || zone !== now.zone) set({ user: "", key: "", secret: "" });
+      set({ machine: name, project, zone });
+      draw();
+    },
+    byHand() {
+      byHand = true;
+      draw();
+    },
+    changed: () => changed(),
+    problem: (text, help, signIn) => [problemOf(text), ...helpOf(help, signIn)],
   });
-  function showMachines() {
-    if (value("machine") && !isChanging) {
-      const [name, where] = [value("machine"), `${value("zone")}, ${value("project")}`];
-      return machines.replaceChildren(make("div", { className: "chosen", id: "chosen" }, make("b", { textContent: name }), make("small", { textContent: where }),
-        ...(found?.account ? [make("small", { textContent: `Signed in as ${found.account}` })] : []),
-        button({ text: "Change the server", look: "quiet", id: "change-server" }, () => {
-          isChanging = true;
-          draw();
-        })));
-    }
-    if (search) return machines.replaceChildren(make("p", { className: "waiting", role: "status", textContent: "Looking for your servers. If Google opens a page, sign in there." }), hand());
-    const again = make("div", { className: "row" }, button({ text: "Look again", look: "quiet", id: "google" }, () => look(false)),
-      button({ text: "Use another account", look: "quiet" }, () => look(true)), hand());
-    if (!found) return machines.replaceChildren(again);
-    if (found.failed) return machines.replaceChildren(problemOf(found.failed), ...helpOf(found.help, () => look(true)), again);
-    const rows = found.machines.map((one) => make("li", {}, choice("", one.name, `${one.zone}, ${one.project}`, () => select(one))));
-    machines.replaceChildren(...(rows.length ? [make("p", { textContent: "Select your server:" }), make("ul", { className: "machines" }, ...rows)]
-      : [make("p", { textContent: "This account has no machine that runs." })]), hint(`Signed in as ${found.account}`), again);
-  }
 
   /** The first address that a person writes is the one of the computer, so it stays the one to reach. */
   function go(next) {
     const [old, now] = [last !== null && last !== "address", next !== "address"];
     if (old && !now && value("host") === HERE) set({ host: value("sshHost"), sshHost: "" });
     else if (now && !old && !(value("sshHost") && value("host"))) set({ sshHost: value("sshHost") || value("host"), host: HERE });
+    // The name of a machine of Google is not the one of another server.
+    if (next !== "google" && value("machine") && value("name") === value("machine")) set({ name: "" });
     [way, last] = [next, next];
     draw();
     main.querySelector("input")?.focus();
   }
 
   function draw() {
-    if (way !== "google") {
-      search?.abort();
-      search = null;
-    }
+    if (way !== "google") cloud.leave();
     advanced.hidden = way === null;
     // First the server, and then what the person calls it.
     label.hidden = way === null || (way === "google" && !value("machine"));
@@ -215,14 +167,13 @@ export function connectionForm({ known, keys, note, access, changed }) {
     } else if (isGoogle) {
       main.replaceChildren(...(byHand ? [parts.machine.line, pair(parts.project, parts.zone), hint(WHERE),
         button({ text: "Select it from a list", look: "quiet", id: "from-list" }, () => {
-          [byHand, isChanging] = [false, true];
+          byHand = false;
           draw();
-        })] : [machines]));
+        })] : [cloud.element]));
       more.replaceChildren(...login, ...database, ...keepsLine);
       if (!byHand) {
-        found ??= lastFound;
-        if (!search && !found && (isChanging || !value("machine"))) look(false);
-        else showMachines();
+        cloud.begin(project);
+        cloud.draw();
       }
     } else {
       const own = way === "command" ? [make("p", { className: "hint" }, "This connection uses the command ", make("code", { textContent: command }), ". ", COMMAND)] : [];
@@ -245,8 +196,7 @@ export function connectionForm({ known, keys, note, access, changed }) {
     hasWay: () => way !== null,
     /** Ends a search that goes on. */
     leave() {
-      search?.abort();
-      search = null;
+      cloud.leave();
     },
     /** The wrong field can be there. */
     showAll() {
@@ -265,11 +215,8 @@ export function connectionForm({ known, keys, note, access, changed }) {
         return value("token") || known?.has_token ? "" : "Paste a token, or read it from a file.";
       }
       if (way !== "google") return value("sshHost") ? "" : "Write the SSH host.";
-      if (value("machine") && !isChanging) return "";
-      if (byHand) return "Write the name of the machine.";
-      if (search) return "Your servers appear above.";
-      if (found?.failed && found.help?.startsWith("https:")) return "Install Google's program, and then look again.";
-      return found?.machines?.length ? "Select your server above." : "Sign in with Google and select your server.";
+      if (!byHand) return cloud.missing();
+      return value("machine") ? "" : "Write the name of the machine.";
     },
     /** What Connect changes outside of this computer. */
     changes() {

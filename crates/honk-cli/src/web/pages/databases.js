@@ -24,11 +24,12 @@ export function databaseList(leave, signal) {
     element.hidden = !databases.length;
     if (element.hidden) return;
     document.title = `${databases[here].name} - ${TITLE}`;
-    list.replaceChildren(...databases.map(({ name, address }, at) => {
+    list.replaceChildren(...databases.map(({ name, address, origin }, at) => {
       const entry = at === here
         ? make("span", { className: "here", textContent: name })
         : button({ text: name, title: address ? `Opens the page of ${name}.` : `${name} stopped.` }, () => leave(() => go(at)));
       if (at === here) entry.setAttribute("aria-current", "true");
+      entry.append(make("span", { className: "origin", textContent: ` ${origin}` }));
       if (!address) entry.append(make("span", { className: "count", textContent: "stopped" }));
       return make("li", {}, entry);
     }));

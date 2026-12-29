@@ -171,6 +171,11 @@ impl Place {
         }
     }
 
+    /// Its name alone, without the user and the port of `ssh`, for another program.
+    pub fn host_name(&self) -> String {
+        if self.is_here() { self.host.clone() } else { crate::origin::computer(self.computer()) }
+    }
+
     /// Whether the server is on this computer, so nothing needs `ssh`.
     pub fn is_here(&self) -> bool {
         self.login.is_some() && HERE.iter().any(|scheme| self.host.starts_with(scheme))

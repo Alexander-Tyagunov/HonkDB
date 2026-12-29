@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use crate::access;
+use crate::access::{self, NO_TOKEN};
 use crate::google;
 use crate::text::shown;
 
@@ -53,6 +53,19 @@ impl Errors {
 /// Between the words for a person and the text of a program. A window closes what is after it.
 pub const DETAILS: &str = "\n\nDetails:\n";
 
+/// What `ssh` wants to know from the person. `key` is the file of a private key whose passphrase nobody gave.
+pub fn question(question: &str, key: Option<&str>) -> String {
+    match key {
+        Some(key) => format!(
+            "Your private key {} has a passphrase. Write it in the field for the password or the passphrase.\nThen SSH \
+             asked: {}",
+            shown(key),
+            shown(question)
+        ),
+        None => format!("SSH needs an answer, or refused the one that it got: {}", shown(question)),
+    }
+}
+
 /// Without a public name, a computer has only its address.
 pub const UNKNOWN: &str = "Nobody knows a server with this name. Write its address, for example 203.0.113.10. The page of your cloud \
      shows it as the external or public IP address.";
@@ -73,6 +86,10 @@ fn explain(reason: String, text: &str) -> String {
         access::advice(&text).or_else(|| google::advice(&text)).unwrap_or_default()
     };
     let line = if advice.is_empty() || advice.starts_with('\n') { "" } else { "\n" };
+    // The advice begins with this reason.
+    let is_said = advice.starts_with(NO_TOKEN)
+        && reason.trim_end_matches('.').eq_ignore_ascii_case(NO_TOKEN.trim_end_matches('.'));
+    let (reason, line) = if is_said { (String::new(), "") } else { (reason, line) };
     // The frame of a warning has no words, and takes the room of the text.
     let is_frame = |line: &str| line.chars().all(|c| c == '@');
     let lines: Vec<_> = text.lines().filter(|line| !is_frame(line)).collect();
@@ -91,6 +108,9 @@ mod tests {
         let (words, details) = text.split_once(DETAILS).unwrap_or_default();
         assert!(words.contains("may not use this server"), "{text}");
         assert_eq!(details, "ERROR: (gcloud) PERMISSION_DENIED");
+        // The reason and the advice can be the same words.
+        let text = explain(NO_TOKEN.into(), "sudo: unknown user honkdb");
+        assert_eq!(text.matches(NO_TOKEN).count(), 1, "{text}");
         let text = explain("The connection ended.".into(), "Connection refused");
         assert!(!text.contains(DETAILS) && text.contains("Connection refused"), "{text}");
     }

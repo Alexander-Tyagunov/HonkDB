@@ -38,7 +38,8 @@ pub fn all(list: &List) -> Result<Vec<Entry>> {
             Known::File(path) => {
                 path.file_stem().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
             }
-            Known::Cloud(place) => place.computer().to_owned(),
+            // Another program can read the name, and the user of `ssh` is not its business.
+            Known::Cloud(place) => place.host_name(),
         });
         Entry { name, known }
     };
@@ -46,7 +47,12 @@ pub fn all(list: &List) -> Result<Vec<Entry>> {
 }
 
 pub fn find(list: &List, name: &str) -> Result<Known> {
-    let mut found = all(list)?.into_iter().filter(|entry| entry.name == name);
+    // The lists of the app and of the web interface show a connection without a name with its user.
+    let is_it = |entry: &Entry| {
+        entry.name == name
+            || matches!(&entry.known, Known::Cloud(place) if place.computer() == name)
+    };
+    let mut found = all(list)?.into_iter().filter(is_it);
     let entry = found.next();
     let entry = entry.with_context(|| {
         format!("there is no saved connection {name}. To see all: honk connection list")
@@ -144,8 +150,11 @@ impl WayThere {
                     trust(text, fingerprint)?;
                     self.place = self.place.clone().with_proof(Some(fingerprint.clone()));
                 }
-                Some(Unknown::Secret { question }) => {
-                    self.ssh = (self.secret)(&shown(question), "Save it with honk connection add")?;
+                Some(Unknown::Secret { question, key }) => {
+                    self.ssh = (self.secret)(
+                        &shown(question, key.as_deref()),
+                        "Save it with honk connection add",
+                    )?;
                 }
                 None => return Err(error),
             }
@@ -155,9 +164,16 @@ impl WayThere {
 }
 
 /// The other computer can write a question, so the person sees who asks, and no control characters.
-fn shown(question: &str) -> String {
+fn shown(question: &str, key: Option<&str>) -> String {
     let text = one_line(question);
-    if is_for_key(question) { text } else { format!("The server asks: {text}") }
+    match key {
+        _ if is_for_key(question) => text,
+        Some(key) => format!(
+            "The private key {} has a passphrase, which you can write here too. The server asks: {text}",
+            one_line(key)
+        ),
+        None => format!("The server asks: {text}"),
+    }
 }
 
 fn trust(text: &str, fingerprint: &str) -> Result<()> {
@@ -205,11 +221,16 @@ mod tests {
 
     #[test]
     fn a_question_of_the_server_shows_who_asks_and_has_no_control_characters() {
-        assert_eq!(shown("(anna@db) Code: "), "The server asks: (anna@db) Code: ");
-        let text = shown("a\u{1b}[2Jb\nc\u{202e}");
+        assert_eq!(shown("(anna@db) Code: ", None), "The server asks: (anna@db) Code: ");
+        let text = shown("a\u{1b}[2Jb\nc\u{202e}", None);
         assert!(text.starts_with("The server asks: a"));
         assert!(!text.contains(crate::term::is_hidden), "{text}");
         // This file is not here, so another computer wrote the text.
-        assert!(shown("Enter passphrase for key '/not/here': ").starts_with("The server asks: "));
+        assert!(
+            shown("Enter passphrase for key '/not/here': ", None).starts_with("The server asks: ")
+        );
+        assert!(
+            shown("Password:", Some("/home/anna/id")).contains("/home/anna/id has a passphrase")
+        );
     }
 }

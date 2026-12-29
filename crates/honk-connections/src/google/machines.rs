@@ -1,26 +1,28 @@
-//! What Google's program does for a person who has only an account: it lists the computers, makes a key for `ssh` when
+//! What Google's program does for a person who has only an account: it lists the projects and the computers, makes a key for `ssh` when
 //! there is none, and has Google accept it.
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use serde::Deserialize;
 use serde_json::Value as Json;
 
 use super::{Google, Signing, find, sign_in};
+use crate::cloud::{Account, Project, Server, is_project};
 use crate::errors::DETAILS;
 use crate::keys;
 use crate::place::{Place, Proxy};
 use crate::program;
 use crate::text::shown;
 
-/// The most projects that the app asks for their computers.
-const MOST_PROJECTS: usize = 100;
-/// So many programs run at one time.
-const AT_ONE_TIME: usize = 8;
+/// The most projects of the list.
+const MOST_PROJECTS: usize = 1000;
+/// The mark of a server for HonkDB: `packaging/cloud/create-gcp.sh` and `docs/deploy-gcp.md` give it this label.
+const LABEL: &str = "honkdb";
+/// The disk for the data has this name on each server of our guide and our script since version 0.4.0.
+const DISK: &str = "honk-data";
 
 /// A computer in Google Cloud.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,19 +33,12 @@ pub struct Machine {
     pub google: Google,
 }
 
-/// What the account can see.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Machines {
-    /// The name of the account.
-    pub account: String,
-    /// The computers that run.
-    pub all: Vec<Machine>,
-}
-
 #[derive(Deserialize)]
-struct Project {
+struct Listed {
     #[serde(rename = "projectId")]
     id: String,
+    #[serde(default)]
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -52,16 +47,33 @@ struct Instance {
     /// The name or the address of the zone.
     zone: String,
     status: String,
+    #[serde(default)]
+    labels: BTreeMap<String, String>,
+    #[serde(default)]
+    disks: Vec<Disk>,
+}
+
+#[derive(Deserialize)]
+struct Disk {
+    #[serde(rename = "deviceName", default)]
+    name: String,
 }
 
 impl Machine {
+    /// The machine of a connection through the tunnel of Google.
+    pub fn of(place: &Place) -> Option<Self> {
+        let (Some(ssh), Some(Proxy::Google(google))) = (place.way().0, place.proxy()) else {
+            return None;
+        };
+        let name = ssh.rsplit('@').next()?.split(':').next()?.to_owned();
+        Some(Self { name, google: google.clone() })
+    }
+
     /// The machine of a place for which Google must accept a key first, because the person gave no user or no key.
     pub fn without_key(place: &Place) -> Option<Self> {
         let (ssh, key, _) = place.way();
-        let (ssh, Proxy::Google(google)) = (ssh?, place.proxy()?) else { return None };
-        let name = ssh.rsplit('@').next()?.split(':').next()?.to_owned();
-        let needs_key = !ssh.contains('@') || key.is_none();
-        needs_key.then(|| Self { name, google: google.clone() })
+        let needs_key = !ssh?.contains('@') || key.is_none();
+        Self::of(place).filter(|_| needs_key)
     }
 
     /// The names go into a command, so nothing in them can begin another word or an option.
@@ -75,125 +87,72 @@ impl Machine {
     }
 }
 
-/// Lists the computers of the account. Without an account, or with `is_new`, Google first asks the person in the
-/// browser.
+/// The account and its projects. Without an account, or with `is_new`, Google first asks the person in the browser.
 ///
-/// Each start of Google's program takes about a second, so all questions that need no other answer go out at the same
-/// time. `tell` gets what is there so far, and first the computers of the usual project. With `false`, it ends the work.
-pub fn machines(
-    signing: &Signing,
-    is_new: bool,
-    tell: &(dyn Fn(&Machines) -> bool + Sync),
-) -> Result<Machines, String> {
+/// Each start of Google's program takes about a second, so the two questions go out at the same time.
+pub fn account(signing: &Signing, is_new: bool) -> Result<Account, String> {
     let program = find()?;
     if is_new {
         sign_in(signing)?;
     }
-    if let Some(found) = look(&program, tell)? {
-        return Ok(found);
+    if let Some(account) = look(&program)? {
+        return Ok(account);
     }
     sign_in(signing)?;
-    look(&program, tell)?
+    look(&program)?
         .ok_or_else(|| "Google's program gcloud has no active account. Sign in again.".into())
 }
 
 /// `None` without an account.
-fn look(
-    program: &Path,
-    tell: &(dyn Fn(&Machines) -> bool + Sync),
-) -> Result<Option<Machines>, String> {
-    let found = Mutex::new(Machines::default());
-    let goes_on = AtomicBool::new(true);
-    let add = |change: &dyn Fn(&mut Machines)| {
-        let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
-        change(&mut found);
-        if !found.account.is_empty() && !tell(&found) {
-            goes_on.store(false, Ordering::Relaxed);
-        }
-    };
-    // The usual project of the person can be in the answers two times.
-    let join = |all: &[Machine]| {
-        add(&|found| {
-            let new =
-                all.iter().filter(|one| !found.all.contains(one)).cloned().collect::<Vec<_>>();
-            found.all.extend(new);
-        });
-    };
-    let next = AtomicUsize::new(0);
-    let (error, has_answer) = (Mutex::new(None), AtomicBool::new(false));
-    let is_there = thread::scope(|scope| {
+fn look(program: &Path) -> Result<Option<Account>, String> {
+    thread::scope(|scope| {
         let projects = scope.spawn(|| projects(program));
-        // Most people have the server in the project that they use. Without a usual one, this is an error.
-        scope.spawn(|| {
-            if let Ok(all) = instances(program, None) {
-                join(&all);
-            }
-        });
-        let Some(account) = account(program)? else { return Ok(false) };
-        add(&|found| found.account.clone_from(&account));
+        // Without an account, the projects are only an error.
+        let Some(name) = name(program)? else { return Ok(None) };
         let projects = projects.join().map_err(|_| "The search for your projects stopped.")??;
-        let count = AT_ONE_TIME.min(projects.len());
-        let projects = Arc::new(projects);
-        for _ in 0..count {
-            let projects = projects.clone();
-            let (next, error, has_answer, goes_on, join) =
-                (&next, &error, &has_answer, &goes_on, &join);
-            scope.spawn(move || {
-                while let Some(Project { id }) = projects.get(next.fetch_add(1, Ordering::Relaxed))
-                    && goes_on.load(Ordering::Relaxed)
-                {
-                    match instances(program, Some(id)) {
-                        Ok(all) => {
-                            has_answer.store(true, Ordering::Relaxed);
-                            join(&all);
-                        }
-                        // Many projects have no computers, and refuse the question.
-                        Err(text) => {
-                            *error.lock().unwrap_or_else(PoisonError::into_inner) = Some(text);
-                        }
-                    }
-                }
-            });
-        }
-        Ok::<_, String>(true)
-    })?;
-    if !is_there {
-        return Ok(None);
-    }
-    match error.into_inner().unwrap_or_else(PoisonError::into_inner) {
-        Some(error) if !has_answer.into_inner() => Err(error),
-        _ => Ok(Some(found.into_inner().unwrap_or_else(PoisonError::into_inner))),
-    }
+        let is_cut = projects.len() >= MOST_PROJECTS;
+        Ok(Some(Account { name, projects, is_cut }))
+    })
 }
 
 fn projects(program: &Path) -> Result<Vec<Project>, String> {
     let limit = format!("--limit={MOST_PROJECTS}");
-    let words = ["projects", "list", "--format=json(projectId)", &limit];
-    read(&run(program, &words, &Signing::default())?)
+    let words = ["projects", "list", "--format=json(projectId,name)", &limit];
+    let all: Vec<Listed> = read(&run(program, &words, &Signing::default())?)?;
+    let all = all.into_iter().filter(|one| is_project(&one.id));
+    Ok(all.map(|Listed { id, name }| Project { name: shown(name.trim()), id }).collect())
 }
 
-fn account(program: &Path) -> Result<Option<String>, String> {
+fn name(program: &Path) -> Result<Option<String>, String> {
     let words = ["auth", "list", "--format=json(account,status)"];
     let all: Vec<Json> = read(&run(program, &words, &Signing::default())?)?;
     let active = all.iter().find(|one| one["status"] == "ACTIVE");
     Ok(active.and_then(|one| one["account"].as_str()).map(shown))
 }
 
-/// The computers of a project, or of the usual one of the person.
-fn instances(program: &Path, project: Option<&str>) -> Result<Vec<Machine>, String> {
-    let of_project = project.map(|project| format!("--project={project}"));
-    let words = ["compute", "instances", "list", "--format=json(name,zone,status)"];
-    let words: Vec<_> = words.into_iter().chain(of_project.as_deref()).collect();
-    let all: Vec<Instance> = read(&run(program, &words, &Signing::default())?)?;
+/// The computers of a project that run. This is one question to Google, and it goes to no computer.
+pub fn servers(project: &str, signing: &Signing) -> Result<Vec<Server>, String> {
+    if !is_project(project) {
+        return Err("Write the ID of the project as Google shows it.".into());
+    }
+    let of_project = format!("--project={project}");
+    let form = "--format=json(name,zone,status,labels,disks[].deviceName)";
+    let words = ["compute", "instances", "list", form, &of_project];
+    let all: Vec<Instance> = read(&run(&find()?, &words, signing)?)?;
     let running = all.into_iter().filter(|one| one.status == "RUNNING");
-    let all = running.filter_map(|Instance { name, zone, .. }| {
-        // `…/projects/PROJECT/zones/ZONE`, or only the name of the zone.
-        let of_zone = zone.split_once("/projects/").and_then(|(_, rest)| rest.split('/').next());
-        let project = project.or(of_zone)?.to_owned();
+    let all = running.filter_map(|Instance { name, zone, labels, disks, .. }| {
+        // `…/zones/ZONE`, or only the name of the zone.
         let zone = zone.rsplit('/').next().unwrap_or_default().to_owned();
-        Some(Machine { name, google: Google { project, zone } })
+        let google = Google { project: project.to_owned(), zone };
+        let machine = Machine { name, google };
+        let has_honk = labels.contains_key(LABEL) || disks.iter().any(|disk| disk.name == DISK);
+        machine.is_possible().then_some(Server {
+            name: machine.name,
+            proxy: Proxy::Google(machine.google),
+            has_honk,
+        })
     });
-    Ok(all.filter(Machine::is_possible).collect())
+    Ok(all.collect())
 }
 
 /// Makes the key of Google's program when there is none, has Google accept it for this computer, and returns the name of

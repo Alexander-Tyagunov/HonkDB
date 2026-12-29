@@ -22,7 +22,10 @@ features of macOS and Linux.
   [the start page](docs/web.md#your-saved-connections).
 - **The command has them too:** `honk connection add`, `list`, `open` and `remove`, and `saved:NAME` in the place of `ssh://HOST`. See
   [Save a connection](docs/server.md#save-a-connection).
-- A server without a public address can use the tunnel of Google Cloud, or your own command, for example for AWS. Both are off by default.
+- **Log in via cloud provider:** select your Google Cloud project and then your database. You need no address, no key and no token. Machines with HonkDB come first. See
+  [Log in via cloud provider](docs/server.md#log-in-via-cloud-provider). AWS and Azure work with SSH, or with your own command for a tunnel.
+- **Each database shows where it is:** Local, GCloud, AWS, Azure or Cloud, in the app, in the web interface and in `honk connection list`, which also has `--json`. See
+  [Where a database is](docs/server.md#where-a-database-is).
 - The tokens and passwords are in the keychain of macOS, the Credential Manager of Windows, or GNOME Keyring or KDE Wallet. A Linux without these has them in a
   file that only you can read, without encryption, and the form says so.
 - The form goes step by step: first how you reach the database, then only the fields for it, then **Ready to connect**. While it connects, it shows each step

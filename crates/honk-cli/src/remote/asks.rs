@@ -93,7 +93,8 @@ impl Asks {
                             stream.write_all(answer.as_bytes()).await?;
                         }
                         Err(unknown) => {
-                            *shared.lock().unwrap_or_else(PoisonError::into_inner) = Some(unknown);
+                            let mut open = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                            *open = Some(unknown.after(open.take()));
                         }
                     }
                     stream.shutdown().await?;
@@ -129,6 +130,18 @@ impl Drop for Asks {
     }
 }
 
+impl Unknown {
+    /// `ssh` goes on without a key whose passphrase it did not get, and asks for a password. The person must see both.
+    fn after(self, before: Option<Self>) -> Self {
+        match (self, before) {
+            (Self::Secret { question, key: None }, Some(Self::Secret { key, .. })) => {
+                Self::Secret { question, key }
+            }
+            (last, _) => last,
+        }
+    }
+}
+
 impl Answers {
     fn answer(&self, question: &str) -> Result<Cow<'_, str>, Unknown> {
         if let Some(key) = new_computer(question) {
@@ -141,7 +154,8 @@ impl Answers {
         if (is_for_key(question) || self.is_for_password(question)) && !self.secret.is_empty() {
             return Ok(self.secret.as_str().into());
         }
-        Err(Unknown::Secret { question: question.trim().to_owned() })
+        let key = key_in(question).map(str::to_owned);
+        Err(Unknown::Secret { question: question.trim().to_owned(), key })
     }
 
     fn is_for_password(&self, question: &str) -> bool {
@@ -164,12 +178,15 @@ impl Answers {
 
 /// Whether `ssh` asks for the passphrase of a private key that is here. It shows at most 100 bytes of the path.
 pub fn is_for_key(question: &str) -> bool {
-    let path = question.strip_prefix("Enter passphrase for key '");
-    let path = path.and_then(|rest| rest.trim_end().strip_suffix("':"));
-    path.is_some_and(|path| {
-        let file = Path::new(path);
-        file.is_absolute() && (is_private_key(file) || path.len() >= 99 && is_start(file))
-    })
+    key_in(question).is_some()
+}
+
+fn key_in(question: &str) -> Option<&str> {
+    let path = question.strip_prefix("Enter passphrase for key '")?;
+    let path = path.trim_end().strip_suffix("':")?;
+    let file = Path::new(path);
+    let is_key = file.is_absolute() && (is_private_key(file) || path.len() >= 99 && is_start(file));
+    is_key.then_some(path)
 }
 
 /// Whether the name of a private key begins with this path.
@@ -400,6 +417,20 @@ mod tests {
                 assert_eq!(answer.is_ok_and(|a| a == "marker"), expected, "{question} {has_key}");
             }
         }
+    }
+
+    #[test]
+    fn the_last_question_still_names_the_key_that_needs_a_passphrase() {
+        let folder = Folder::of_command().unwrap();
+        let file = folder.join("id");
+        fs::write(&file, "-----BEGIN OPENSSH PRIVATE KEY-----\n").unwrap();
+        let path = file.display().to_string();
+        let answers = Answers { secret: Zeroizing::default(), ..answers(false, None) };
+        let first = answers.answer(&format!("Enter passphrase for key '{path}': ")).unwrap_err();
+        let last = answers.answer("anna@db.example.com's password: ").unwrap_err();
+        let expected =
+            Unknown::Secret { question: "anna@db.example.com's password:".into(), key: Some(path) };
+        assert_eq!(last.after(Some(first)), expected);
     }
 
     #[test]

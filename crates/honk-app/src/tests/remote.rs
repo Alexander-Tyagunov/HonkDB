@@ -150,6 +150,22 @@ impl Remote {
         self.shop.ui.run_steps(2);
     }
 
+    /// Lets the false `ssh` go on after it started. A saved connection first reads its token on another thread, and a
+    /// later frame starts `ssh`, so the window draws during the wait.
+    pub fn let_ssh_go(&mut self) {
+        self.wait_for_ssh();
+        self.far.connect();
+    }
+
+    pub fn wait_for_ssh(&mut self) {
+        let start = Instant::now();
+        while !self.far.dir.join("words").exists() {
+            assert!(start.elapsed() < Duration::from_secs(20), "no ssh started");
+            self.shop.ui.run_steps(1);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     fn says(&self, text: &str) -> bool {
         self.shop.ui.query_all_by_label_contains(text).next().is_some()
     }
@@ -196,6 +212,7 @@ impl Remote {
     pub fn restart(&mut self, file: &Path) {
         let programs = self.shop.ui.state().programs.clone();
         let list = List::at(file.to_owned());
+        let programs = Programs { list: list.clone(), ..programs };
         self.shop.ui = harness(App::new(None).with_list(list), Theme::Light);
         self.shop.ui.state_mut().programs = programs;
         self.shop.ui.run_steps(5);
@@ -208,7 +225,7 @@ impl Remote {
 
     pub fn connect(&mut self, role: &str) {
         self.ask(&self.token(role));
-        self.far.connect();
+        self.let_ssh_go();
         self.wait("orders");
     }
 }
@@ -273,7 +290,7 @@ fn a_query_means_the_same_in_a_cloud_database() {
     let mut remote = Remote::start("app-language", &[], language::fill);
     language::allow_all_signs(&remote.shop);
     remote.ask(&remote.token("read"));
-    remote.far.connect();
+    remote.let_ssh_go();
     remote.wait("things");
     language::check(&mut remote.shop);
 }
@@ -297,7 +314,7 @@ fn an_ended_connection_keeps_the_data_and_connects_again() {
     // The token is saved, so nothing asks for it.
     remote.next_ssh();
     remote.click("Connect again");
-    remote.far.connect();
+    remote.let_ssh_go();
     remote.wait("orders");
 }
 
@@ -309,7 +326,7 @@ fn a_connection_that_does_not_open_says_why() {
     assert!(!remote.far.dir.join("words").exists(), "no ssh started");
     remote.change("Token", "hnk_wrong");
     remote.click("Connect");
-    remote.far.connect();
+    remote.let_ssh_go();
     remote.wait("the token");
     remote.far.is_clean();
     assert!(!remote.shop.dir.join("credentials.json").exists(), "a wrong token is not saved");
@@ -319,6 +336,7 @@ fn a_connection_that_does_not_open_says_why() {
     let token = remote.token("read");
     remote.change("Token", &token);
     remote.click("Connect");
+    remote.wait_for_ssh();
     remote.far.words();
     remote.wait("Sign in to the server with SSH");
     assert!(!remote.shop.has("SSH host"), "nothing to fill in now");
@@ -362,7 +380,7 @@ fn a_cloud_database_stands_next_to_a_file_and_the_list_has_no_token() {
     remote.next_ssh();
     remote.restart(&file);
     remote.click(PLACE);
-    remote.far.connect();
+    remote.let_ssh_go();
     remote.wait("customers");
     assert!(!remote.shop.has("Token"));
 }
@@ -562,7 +580,7 @@ fn the_form_gives_a_name_and_a_color_and_has_a_guide() {
     remote.write(NAME, "my website");
     remote.click("Red");
     remote.click("Connect");
-    remote.far.connect();
+    remote.let_ssh_go();
     remote.wait("orders");
     assert!(remote.shop.has("Database anna@db.example.com, my website, red"));
     // The question before a delete names the real computer, and not the name.
@@ -593,7 +611,7 @@ fn the_form_gives_a_name_and_a_color_and_has_a_guide() {
     remote.next_ssh();
     remote.change("SSH user", "bob");
     remote.click("Connect");
-    remote.far.connect();
+    remote.let_ssh_go();
     remote.wait("orders");
     assert!(remote.shop.has("Database bob@db.example.com, my website, red"));
     let labels = fs::read_to_string(remote.shop.dir.join("labels.json")).unwrap();
@@ -631,7 +649,7 @@ fn a_corrected_address_keeps_the_label_that_is_there() {
         }
         remote.write("Token", &remote.token("read"));
         remote.click("Connect");
-        remote.far.connect();
+        remote.let_ssh_go();
         remote.wait("orders");
         let expected = new.map_or(live_label.clone(), |name| label(name, Tint::Green));
         let color = if new.is_some() { "green" } else { "red" };
@@ -769,7 +787,7 @@ fn a_server_with_its_own_certificate_is_trusted_one_time() {
         remote.click("Add a database");
     }
     remote.ask(&remote.token("read"));
-    remote.far.connect();
+    remote.let_ssh_go();
     remote.wait("customers");
     let list = fs::read_to_string(&file).unwrap();
     assert!(list.contains(PLACE) && !list.contains("proof"), "{list}");
@@ -777,7 +795,7 @@ fn a_server_with_its_own_certificate_is_trusted_one_time() {
     remote.next_ssh();
     remote.restart(&file);
     remote.click(PLACE);
-    remote.far.connect();
+    remote.let_ssh_go();
     remote.wait("customers");
 }
 
@@ -813,7 +831,7 @@ fn a_token_in_the_wrong_field_goes_nowhere() {
     // The token is still in its own field, so the person corrects only the name.
     remote.change("Name (shown", "my website");
     remote.click("Connect");
-    remote.far.connect();
+    remote.let_ssh_go();
     remote.wait("orders");
     remote.click("More for my website");
     remote.click("Name and color");
@@ -860,7 +878,7 @@ fn take_remote_screenshots() {
     remote.click("Green");
     picture(&mut remote.shop.ui, false, &folder.join("cloud-connect.png"));
     remote.click("Connect");
-    remote.far.connect();
+    remote.let_ssh_go();
     remote.wait("orders");
     let filter = "total > 100".into();
     remote.shop.go(Action::Browse { collection: "orders".into(), filter });

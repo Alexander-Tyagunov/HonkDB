@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Error, Result, anyhow, bail};
 use honk_connections::steps::Step;
+use honk_connections::{Known, List, Origin, Place as Saved};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -25,9 +26,10 @@ use zeroize::Zeroizing;
 use super::{Args, NAME, hangup, input_end, show_browser, start_page, tell};
 use crate::folder::Folder;
 use crate::key::KeyArgs;
-use crate::remote::Place;
 use crate::remote::address::{Address, is_remote};
 use crate::remote::client;
+use crate::remote::saved::find;
+use crate::remote::{PORT, Place};
 use crate::ring::file::{self, Entry};
 use crate::serve::stop_signal;
 use crate::token::{hex, random};
@@ -213,6 +215,22 @@ pub(super) async fn follow(
     Ok(Ok(Started { child, input, output, address: link, folder, known }))
 }
 
+/// Where a database of the command is.
+fn origin(db: &Path) -> Origin {
+    match Address::read(db) {
+        Ok(Some((Address::Ssh(host), _))) => {
+            let host = host.to_string();
+            let place = Saved { host, port: PORT, cert: None, login: None, net: None };
+            Origin::of(&Known::Cloud(place))
+        }
+        Ok(Some((Address::Saved(name), _))) => {
+            // It opened a moment ago, so the list has it.
+            find(&List::of_user(), &name).map_or(Origin::Cloud, |known| Origin::of(&known))
+        }
+        _ => Origin::Local,
+    }
+}
+
 /// Has the start page until a signal or the end of the last database.
 async fn serve(
     args: &Args,
@@ -222,6 +240,7 @@ async fn serve(
     is_told: &mut bool,
 ) -> Result<()> {
     let mut shown = Vec::new();
+    let origins: Vec<_> = args.dbs.iter().map(|db| origin(db)).collect();
     let ways = all.iter().zip(&args.dbs).zip(joined);
     let ways = ways.map(|((started, db), joined)| way(started, db, joined));
     let ways = match ways.collect::<Result<Vec<_>>>() {
@@ -231,8 +250,9 @@ async fn serve(
             return Err(error);
         }
     };
-    for ((started, name), way) in all.iter().zip(names).zip(ways) {
-        shown.push((Shown { name: name.clone(), address: Some(started.address.clone()) }, way));
+    for (((started, name), way), origin) in all.iter().zip(names).zip(ways).zip(origins) {
+        let (name, address) = (name.clone(), Some(started.address.clone()));
+        shown.push((Shown { name, origin, address }, way));
     }
     // Before the folder is there and the person knows the address.
     let (signal, hangup) = (stop_signal(), hangup());

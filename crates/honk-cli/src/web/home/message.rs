@@ -229,7 +229,11 @@ mod tests {
         let address = format!("http://{ID}.localhost:7700/");
         let list = List {
             here: 0,
-            databases: vec![Shown { name: "shop".into(), address: Some(address.clone()) }],
+            databases: vec![Shown {
+                name: "shop".into(),
+                origin: honk_connections::Origin::Local,
+                address: Some(address.clone()),
+            }],
         };
         let given =
             Some(Given { sign_in: sign_in.clone(), start: at, token: Some(ID.to_owned().into()) });

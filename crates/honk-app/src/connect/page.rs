@@ -37,7 +37,7 @@ impl Connect {
                     self.form.choose(ui);
                     return false;
                 }
-                let enter = self.form.show(ui);
+                let enter = self.form.show(ui, &programs.list);
                 self.note.show(ui, &programs.vault);
                 if self.form.is_open
                     && let Some(old) = &self.form.old

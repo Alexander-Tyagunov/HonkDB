@@ -88,7 +88,7 @@ enum Command {
     Export(export::Args),
     /// Show the collections, fields, links and indexes
     Describe {
-        /// The file, or the address of a server, <ssh://HOST> or <http://127.0.0.1:7600>
+        /// The file, or the address of a server: saved:NAME, <ssh://HOST> or <http://127.0.0.1:7600>
         db: PathBuf,
         #[command(flatten)]
         remote: RemoteArgs,
@@ -133,7 +133,7 @@ enum Command {
     },
     /// Run one query in HonkQuery and print JSON
     Query {
-        /// The file, or the address of a server, <ssh://HOST> or <http://127.0.0.1:7600>
+        /// The file, or the address of a server: saved:NAME, <ssh://HOST> or <http://127.0.0.1:7600>
         db: PathBuf,
         query: String,
         /// Return at most this number of rows
@@ -203,7 +203,7 @@ enum Command {
     Write(owner::WriteArgs),
     /// Query and change a database interactively, and make collections
     Shell {
-        /// The file, or the address of a server, <ssh://HOST> or <http://127.0.0.1:7600>
+        /// The file, or the address of a server: saved:NAME, <ssh://HOST> or <http://127.0.0.1:7600>
         db: PathBuf,
         #[command(flatten)]
         remote: RemoteArgs,

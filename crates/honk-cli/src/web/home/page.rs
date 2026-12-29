@@ -49,7 +49,7 @@ const MOST_BODY: usize = 64 << 10;
 /// For the requests that are in the memory at one time.
 const MEMORY: usize = 64 << 20;
 
-static PAGES: [Page; 5] = [
+static PAGES: [Page; 6] = [
     Page::new("/", "text/html; charset=utf-8", include_bytes!("../pages/home.html")),
     Page::new("/home.js", "text/javascript; charset=utf-8", include_bytes!("../pages/home.js")),
     Page::new("/users.js", "text/javascript; charset=utf-8", include_bytes!("../pages/users.js")),
@@ -59,6 +59,7 @@ static PAGES: [Page; 5] = [
         "text/javascript; charset=utf-8",
         include_bytes!("../pages/connection.js"),
     ),
+    Page::new("/cloud.js", "text/javascript; charset=utf-8", include_bytes!("../pages/cloud.js")),
 ];
 /// The files of the app that this page needs too. There is no other one here.
 const SHARED: [&str; 5] = ["/session.js", "/ui.js", "/app.css", "/inter.ttf", "/mark.svg"];
@@ -566,7 +567,9 @@ impl Home {
             "/api/sign-out" => self.sign_out(id).await,
             "/api/saved" => self.saved().await,
             "/api/connection" => self.connection(&body).await,
-            "/api/google" => self.google(&body).await,
+            "/api/account" => self.account(&body).await,
+            "/api/servers" => self.servers(&body).await,
+            "/api/project" => self.project(&body).await,
             "/api/progress" => self.progress(&body),
             "/api/connect" => self.connect(&body).await,
             "/api/save" => self.save(&body).await,
@@ -576,7 +579,7 @@ impl Home {
     }
 }
 
-pub(super) const API: [&str; 18] = [
+pub(super) const API: [&str; 20] = [
     "/api/sign-in",
     "/api/challenge",
     "/api/resume",
@@ -590,7 +593,9 @@ pub(super) const API: [&str; 18] = [
     "/api/sign-out",
     "/api/saved",
     "/api/connection",
-    "/api/google",
+    "/api/account",
+    "/api/servers",
+    "/api/project",
     "/api/progress",
     "/api/connect",
     "/api/save",

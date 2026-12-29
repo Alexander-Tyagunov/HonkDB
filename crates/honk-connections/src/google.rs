@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::program;
 use crate::text::shown;
-pub use machines::{Machine, Machines, accept_key, machines};
+pub use machines::{Machine, accept_key, account, servers};
 
 /// The page with Google's installers.
 pub const INSTALL: &str = "https://cloud.google.com/sdk/docs/install";
@@ -77,7 +77,7 @@ pub enum Help {
 impl Help {
     /// `gcloud` names the command for a sign-in when it has no account, or when the account needs a new sign-in.
     pub fn of(error: &str) -> Option<Self> {
-        if error.contains(INSTALL) {
+        if error.contains(MISSING) {
             return Some(Self::Install);
         }
         let texts = [SIGNED_OUT, "gcloud auth login", "Reauthentication", "active account"];
@@ -85,6 +85,8 @@ impl Help {
     }
 }
 
+/// A program that does not start names the page of the installers too, so only these words count.
+const MISSING: &str = "Google's program gcloud, and it is not on this computer.";
 const SIGNED_OUT: &str = "You are not signed in to Google, or the sign-in ended.";
 
 /// An error for a person who has no terminal. `gcloud` names a command where a button is better.
@@ -95,6 +97,12 @@ pub fn plain(error: String) -> String {
 /// What a person can do about an error of `gcloud`.
 pub fn advice(text: &str) -> Option<&'static str> {
     let has = |parts: &[&str]| parts.iter().any(|part| text.contains(part));
+    if has(&["failed to load", "Python"]) {
+        return Some(
+            "Google's program gcloud is on this computer, but it does not start. The details say why. Often a newer Python \
+             helps, or a new installation of gcloud.",
+        );
+    }
     if has(&[
         "not enabled",
         "has not been used in project",
@@ -175,12 +183,11 @@ fn text_of(source: Option<impl Read>) -> String {
 }
 
 fn find() -> Result<PathBuf, String> {
-    look().ok_or_else(|| {
-        format!(
-            "This connection needs Google's program gcloud, and it is not on this computer. Install it from {INSTALL} \
-             and try again."
-        )
-    })
+    look().ok_or_else(find_error)
+}
+
+fn find_error() -> String {
+    format!("This connection needs {MISSING} Install it from {INSTALL} and try again.")
 }
 
 /// A window has a shorter `PATH` than a terminal, so the usual places come after it.
@@ -234,7 +241,14 @@ mod tests {
         );
         assert!(google.command_of(Path::new("/a'b\"/gcloud")).is_err());
         assert_eq!(Help::of("Please run:\n\n  $ gcloud auth login\n"), Some(Help::SignIn));
-        assert_eq!(Help::of(&format!("Install it from {INSTALL}")), Some(Help::Install));
+        assert_eq!(Help::of(&find_error()), Some(Help::Install));
+        // The text of a program that is there, with a Python that is too old.
+        let old = format!(
+            "ERROR: gcloud failed to load. You are running gcloud with Python 3.9, which is no longer supported by \
+             gcloud. Install a compatible version, or see {INSTALL}"
+        );
+        assert_eq!(Help::of(&old), None);
+        assert!(advice(&old).is_some_and(|advice| advice.contains("does not start")));
         assert_eq!(Help::of("Connection refused"), None);
         for (text, part) in [
             ("ERROR: (gcloud) the API is not enabled", "turn on the Compute Engine API"),

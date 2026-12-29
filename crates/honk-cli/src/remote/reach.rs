@@ -71,9 +71,19 @@ pub struct Reached {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Unknown {
-    Server { fingerprint: String, is_changed: bool },
-    Computer { fingerprint: String, question: String },
-    Secret { question: String },
+    Server {
+        fingerprint: String,
+        is_changed: bool,
+    },
+    Computer {
+        fingerprint: String,
+        question: String,
+    },
+    Secret {
+        question: String,
+        /// The private key that needed a passphrase first.
+        key: Option<String>,
+    },
 }
 
 impl fmt::Display for Unknown {
@@ -84,7 +94,7 @@ impl fmt::Display for Unknown {
             }
             Self::Server { .. } => f.write_str("the server has another certificate than before"),
             Self::Computer { .. } => f.write_str("this computer does not know that computer yet"),
-            Self::Secret { question } => {
+            Self::Secret { question, .. } => {
                 write!(f, "ssh asked for this, and has no answer: {question}")
             }
         }

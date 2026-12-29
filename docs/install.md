@@ -58,9 +58,11 @@ For a database on another computer, the app starts the `ssh` of your system, see
 - A database with an edit that is not saved does not close. The app shows you the edit.
 - A name and a color are only in this app on this computer. The file or the server does not change. The real address or file name stays at the top left
   while the database is open, and the pointer shows the complete one. Two databases with the same name also show their places.
+- The word at the right of each name says [where the database is](server.md#where-a-database-is): Local, GCloud, AWS, Azure or Cloud.
 - When you correct the address of a database, its name and color go along. But when the new address is in the list already, it keeps its own ones.
 - Names and colors are in `labels.json` next to the list. An app of version 0.4.0 does not know this file. It opens the same list and shows the
   addresses. When the app cannot read the names, it says so and still shows all databases.
+- `projects.json` next to the list has the last project that you selected at a cloud, and nothing else.
 - The list has only the paths of the files, and the address, the port and the certificate of the other computers. It has no password and no
   token. It is in `~/Library/Application Support/HonkDB` on a Mac, in `~/.config/HonkDB` on Linux, and in `%APPDATA%\HonkDB` on Windows.
 

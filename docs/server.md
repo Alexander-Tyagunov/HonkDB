@@ -557,12 +557,21 @@ honk web-view saved:shop
 A saved connection does not read `~/.ssh/config`, except one that version 0.4.0 saved. A token with the role `admin` is refused.
 [Where the token is saved](#where-the-app-keeps-the-token) is the same as for the app.
 
+`honk connection list` shows the name, [where the database is](#where-a-database-is) and the address. With `--json`, each line is an object for another program:
+
+```json
+{"name":"shop","address":"saved:shop","where":"GCloud","host":"honk","port":7600}
+```
+
+`address` is what a command takes as the database. A file has `path` in place of `host` and `port`. The list never has a token, the user or the key of SSH, or the text of an
+own command. It also has no role, because only the server knows the role of a token.
+
 ### In the desktop app
 
 The desktop app opens the same database in its own windows. You need no terminal, no entry in a settings file and no name that only your computer
 knows. Select **Connect to a cloud database** on the start page or under **Add a database**. The form has these steps:
 
-1. Select how you reach your database: **SSH**, **Google Cloud**, **Address and token** or **Another tunnel**.
+1. Select how you reach your database: **Log in via cloud provider**, **SSH**, **Address and token** or **Another tunnel**.
 2. Fill in the few fields of this way. One line above the button says what comes next. All other fields are under **Advanced**.
 3. When the line says **Ready to connect**, select **Connect**. When this also changes something at the server or at Google, the form says so
    above the button, before you click.
@@ -571,6 +580,8 @@ The app then shows each step of the connection with its time, and opens the data
 restart. **Edit** in the menu of the database changes each value.
 
 #### Fill in the form
+
+For **Log in via cloud provider**, see [the next part](#log-in-via-cloud-provider).
 
 With **Address and token**, the server answers at a public address:
 
@@ -589,7 +600,7 @@ Most servers let nobody reach the port of the database from outside. With **SSH*
 | Private key | a key from your `.ssh` folder, or another file. Without one, `ssh` uses the usual one or the password |
 
 With each way, you can also give the connection a name and a color. They are only for you, see
-[Several databases in one window](install.md#several-databases-in-one-window). On Google Cloud, the name of the server is there already.
+[Several databases in one window](install.md#several-databases-in-one-window). With a cloud provider, the name of the server is there already.
 
 Under **Advanced** are the fields that most people leave as they are:
 
@@ -604,6 +615,51 @@ The first time, the app shows the fingerprint of the SSH host. Compare it with t
 select **Trust and connect**. When another computer answers at that address later, the app refuses it.
 
 The app does not read `~/.ssh/config`. Only connections that version 0.4.0 saved still use it.
+
+### Log in via cloud provider
+
+With this way, you need no address, no key and no user name. It works for a machine on Google Cloud, also without an external address. For AWS, Azure and each
+other server, use **SSH** or [another tunnel](#a-server-without-a-public-address). The form has three steps:
+
+1. **Provider:** the app shows the Google account of this computer. When there is none, Google's page opens in your browser. **Use another account** changes it.
+2. **Project:** select the project. When your account sees only one, it is selected already. The next time, the form starts with your last project.
+3. **Database:** select your server. The machines with HonkDB come first, and all others are under **Other machines**. When there is only one with HonkDB, it is
+   selected already.
+
+With more than eight projects or machines, a field above the list finds one by a part of its name. **Look again** asks Google again.
+
+**The app only reads these lists.** It connects to no machine and changes nothing at Google before you select **Connect**. The form shows above the button what
+**Connect** changes: Google then accepts a key of this computer. A key that Google's program makes has no passphrase, and a key of the project opens each machine
+there that takes the keys of the project.
+
+**How the app knows which machine has HonkDB:** it has the label `honkdb`, or a disk with the device name `honk-data` as in
+[our guide](deploy-gcp.md#4-the-machine), or you opened it before on this computer. This is a help and no proof, because each person who can change the project can set a label. When
+no machine has such a mark, the form shows all machines that run.
+
+| The form says | What to do |
+| --- | --- |
+| Google's program `gcloud` is not on this computer | [install it](https://cloud.google.com/sdk/docs/install), and then select **Look again**. Only this way needs it |
+| This account sees no project | use another account, or ask the owner of the project for access |
+| No machine runs in this project | start the server in the Google Cloud console, or select another project |
+| A project is not in the list | the list has the first 1,000. Select **Enter the names by hand** |
+
+For **Enter the names by hand**, the page **Compute Engine > VM instances** of the Google Cloud console shows the name and the zone of the machine, and the list of
+projects at the top of the page shows the project ID.
+
+### Where a database is
+
+Each database in a list has a word that says where it is. The desktop app, the web interface and `honk connection list` show the same word:
+
+| Word | The database |
+| --- | --- |
+| Local | a file or a server on this computer |
+| GCloud | on Google Cloud: you selected it with your account, or its tunnel uses `gcloud` |
+| AWS | on AWS: its tunnel uses `aws`, or its address ends with `.amazonaws.com` |
+| Azure | on Azure: its tunnel uses `az`, or its address ends with `.cloudapp.azure.com` or `.cloudapp.net` |
+| Cloud | on another server |
+
+The word comes from the way of the connection. You cannot change it, and your own name and color stay as they are. An address such as `203.0.113.10` or your
+own domain says nothing about the cloud, so the word is then **Cloud**, also for a server on AWS.
 
 ### Where the token comes from
 
@@ -627,14 +683,8 @@ The desktop app refuses a token with the role `admin`. See [Tokens](#tokens) for
 
 ### A server without a public address
 
-Two more ways are for a server that has no address of its own. Most servers do not need them.
+Two ways are for a server that has no address of its own: [your account at a cloud](#log-in-via-cloud-provider), and a tunnel of your own.
 
-- **Google Cloud:** for a machine on Google Cloud, also without an external address. The app lists the machines of your Google account, and opens Google's
-  page when you are not signed in. Select your server. The only one is selected at once. With **Enter the names by hand**, you type the three
-  values. In the Google Cloud console, **Compute Engine > VM instances** shows the name and the zone of the machine, and the list of projects at the top
-  of the page shows the project ID. This way needs [Google's program `gcloud`](https://cloud.google.com/sdk/docs/install), and the app says so when it is
-  not there. You need no key and no user: with **Connect**, Google accepts a key of this computer. A key that
-  Google's program makes has no passphrase, and a key of the project opens each machine there that takes the keys of the project.
 - **Another tunnel:** a program on your computer that connects its input and output with the SSH host, the same as `ProxyCommand` of `ssh`. `%h` is
   the SSH host, and `%p` the port. For AWS Session Manager, write the ID of the instance as the SSH host, and this command:
 

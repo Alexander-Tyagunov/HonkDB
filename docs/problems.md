@@ -108,6 +108,7 @@ The desktop app shows the same messages, and these:
 | `Permission denied`, or `did not accept this SSH user` | the server knows no such user, or refuses the password or the key. Correct them with **Edit connection** |
 | `does not accept this token` | the token ended after its days, or somebody removed it. On your own server, select **Get a new access**. Else ask for a new token |
 | `REMOTE HOST IDENTIFICATION HAS CHANGED` | another computer answers at this address. Only when you made the machine again, remove its old line from `.ssh/known_hosts` in your home folder |
+| `This account sees no project`, or `No machine runs in this project` | see [Log in via cloud provider](server.md#log-in-via-cloud-provider) |
 | `The program honk next to this app has another version` | install HonkDB again |
 
 ## The server refuses a request

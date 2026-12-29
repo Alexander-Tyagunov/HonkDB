@@ -190,8 +190,9 @@ async function showList() {
   if (saves) return saved.showList();
   const problem = make("p", { className: "problem", hidden: true, role: "alert" });
   const list = make("ul", { className: "home-list" });
-  const draw = (databases) => list.replaceChildren(...databases.map(({ name, address }, at) => {
+  const draw = (databases) => list.replaceChildren(...databases.map(({ name, address, origin }, at) => {
     const entry = button({ text: name }, () => visit(at, name));
+    entry.append(make("span", { className: "origin", textContent: ` ${origin}` }));
     entry.disabled = !address;
     if (!address) entry.append(make("span", { className: "count", textContent: "stopped" }));
     const more = button({ text: "Users", look: "link", title: `Shows and changes the users of ${name}.` }, async () => {

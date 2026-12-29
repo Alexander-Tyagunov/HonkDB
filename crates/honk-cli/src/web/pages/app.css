@@ -175,8 +175,11 @@ a.button { padding: 8px 14px; border-radius: 8px; background: var(--press); colo
 .connection summary { cursor: pointer; font-weight: 550; }
 .connection details > .part { margin-top: 12px; }
 .connection .problem:not([hidden]) { display: block; }
+.origin { flex: none; margin-left: auto; padding: 1px 6px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); font-size: 11px; font-weight: 400; white-space: nowrap; }
+.home-list .origin + .count, .side .origin + .count { margin-left: 8px; }
+.connection .step { padding: 0 0 0 40px; }
 .machines { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 40vh; overflow: auto; }
-.chosen { display: grid; justify-items: start; gap: 4px; padding: 12px 14px 12px 40px; border: 1px solid var(--line); border-radius: 8px; }
+.chosen { display: grid; grid-template-columns: 1fr auto; justify-items: start; gap: 2px 12px; padding: 12px 14px 12px 40px; border: 1px solid var(--line); border-radius: 8px; }
 .colors { display: flex; gap: 8px; margin: 0; padding: 0; border: 0; }
 .colors legend { margin-bottom: 6px; padding: 0; color: var(--muted); }
 .colors input { appearance: none; flex: none; width: 24px; height: 24px; margin: 0; padding: 0; border: 1px solid var(--muted); border-radius: 50%; background: none; cursor: pointer; }
@@ -196,6 +199,8 @@ a.button { padding: 8px 14px; border-radius: 8px; background: var(--press); colo
 .chosen { position: relative; }
 .chosen::before, .ready::before { content: "✓"; position: absolute; left: 4px; color: var(--live); font-weight: 700; }
 .chosen::before { left: 14px; top: 12px; }
+.chosen > :is(b, small) { grid-column: 1; }
+.chosen > button { grid-column: 2; grid-row: 1 / span 3; align-self: start; padding: 4px 0; }
 .waiting::before { content: ""; position: absolute; left: 2px; top: 3px; width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--ink); border-radius: 50%; animation: turn 0.9s linear infinite; }
 .user-list { display: grid; gap: 6px; max-height: 60vh; overflow: auto; }
 .user-list details { padding: 10px 14px; border-radius: 8px; background: var(--quiet); overflow-wrap: anywhere; }

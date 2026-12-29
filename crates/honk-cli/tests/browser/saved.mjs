@@ -106,6 +106,7 @@ test("a connection is written one time and opens after a new start", { skip }, a
 
   const second = await enter();
   assert.deepEqual(await names(second.page), ["my website"]);
+  assert.equal(await second.page.text(".saved li .origin"), " Local");
   await second.page.click(".saved li button");
   await isOpen(second.page);
 
@@ -171,26 +172,44 @@ test("a person can cancel a connection that does not come", { skip }, async () =
 /** The longest name that Google permits. */
 const LONG = "a-machine-with-the-longest-name-that-google-cloud-permits-to-it";
 
-/** Says what the real program says, and writes each of its commands to a file. */
+/** Says what the real program says, and writes each of its commands to a file. The file `projects` has the projects, and each
+ * project has a file with its machines. */
 const GCLOUD = `#!/bin/sh
 echo "$*" >> "$HOME/gcloud-words"
 case "$*" in
 "auth list "*) if [ -e "$HOME/account" ]; then echo '[{"account":"anna@example.com","status":"ACTIVE"}]'; else echo '[]'; fi ;;
 "auth login "*) touch "$HOME/account" ;;
-"projects list "*) echo '[{"projectId":"shop-1"}]' ;;
-"compute instances list "*--project=shop-1*) cat "$HOME/machines" ;;
+"projects list "*) cat "$HOME/projects" ;;
+"compute instances list "*) for word in "$@"; do case $word in --project=*) cat "$HOME/in-\${word#--project=}" ;; esac; done ;;
 "compute ssh honk-1 "*) echo 'ERROR: (gcloud.compute.ssh) run: $ gcloud auth login' >&2; exit 1 ;;
 *) echo "ERROR: (gcloud) no" >&2; exit 1 ;;
 esac
 `;
+const machine = (name, zone, more = {}) => ({ name, zone, status: "RUNNING", ...more });
+const HAS_HONK = { labels: { honkdb: "server" } };
 
-test("a machine in Google Cloud fills the form, and nothing changes before the person agrees", { skip }, async () => {
+/** Puts the false program into the home folder of the test. */
+function cloud(projects) {
   const bin = path.join(data.dir, "bin");
   fs.mkdirSync(bin, { recursive: true });
   fs.writeFileSync(path.join(bin, "gcloud"), GCLOUD, { mode: 0o700 });
-  const list = path.join(data.dir, "machines");
-  const [one, two] = [["honk-1", "us-central1-a"], [LONG, "northamerica-northeast1-a"]].map(([name, zone]) => ({ name, zone, status: "RUNNING" }));
-  fs.writeFileSync(list, JSON.stringify([one, two]));
+  fs.rmSync(config("projects.json"), { force: true });
+  fs.writeFileSync(path.join(data.dir, "projects"), JSON.stringify(Object.keys(projects).map((projectId) => ({ projectId, name: projects[projectId].name }))));
+  for (const [id, { machines }] of Object.entries(projects)) fs.writeFileSync(path.join(data.dir, `in-${id}`), JSON.stringify(machines));
+}
+const words = () => fs.readFileSync(path.join(data.dir, "gcloud-words"), "utf8");
+const lines = (page, list = ".machines") => page.run((list) => [...document.querySelectorAll(`${list} > li`)].filter((li) => li.checkVisibility()).map((li) => li.querySelector("b").textContent), list);
+const isWide = (page) => page.run(() => document.documentElement.scrollWidth > innerWidth);
+
+test("a person selects the project and then the database, and nothing changes before the person agrees", { skip }, async () => {
+  const many = Array.from({ length: 30 }, (_, at) => machine(`worker-${at + 1}`, "us-central1-a"));
+  const projects = {
+    "shop-1": { name: "My shop", machines: [...many, machine("honk-1", "us-central1-a", HAS_HONK), machine(LONG, "northamerica-northeast1-a", { disks: [{ deviceName: "honk-data" }] })] },
+    empty: { name: "empty", machines: [] },
+    plain: { name: "Old things", machines: [machine("mail", "us-central1-a"), machine("web", "us-central1-a")] },
+  };
+  for (let at = 1; at < 20; at += 1) projects[`customer-${at}`] = { name: `Customer ${at}`, machines: [] };
+  cloud(projects);
   const { page } = await enter();
   await page.click("#add");
   const isHidden = (id) => page.run((id) => !document.getElementById(id)?.checkVisibility(), id);
@@ -199,50 +218,106 @@ test("a machine in Google Cloud fills the form, and nothing changes before the p
   await page.click("#way-google");
   await page.wait(".machines .choice");
   for (const id of ["project", "ssh-user", "token"]) assert.ok(await isHidden(id), `the account knows the ${id}`);
-  assert.equal(await page.text("#next"), "Select your server above.");
-  await shot(page, "3-list");
-  await page.click(".machines li:last-child .choice");
+  assert.equal(await page.text("#next"), "Select your project above.");
+  assert.equal((await lines(page)).length, 22);
+  assert.ok(!words().includes("compute"), "nobody asks for the machines of all projects");
+  await shot(page, "3-projects");
+  await page.type("#find", "MY SH");
+  assert.deepEqual(await lines(page), ["My shop"]);
+  await page.click(".machines li:not([hidden]) .choice");
+
+  // The ones with HonkDB come first, and the others need one more click.
+  await page.wait("#others");
+  assert.equal(await page.text("#next"), "Select your database above.");
+  assert.deepEqual(await lines(page), [LONG, "honk-1"]);
+  assert.equal(await page.text("#others summary"), "Other machines (30)");
+  await shot(page, "4-many");
+  await page.type("#find", "worker-2");
+  assert.equal(await page.text("#others summary"), "Other machines (11)");
+  assert.equal((await lines(page)).length, 11);
+  await shot(page, "4-search");
+  const count = words().split("\n").length;
+
+  // An empty project, and one where nothing has the mark.
+  const other = async (name) => {
+    await page.click("#chosen-project button");
+    await page.type("#find", name);
+    await page.click(".machines li:not([hidden]) .choice");
+  };
+  await other("empty");
+  await until(async () => /No machine runs in this project/.test(await page.text("#cloud")), "the empty project");
+  assert.equal(await page.text("#next"), "Select a project with a machine that runs.");
+  await shot(page, "4-empty");
+  await other("plain");
+  await until(async () => (await lines(page)).join() === "mail,web", "the machines without a mark");
+  assert.match(await page.text("#cloud"), /Google does not say which machine has HonkDB/);
+  await shot(page, "4-plain");
+  await other("shop-1");
+  await page.wait("#others");
+  assert.equal(words().split("\n").length, count + 2, "the page keeps the answers");
+
+  await page.click(".machines li:first-child .choice");
   // Nothing is left to do, and the changes are there before the click.
   await page.wait("#chosen");
   assert.equal(await page.text("#next"), "Ready to connect");
   assert.match(await page.text("#changes"), /SSH key of this computer.*new user, \S+\. .*90 days/s);
-  const isWide = () => page.run(() => document.documentElement.scrollWidth > innerWidth);
-  assert.equal(await isWide(), false, "the long name is in the window");
+  assert.equal(await isWide(page), false, "the long name is in the window");
   const seen = () => page.run(() => ["next", "connect"].every((id) => document.getElementById(id).getBoundingClientRect().bottom <= innerHeight));
   assert.ok(await seen(), "the button is in a low window too");
   await shot(page, "4-long");
-  await page.click("#change-server");
-  await page.click(".machines li:first-child .choice");
+  await page.click("#chosen button");
+  await page.click(".machines li:nth-child(2) .choice");
   await page.wait("#chosen");
-  assert.match(await page.text("#chosen"), /honk-1.*us-central1-a, shop-1.*Signed in as anna@example\.com/s);
+  assert.match(await page.text("#cloud"), /Google Cloud.*anna@example\.com.*My shop.*shop-1.*honk-1.*us-central1-a/s);
   await shot(page, "5-ready");
   const fields = () => page.run(() => ["machine", "project", "zone"].map((id) => document.getElementById(id).value));
-  const words = () => fs.readFileSync(path.join(data.dir, "gcloud-words"), "utf8");
   assert.ok(!words().includes("compute ssh"), words());
   await page.click("#connect");
   await page.wait("#sign-in-google");
   const text = await page.text("#error");
   assert.ok(/You are not signed in to Google/.test(text) && !/gcloud auth/.test(text), text);
   await shot(page, "6-no-account");
-  const count = words().split("\n").length;
+  const before = words().split("\n").length;
   await page.click("#edit");
   await page.wait("#chosen");
   assert.ok(await isHidden("token"), "a problem of the account needs no field");
-  assert.equal(words().split("\n").length, count, "the list is there already");
+  assert.equal(words().split("\n").length, before, "the list is there already");
   await page.run(() => (document.getElementById("advanced").open = true));
   assert.equal(await page.run(() => document.getElementById("connection-name").value), "honk-1");
   await shot(page, "8-advanced");
-  await page.click("#change-server");
+  await page.click("#chosen button");
   await page.click("#by-hand");
   assert.deepEqual(await fields(), ["honk-1", "shop-1", "us-central1-a"]);
+  await page.click("#from-list");
+  await page.wait("#cloud");
 
-  // The only machine is selected at once.
-  fs.writeFileSync(list, JSON.stringify([one]));
+  // Another form starts at the project of the last time.
   const next = await enter();
   await next.page.click("#add");
   await next.page.click("#way-google");
-  await next.page.wait("#chosen");
-  assert.equal(await next.page.text("#next"), "Ready to connect");
+  await next.page.wait("#others");
+  await until(async () => /My shop/.test(await next.page.text("#chosen-project")), "the name of the project");
+});
+
+test("the only project and its only database need no click", { skip }, async () => {
+  cloud({ "shop-1": { name: "<b>My</b> shop", machines: [machine("web", "us-central1-a"), machine("honk-1", "us-central1-a", HAS_HONK)] } });
+  const { page } = await enter();
+  await page.click("#add");
+  await page.click("#way-google");
+  await page.wait("#chosen");
+  assert.equal(await page.text("#next"), "Ready to connect");
+  assert.match(await page.text("#chosen-project"), /<b>My<\/b> shop/, "a name is only a text");
+  await shot(page, "5-only");
+});
+
+test("an account without a project says what to do", { skip }, async () => {
+  cloud({});
+  const { page } = await enter();
+  await page.click("#add");
+  await page.click("#way-google");
+  await until(async () => /This account sees no project/.test(await page.text("#cloud")), "the text");
+  assert.equal(await page.text("#next"), "Use an account with a project.");
+  await shot(page, "4-no-project");
 });
 
 // Run it by hand with a real server from the package:

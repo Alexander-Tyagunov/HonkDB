@@ -7,6 +7,7 @@ use eframe::egui::{
     UiBuilder, WidgetInfo, pos2, vec2,
 };
 use egui_phosphor::regular as icon;
+use honk_connections::Origin;
 
 use crate::data::Snapshot;
 use crate::grid::with_separators;
@@ -42,6 +43,8 @@ pub struct Listed {
     pub label: Label,
     /// The complete path or address.
     pub place: String,
+    /// Where it is. The way of the connection says it, and not the person.
+    pub origin: Origin,
     pub is_cloud: bool,
     /// The person gave its address, so it is not from the key ring.
     pub can_edit: bool,
@@ -93,7 +96,7 @@ pub fn sidebar<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
     // The buttons of the window are at the top left on macOS.
     let top = if cfg!(target_os = "macos") { 46 } else { 14 };
     let margin = Margin { left: 10, right: 10, top, bottom: 12 };
-    let panel = Panel::left("collections").default_size(220.0).size_range(190.0..=360.0);
+    let panel = Panel::left("collections").default_size(250.0).size_range(190.0..=360.0);
     let panel = panel.show_separator_line(false).frame(Frame::new().inner_margin(margin));
     let shown = panel.show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -111,11 +114,12 @@ impl Listed {
         }
     }
 
-    /// The place, and the word for the color.
+    /// The place, and the words for where it is and for the color.
     pub fn hint(&self) -> String {
+        let place = format!("{}\nWhere: {}", self.place, self.origin.name());
         match self.label.color {
-            Some(tint) => format!("{}\nColor: {}", self.place, tint.name().to_lowercase()),
-            None => self.place.clone(),
+            Some(tint) => format!("{place}\nColor: {}", tint.name().to_lowercase()),
+            None => place,
         }
     }
 }
@@ -213,6 +217,12 @@ impl Tree {
             room.max.x -= 16.0;
             painter.circle_filled(pos2(room.right() + 8.0, y), DOT, tint.color(p));
         }
+        let origin = database.origin.name();
+        ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(origin));
+        let font = FontId::proportional(11.0);
+        let origin =
+            painter.text(pos2(room.right() - 2.0, y), Align2::RIGHT_CENTER, origin, font, p.muted);
+        room.max.x = origin.left() - 6.0;
         let font = FontId::new(13.5, medium());
         let painter = painter.with_clip_rect(room);
         if !database.label.name.is_empty() {

@@ -14,7 +14,7 @@ use honk_connections::errors::Errors;
 use honk_connections::place::{is_token, unhex};
 use honk_connections::steps::Step;
 use honk_connections::text::sentence;
-use honk_connections::{Known, List, Place, Secrets, Vault, hex};
+use honk_connections::{Known, List, Origin, Place, Secrets, Vault, hex};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::io::AsyncWriteExt;
@@ -133,7 +133,7 @@ async fn open(home: Arc<Home>, wish: Wish, mut ends: watch::Receiver<bool>) {
             return;
         }
     };
-    let shown = Shown { name, address: Some(started.address.clone()) };
+    let shown = Shown { name, origin: Origin::of(&known), address: Some(started.address.clone()) };
     let (at, side) = match home.put(shown, way, id).await {
         Ok(put) => put,
         Err(text) => {

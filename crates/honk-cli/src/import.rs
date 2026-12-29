@@ -23,7 +23,7 @@ use crate::{field, term};
 /// recipe, change it, and import with --recipe.
 #[derive(clap::Args)]
 pub struct Args {
-    /// The file of the database, or the address of a server, <ssh://HOST> or <http://127.0.0.1:7600>
+    /// The file of the database, or the address of a server: saved:NAME, <ssh://HOST> or <http://127.0.0.1:7600>
     pub db: PathBuf,
     /// A .xlsx, .xlsm, .xls, .csv, .tsv, .json or .jsonl file
     file: PathBuf,

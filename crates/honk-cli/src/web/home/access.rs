@@ -4,7 +4,8 @@
 use std::sync::PoisonError;
 
 use honk_connections::access::{DAYS, NO_TOKEN, TOKEN_ENDED, is_user, user};
-use honk_connections::google::{self, Help, INSTALL, Machine, Signing, accept_key, machines};
+use honk_connections::cloud::{Account, Last, Provider, Server, only};
+use honk_connections::google::{self, Help, INSTALL, Machine, Signing, accept_key};
 use honk_connections::steps::{Step as Part, Steps};
 use honk_connections::{Known, Place};
 use serde::Deserialize;
@@ -178,27 +179,65 @@ impl Home {
         Ok(Reply::json(&json!({ "steps": steps.unwrap_or_default() })))
     }
 
-    /// Lists the machines of the person in Google Cloud. Google asks for the sign-in in a page of its own.
-    pub(super) async fn google(&self, body: &[u8]) -> Step<Reply> {
+    /// The account of the person at a cloud, with its projects. The cloud asks for the sign-in in a page of its own.
+    pub(super) async fn account(&self, body: &[u8]) -> Step<Reply> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Args {
+            provider: Provider,
             /// Signs in again, also when there is an account.
             is_new: bool,
         }
-        let Args { is_new } = parse(body)?;
+        let Args { provider, is_new } = parse(body)?;
         self.own()?;
         let signing = Signing::default();
         let _ending = Ending(signing.clone());
-        let found = blocking(move || Ok(machines(&signing, is_new, &|_| true))).await?;
-        Ok(Reply::json(&match found {
-            Ok(found) => {
-                let all = found.all.iter().map(|Machine { name, google }| {
-                    json!({ "name": name, "project": google.project, "zone": google.zone })
-                });
-                json!({ "account": found.account, "machines": all.collect::<Vec<_>>() })
-            }
-            Err(text) => json!({ "failed": google::plain(text.clone()), "help": help(&text) }),
-        }))
+        let found = blocking(move || Ok(provider.account(&signing, is_new))).await?;
+        Ok(found.map_or_else(
+            |text| no_answer(&text),
+            |Account { name, projects, is_cut }| {
+                Reply::json(&json!({ "name": name, "projects": projects, "is_cut": is_cut }))
+            },
+        ))
     }
+
+    /// The servers of one project. `only` is the one that needs no click.
+    pub(super) async fn servers(&self, body: &[u8]) -> Step<Reply> {
+        let InProject { provider, project } = parse(body)?;
+        let list = self.own()?.list.clone();
+        let signing = Signing::default();
+        let _ending = Ending(signing.clone());
+        let asked = project.clone();
+        let found = blocking(move || Ok(provider.servers(&asked, &list, &signing))).await?;
+        let shown = |server: &Server| json!({ "name": server.name, "project": project, "zone": server.zone(), "has_honk": server.has_honk });
+        Ok(found.map_or_else(
+            |text| no_answer(&text),
+            |all| {
+                let servers = all.iter().map(shown).collect::<Vec<_>>();
+                Reply::json(&json!({ "servers": servers, "only": only(&all).map(shown) }))
+            },
+        ))
+    }
+
+    /// Keeps the project for the next form.
+    pub(super) async fn project(&self, body: &[u8]) -> Step<Reply> {
+        let InProject { provider, project } = parse(body)?;
+        let list = self.own()?.list.clone();
+        blocking(move || {
+            Last::of(&list).save(provider, &project);
+            Ok(Reply::json(&json!({})))
+        })
+        .await
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InProject {
+    provider: Provider,
+    project: String,
+}
+
+fn no_answer(text: &str) -> Reply {
+    Reply::json(&json!({ "failed": google::plain(text.to_owned()), "help": help(text) }))
 }

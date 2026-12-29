@@ -12,7 +12,7 @@ use zeroize::Zeroizing;
 
 use crate::cloud::{Cloud, Connecting, Place, Refused, Secrets, Unknown, Wanted, shown};
 use crate::connections::access::{NO_TOKEN, TOKEN_ENDED, user};
-use crate::connections::errors::UNKNOWN;
+use crate::connections::errors::{self, UNKNOWN};
 use crate::connections::google::{Machine, accept_key, plain};
 use crate::connections::steps::Step as Part;
 use crate::label::Label as Name;
@@ -26,7 +26,9 @@ mod fields;
 mod form;
 mod joined;
 mod page;
+mod picker;
 mod progress;
+mod search;
 mod store;
 mod trust;
 mod tunnel;
@@ -223,7 +225,7 @@ impl Connect {
             self.form.learn(&trying.wanted);
         }
         match (refused.unknown, trying) {
-            (Some(Unknown::Secret { question }), Some(trying)) => {
+            (Some(Unknown::Secret { question, key }), Some(trying)) => {
                 if !matches!(self.page, Page::Form) {
                     let label = self.form.label.clone();
                     let Wanted { place, secrets, .. } = trying.wanted;
@@ -231,10 +233,8 @@ impl Connect {
                     self.form.keeps = trying.keeps;
                 }
                 // The password of a machine of Google is there.
-                self.form.is_open |= self.form.way == Some(Way::Google);
-                self.error = Some(format!(
-                    "SSH needs an answer, or refused the one that it got: {question}"
-                ));
+                self.form.is_open |= self.form.way == Some(Way::Cloud);
+                self.error = Some(errors::question(&question, key.as_deref()));
                 self.page = Page::Form;
             }
             (Some(unknown), Some(trying)) => self.page = Page::Trust(trying, unknown),

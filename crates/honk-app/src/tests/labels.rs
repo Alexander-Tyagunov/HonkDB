@@ -3,6 +3,7 @@
 use super::databases::two;
 use super::*;
 use crate::known::List;
+use egui_kittest::kittest::NodeT;
 
 impl Shop {
     fn labels(&self) -> String {
@@ -97,4 +98,67 @@ fn damaged_labels_do_not_stop_the_databases() {
     assert!(shop.ui.query_by_label_contains("cannot read the names and colors").is_some());
     shop.open_listed("blog");
     assert_eq!(shop.labels(), "{");
+}
+
+/// The files as version 0.4.0 and the test copies of 0.4.1 wrote them.
+#[test]
+fn a_connection_from_before_says_where_it_is() {
+    const AZURE: &str = "vm.westeurope.cloudapp.azure.com";
+    let mut shop = two("label-origin");
+    let folder = shop.dir.join("app");
+    let file = |name: &str| folder.join(name);
+    let old = r#"{"cloud":{"host":"anna@old.example.com","port":7600,"cert":null,"login":null}}"#;
+    let mut list = serde_json::from_str::<serde_json::Value>(&shop.list()).unwrap();
+    // The connections that 0.4.0 can open too are in its list, and the other file has the rest of them.
+    for one in [old.to_owned(), old.replace("anna@old.example.com", AZURE)] {
+        list["databases"].as_array_mut().unwrap().push(serde_json::from_str(&one).unwrap());
+    }
+    std::fs::write(file("databases.json"), list.to_string()).unwrap();
+    let net = |host: &str, ssh: &str| {
+        format!(
+            r#"{{"cloud":{{"host":"{host}","port":7600,"cert":null,"login":null,"net":{{"ssh":{ssh},"proof":null}}}}}}"#
+        )
+    };
+    let google = r#"{"google":{"project":"shop-1","zone":"us-central1-a"}}"#;
+    let through = [
+        ("honk-1", google, ""),
+        ("i-0abc", r#"{"command":"aws ssm start-session --target %h"}"#, r#","settings":false"#),
+        (AZURE, "null", r#","settings":false"#),
+    ];
+    let mut more = vec![net("db.example.com", "null")];
+    more.extend(through.map(|(host, proxy, settings)| {
+        net("127.0.0.1", &format!(r#"{{"host":"{host}","key":null,"proxy":{proxy}{settings}}}"#))
+    }));
+    std::fs::write(file("connections.json"), format!(r#"{{"databases":[{}]}}"#, more.join(",")))
+        .unwrap();
+    shop.restart();
+    shop.ui.set_size(Vec2::new(1280.0, 900.0));
+    shop.ui.run_steps(30);
+
+    for (name, origin) in [
+        ("blog", "Local"),
+        ("bakery", "Local"),
+        ("anna@old.example.com", "Cloud"),
+        ("db.example.com", "Cloud"),
+        ("honk-1", "GCloud"),
+        ("i-0abc", "AWS"),
+        (AZURE, "Azure"),
+    ] {
+        let node = shop.ui.get_by_role_and_label(Role::Button, name);
+        assert_eq!(node.accesskit_node().description().as_deref(), Some(origin), "{name}");
+    }
+    let [before, more] = ["databases.json", "connections.json"]
+        .map(|name| std::fs::read_to_string(file(name)).unwrap());
+    assert!(!before.contains("GCloud") && !more.contains("GCloud"), "nobody saves it");
+    // The person gives another name, and the word stays.
+    shop.label("honk-1", "a very long name for the shop in the cloud", "Green");
+    shop.step("Save");
+    for theme in [Theme::Light, Theme::Dark] {
+        shop.ui.ctx.set_theme(theme);
+        shop.ui.run_steps(30);
+        if let Some(folder) = std::env::var_os("HONK_PICTURES").map(PathBuf::from) {
+            let name = format!("30-labels-{theme:?}.png").to_lowercase();
+            shop.ui.render().unwrap().save(folder.join(name)).unwrap();
+        }
+    }
 }

@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use honk_connections::Origin;
+
 use crate::cited::with_codes;
 use crate::data::Database;
 use crate::known::Known;
@@ -60,6 +62,7 @@ impl Entry {
             name: self.name(false),
             label: self.label.clone(),
             place: self.place(),
+            origin: Origin::of(&self.known),
             is_cloud: matches!(self.known, Known::Cloud(_)),
             can_edit: matches!(&self.known, Known::Cloud(place) if place.login.is_none()),
             state,

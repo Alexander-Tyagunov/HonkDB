@@ -8,22 +8,29 @@ use honk_connections::access::{GOOGLE_KEY, new_user, user};
 use honk_connections::fields::{Fields, PORT, SSH_PORT, SshFields, token_in};
 use honk_connections::google::{Google, Machine, Signing, accept_key};
 use honk_connections::label::Label;
-use honk_connections::{Known, List, Proxy, Secrets, Vault};
+use honk_connections::{Known, List, Origin, Proxy, Secrets, Vault};
+use serde_json::{Value as Json, json};
 use zeroize::Zeroizing;
 
 use crate::remote::access::add_user;
 use crate::remote::address::{Address, SAVED};
 use crate::remote::client::{Access, Client};
 use crate::remote::reach::reach;
-use crate::remote::saved::{WayThere, all, find};
+use crate::remote::saved::{Entry, WayThere, all, find};
 use crate::web::prompt::secret;
 use crate::web::secret::ServerToken;
 use crate::{field, frames, term};
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Show the saved connections
-    List,
+    /// Show the saved connections, and where each database is
+    ///
+    /// The word comes from the way of the connection. It is a help for you and no proof.
+    List {
+        /// One JSON object for each connection. It never has a token, a key or the user of SSH
+        #[arg(long)]
+        json: bool,
+    },
     /// Save a connection to a server, after it worked one time
     ///
     /// The desktop app and the web interface show it too. The command asks for the token and for a password of SSH, and
@@ -80,8 +87,14 @@ pub struct AddArgs {
 pub fn run(command: Command) -> Result<()> {
     let list = List::of_user();
     match command {
-        Command::List => {
+        Command::List { json } => {
             let all = all(&list)?;
+            if json {
+                for entry in &all {
+                    term::line(format_args!("{}", shown(entry)))?;
+                }
+                return Ok(());
+            }
             if all.is_empty() {
                 eprintln!("There is no saved connection. Make one with honk connection add");
             }
@@ -92,7 +105,8 @@ pub fn run(command: Command) -> Result<()> {
                     Known::Cloud(place) => place.shown(),
                 };
                 let (name, place) = (term::one_line(&entry.name), term::one_line(&place));
-                term::line(format_args!("{name:width$}  {place}"))?;
+                let origin = Origin::of(&entry.known).name();
+                term::line(format_args!("{name:width$}  {origin:6}  {place}"))?;
             }
         }
         Command::Add(args) => args.run(&list)?,
@@ -109,6 +123,21 @@ pub fn run(command: Command) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A connection for another program. The way of SSH stays out: its user, its key and its own command are nobody's
+/// business there. The role is not in the list, because only the server knows it.
+fn shown(Entry { name, known }: &Entry) -> Json {
+    let origin = Origin::of(known);
+    match known {
+        Known::File(path) => {
+            json!({ "name": name, "address": path, "where": origin, "path": path })
+        }
+        Known::Cloud(place) => json!({
+            "name": name, "address": format!("{SAVED}{name}"), "where": origin,
+            "host": place.host_name(), "port": place.port,
+        }),
+    }
 }
 
 fn text(error: String) -> anyhow::Error {
@@ -218,5 +247,39 @@ impl AddArgs {
             field::ask(&changes[changes.len() - 1], "Go on?", "honk connection add --yes")?;
         ensure!(is_good, "nothing changed");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use honk_connections::Place;
+    use honk_connections::place::{Net, Ssh};
+
+    use super::*;
+
+    #[test]
+    fn the_list_for_programs_has_no_secret_way() {
+        let of = |host: &str, ssh: Option<Ssh>| {
+            let net = Some(Net { ssh, proof: Some("proof-1".into()) });
+            let place = Place { host: host.into(), port: 7600, cert: None, login: None, net };
+            shown(&Entry { name: place.host_name(), known: Known::Cloud(place) })
+        };
+        let ssh = |proxy| Ssh {
+            host: "ann-the-user@db.example.com:2222".into(),
+            key: Some("/home/ann/the-key".into()),
+            settings: Some(false),
+            proxy,
+        };
+        let far = of("127.0.0.1", Some(ssh(None)));
+        assert_eq!((&far["host"], &far["where"]), (&json!("db.example.com"), &json!("Cloud")));
+        assert_eq!(far["address"], "saved:db.example.com");
+        let own = Proxy::Command("aws ssm start-session --the-command".into());
+        let own = of("10.0.0.7", Some(ssh(Some(own))));
+        assert_eq!((&own["host"], &own["where"]), (&json!("10.0.0.7"), &json!("AWS")));
+        for text in [far.to_string(), own.to_string()] {
+            for hidden in ["ann", "key", "2222", "command", "proof"] {
+                assert!(!text.contains(hidden), "{hidden}: {text}");
+            }
+        }
     }
 }

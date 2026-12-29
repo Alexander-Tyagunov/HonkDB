@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use zeroize::Zeroizing;
 
-use super::tunnel::Picker;
+use super::picker::Picker;
 use crate::cloud::Wanted;
 use crate::connections::access::user;
 use crate::connections::fields::{Fields, PORT, SSH_PORT, SshFields, token_in};
@@ -122,7 +122,7 @@ impl Form {
             form.key = ssh.key;
             match ssh.proxy {
                 Some(Proxy::Google(google)) => {
-                    (form.way, form.google) = (Some(Way::Google), google);
+                    (form.way, form.google) = (Some(Way::Cloud), google);
                     form.machine = std::mem::take(&mut form.ssh_host);
                 }
                 Some(Proxy::Command(command)) => {
@@ -158,6 +158,10 @@ impl Form {
                 self.ssh_host = host;
             }
         }
+        // The name of a machine of Google is not the one of another server.
+        if way != Way::Cloud && !self.machine.is_empty() && self.label.name == self.machine {
+            self.label.name.clear();
+        }
         (self.way, self.last, self.has_focus) = (Some(way), Some(way), false);
     }
 
@@ -172,18 +176,10 @@ impl Form {
             None => "Select how you reach your database.",
             Some(Way::Address) if is_empty(&self.host) => "Write the host.",
             Some(Way::Address) if is_empty(&self.token) => "Paste a token, or read it from a file.",
-            Some(Way::Google)
-                if !is_empty(&self.machine) && (self.by_hand || !self.picker.is_open()) =>
-            {
-                return None;
+            Some(Way::Cloud) if !self.by_hand => {
+                return self.picker.missing(!is_empty(&self.machine));
             }
-            Some(Way::Google) if self.by_hand => "Write the name of the machine.",
-            Some(Way::Google) if self.picker.has_list() => "Select your server above.",
-            Some(Way::Google) if self.picker.is_looking() => "Your servers appear above.",
-            Some(Way::Google) if self.picker.needs_program() => {
-                "Install Google's program, and then look again."
-            }
-            Some(Way::Google) => "Sign in with Google and select your server.",
+            Some(Way::Cloud) if is_empty(&self.machine) => "Write the name of the machine.",
             Some(Way::Command) if is_empty(&self.command) => "Write the command.",
             Some(Way::Ssh | Way::Command) if is_empty(&self.ssh_host) => "Write the SSH host.",
             _ => return None,
@@ -200,7 +196,7 @@ impl Form {
 
     /// Before the work starts. Without a name, the connection gets the one of its machine.
     pub fn complete(&mut self) {
-        if self.way == Some(Way::Google) && self.label.name.trim().is_empty() {
+        if self.way == Some(Way::Cloud) && self.label.name.trim().is_empty() {
             self.machine.trim().clone_into(&mut self.label.name);
         }
     }
@@ -234,7 +230,7 @@ impl Form {
     /// The machine for which Google must accept a key first, because the person gave no user or no key.
     pub fn new_machine(&self) -> Option<Machine> {
         let needs_key = self.ssh_user.trim().is_empty() || self.key.is_none();
-        (self.way == Some(Way::Google) && needs_key)
+        (self.way == Some(Way::Cloud) && needs_key)
             .then(|| Machine { name: self.machine.trim().into(), google: self.trimmed() })
     }
 
@@ -249,14 +245,14 @@ impl Form {
     }
 
     fn fields(&self) -> Fields {
-        let is_google = self.way == Some(Way::Google);
+        let is_google = self.way == Some(Way::Cloud);
         let ssh = self.has_ssh().then(|| SshFields {
             host: if is_google { self.machine.clone() } else { self.ssh_host.clone() },
             port: self.ssh_port.clone(),
             user: self.ssh_user.clone(),
             key: self.key.clone(),
             proxy: match self.way {
-                Some(Way::Google) => Some(Proxy::Google(self.google.clone())),
+                Some(Way::Cloud) => Some(Proxy::Google(self.google.clone())),
                 Some(Way::Command) => Some(Proxy::Command(self.command.clone())),
                 _ => None,
             },
@@ -271,7 +267,8 @@ impl Form {
 pub enum Way {
     Address,
     Ssh,
-    Google,
+    /// The account of the person at a cloud, see [`super::picker`].
+    Cloud,
     Command,
 }
 

@@ -53,6 +53,9 @@ pub const LOCAL: &str = "127.0.0.1";
 const CONNECT_TIME: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 /// The way to another computer can be slow, and a name can have several addresses.
 pub const FAR_TIME: Duration = Duration::from_secs(20);
+/// The time between the file of a socket and the first connection that it takes.
+#[cfg(unix)]
+const LISTEN_TIME: Duration = Duration::from_secs(2);
 /// The most bytes of a path that each system permits for a socket.
 #[cfg(unix)]
 const MOST_PATH: usize = 103;
@@ -178,7 +181,7 @@ impl Server {
             Self::Piped(way) => way.connect().await,
             #[cfg(unix)]
             Self::Tunnel { dir, user, connector } => {
-                let stream = connect_own(dir, *user).await?;
+                let stream = connect_new(dir, *user).await?;
                 match connector {
                     Some(connector) => secure(connector, Ipv4Addr::LOCALHOST.into(), stream).await,
                     None => Ok(Box::new(stream)),
@@ -213,6 +216,26 @@ async fn connect_own(dir: &Path, user: u32) -> Result<tokio::net::UnixStream> {
     let stream = tokio::net::UnixStream::connect(dir.join(SOCKET)).await?;
     check_peer(&stream, user)?;
     Ok(stream)
+}
+
+/// The same for the socket of `ssh`. Its file is there a moment before `ssh` listens, and the system refuses a
+/// connection in between. So this tries again, for a short time only: a socket that `ssh` left behind refuses too.
+#[cfg(unix)]
+async fn connect_new(dir: &Path, user: u32) -> Result<tokio::net::UnixStream> {
+    let start = tokio::time::Instant::now();
+    loop {
+        let error = match connect_own(dir, user).await {
+            Ok(stream) => return Ok(stream),
+            Err(error) => error,
+        };
+        let is_refused = error
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::ConnectionRefused);
+        if !is_refused || start.elapsed() > LISTEN_TIME {
+            return Err(error);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 /// Checks the certificate of the server at the other end.
@@ -359,5 +382,44 @@ impl ServerCertVerifier for Checked {
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         self.provider.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    use super::*;
+
+    /// `ssh` makes the file of its socket, and listens a moment later. A socket that nobody has any more is the same
+    /// for the one who connects.
+    #[tokio::test]
+    async fn a_socket_can_listen_a_moment_after_its_file_is_there() {
+        let dir = std::env::temp_dir().join(format!("honk-listen-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let user = fs::metadata(&dir).unwrap().uid();
+        let path = dir.join(SOCKET);
+        let listen = || std::os::unix::net::UnixListener::bind(&path).unwrap();
+
+        drop(listen());
+        let refused = connect_own(&dir, user).await.unwrap_err();
+        let refused = refused.downcast_ref::<std::io::Error>().map(std::io::Error::kind);
+        assert_eq!(refused, Some(std::io::ErrorKind::ConnectionRefused));
+        let late = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            fs::remove_file(&path).unwrap();
+            // Both calls are in this function, so no try comes between them.
+            listen()
+        };
+        let (stream, listener) = tokio::join!(connect_new(&dir, user), late);
+        assert!(stream.is_ok(), "{:?}", stream.err());
+
+        // A socket that stays dead is an error, and not a wait for ever.
+        drop(listener);
+        let start = tokio::time::Instant::now();
+        assert!(connect_new(&dir, user).await.is_err());
+        assert!(start.elapsed() < LISTEN_TIME * 3);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

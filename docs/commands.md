@@ -313,7 +313,7 @@ you can read the section and compare. `--json` prints what the agent gets.
 | `honk login renew` | makes new keys at all databases of the key ring. The old ones stop |
 | `honk login password` | changes the password of the key ring, and makes new keys |
 | `honk connection add NAME` | connects to a server one time and [saves the connection](server.md#save-a-connection), with its token. The desktop app and the web interface show it too |
-| `honk connection list` | shows the saved connections |
+| `honk connection list` | shows the saved connections, and [where each database is](server.md#where-a-database-is). With `--json`, one JSON object for each |
 | `honk connection open NAME` | opens one, as `honk shell saved:NAME` does. `saved:NAME` works in each command that takes `ssh://HOST` |
 | `honk connection remove NAME` | removes one from the list, with its token. The database keeps its data |
 | `honk web-view` | opens the start page with your [saved connections](web.md#your-saved-connections) in the browser |

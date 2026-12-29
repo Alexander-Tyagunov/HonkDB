@@ -48,7 +48,11 @@ pub enum Unknown {
     /// A computer that `ssh` does not know.
     Computer { fingerprint: String, question: String },
     /// A password or a passphrase for `ssh`.
-    Secret { question: String },
+    Secret {
+        question: String,
+        /// The private key that needed a passphrase first.
+        key: Option<String>,
+    },
 }
 
 impl From<String> for Refused {

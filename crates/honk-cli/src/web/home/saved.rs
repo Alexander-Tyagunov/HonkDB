@@ -12,13 +12,14 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Error;
 use honk_connections::access::{DAYS, user};
+use honk_connections::cloud::{Last, Provider};
 use honk_connections::fields::{Fields, token_in};
 use honk_connections::keys;
 use honk_connections::known::Key;
 use honk_connections::label::{Label, Tint};
 use honk_connections::steps::Steps;
 use honk_connections::text::shown;
-use honk_connections::{Known, List, Place, Proxy, Secrets, Vault};
+use honk_connections::{Known, List, Origin, Place, Proxy, Secrets, Vault};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 use tokio::sync::{mpsc, oneshot};
@@ -260,12 +261,13 @@ impl Home {
                         Known::File(path) => (shown(&path.to_string_lossy()), false),
                         Known::Cloud(place) => (shown(&place.shown()), place.login.is_none()),
                     };
-                    (id_of(&known), json!({ "name": name, "color": color, "place": place, "can_edit": can_edit }))
+                    (id_of(&known), json!({ "name": name, "color": color, "place": place, "origin": Origin::of(&known), "can_edit": can_edit }))
                 })
                 .collect::<Vec<_>>();
-            Ok((all, found, vault.note()))
+            let project = Last::of(&list).read(Provider::Google);
+            Ok((all, found, vault.note(), project))
         });
-        let (all, found, note) = all.await?;
+        let (all, found, note, project) = all.await?;
         let all = all.into_iter().map(|(id, mut one)| {
             // The place in the other list, when it is open.
             one["at"] = self.running(&id).into();
@@ -273,7 +275,7 @@ impl Home {
             one
         });
         Ok(Reply::json(&json!({
-            "saved": all.collect::<Vec<_>>(), "keys": found, "note": note,
+            "saved": all.collect::<Vec<_>>(), "keys": found, "note": note, "project": project,
             // The page shows the name of the new user before the person selects Connect.
             "access": { "user": user(), "days": DAYS },
         })))
@@ -374,7 +376,11 @@ impl Home {
         let Begun { at, proof } = match begun {
             Ok(begun) => begun,
             Err(Refusal { unknown: Some(unknown), .. }) => {
-                return Ok(Reply::json(&json!({ "unknown": unknown })));
+                let secret = &unknown["secret"];
+                let text = secret["question"]
+                    .as_str()
+                    .map(|text| honk_connections::errors::question(text, secret["key"].as_str()));
+                return Ok(Reply::json(&json!({ "unknown": unknown, "question": text })));
             }
             Err(Refusal { text, .. }) => return Ok(failed(&text, &ready.known)),
         };
