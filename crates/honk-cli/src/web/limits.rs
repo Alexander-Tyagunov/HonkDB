@@ -143,13 +143,11 @@ fn used_addresses(_: &System<'_>) -> Result<u64, Stop> {
 
 /// The memory of this program. Only [`limit`] sets a limit, so all other commands have none.
 ///
-/// Windows has limits for a process too, but only with `unsafe`. This one counts each byte that the
-/// program takes and gives back. `limit` runs before a second thread starts. With one thread, the
-/// program never has more than the limit: each request takes its bytes from the rest first, and a
-/// request that is larger than the rest fails.
+/// Windows has limits for a process too, but only with `unsafe`, and no maintained library gives them. This one
+/// counts what the program asks for, with a proof in its source. `limit` runs before a second thread starts.
 #[cfg(windows)]
 #[global_allocator]
-static ALLOCATOR: cap::Cap<std::alloc::System> = cap::Cap::new(std::alloc::System, usize::MAX);
+static ALLOCATOR: honk_limit::Limit = honk_limit::Limit::new();
 
 /// Sets the limit for the memory. The web server ends the process after its time, and the process
 /// checks the size of its own file.
@@ -158,9 +156,8 @@ static ALLOCATOR: cap::Cap<std::alloc::System> = cap::Cap::new(std::alloc::Syste
 #[cfg(windows)]
 pub fn limit(_: Work) -> Result<(), Stop> {
     let most = usize::try_from(MEMORY).map_err(|_| Stop::Refused)?;
-    ALLOCATOR.set_limit(most).map_err(|()| Stop::Refused)?;
-    if ALLOCATOR.limit() != most {
-        return Err(Stop::Different);
+    if !ALLOCATOR.set(most) {
+        return Err(Stop::Refused);
     }
     check_memory()
 }

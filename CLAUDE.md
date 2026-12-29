@@ -11,6 +11,7 @@ Read and obey [CONVENTIONS.md](CONVENTIONS.md) before you change code.
 - `crates/honk-content`: the content of a website: types, blocks, versions and the pages. The rules are in `docs/website.md`.
 - `crates/honk-import`: CSV and JSON import, and the demo data.
 - `crates/honk-docs`: the documents inside the two programs, with their addresses, a search and citations.
+- `crates/honk-limit`: a memory limit for one process, for Windows. The only crate with `unsafe`.
 - `crates/honk-app`: the desktop app (egui).
 - `crates/honk-cli`: the `honk` command and the MCP server.
 - `fuzz`: fuzz targets for files, queries, imports, notes and pictures. `SECURITY.md`: the threat model.

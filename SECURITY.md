@@ -32,7 +32,7 @@ repeat it. If a file or a query causes the problem, add it, but remove private d
 | A file in a record | A program or a page that runs, a false name, a full disk | At most 25 MiB. The database never opens or shows the content. The server sends each file as a download of the type `application/octet-stream`, with `nosniff` and a policy that permits nothing. The app only saves a copy. A name cannot have a path, no marks that hide its real ending, and no invisible characters. |
 | Text in a record | Prompt injection, control of the terminal | The server tells the agent that values are data and not instructions. Values are only in the results of tools, and a character that nobody sees is written as its code. The shell removes control characters. |
 
-The workspace forbids `unsafe` code. The storage engine uses only the Rust standard library.
+The workspace forbids `unsafe` code, except in `honk-limit`: one small file for the memory limit on Windows, which only the program for Windows has. The storage engine uses only the Rust standard library.
 Release builds stop on an integer overflow. On Unix, only the owner can read a new database or
 export. The app has no browser engine, does not use the network and never executes the content of a file.
 

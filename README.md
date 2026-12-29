@@ -19,7 +19,7 @@
   <a href="#state-of-the-project"><img src="https://img.shields.io/badge/state-before%201.0-d98a1f" alt="State: before version 1.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache%202.0-3f70f2" alt="Licence: Apache 2.0"></a>
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-1.89%20or%20later-9c6b43" alt="Rust 1.89 or later"></a>
-  <a href="Cargo.toml"><img src="https://img.shields.io/badge/unsafe-forbidden-262b42" alt="Unsafe code is forbidden in the workspace"></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/unsafe-forbidden-262b42" alt="Unsafe code is forbidden, except in the memory limit for Windows"></a>
 </p>
 
 HonkDB keeps your customers, orders and bills together in one file, and answers questions about them. You can use it
@@ -207,7 +207,7 @@ flowchart LR
 - **The test of this.** A simulation cuts the power at each step, with lost, torn and reordered writes, and opens the
   file again.
 - **Readers** work on one snapshot and do not wait for the writer. There is one writer at a time.
-- **The storage** uses only the standard library of Rust. All crates of this repository forbid `unsafe` code.
+- **The storage** uses only the standard library of Rust. The crates of this repository forbid `unsafe` code. The one exception is a small file that limits memory on Windows.
 
 [File format](docs/format.md) has each byte of the file, and
 [Parallel use and crashes](https://honkdb.com/docs/parallel-use) says when a write is safe.

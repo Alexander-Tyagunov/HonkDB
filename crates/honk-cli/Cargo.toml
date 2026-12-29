@@ -44,7 +44,7 @@ rustix = { workspace = true, features = ["system", "time"] }
 
 [target.'cfg(windows)'.dependencies]
 # The process that reads uploaded files has a limit for its memory. Other systems have one of their own.
-cap = { version = "=0.1.2", default-features = false }
+honk-limit.workspace = true
 
 [dev-dependencies]
 # A test writes a schema that no version saves.

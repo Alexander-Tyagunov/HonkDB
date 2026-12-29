@@ -746,12 +746,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cap"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f125eb85b84a24c36b02ed1d22c9dd8632f53b3cde6e4d23512f94021030003"
-
-[[package]]
 name = "cc"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1988,12 +1982,12 @@ dependencies = [
  "anyhow",
  "argon2",
  "aws-lc-rs",
- "cap",
  "clap",
  "honk-content",
  "honk-core",
  "honk-docs",
  "honk-import",
+ "honk-limit",
  "honk-meaning",
  "honk-plot",
  "honk-store",
@@ -2062,6 +2056,10 @@ dependencies = [
  "thiserror 2.0.21",
  "zip",
 ]
+
+[[package]]
+name = "honk-limit"
+version = "0.4.1"
 
 [[package]]
 name = "honk-meaning"
