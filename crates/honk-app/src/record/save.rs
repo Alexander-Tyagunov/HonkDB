@@ -220,6 +220,8 @@ mod tests {
             assert_eq!(fs::metadata(&copy).unwrap().permissions().mode() & 0o777, 0o600);
         }
         assert!(!dir.join("a.pdf.part").exists());
+        // Windows does not remove an open file.
+        drop(db);
         fs::remove_dir_all(&dir).unwrap();
     }
 
