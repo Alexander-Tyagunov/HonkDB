@@ -14,7 +14,7 @@ use crate::cloud::{Cloud, Connecting, Place, Refused, Secrets, Unknown, add_user
 use crate::connections::Proxy;
 use crate::connections::access::user;
 use crate::connections::errors::UNKNOWN;
-use crate::connections::google::{Machine, accept_key};
+use crate::connections::google::{Machine, accept_key, plain};
 use crate::label::Label;
 use crate::task::{Task, finished};
 use crate::theme::palette;
@@ -242,7 +242,7 @@ impl Connect {
                     self.form.is_unknown = true;
                     return;
                 }
-                self.error = Some(refused.text);
+                self.error = Some(plain(refused.text));
                 // A token that is there stays, so the next try adds no second user.
                 match (&mut self.page, trying) {
                     (Page::Access(old), Some(new)) => **old = *new,

@@ -75,9 +75,16 @@ impl Help {
         if error.contains(INSTALL) {
             return Some(Self::Install);
         }
-        let texts = ["gcloud auth login", "Reauthentication", "active account"];
+        let texts = [SIGNED_OUT, "gcloud auth login", "Reauthentication", "active account"];
         texts.iter().any(|text| error.contains(text)).then_some(Self::SignIn)
     }
+}
+
+const SIGNED_OUT: &str = "You are not signed in to Google, or the sign-in ended.";
+
+/// An error for a person who has no terminal. `gcloud` names a command where a button is better.
+pub fn plain(error: String) -> String {
+    if Help::of(&error) == Some(Help::SignIn) { SIGNED_OUT.into() } else { error }
 }
 
 /// Starts the sign-in of Google in the browser, and waits for its end. The app sees no password and no key.

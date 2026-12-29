@@ -79,6 +79,7 @@ fn the_steps() {
     // Without an account, the way out is a button.
     remote.click("Connect");
     remote.wait("Sign in to Google");
+    assert!(remote.shop.has("You are not signed in to Google") && !remote.shop.has("gcloud auth"));
     take(&mut remote, "tunnel-2-no-account.png");
     remote.click("Sign in to Google");
     while !google.join("account").exists() {

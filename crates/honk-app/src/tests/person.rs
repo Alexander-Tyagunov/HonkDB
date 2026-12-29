@@ -66,6 +66,7 @@ fn a_new_person_needs_only_an_address() {
     wait(&mut shop, "Nobody knows a server with this name");
     take(&mut shop, "wrong-name");
     write(&mut shop, "SSH host", &var("HONK_HOST"));
+    assert!(!shop.has("Nobody knows a server with this name"));
     take(&mut shop, "filled-form");
     shop.step("Connect");
     wait(&mut shop, "The database gets a new user");

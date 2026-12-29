@@ -38,7 +38,7 @@ function connectionForm(known, keys) {
     secret: secret("ssh-secret", "SSH password, or passphrase of the key", {
       placeholder: saved(known?.has_secret) || "only if it needs one", maxLength: 1000 }),
     key: field("ssh-key", "File with the private key, optional", { value: ssh?.key ?? "", placeholder: "~/.ssh/id_ed25519" }),
-    name: field("connection-name", "Name in HonkDB, as you like. No other computer uses it", { value: known?.name ?? "", maxLength: 60, placeholder: "my website" }),
+    name: field("connection-name", "Name (shown only in this app)", { value: known?.name ?? "", maxLength: 60, placeholder: "my website" }),
   };
   const choice = make("datalist", { id: "keys" }, ...keys.map((value) => make("option", { value })));
   parts.key.input.setAttribute("list", "keys");

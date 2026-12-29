@@ -34,7 +34,7 @@ impl Picker {
     pub fn show(&mut self, ui: &mut Ui) -> Option<Machine> {
         match finished(&mut self.listing) {
             Some(Ok(found)) => self.found = Some(found),
-            Some(Err(error)) => self.error = Some(error),
+            Some(Err(error)) => self.error = Some(google::plain(error)),
             None => {}
         }
         let muted = palette(ui).muted;

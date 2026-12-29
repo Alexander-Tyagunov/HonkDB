@@ -522,70 +522,85 @@ Some things to know:
 
 ### In the desktop app
 
-The desktop app opens the same database in its own windows: select **Connect to a cloud database** on the
-start page or under **Add a database**. The question mark in that form opens this page.
+The desktop app opens the same database in its own windows. You need no terminal, no entry in a settings file and no name that only your computer
+knows. Select **Connect to a cloud database** on the start page or under **Add a database**, fill in the form one time, and select **Connect**. From
+then on, one click on the name opens the database, also after a restart. **Edit** in the menu of the database changes each value.
 
-#### Connect for the first time
-
-You need a computer where `honk serve` runs and that you can reach with `ssh`. When you have none, make one with the guide for
-[Google Cloud](deploy-gcp.md), [AWS](deploy-aws.md), [Azure](deploy-azure.md) or [your own machine](deploy.md).
-
-**1. Find the address.** It is what you write after `ssh` to log in to that computer: `anna@db.example.com`, `anna@db.example.com:2222` with another
-port for SSH, or a name from `~/.ssh/config`. For a machine on Google Cloud that you reach with `gcloud`, make
-[the entry in `~/.ssh/config`](deploy-gcp.md#6-copy-the-package-and-connect) first. The address is then the name after `Host`, for example `honk`.
-
-Try it in a terminal, with your address in place of `HOST`. For another port, write `ssh -p 2222 anna@db.example.com` here:
-
-```bash
-ssh HOST true
-```
-
-The first time, `ssh` shows the key of that computer and asks if it is right. Compare it with the one that your cloud shows. Then run the command again:
-it must print nothing and ask nothing, because the app cannot answer a question of `ssh`. When it asks for the passphrase of your key, run `ssh-add` once.
-
-**2. Make a token.** It is the secret that lets the app in. First make a folder that only you can open:
-
-```bash
-mkdir -p ~/.honk && chmod 700 ~/.honk
-```
-
-This makes a token on that computer and writes it directly to the file `~/.honk/desktop.token` on yours. It is for a server from
-[the package](install.md#ubuntu-and-debian), as in the guides for a cloud:
-
-```bash
-(umask 077 && set -C && f=~/.honk/desktop.token && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(ssh HOST 'cd / && sudo -u honkdb honk user add /var/lib/honkdb/main.honk desktop --role read')" && case "$token" in *[^0-9a-z_]*) false ;; hnk_*) printf '%s\n' "$token" > "$f" ;; *) false ;; esac || { echo "No token was saved." >&2; false; })
-```
-
-- With `--role read`, the app shows the data. To change records in the app too, write `--role write`.
-- `desktop` is the name of the token in the list of the users. Each token needs its own name and its own file.
-- Did you start `honk serve` yourself? Then use `honk user add shop.honk desktop --role read` between the quotes, with the path of your database.
-- When it says `No token was saved.`, [the install guide](deploy.md#3-make-a-token-and-connect) has the reasons.
-- The token ends after 90 days, see [Tokens](#tokens).
-
-**3. Fill in the form.** Write the address from step 1 under **Computer**, and leave the port at 7600. Select **Use a token file**, and choose
-`~/.honk/desktop.token`. The folder is hidden: on a Mac, press `Cmd+Shift+G` in the window for the file and type the path. On Linux, press `Ctrl+L` or type the
-path.
-
-**4. Give it a name and a color**, if you want, for example "my website" in green. Then select **Connect**. The collections of the database come up on
-the left side.
-
-When it does not connect, [Problems](problems.md#a-command-with-ssh-does-not-connect) has each message and what to do.
-
-#### The two ways to sign in
-
-**With your key ring:** the page lists each server that this computer [joined](users.md#your-key-ring), also one on this computer. Select one and type the password of your key
-ring. You type it one time, and the other databases of the key ring then open with a click. The key ring closes with the app, and after 30 minutes in which you open
-no database with it. A database that is open stays open. An admin can do no more here than with the role `write`. To change users, use [the Web view or `honk user`](users.md).
-
-**With a token:** write these values:
+#### Fill in the form
 
 | Field | Value |
 | --- | --- |
-| Computer | the `HOST` from above, such as `anna@db.example.com:2222` |
-| Port | the port of `honk serve` on that computer, 7600 when you did not select another one |
-| Token | a [token](#tokens) with the role `read` or `write`, or a private file with it. The app refuses the role `admin` |
-| Certificate | the certificate of a server that uses TLS. No other server gets the token |
-| Name, color | optional, and only for you. See [Several databases in one window](install.md#several-databases-in-one-window) |
+| Name, color | what you like. They are only for you, see [Several databases in one window](install.md#several-databases-in-one-window) |
+| Host, port | the address of the server, such as `203.0.113.10` or `db.example.com`, and the port of `honk serve`: 7600, or the one that you selected |
+| Token | the key to the database, see [Where the token comes from](#where-the-token-comes-from) |
+| Certificate | only for a server with its own certificate. No other server gets the token |
+
+Most servers let nobody reach the port of the database from outside. Then select **Connect through SSH**, and fill in these fields too:
+
+| Field | Value |
+| --- | --- |
+| SSH host, SSH port | the public address of the machine, as the page of your cloud shows it, and 22 when you did not select another port |
+| SSH user | your user on that machine |
+| SSH password | the password of this user, or the passphrase of your private key |
+| Private key | a key from your `.ssh` folder, or another file. Without one, `ssh` uses the usual one or the password |
+| Database host | the address of the database, as the SSH host sees it. `localhost` is right when both are on one machine |
+
+The first time, the app shows the fingerprint of the SSH host. Compare it with the one that your cloud or the owner of the server shows, and
+select **Trust and connect**. When another computer answers at that address later, the app refuses it.
+
+The app does not read `~/.ssh/config`. Only connections that version 0.4.0 saved still use it.
+
+#### Where the token comes from
+
+A token is the key to one database. It starts with `hnk_`, it belongs to one user, and it ends after 90 days. The server shows it one time and
+saves only its fingerprint, so nobody can look it up later. There are three ways to get one:
+
+- **The server is yours, and you connect through SSH:** leave the field empty. After **Connect**, the app shows what it is going to do: it makes a new
+  user for this computer, with the role `write` and an end after 90 days. When you agree, it does this and saves the token. This needs a
+  server from [our package for Ubuntu and Debian](install.md#ubuntu-and-debian), and an SSH user who is root or can use `sudo`. When the token
+  ended, the app shows **Get a new access**, which does the same again.
+- **The server is of another person:** ask that person for a token with the role `read` or `write`, and paste it.
+- **You run the server in another way,** such as with Docker or with `honk serve` in a terminal: make the token there, with the path of your
+  database, and paste what the command prints:
+
+  ```bash
+  honk user add shop.honk desktop --role write
+  ```
+
+The desktop app refuses a token with the role `admin`. See [Tokens](#tokens) for the roles.
+
+#### A server without a public address
+
+Under **Connect through SSH** are two more ways. Both are off, and most servers do not need them.
+
+- **Google Cloud tunnel:** for a machine on Google Cloud that has no external address. Select **Sign in with Google and select it**, or type the three
+  values. In the Google Cloud console, **Compute Engine > VM instances** shows the name and the zone of the machine, and the list of projects at the top of
+  the page shows the project ID. This way needs [Google's program `gcloud`](https://cloud.google.com/sdk/docs/install), and the app says so when it is
+  not there. You need no key and no user: after your yes, Google accepts a key of this computer.
+- **Custom tunnel command:** a program on your computer that connects its input and output with the SSH host, the same as `ProxyCommand` of `ssh`. `%h` is
+  the SSH host, and `%p` the port. For AWS Session Manager, write the ID of the instance as the SSH host, and this command:
+
+  ```text
+  aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters portNumber=%p
+  ```
+
+  The app starts this command with your rights, each time that it connects. Write only a command that you know.
+
+For Azure Bastion, `az network bastion tunnel` opens a port on your computer. While it runs, connect with **Direct**, `localhost` as the SSH host, and that
+port.
+
+#### Where the app keeps the token
+
+With **Save the token and the password on this computer**, they are in the Keychain on a Mac, in the Credential Manager on Windows, and in the
+Secret Service on Linux. A Linux computer without a Secret Service has no such place. There, they are in a file that only your user can read, and
+this file is not encrypted. Without this option, the app asks again after a restart.
+
+#### With your key ring
+
+The page lists each server that this computer [joined](users.md#your-key-ring), also one on this computer. Select one and type the password of your
+key ring. You type it one time, and the other databases of the key ring then open with a click. The key ring closes with the app, and after 30
+minutes in which you open no database with it. A database that is open stays open. An admin can do no more here than with the role `write`. To
+change users, use [the Web view or `honk user`](users.md).
 
 #### Good to know
 

@@ -190,7 +190,7 @@ impl Shop {
 }
 
 /// The field for the free name of a database.
-const NAME: &str = "Name in HonkDB, as you like. No other computer uses it";
+const NAME: &str = "Name (shown only in this app)";
 /// The pictures that the documents show. The other ones are only for a look at the app.
 const IN_DOCUMENTS: [&str; 6] =
     ["blocks.png", "charts.png", "export.png", "import.png", "query.png", "records.png"];

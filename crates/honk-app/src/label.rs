@@ -38,7 +38,7 @@ impl Edited for Label {
     fn edit(&mut self, ui: &mut Ui, width: f32, takes_focus: bool) -> bool {
         let p = palette(ui);
         let text = |text: &str| eframe::egui::RichText::new(text).color(p.muted);
-        let label = ui.label(text("Name in HonkDB, as you like. No other computer uses it"));
+        let label = ui.label(text("Name (shown only in this app)"));
         let input = TextEdit::singleline(&mut self.name)
             .char_limit(LONGEST_NAME)
             .hint_text("my website")

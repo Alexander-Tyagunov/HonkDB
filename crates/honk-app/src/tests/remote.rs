@@ -597,7 +597,7 @@ fn a_corrected_address_keeps_the_label_that_is_there() {
         remote.wait("Give it one last time");
         remote.change("SSH host", PLACE);
         if let Some(name) = new {
-            remote.change("Name in HonkDB", name);
+            remote.change("Name (shown", name);
         }
         remote.write("Token", &remote.token("read"));
         remote.click("Connect");
@@ -762,19 +762,19 @@ fn a_token_in_the_wrong_field_goes_nowhere() {
         assert!(remote.says("The text of the host is a token"));
     }
     remote.change("SSH host", PLACE);
-    remote.change("Name in HonkDB", &token);
+    remote.change("Name (shown", &token);
     remote.click("Connect");
     assert!(remote.says("The name is a token"));
     assert!(!remote.far.dir.join("words").exists(), "no ssh started");
 
     // The token is still in its own field, so the person corrects only the name.
-    remote.change("Name in HonkDB", "my website");
+    remote.change("Name (shown", "my website");
     remote.click("Connect");
     remote.far.connect();
     remote.wait("orders");
     remote.click("More for my website");
     remote.click("Name and color");
-    remote.change("Name in HonkDB", &token);
+    remote.change("Name (shown", &token);
     remote.click("Save");
     assert!(remote.says("The name is a token"));
     remote.click("Cancel");

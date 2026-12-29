@@ -36,7 +36,7 @@ const COMMAND: &str = "A program that connects its input and output with the SSH
                        start-session --target %h --document-name AWS-StartSSHSession --parameters portNumber=%p. For Azure, az network bastion tunnel opens a port on this computer instead: select \
                        Direct, with localhost and that port.";
 /// How a person gets a token.
-const TOKENS: &str = "https://honkdb.com/docs/server#where-the-token-comes-from";
+const TOKENS: &str = "https://honkdb.com/docs/users";
 const LAST_TIME: &str =
     "This connection has no saved token yet. Give it one last time, and the app keeps it.";
 
@@ -179,7 +179,7 @@ impl Form {
                 for (way, name) in [
                     (Way::Direct, "Direct"),
                     (Way::Google, "Google Cloud tunnel"),
-                    (Way::Command, "Own tunnel command"),
+                    (Way::Command, "Custom tunnel command"),
                 ] {
                     ui.radio_value(&mut self.way, way, name);
                 }
@@ -209,7 +209,8 @@ impl Form {
                 let (host, port) = (&mut self.ssh_host, &mut self.ssh_port);
                 ui.horizontal(|ui| {
                     let input = TextEdit::singleline(host).hint_text(ADDRESS);
-                    field(ui, "SSH host", input, left);
+                    let host = field(ui, "SSH host", input, left);
+                    self.is_unknown &= !host.changed();
                     field(ui, "SSH port", TextEdit::singleline(port), PORT_WIDTH);
                 });
                 if self.way == Way::Command {
@@ -226,7 +227,7 @@ impl Form {
             let (user, secret) = (&mut self.ssh_user, &mut self.secret);
             let name = if self.key.is_some() { "Passphrase of the key" } else { "SSH password" };
             ui.horizontal(|ui| {
-                let hint = if self.way == Way::Google { "empty: Google knows it" } else { "anna" };
+                let hint = if self.way == Way::Google { "optional" } else { "anna" };
                 field(ui, "SSH user", TextEdit::singleline(user).hint_text(hint), half);
                 let input = TextEdit::singleline(&mut **secret)
                     .password(true)
@@ -246,6 +247,7 @@ impl Form {
         let host = ui
             .horizontal(|ui| {
                 let host = field(ui, name, TextEdit::singleline(host).hint_text(hint), left);
+                self.is_unknown &= self.has_ssh || !host.changed();
                 field(ui, "Port", TextEdit::singleline(port), PORT_WIDTH);
                 host
             })
@@ -257,7 +259,7 @@ impl Form {
         let input = TextEdit::singleline(&mut *self.token)
             .password(true)
             .char_limit(LONGEST_TOKEN)
-            .hint_text("hnk_…");
+            .hint_text(if self.has_ssh { "optional: HonkDB can make one" } else { "hnk_…" });
         let token = field(ui, "Token", input, WIDTH);
         forget(ui, &token);
         ui.horizontal_wrapped(|ui| {
@@ -385,8 +387,7 @@ pub fn forget(ui: &Ui, field: &Response) {
 
 /// The keys that are here, so that nobody has to look for a hidden folder.
 fn show_keys(ui: &mut Ui, all: &[PathBuf], key: &mut Option<PathBuf>, is_google: bool) {
-    let none =
-        if is_google { "the one of Google's program" } else { "the usual one, or a password" };
+    let none = if is_google { "Google's key" } else { "the usual one, or a password" };
     let name = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     ui.horizontal(|ui| {
         let label = ui.label(RichText::new("Private key").color(palette(ui).muted));
