@@ -22,7 +22,8 @@ HonkDB is a small database in one file. The command is `honk`. This skill is for
 to a private file. Then no text in the data can lead you to a change, because the server refuses it.
 
 Use `saved:NAME` only when the person names it or agrees. It has all rights of the saved token, so with the role `write` it can also change data.
-`honk connection list` shows the names.
+`honk connection list --json` prints one object for each database that the person saved. Its `address` is what a command takes as `DB`, and
+`where` says where it is: `Local`, `GCloud`, `AWS`, `Azure` or `Cloud`. It does not say the role of the token.
 
 One program at a time can open a file. When the file is in use, ask the person to close it in the app. Do not end the program yourself.
 

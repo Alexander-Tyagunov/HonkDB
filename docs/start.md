@@ -127,7 +127,8 @@ the rights and the limits.
 ## Go on
 
 - [Share the database](server.md) with other people and programs, and [install it in a cloud](deploy.md).
-- Open a database in a cloud from the app, the browser or the command, and [save the connection](server.md#save-a-connection).
+- Open a database in a cloud: [log in via your cloud provider](server.md#log-in-via-cloud-provider), or use SSH. The app, the browser and the command share
+  [the saved connections](server.md#save-a-connection).
 - Use it from your own program: [honkdb.com/sdk](https://honkdb.com/sdk) has the packages for Python, JavaScript and TypeScript, Go, Java and Rust.
 - [Parallel use and crashes](parallel-use.md): several people at the same time, and when a write is safe.
 - [Back it up](backup.md).

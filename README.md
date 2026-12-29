@@ -35,6 +35,7 @@ server to install and nothing to configure.
 | let an agent read your data | `honk mcp` | [The MCP server](https://honkdb.com/docs/mcp) |
 | share the data with programs and other computers | `honk serve` | [The server](https://honkdb.com/docs/server) |
 | let people work in a browser | `honk web` | [The web app](https://honkdb.com/docs/web) |
+| open a database in a cloud with one click | the desktop app or `honk web-view` | [Saved connections](https://honkdb.com/docs/server#in-the-desktop-app) |
 | use it from your program | an [SDK](#sdks) | [SDKs](https://honkdb.com/sdk) |
 
 ## Try it
