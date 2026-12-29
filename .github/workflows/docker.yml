@@ -1,14 +1,17 @@
 # Makes the Docker image from the files of the public release, tests it, and sends it to the registry of GitHub.
 #
-# It starts only when a merge into main changes packaging/docker/release.sha256. That file has the version and the
+# It starts by itself only when a merge into main changes packaging/docker/release.sha256. That file has the version and the
 # checksums of the last public release, so one release gives one run. A pull request starts nothing, and a merge
 # with "[skip ci]" in its message starts nothing too. The yes of the owner to the merge is the yes to the image.
+#
+# When GitHub starts no run after such a merge, start it by hand for main. It publishes no version two times.
 name: Docker image
 
 on:
   push:
     branches: [main]
     paths: [packaging/docker/release.sha256]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,6 +20,7 @@ concurrency: docker
 
 jobs:
   test:
+    if: github.ref == 'refs/heads/main'
     strategy:
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
