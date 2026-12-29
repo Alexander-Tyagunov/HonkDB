@@ -308,7 +308,9 @@ start page, with its own origin, and it is the only one that knows the password 
 - **The administrator of that computer sees all that you send to the server**, with the token. Use a token with only the rights
   that you need, and remove it when you do not trust the computer any more.
 
-The desktop app uses the same connection. It has no code for a network, and starts `honk app-link` for it:
+### A cloud database in the desktop app
+
+The desktop app uses the connection of the section before. It has no code for a network, and starts `honk app-link` for it:
 
 - **The app starts only the `honk` next to it**, by its full path and never through `PATH`. Both must have the same version.
 - **Only a program that holds both ends can use the link.** It is the input and the output of `honk app-link`, which must be pipes. There
@@ -322,6 +324,11 @@ The desktop app uses the same connection. It has no code for a network, and star
 - **The token goes through the pipe one time.** The field for it has no undo, and its memory gets empty after the use. The app shows it
   nowhere and saves neither the token nor the path of its file. **Limit:** the system and the library for the window can have copies in the memory,
   for example of the clipboard. An `admin` token does not work.
+- **A token in the wrong field goes nowhere.** The form refuses a text with `hnk_` as an address, before `ssh` asks the network for a computer with this
+  name. It refuses one as a name too, before the name goes to a file.
+- **A paste leaves the token in the clipboard of the system**, where other programs can read it. A copy from the app gets there too,
+  but never the text of a field for a secret. **Copy password** of the Web view puts its password there. Copy something else after the paste, or use a token file.
+- **A link opens only when the person selects it**, and only a page of the web with `https://`. The browser of the system opens it.
 - **The password of the key ring opens only tokens for the app**, and no key for signatures. So the app cannot change users, roles, triggers or scheduled actions. `honk app-ring`,
   which the app also starts by its full path, reads the key ring and gives the app the token of a database when the person opens it. It forgets the password at once, and the key for the tokens after 30
   minutes in which no database opens, and at the end of the app. Wrong passwords count as in each other program. The link of a database from the key ring sends `Honk-Most: write`, so an
@@ -334,6 +341,13 @@ The desktop app uses the same connection. It has no code for a network, and star
   a file with one, and a list with another field is an error. Only the person can read the file (mode 600). An address from it gets the
   same check as one that a person types, and the app connects to nothing and opens no file before a click. **Limit:** a program of the same person can change the
   list, and also the databases themselves.
+- **A name or a color never replaces the place of a database.** A person gives them, and they are only in `labels.json` next to the list, with the same rights
+  (mode 600) and no field for a secret. The server does not get them. The address or the file name stays at the top left, and the questions before a save and a delete
+  use only the address. Two equal names show their places, and a character that nobody can see becomes a code. A damaged file with names stops no database.
+  A corrected address that is in the list already keeps its own name and color, when the person did not
+  change them in the form. **Limit:** in the list on the left side, the address of a named database is only under the pointer. A program of the same person can change the names.
+- **The question mark in the form for a cloud database opens one fixed address**, `https://honkdb.com/docs/server`, in the browser. Nothing from the form goes with it, and
+  nothing opens before a click.
 - **A very large answer does not stop the window.** It has at most 100,000 rows and 2,000 columns, and a line in a table shows at most
   500 characters of a value.
 - **The values for a query go apart from its text.** So a value under **Values and time zone** cannot change what the query does.

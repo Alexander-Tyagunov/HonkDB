@@ -280,7 +280,13 @@ fn find(
     }
     for database in &databases.all {
         if !databases.is_shown(database.key) {
-            let name = format!("Go to the database {}", database.name);
+            // Without the place, a wrong name could lead to another database.
+            let place =
+                match database.label.name.is_empty() || database.name.contains(&database.place) {
+                    true => String::new(),
+                    false => format!(" ({})", database.place),
+                };
+            let name = format!("Go to the database {}{place}", database.name);
             all.push(entry(icon::DATABASE, name, Some(Command::Database(database.key))));
         }
     }

@@ -284,9 +284,7 @@ pub fn nav(ui: &mut Ui, icon: &str, name: &str, number: &str, selected: bool) ->
     let clip = Rect::from_min_max(rect.min, pos2(number.left() - 6.0, rect.bottom()));
     let font = FontId::new(13.5, medium());
     let at = pos2(left, y);
-    let mut job = LayoutJob::simple_singleline(name.to_owned(), font, ink);
-    job.wrap = TextWrapping::truncate_at_width((clip.right() - left).max(0.0));
-    let galley = painter.layout_job(job);
+    let galley = start_of_line(painter, name, font, ink, clip.right() - left);
     let is_cut = galley.elided;
     painter.galley(at - vec2(0.0, galley.size().y / 2.0), galley, ink);
     if response.has_focus() {
@@ -297,6 +295,19 @@ pub fn nav(ui: &mut Ui, icon: &str, name: &str, number: &str, selected: bool) ->
         response.on_hover_text(name);
     }
     is_clicked
+}
+
+/// The start of a text that is too long for its room.
+pub fn start_of_line(
+    painter: &Painter,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    room: f32,
+) -> Arc<Galley> {
+    let mut job = LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = TextWrapping::truncate_at_width(room.max(0.0));
+    painter.layout_job(job)
 }
 
 /// The end of a text that is too long for its room. The end of an address says whose computer it is, so the

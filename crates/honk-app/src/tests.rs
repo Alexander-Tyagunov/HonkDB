@@ -41,6 +41,7 @@ mod edits;
 mod faults;
 mod help;
 mod knowledge;
+mod labels;
 mod language;
 mod large;
 #[cfg(unix)]
@@ -48,6 +49,7 @@ mod live;
 #[cfg(unix)]
 mod remote;
 mod rename;
+mod system;
 mod values;
 #[cfg(unix)]
 mod web_view;

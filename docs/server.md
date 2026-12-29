@@ -510,7 +510,55 @@ Some things to know:
 ### In the desktop app
 
 On macOS and Linux, the desktop app opens the same database in its own windows: select **Connect to a cloud database** on the
-start page or under **Add a database**.
+start page or under **Add a database**. The question mark in that form opens this page.
+
+#### Connect for the first time
+
+You need a computer where `honk serve` runs and that you can reach with `ssh`. When you have none, make one with the guide for
+[Google Cloud](deploy-gcp.md), [AWS](deploy-aws.md), [Azure](deploy-azure.md) or [your own machine](deploy.md).
+
+**1. Find the address.** It is what you write after `ssh` to log in to that computer: `anna@db.example.com`, `anna@db.example.com:2222` with another
+port for SSH, or a name from `~/.ssh/config`. For a machine on Google Cloud that you reach with `gcloud`, make
+[the entry in `~/.ssh/config`](deploy-gcp.md#6-copy-the-package-and-connect) first. The address is then the name after `Host`, for example `honk`.
+
+Try it in a terminal, with your address in place of `HOST`. For another port, write `ssh -p 2222 anna@db.example.com` here:
+
+```bash
+ssh HOST true
+```
+
+The first time, `ssh` shows the key of that computer and asks if it is right. Compare it with the one that your cloud shows. Then run the command again:
+it must print nothing and ask nothing, because the app cannot answer a question of `ssh`. When it asks for the passphrase of your key, run `ssh-add` once.
+
+**2. Make a token.** It is the secret that lets the app in. First make a folder that only you can open:
+
+```bash
+mkdir -p ~/.honk && chmod 700 ~/.honk
+```
+
+This makes a token on that computer and writes it directly to the file `~/.honk/desktop.token` on yours. It is for a server from
+[the package](install.md#ubuntu-and-debian), as in the guides for a cloud:
+
+```bash
+(umask 077 && set -C && f=~/.honk/desktop.token && [ ! -e "$f" ] && [ ! -L "$f" ] && token="$(ssh HOST 'cd / && sudo -u honkdb honk user add /var/lib/honkdb/main.honk desktop --role read')" && case "$token" in *[^0-9a-z_]*) false ;; hnk_*) printf '%s\n' "$token" > "$f" ;; *) false ;; esac || { echo "No token was saved." >&2; false; })
+```
+
+- With `--role read`, the app shows the data. To change records in the app too, write `--role write`.
+- `desktop` is the name of the token in the list of the users. Each token needs its own name and its own file.
+- Did you start `honk serve` yourself? Then use `honk user add shop.honk desktop --role read` between the quotes, with the path of your database.
+- When it says `No token was saved.`, [the install guide](deploy.md#3-make-a-token-and-connect) has the reasons.
+- The token ends after 90 days, see [Tokens](#tokens).
+
+**3. Fill in the form.** Write the address from step 1 under **Computer**, and leave the port at 7600. Select **Use a token file**, and choose
+`~/.honk/desktop.token`. The folder is hidden: on a Mac, press `Cmd+Shift+G` in the window for the file and type the path. On Linux, press `Ctrl+L` or type the
+path.
+
+**4. Give it a name and a color**, if you want, for example "my website" in green. Then select **Connect**. The collections of the database come up on
+the left side.
+
+When it does not connect, [Problems](problems.md#a-command-with-ssh-does-not-connect) has each message and what to do.
+
+#### The two ways to sign in
 
 **With your key ring:** the page lists each server that this computer [joined](users.md#your-key-ring), also one on this computer. Select one and type the password of your key
 ring. You type it one time, and the other databases of the key ring then open with a click. The key ring closes with the app, and after 30 minutes in which you open
@@ -524,6 +572,9 @@ no database with it. A database that is open stays open. An admin can do no more
 | Port | the port of `honk serve` on that computer, 7600 when you did not select another one |
 | Token | a [token](#tokens) with the role `read` or `write`, or a private file with it. The app refuses the role `admin` |
 | Certificate | the certificate of a server that uses TLS. No other server gets the token |
+| Name, color | optional, and only for you. See [Several databases in one window](install.md#several-databases-in-one-window) |
+
+#### Good to know
 
 You can read records, charts, plots, queries and the history, and export them to a file on your computer. With the role `write`, you
 can also add, change and delete records. For all other changes, such as an import, a new field, a file in a record or an undo, use
@@ -531,7 +582,8 @@ can also add, change and delete records. For all other changes, such as an impor
 
 - The app asks no question of `ssh`. Your key must work without a password, or be in the agent of your system. Connect one time in
   a terminal first, so that your computer knows the key of the other one.
-- The name of the other computer and a cloud are always at the top left.
+- The address of the other computer and a cloud are always at the top left. The name that you gave stands over the address. The question before a delete
+  has the address.
 - The app does not see when another program changes the data. **Refresh** reads it again.
 - A list shows at most 100,000 records. Use a filter to see others.
 - A save and a delete compare the values that you saw with the ones on the server. When somebody changed them, nothing is saved, and the form

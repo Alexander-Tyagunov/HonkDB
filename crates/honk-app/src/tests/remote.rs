@@ -6,9 +6,12 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::process::Command;
+use std::sync::Mutex;
 
 use super::*;
+use crate::cloud::Place;
 use crate::known::{Known, List};
+use crate::label::{Label, Tint};
 use crate::web_view::Programs;
 
 #[path = "../../../honk-cli/tests/common/dir.rs"]
@@ -122,6 +125,10 @@ impl Remote {
         self.shop.ui.run_steps(2);
         self.shop.ui.get_by_label_contains(label).type_text(text);
         self.shop.ui.run_steps(2);
+    }
+
+    fn says(&self, text: &str) -> bool {
+        self.shop.ui.query_all_by_label_contains(text).next().is_some()
     }
 
     fn click(&mut self, label: &str) {
@@ -337,6 +344,10 @@ fn the_key_ring_opens_all_its_databases_with_one_password() {
     remote.click("Connect to a cloud database");
     let (ada, bo) = (format!("{here}, as ada"), format!("{here}, as bo"));
     remote.wait(&bo);
+    // The list came after the fields, and the first one still takes a paste.
+    remote.shop.ui.event(Event::Paste(PLACE.into()));
+    remote.shop.ui.run_steps(2);
+    assert!(remote.shop.has_input(PLACE));
     remote.click(&ada);
     remote.wait("Password of your key ring");
     remote.write("Password of your key ring", "not the password");
@@ -464,6 +475,161 @@ fn a_change_without_an_answer_is_not_sent_again() {
     assert!(remote.shop.has("Drop my edits and connect again"));
 }
 
+#[test]
+fn the_form_gives_a_name_and_a_color_and_has_a_guide() {
+    static OPENED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    let mut remote = Remote::new("app-named");
+    let file = remote.shop.dir.join("databases.json");
+    let mut programs = remote.shop.ui.state().programs.clone();
+    programs.browser = |page| {
+        OPENED.lock().unwrap().push(page.to_owned());
+        Ok(())
+    };
+    remote.shop.ui = harness(App::new(None).with_list(List::at(file.clone())), Theme::Light);
+    remote.shop.ui.state_mut().programs = programs.clone();
+    remote.shop.ui.run_steps(5);
+
+    remote.click("Connect to a cloud database");
+    // The keyboard reaches the sign, and only the address of the guide goes to the browser.
+    let sign = "How to set this up. Opens the guide in your browser";
+    remote.shop.ui.get_by_label(sign).focus();
+    remote.shop.ui.run_steps(2);
+    remote.shop.ui.key_down(Key::Enter);
+    remote.shop.ui.step();
+    remote.shop.ui.key_up(Key::Enter);
+    let end = Instant::now() + Duration::from_secs(20);
+    while OPENED.lock().unwrap().is_empty() {
+        assert!(Instant::now() < end, "the guide opens in the browser");
+        std::thread::sleep(Duration::from_millis(5));
+        remote.shop.ui.run_steps(2);
+    }
+    let guide = Path::new("https://honkdb.com/docs/server#in-the-desktop-app");
+    assert_eq!(*OPENED.lock().unwrap(), [guide]);
+
+    remote.write("Computer", PLACE);
+    remote.write("Token", &remote.token("write"));
+    remote.write("Name, optional. Only this app shows it", "my website");
+    remote.click("Red");
+    remote.click("Connect");
+    remote.far.connect();
+    remote.wait("orders");
+    assert!(remote.shop.has("Database anna@db.example.com, my website, red"));
+    // The question before a delete names the real computer, and not the name.
+    remote.shop.go(Action::Browse { collection: "orders".into(), filter: String::new() });
+    remote.shop.show("orders", 7);
+    remote.wait("More for this record");
+    remote.click("More for this record");
+    remote.click("Delete");
+    remote.wait("Delete this record from the database on anna@db.example.com?");
+    remote.click("Keep it");
+
+    let (list, labels) = (
+        fs::read_to_string(&file).unwrap(),
+        fs::read_to_string(remote.shop.dir.join("labels.json")).unwrap(),
+    );
+    assert!(!list.contains("my website") && labels.contains("my website"), "{list}{labels}");
+    assert!(!labels.contains("hnk_") && !labels.contains(&remote.token("write")), "{labels}");
+
+    // After the next start, the form has them. A corrected address takes them along.
+    remote.shop.ui = harness(App::new(None).with_list(List::at(file.clone())), Theme::Light);
+    remote.shop.ui.state_mut().programs = programs;
+    remote.shop.ui.run_steps(5);
+    remote.click("my website, red");
+    assert!(remote.shop.has_input(PLACE) && remote.shop.has_input("my website"));
+    fs::remove_file(remote.far.dir.join("words")).unwrap();
+    remote.change("Computer", "bob@db.example.com");
+    remote.write("Token", &remote.token("read"));
+    remote.click("Connect");
+    remote.far.connect();
+    remote.wait("orders");
+    assert!(remote.shop.has("Database bob@db.example.com, my website, red"));
+    let labels = fs::read_to_string(remote.shop.dir.join("labels.json")).unwrap();
+    assert!(labels.contains("bob@") && !labels.contains("anna@"), "{labels}");
+}
+
+/// With the label of a test, a person could change the database of the live website.
+#[test]
+fn a_corrected_address_keeps_the_label_that_is_there() {
+    let mut remote = Remote::new("app-label-kept");
+    let file = remote.shop.dir.join("databases.json");
+    let list = List::at(file.clone());
+    let cloud =
+        |host: &str| Known::Cloud(Place { host: host.into(), port: 7600, cert: None, login: None });
+    let (live, test) = (cloud(PLACE), cloud("test.example.com"));
+    let label = |name: &str, color| Label { name: name.into(), color: Some(color) };
+    let (live_label, test_label) = (label("live", Tint::Red), label("test", Tint::Green));
+    let programs = remote.shop.ui.state().programs.clone();
+    // Without a change in the form the label of the live database stays. With one, the person decides.
+    for new in [None, Some("new")] {
+        for (known, label) in [(&live, &live_label), (&test, &test_label)] {
+            list.add(known).unwrap();
+            list.labels().save(known, label, || list.read()).unwrap();
+        }
+        remote.shop.ui = harness(App::new(None).with_list(List::at(file.clone())), Theme::Light);
+        remote.shop.ui.state_mut().programs = programs.clone();
+        remote.shop.ui.run_steps(5);
+        remote.click("test, green");
+        remote.change("Computer", PLACE);
+        if let Some(name) = new {
+            remote.change("Name, optional", name);
+        }
+        remote.write("Token", &remote.token("read"));
+        remote.click("Connect");
+        remote.far.connect();
+        remote.wait("orders");
+        let expected = new.map_or(live_label.clone(), |name| label(name, Tint::Green));
+        let color = if new.is_some() { "green" } else { "red" };
+        assert!(remote.shop.has(&format!("Database {PLACE}, {}, {color}", expected.name)));
+        let labels = list.labels().read().unwrap();
+        assert_eq!(labels.get(&live.key()), Some(&expected));
+        assert_eq!(labels.len(), 1, "the old address left the list, and its label too");
+        // The next round starts a new `ssh`.
+        remote.shop.ui = harness(App::new(None), Theme::Light);
+        remote.far.is_clean();
+        fs::remove_file(remote.far.dir.join("words")).unwrap();
+    }
+}
+
+/// `ssh` would ask the network for a computer with the name of the token, and a name goes to a file.
+#[test]
+fn a_token_in_the_wrong_field_goes_nowhere() {
+    let mut remote = Remote::new("app-token-field");
+    let file = remote.shop.dir.join("databases.json");
+    let programs = remote.shop.ui.state().programs.clone();
+    remote.shop.ui = harness(App::new(None).with_list(List::at(file)), Theme::Light);
+    remote.shop.ui.state_mut().programs = programs;
+    remote.shop.ui.run_steps(5);
+    let token = remote.token("read");
+    assert!(token.starts_with("hnk_"));
+
+    remote.click("Connect to a cloud database");
+    remote.write("Token", &token);
+    for place in [token.clone(), format!("anna@{token}"), format!("ssh://{token}/")] {
+        remote.change("Computer, as for ssh", &place);
+        remote.click("Connect");
+        assert!(remote.says("under Computer is a token"));
+    }
+    remote.change("Computer, as for ssh", PLACE);
+    remote.change("Name, optional. Only", &token);
+    remote.click("Connect");
+    assert!(remote.says("The name is a token"));
+    assert!(!remote.far.dir.join("words").exists(), "no ssh started");
+
+    // The token is still in its own field, so the person corrects only the name.
+    remote.change("Name, optional. Only", "my website");
+    remote.click("Connect");
+    remote.far.connect();
+    remote.wait("orders");
+    remote.click("More for my website");
+    remote.click("Name and color");
+    remote.change("Name, optional. Only", &token);
+    remote.click("Save");
+    assert!(remote.says("The name is a token"));
+    remote.click("Cancel");
+    let labels = fs::read_to_string(remote.shop.dir.join("labels.json")).unwrap();
+    assert!(labels.contains("my website") && !labels.contains("hnk_"), "{labels}");
+}
+
 /// Writes the pictures of a connected app into `target/screenshots`.
 #[test]
 #[ignore = "it writes pictures"]
@@ -473,13 +639,22 @@ fn take_remote_screenshots() {
     let mut remote = Remote::new("app-picture");
     remote.click("Connect to a cloud database");
     remote.write("Computer", PLACE);
+    remote.write("Token", &remote.token("write"));
+    remote.write("Name, optional. Only this app shows it", "my website");
+    remote.click("Green");
     picture(&mut remote.shop.ui, false, &folder.join("cloud-connect.png"));
-    remote.click("Cancel");
-    remote.connect("write");
+    remote.click("Connect");
+    remote.far.connect();
+    remote.wait("orders");
     let filter = "total > 100".into();
     remote.shop.go(Action::Browse { collection: "orders".into(), filter });
     remote.shop.show("orders", 7);
     remote.wait("paid");
+    remote.click("More for my website");
+    picture(&mut remote.shop.ui, false, &folder.join("cloud-menu.png"));
+    remote.click("Name and color");
+    picture(&mut remote.shop.ui, false, &folder.join("cloud-label.png"));
+    remote.click("Cancel");
     picture(&mut remote.shop.ui, false, &folder.join("cloud-records.png"));
     remote.shop.go(Action::Query("orders | group status | agg n = count() | sort -n".into()));
     remote.wait("shipped");

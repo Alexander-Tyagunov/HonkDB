@@ -10,12 +10,17 @@ use egui_phosphor::regular as icon;
 
 use crate::data::Snapshot;
 use crate::grid::with_separators;
+use crate::label::Label;
 use crate::theme::{fade, icons, medium, palette};
-use crate::ui::{CONTROL, HOVER, caption, end_of_line, focus_ring, icon_button, menu, nav};
+use crate::ui::{
+    CONTROL, HOVER, caption, end_of_line, focus_ring, icon_button, menu, nav, start_of_line,
+};
 
 /// With more lines, the window builds only the ones on the screen. With fewer, a person can go through
 /// all of them with the Tab key.
 const MANY: usize = 500;
+/// The radius of the dot with the color of a database.
+pub const DOT: f32 = 4.5;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -33,6 +38,8 @@ pub struct Listed {
     /// No other database of this window has or gets this number.
     pub key: u64,
     pub name: String,
+    /// What the person gave. `name` has its name too.
+    pub label: Label,
     /// The complete path or address.
     pub place: String,
     pub is_cloud: bool,
@@ -63,6 +70,8 @@ pub enum Pick {
     Collection(u64, String),
     NewCollection,
     Close(u64),
+    /// Asks for another name and color.
+    Label(u64),
     /// Takes it from the list. The database stays.
     Forget(u64),
     /// Shows the page that opens and creates databases.
@@ -89,7 +98,30 @@ pub fn sidebar<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
     shown.inner
 }
 
+impl Listed {
+    /// The name for a screen reader, with the color.
+    fn spoken(&self) -> String {
+        match self.label.color {
+            Some(tint) => format!("{}, {}", self.name, tint.name().to_lowercase()),
+            None => self.name.clone(),
+        }
+    }
+
+    /// The place, and the word for the color.
+    pub fn hint(&self) -> String {
+        match self.label.color {
+            Some(tint) => format!("{}\nColor: {}", self.place, tint.name().to_lowercase()),
+            None => self.place.clone(),
+        }
+    }
+}
+
 impl Tree {
+    /// The database that the window shows.
+    pub fn current(&self) -> Option<&Listed> {
+        self.all.get(self.shown?)
+    }
+
     pub fn is_shown(&self, key: u64) -> bool {
         self.shown.is_some_and(|at| self.all[at].key == key)
     }
@@ -148,7 +180,8 @@ impl Tree {
         let size = vec2(ui.available_width(), CONTROL);
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
         let name = &database.name;
-        response.widget_info(|| WidgetInfo::selected(Role::Button, true, is_shown, name));
+        response
+            .widget_info(|| WidgetInfo::selected(Role::Button, true, is_shown, database.spoken()));
         let hover = fade(ui.ctx(), response.id, response.hovered() || response.has_focus());
         let ink = if is_shown { p.ink } else { p.muted.lerp_to_gamma(p.ink, hover) };
         let y = rect.center().y;
@@ -171,10 +204,17 @@ impl Tree {
         let can_add = is_shown && is_open && !database.is_cloud;
         buttons.min.x = rect.right() - CONTROL * if can_add { 2.0 } else { 1.0 };
         let left = rect.left() + 40.0;
-        let room = Rect::from_min_max(pos2(left, rect.top()), buttons.left_bottom());
+        let mut room = Rect::from_min_max(pos2(left, rect.top()), buttons.left_bottom());
+        if let Some(tint) = database.label.color {
+            room.max.x -= 16.0;
+            painter.circle_filled(pos2(room.right() + 8.0, y), DOT, tint.color(p));
+        }
         let font = FontId::new(13.5, medium());
         let painter = painter.with_clip_rect(room);
-        if database.is_cloud {
+        if !database.label.name.is_empty() {
+            let line = start_of_line(&painter, name, font, ink, room.width());
+            painter.galley(pos2(left, y - line.size().y / 2.0), line, ink);
+        } else if database.is_cloud {
             let line = end_of_line(&painter, name, &font, ink, room.width());
             painter.galley(pos2(left, y - line.size().y / 2.0), line, ink);
         } else {
@@ -188,7 +228,7 @@ impl Tree {
         } else {
             Pick::Show(database.key)
         });
-        response.on_hover_text(&database.place);
+        response.on_hover_text(database.hint());
         let layout = Layout::right_to_left(Align::Center);
         ui.scope_builder(UiBuilder::new().max_rect(buttons).layout(layout), |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -226,8 +266,12 @@ impl Tree {
             State::Opening => {}
             State::WebView => {
                 ui.label("Stop the Web view first.");
-                return None;
+                return nav(ui, icon::TAG, "Name and color", "", false)
+                    .then_some(Pick::Label(database.key));
             }
+        }
+        if nav(ui, icon::TAG, "Name and color", "", false) {
+            pick = Some(Pick::Label(database.key));
         }
         if nav(ui, icon::X, "Remove from the list", "", false) {
             pick = Some(Pick::Forget(database.key));
