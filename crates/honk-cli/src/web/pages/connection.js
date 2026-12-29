@@ -15,8 +15,8 @@ const TOKENS = "https://honkdb.com/docs/server#where-the-token-comes-from";
 const GOOGLE_KEY = "Google accepts an SSH key of this computer. The key can open other machines of the project too. If this computer has no key, Google's program makes one without a passphrase.";
 
 const WAYS = {
-  ssh: ["SSH", "You can sign in to the server with SSH. You need no token.", "Connect with SSH"],
-  google: ["Google Cloud", "Sign in with Google and select your server. You need no address, no key and no token.", "Connect through Google Cloud"],
+  ssh: ["SSH", "You can sign in to the server with SSH. You need no token when HonkDB is there from our Linux package.", "Connect with SSH"],
+  google: ["Google Cloud", "Sign in with Google and select your server. You need no address and no key, and no token when HonkDB is there from our Linux package.", "Connect through Google Cloud"],
   address: ["Address and token", "Somebody gave you the host and a token.", "Connect to an address"],
 };
 
@@ -44,13 +44,20 @@ function choice(id, name, text, action) {
 export function changesOf({ user, days, google }) {
   return [
     ...(google ? [GOOGLE_KEY] : []),
-    ...(user ? [`The database gets a new user, ${user}. It can read and change the data, and ends after ${days} days.`] : []),
+    ...(user ? [`The database gets a new user, ${user}. It can read and change the data for ${days} days. After that, one click on Get a new access makes a new one.`] : []),
   ];
+}
+
+/** An error. The text of a program is closed under the words for a person. */
+export function problemOf(text, values) {
+  const [words, details] = text.split("\n\nDetails:\n");
+  return make("div", { className: "problem", role: "alert", ...values }, make("p", { textContent: words }),
+    ...(details ? [make("details", {}, make("summary", { textContent: "Details" }), make("p", { className: "hint", textContent: details }))] : []));
 }
 
 /** What helps when Google's program is missing, or has no account. */
 export function helpOf(help, signIn) {
-  if (!help) return [];
+  if (!help || help === "token") return [];
   if (help === "sign_in") return [button({ text: "Sign in to Google", look: "main", id: "sign-in-google" }, signIn)];
   return [make("a", { className: "button", href: help, target: "_blank", rel: "noopener noreferrer", textContent: "Get Google's program" })];
 }
@@ -75,7 +82,7 @@ export function connectionForm({ known, keys, note, access, changed }) {
     user: field("ssh-user", "SSH user", { value: ssh?.user ?? "" }),
     secret: secret("ssh-secret", "SSH password or passphrase", { placeholder: saved(known?.has_secret) || "only if it needs one", maxLength: 1000 }),
     key: field("ssh-key", "File with the private key", { value: ssh?.key ?? "" }),
-    name: field("connection-name", "Name (shown only in this app)", { value: known?.name ?? "", maxLength: 60, placeholder: "my website" }),
+    name: field("connection-name", "Name (shown only in this app), optional", { value: known?.name ?? "", maxLength: 60, placeholder: "my website" }),
   };
   const value = (name) => parts[name].input.value.trim();
   const set = (values) => Object.entries(values).forEach(([name, text]) => (parts[name].input.value = text));
@@ -93,6 +100,15 @@ export function connectionForm({ known, keys, note, access, changed }) {
   const tokenHelp = make("p", { className: "hint" }, "The person who runs the database makes a token there, and sees it one time. ",
     make("a", { href: TOKENS, target: "_blank", rel: "noopener noreferrer", textContent: "Where do I get one?" }));
   const tokenPart = [parts.token.line, tokenHelp, button({ text: "Use a file with the token", look: "quiet", id: "choose-token" }, () => file.click()), file];
+  // The color tells the databases apart. Its word is for a person who cannot see it.
+  const colors = make("fieldset", { className: "colors", id: "colors" }, make("legend", { textContent: "Color, optional" }),
+    ...["", "red", "amber", "green", "blue", "violet", "pink"].map((value) => {
+      const name = value ? value[0].toUpperCase() + value.slice(1) : "No color";
+      const input = make("input", { type: "radio", name: "color", value, checked: value === (known?.color ?? ""), ariaLabel: name, title: name });
+      if (value) input.dataset.color = value;
+      return input;
+    }));
+  const label = make("div", { className: "part", id: "label" }, parts.name.line, colors);
   const keeps = make("input", { id: "keeps", type: "checkbox", checked: true });
   const keepsLine = [make("label", { className: "check" }, keeps, "Save the token and the password on this computer"), ...(note ? [hint(note)] : [])];
 
@@ -156,7 +172,7 @@ export function connectionForm({ known, keys, note, access, changed }) {
     const again = make("div", { className: "row" }, button({ text: "Look again", look: "quiet", id: "google" }, () => look(false)),
       button({ text: "Use another account", look: "quiet" }, () => look(true)), hand());
     if (!found) return machines.replaceChildren(again);
-    if (found.failed) return machines.replaceChildren(make("p", { className: "problem", role: "alert", textContent: found.failed }), ...helpOf(found.help, () => look(true)), again);
+    if (found.failed) return machines.replaceChildren(problemOf(found.failed), ...helpOf(found.help, () => look(true)), again);
     const rows = found.machines.map((one) => make("li", {}, choice("", one.name, `${one.zone}, ${one.project}`, () => select(one))));
     machines.replaceChildren(...(rows.length ? [make("p", { textContent: "Select your server:" }), make("ul", { className: "machines" }, ...rows)]
       : [make("p", { textContent: "This account has no machine that runs." })]), hint(`Signed in as ${found.account}`), again);
@@ -178,6 +194,8 @@ export function connectionForm({ known, keys, note, access, changed }) {
       search = null;
     }
     advanced.hidden = way === null;
+    // First the server, and then what the person calls it.
+    label.hidden = way === null || (way === "google" && !value("machine"));
     if (way === null) {
       const choices = Object.entries(WAYS).map(([key, [name, text]]) => choice(`way-${key}`, name, text, () => go(key)));
       main.replaceChildren(make("p", { textContent: "How do you reach your database?" }), ...choices, hint(OTHER));
@@ -193,14 +211,14 @@ export function connectionForm({ known, keys, note, access, changed }) {
     parts.token.input.placeholder = saved(known?.has_token) || (hasSsh() ? "optional: HonkDB can make one" : "hnk_…");
     if (way === "address") {
       main.replaceChildren(pair(parts.host, parts.port), ...tokenPart);
-      more.replaceChildren(parts.name.line, ...keepsLine);
+      more.replaceChildren(...keepsLine);
     } else if (isGoogle) {
       main.replaceChildren(...(byHand ? [parts.machine.line, pair(parts.project, parts.zone), hint(WHERE),
         button({ text: "Select it from a list", look: "quiet", id: "from-list" }, () => {
           [byHand, isChanging] = [false, true];
           draw();
         })] : [machines]));
-      more.replaceChildren(parts.name.line, ...login, ...database, ...keepsLine);
+      more.replaceChildren(...login, ...database, ...keepsLine);
       if (!byHand) {
         found ??= lastFound;
         if (!search && !found && (isChanging || !value("machine"))) look(false);
@@ -209,13 +227,13 @@ export function connectionForm({ known, keys, note, access, changed }) {
     } else {
       const own = way === "command" ? [make("p", { className: "hint" }, "This connection uses the command ", make("code", { textContent: command }), ". ", COMMAND)] : [];
       main.replaceChildren(...own, parts.sshHost.line, ...login);
-      more.replaceChildren(parts.name.line, ...database, ...keepsLine);
+      more.replaceChildren(...database, ...keepsLine);
     }
     changed();
   }
 
   return {
-    lines: [main, advanced],
+    lines: [main, label, advanced],
     draw,
     focus: () => (known && !known.has_token ? parts.token.input : main.querySelector("input:not([hidden])"))?.focus(),
     title: () => (way === null ? "Connect to a cloud database" : known ? "Edit the connection" : WAYS[way][2]),
@@ -234,6 +252,11 @@ export function connectionForm({ known, keys, note, access, changed }) {
     showAll() {
       advanced.open = true;
     },
+    /** For a server that cannot make a token. */
+    askToken() {
+      advanced.open = true;
+      parts.token.input.focus();
+    },
     /** What the person has to do next. Empty when the page can connect. */
     missing() {
       if (way === null) return "Select how you reach your database.";
@@ -245,6 +268,7 @@ export function connectionForm({ known, keys, note, access, changed }) {
       if (value("machine") && !isChanging) return "";
       if (byHand) return "Write the name of the machine.";
       if (search) return "Your servers appear above.";
+      if (found?.failed && found.help?.startsWith("https:")) return "Install Google's program, and then look again.";
       return found?.machines?.length ? "Select your server above." : "Sign in with Google and select your server.";
     },
     /** What Connect changes outside of this computer. */
@@ -258,7 +282,7 @@ export function connectionForm({ known, keys, note, access, changed }) {
       const settings = way !== "google" && host === before?.host ? before.settings : false;
       const proxy = { ssh: null, command: { command }, google: { google: { project: value("project"), zone: value("zone") } } }[way];
       const ssh = hasSsh() ? { host, port: value("sshPort"), user: value("user"), key: value("key") || null, proxy, settings } : null;
-      return { id, name: value("name") || (way === "google" ? host : ""), fields: { host: value("host"), port: value("port"), ssh },
+      return { id, name: value("name") || (way === "google" ? host : ""), color: colors.querySelector(":checked").value || null, fields: { host: value("host"), port: value("port"), ssh },
         token: parts.token.input.value, secret: ssh ? parts.secret.input.value : "", keeps: keeps.checked };
     },
   };

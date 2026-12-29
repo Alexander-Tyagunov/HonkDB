@@ -97,9 +97,9 @@ fn the_steps() {
             && !remote.shop.has("Token")
     );
     assert!(!words().contains("compute ssh"), "nothing changed yet");
+    assert!(remote.shop.has_input("honk-1") && remote.shop.has("Red"), "its name is there");
     take(&mut remote, "3-ready.png");
     remote.click("Advanced");
-    assert!(remote.shop.has_input("honk-1"), "the connection has the name of the machine");
     remote.write("Token", &remote.token("write"));
     assert!(!remote.shop.has("The database gets a new user"), "the person has a token");
     take(&mut remote, "4-advanced.png");
@@ -136,6 +136,7 @@ fn the_steps() {
     remote.click("Advanced");
     assert!(remote.shop.has("The last connection: "));
     assert!(remote.shop.has_input("anna_example_com"));
+    remote.all_in_window(&["Another file", "Port", "Save"]);
     take(&mut remote, "7-edit.png");
 
     // After the next start, one click opens it, and Google changes nothing more.
@@ -178,7 +179,13 @@ fn the_steps() {
     take(&mut remote, "11-small-long.png");
     remote.all_in_window(&[LONG, "Ready to connect", "Connect", "Cancel"]);
     remote.click("Connect");
-    remote.wait("API is not enabled");
+    // The words for a person come first, and the text of Google's program is closed.
+    remote.wait("turn on the Compute Engine API");
+    assert!(!remote.shop.has("API is not enabled"));
+    remote.click("Details");
+    remote.shop.ui.run_steps(30);
+    assert!(remote.shop.has("API is not enabled"));
+    remote.click("Details");
     take(&mut remote, "12-small-error.png");
     remote.all_in_window(&["Connect", "Cancel"]);
 
@@ -203,4 +210,20 @@ fn the_steps() {
         take(&mut remote, name);
         remote.click("Another way to connect");
     }
+
+    // Without Google's program, the way out is its installer. Another one of this computer would do the same work.
+    fs::remove_file(google.join("bin/gcloud")).unwrap();
+    let path = env::var_os("PATH").unwrap();
+    if env::split_paths(&path).any(|dir| dir.join("gcloud").is_file()) {
+        return;
+    }
+    remote.restart(&file);
+    remote.shop.ui.set_size(SMALLEST);
+    remote.shop.ui.run_steps(5);
+    remote.click("Connect to a cloud database");
+    remote.click(option);
+    remote.wait("Get Google's program");
+    assert!(remote.shop.has("Install Google's program, and then look again."));
+    remote.all_in_window(&["it is not on this computer", "Get Google's program", "Look again"]);
+    take(&mut remote, "17-no-gcloud.png");
 }

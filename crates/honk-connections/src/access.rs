@@ -8,6 +8,14 @@ pub const DAYS: u32 = 90;
 pub const GOOGLE_KEY: &str = "Google accepts an SSH key of this computer. The key can open other machines of \
                               the project too. If this computer has no key, Google's program makes one without a \
                               passphrase.";
+/// The start of the advice when the server cannot make a token for this computer.
+pub const NO_TOKEN: &str = "The app cannot make a token on this server.";
+/// The same for the terminal and each window. `again` says how a person gets the next user.
+pub fn new_user(user: &str, again: &str) -> String {
+    format!(
+        "The database gets a new user, {user}. It can read and change the data for {DAYS} days. After that, {again}."
+    )
+}
 /// The file of the package for Ubuntu and Debian.
 const DATABASE: &str = "/var/lib/honkdb/main.honk";
 
@@ -58,14 +66,15 @@ pub fn advice(text: &str) -> Option<&'static str> {
         || has("honk") && has("No such file")
     {
         return Some(
-            "HonkDB is not on this server, or not from its package for Ubuntu and Debian. Then the app cannot make a \
-             token there.",
+            "The app cannot make a token on this server. That works only when HonkDB is there from its package for Ubuntu \
+             and Debian. If it runs in another way, for example with Docker, make a token there with honk user add, and \
+             enter it here.",
         );
     }
     let is_refused = has("sudo:") || has("not in the sudoers") || has("not allowed to execute");
     is_refused.then_some(
-        "Your account may not manage this server, so the app cannot make a token there. Ask the person who runs it \
-         for a token.",
+        "The app cannot make a token on this server. Your account may not manage it. Ask the person who runs it for a \
+         token, and enter it here.",
     )
 }
 
@@ -89,10 +98,14 @@ mod tests {
     fn an_error_says_what_the_owner_can_do() {
         for (text, part) in [
             ("sudo: a password is required", "may not manage"),
-            ("sudo: unknown user honkdb", "is not on this server"),
-            ("env: 'honk': No such file or directory", "is not on this server"),
+            ("sudo: unknown user honkdb", "with Docker"),
+            ("env: 'honk': No such file or directory", "with Docker"),
         ] {
-            assert!(advice(text).is_some_and(|advice| advice.contains(part)), "{text}");
+            assert!(
+                advice(text)
+                    .is_some_and(|advice| advice.contains(part) && advice.starts_with(NO_TOKEN)),
+                "{text}"
+            );
         }
         assert_eq!(advice("The network is down"), None);
     }

@@ -46,6 +46,16 @@ impl Picker {
         self.found.as_ref().or(part.as_ref()).is_some_and(|found| !found.all.is_empty())
     }
 
+    /// Whether Google's program is not on this computer.
+    pub fn needs_program(&self) -> bool {
+        self.error.as_deref().and_then(Help::of) == Some(Help::Install)
+    }
+
+    /// Whether the person selects another machine now.
+    pub fn is_open(&self) -> bool {
+        self.is_open
+    }
+
     /// Whether the person only has to wait.
     pub fn is_looking(&self) -> bool {
         self.listing.is_some()
@@ -131,7 +141,9 @@ impl Picker {
                 if button(ui, icon::ARROW_CLOCKWISE, "Look again", Look::Quiet).clicked() {
                     look = Some(false);
                 }
-                if button(ui, icon::SIGN_IN, "Use another account", Look::Quiet).clicked() {
+                if !self.needs_program()
+                    && button(ui, icon::SIGN_IN, "Use another account", Look::Quiet).clicked()
+                {
                     look = Some(true);
                 }
             });

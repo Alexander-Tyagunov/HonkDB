@@ -7,7 +7,7 @@ use egui_phosphor::regular as icon;
 use super::form::WIDTH;
 use super::{Answer, Connect, Trying};
 use crate::cloud::shown;
-use crate::connections::access::{DAYS, GOOGLE_KEY};
+use crate::connections::access::{GOOGLE_KEY, new_user};
 use crate::theme::palette;
 use crate::ui::{Look, button, card, heading, problem};
 use crate::web_view::Programs;
@@ -57,11 +57,7 @@ impl Connect {
 /// What the next click changes outside of this computer. `user` is a new one of the database.
 pub fn show_changes(ui: &mut Ui, has_machine: bool, user: Option<&str>) {
     let google = has_machine.then(|| GOOGLE_KEY.to_owned());
-    let user = user.map(|user| {
-        format!(
-            "The database gets a new user, {user}. It can read and change the data, and ends after {DAYS} days."
-        )
-    });
+    let user = user.map(|user| new_user(user, "one click on Get a new access makes a new one"));
     ui.label("Connect also does this, one time:");
     for text in google.into_iter().chain(user) {
         let text = RichText::new(format!("•  {text}")).color(palette(ui).muted);

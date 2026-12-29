@@ -102,7 +102,7 @@ impl Connect {
             // The text of ssh can be long, and the buttons stay in the window.
             ScrollArea::vertical()
                 .id_salt("error")
-                .max_height(100.0)
+                .max_height(150.0)
                 .show(ui, |ui| problem(ui, error));
             self.show_help(ui);
         }

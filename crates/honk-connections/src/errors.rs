@@ -7,6 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::access;
+use crate::google;
 use crate::text::shown;
 
 /// The most text that is kept.
@@ -49,6 +50,9 @@ impl Errors {
     }
 }
 
+/// Between the words for a person and the text of a program. A window closes what is after it.
+pub const DETAILS: &str = "\n\nDetails:\n";
+
 /// Without a public name, a computer has only its address.
 pub const UNKNOWN: &str = "Nobody knows a server with this name. Write its address, for example 203.0.113.10. The page of your cloud \
      shows it as the external or public IP address.";
@@ -66,11 +70,28 @@ fn explain(reason: String, text: &str) -> String {
     } else if text.contains("Could not resolve hostname") {
         UNKNOWN
     } else {
-        access::advice(&text).unwrap_or_default()
+        access::advice(&text).or_else(|| google::advice(&text)).unwrap_or_default()
     };
     let line = if advice.is_empty() || advice.starts_with('\n') { "" } else { "\n" };
     // The frame of a warning has no words, and takes the room of the text.
     let is_frame = |line: &str| line.chars().all(|c| c == '@');
     let lines: Vec<_> = text.lines().filter(|line| !is_frame(line)).collect();
-    format!("{reason}{line}{advice}\n\nssh said:\n{}", lines.join("\n"))
+    // Without an advice, the text is all that a person has.
+    let more = if advice.is_empty() { "\n\nssh said:\n" } else { DETAILS };
+    format!("{reason}{line}{advice}{more}{}", lines.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_words_for_a_person_come_before_the_text_of_the_program() {
+        let text = explain("The connection ended.".into(), "ERROR: (gcloud) PERMISSION_DENIED");
+        let (words, details) = text.split_once(DETAILS).unwrap_or_default();
+        assert!(words.contains("may not use this server"), "{text}");
+        assert_eq!(details, "ERROR: (gcloud) PERMISSION_DENIED");
+        let text = explain("The connection ended.".into(), "Connection refused");
+        assert!(!text.contains(DETAILS) && text.contains("Connection refused"), "{text}");
+    }
 }

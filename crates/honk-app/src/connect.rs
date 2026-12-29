@@ -11,8 +11,7 @@ use egui_phosphor::regular as icon;
 use zeroize::Zeroizing;
 
 use crate::cloud::{Cloud, Connecting, Place, Refused, Secrets, Unknown, Wanted, shown};
-use crate::connections::access::TOKEN_ENDED;
-use crate::connections::access::user;
+use crate::connections::access::{NO_TOKEN, TOKEN_ENDED, user};
 use crate::connections::errors::UNKNOWN;
 use crate::connections::google::{Machine, accept_key, plain};
 use crate::connections::steps::Step as Part;
@@ -359,6 +358,13 @@ impl Connect {
             _ => None,
         };
         let is_over = self.error.as_deref().is_some_and(|error| error.contains(TOKEN_ENDED));
+        let has_none = self.error.as_deref().is_some_and(|error| error.contains(NO_TOKEN));
+        if has_none
+            && matches!(self.page, Page::Form)
+            && button(ui, icon::KEY, "Enter a token", Look::Quiet).clicked()
+        {
+            (self.form.is_open, self.form.wants_token) = (true, true);
+        }
         if is_over
             && let Some(place) = place.filter(|place| place.way().0.is_some()).cloned()
             && button(ui, icon::KEY, "Get a new access", Look::Main).clicked()

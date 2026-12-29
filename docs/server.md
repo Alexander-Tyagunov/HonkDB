@@ -588,11 +588,13 @@ Most servers let nobody reach the port of the database from outside. With **SSH*
 | SSH password | the password of this user, or the passphrase of your private key |
 | Private key | a key from your `.ssh` folder, or another file. Without one, `ssh` uses the usual one or the password |
 
+With each way, you can also give the connection a name and a color. They are only for you, see
+[Several databases in one window](install.md#several-databases-in-one-window). On Google Cloud, the name of the server is there already.
+
 Under **Advanced** are the fields that most people leave as they are:
 
 | Field | Value |
 | --- | --- |
-| Name, color | what you like. They are only for you, see [Several databases in one window](install.md#several-databases-in-one-window) |
 | SSH port | 22 when you did not select another one |
 | Database host, port | the address of the database, as the SSH host sees it. `localhost` is right when both are on one machine |
 | Token | with SSH: one that you have already. Without it, HonkDB makes one |
@@ -610,7 +612,8 @@ saves only its fingerprint, so nobody can look it up later. There are three ways
 
 - **The server is yours, and you connect through SSH:** you need none. The form says above the button what **Connect** does: it makes a new
   user for this computer, with the role `write` and an end after 90 days, and saves its token. This needs a
-  server from [our package for Ubuntu and Debian](install.md#ubuntu-and-debian), and an SSH user who is root or can use `sudo`. When the token
+  server from [our package for Ubuntu and Debian](install.md#ubuntu-and-debian), and an SSH user who is root or can use `sudo`. With another
+  server, the app says so and shows the field for a token. When the token
   ended, the app shows **Get a new access**, which does the same again.
 - **The server is of another person:** ask that person for a token with the role `read` or `write`, and paste it.
 - **You run the server in another way,** such as with Docker or with `honk serve` in a terminal: make the token there, with the path of your

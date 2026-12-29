@@ -180,7 +180,7 @@ impl Remote {
     /// The way with `ssh`, with all fields. Most people need no token there.
     fn with_ssh(&mut self, place: &str) {
         self.click("SSH");
-        assert!(!self.shop.has("Token") && !self.shop.has("Red"));
+        assert!(!self.shop.has("Token"));
         self.write("SSH host", place);
         self.click("Advanced");
     }
@@ -823,6 +823,27 @@ fn a_token_in_the_wrong_field_goes_nowhere() {
     remote.click("Cancel");
     let labels = fs::read_to_string(remote.shop.dir.join("labels.json")).unwrap();
     assert!(labels.contains("my website") && !labels.contains("hnk_"), "{labels}");
+}
+
+/// A server without the package cannot make a token. The form then has the field for one.
+#[cfg(unix)]
+#[test]
+fn a_server_that_makes_no_token_asks_for_one() {
+    let mut remote = Remote::new("app-no-token");
+    let honk = remote.shop.dir.join("false-honk");
+    let advice = crate::connections::access::advice("sudo: unknown user honkdb").unwrap();
+    shop::program(&honk, &format!("#!/bin/sh\necho 'honk: {advice}' >&2\nexit 1\n"));
+    remote.shop.ui.state_mut().programs.honk = honk;
+    remote.click("Connect to a cloud database");
+    remote.click("SSH");
+    remote.write("SSH host", PLACE);
+    remote.click("Connect");
+    remote.wait("The app cannot make a token on this server.");
+    assert!(!remote.shop.has("hnk_"));
+    remote.click("Enter a token");
+    remote.shop.ui.run_steps(10);
+    let token = remote.shop.ui.get_by_role_and_label(Role::PasswordInput, "Token");
+    assert!(token.is_focused());
 }
 
 /// Writes the pictures of a connected app into `target/screenshots`.

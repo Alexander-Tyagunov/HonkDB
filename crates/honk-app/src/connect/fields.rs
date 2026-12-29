@@ -44,13 +44,14 @@ const WAYS: [(Way, &str, &str, &str); 4] = [
         Way::Ssh,
         icon::TERMINAL_WINDOW,
         "SSH",
-        "You can sign in to the server with SSH. You need no token.",
+        "You can sign in to the server with SSH. You need no token when HonkDB is there from our Linux package.",
     ),
     (
         Way::Google,
         icon::CLOUD,
         "Google Cloud",
-        "Sign in with Google and select your server. You need no address, no key and no token.",
+        "Sign in with Google and select your server. You need no address and no key, and no token when HonkDB is there from our \
+         Linux package.",
     ),
     (Way::Address, icon::GLOBE, "Address and token", "Somebody gave you the host and a token."),
     (
@@ -118,6 +119,11 @@ impl Form {
             }
             Way::Google => self.show_google(ui),
         };
+        // First the server, and then what the person calls it.
+        if way != Way::Google || !self.machine.is_empty() {
+            ui.add_space(8.0);
+            enter |= self.label.edit(ui, WIDTH - 16.0, false, true);
+        }
         ui.add_space(8.0);
         let title = RichText::new("Advanced").color(palette(ui).ink);
         let more = CollapsingHeader::new(title).id_salt("advanced").open(Some(self.is_open));
@@ -253,6 +259,10 @@ impl Form {
             .hint_text(if has_ssh { "HonkDB makes one" } else { "hnk_…" });
         let (token, enter) = field(ui, "Token", input, WIDTH - 16.0);
         forget(ui, &token);
+        if std::mem::take(&mut self.wants_token) {
+            token.request_focus();
+            token.scroll_to_me(None);
+        }
         if self.note.is_some() && token.changed() {
             self.note = None;
         }
@@ -277,10 +287,9 @@ impl Form {
         enter
     }
 
-    /// What has a good value already, or is only for the eyes.
+    /// What has a good value already.
     fn show_more(&mut self, ui: &mut Ui, way: Way) -> bool {
-        let mut enter = self.label.edit(ui, WIDTH - 16.0, false);
-        ui.add_space(4.0);
+        let mut enter = false;
         if way == Way::Google {
             enter |= self.show_login(ui);
         }

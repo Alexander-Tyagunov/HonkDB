@@ -1,7 +1,7 @@
 // The saved connections on the start page: the list, the way to a database, and the questions about a new server. A name can be from
 // a file that others can change, so it always stays a text.
 
-import { changesOf, connectionForm, helpOf } from "./connection.js";
+import { changesOf, connectionForm, helpOf, problemOf } from "./connection.js";
 import { ADDRESS, call } from "./session.js";
 import { button, make, showError } from "./ui.js";
 import { showUsers } from "./users.js";
@@ -67,7 +67,7 @@ export function savedPage({ put, reason, leave, mascot }) {
   }
 
   /** `old` is what the person wrote before a question of the server, so nothing is lost. */
-  function showForm(one, known, message = "", old = null) {
+  function showForm(one, known, message = "", old = null, asksToken = false) {
     const problem = problemLine();
     const title = make("h1");
     const changes = make("div", { id: "changes" });
@@ -122,7 +122,7 @@ export function savedPage({ put, reason, leave, mascot }) {
       // The person sees these changes above the button, so the click is the yes.
       const agreed = user || google ? { access: access.user } : {};
       form.leave();
-      connect({ draft: form.draft(one?.id ?? null), ...agreed }, one, (text) => showForm(one, known, text, own));
+      connect({ draft: form.draft(one?.id ?? null), ...agreed }, one, (text, asksToken) => showForm(one, known, text, own, asksToken));
     });
     put(element);
     form.draw();
@@ -130,7 +130,8 @@ export function savedPage({ put, reason, leave, mascot }) {
       form.showAll();
       update(message);
     }
-    form.focus();
+    if (asksToken) form.askToken();
+    else form.focus();
   }
 
   /** Shows each part of a connection with its time, until `isOver()`. */
@@ -184,7 +185,7 @@ export function savedPage({ put, reason, leave, mascot }) {
     }
     if (unknown) return askTrust(unknown, again, back);
     if (access) return askAccess(access, again, back);
-    showProblem({ failed, help, renews }, again, edits ? () => edits("") : one?.can_edit ? () => edit(one).catch(fail) : null);
+    showProblem({ failed, help, renews }, again, edits ? (asksToken) => edits("", asksToken) : one?.can_edit ? () => edit(one).catch(fail) : null);
   }
 
   async function visit({ database, problem }) {
@@ -226,11 +227,12 @@ export function savedPage({ put, reason, leave, mascot }) {
       const { failed } = await call("/api/google", { is_new: true });
       return failed ? showProblem({ failed }, again, edits) : again();
     };
-    put(make("h1", { textContent: "There is no connection" }), make("p", { id: "error", className: "long", role: "alert", textContent: text }),
+    put(make("h1", { textContent: "There is no connection" }), problemOf(text, { id: "error", className: "problem long" }),
       ...helpOf(help, () => signIn().catch(fail)),
       ...(renews ? [button({ text: "Get a new access", look: "main", id: "renew" }, () => again({ renews: true, access: undefined }))] : []),
       button({ text: "Try again", look: renews || help ? "quiet" : "main", id: "again" }, () => again()),
-      ...(edits ? [button({ text: "Edit", look: "quiet", id: "edit" }, edits)] : []),
+      ...(edits && help === "token" ? [button({ text: "Enter a token", look: "main", id: "enter-token" }, () => edits(true))] : []),
+      ...(edits ? [button({ text: "Edit", look: "quiet", id: "edit" }, () => edits())] : []),
       button({ text: "Back to the list", look: "quiet", id: "cancel" }, () => showList().catch(fail)));
   }
 

@@ -6,15 +6,16 @@ use std::sync::Arc;
 
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
-    Align2, Color32, ComboBox, Context, CornerRadius, FontId, Frame, Galley, Id, InnerResponse,
-    Label, Margin, Mesh, Modal, Painter, Popup, Rect, RectAlign, Response, Role, Sense, Shape,
-    Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2,
+    Align2, CollapsingHeader, Color32, ComboBox, Context, CornerRadius, FontId, Frame, Galley, Id,
+    InnerResponse, Label, Margin, Mesh, Modal, Painter, Popup, Rect, RectAlign, Response, Role,
+    Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 
 use egui_phosphor::regular::CARET_DOWN;
 use honk_core::Error;
 
 use crate::cloud::is_waiting;
+use crate::connections::errors::DETAILS;
 use crate::theme::{Palette, fade, glide, icons, medium, palette, shadow};
 
 /// The height of a control.
@@ -396,14 +397,20 @@ pub fn sign(ui: &mut Ui, icon: &str, size: f32, ink: Color32) {
     ui.label(text.color(ink));
 }
 
-/// An error. The sign shows it to a person who cannot see the color.
+/// An error. The sign shows it to a person who cannot see the color. The text of a program is closed under its words.
 pub fn problem(ui: &mut Ui, text: &str) {
     let p = palette(ui);
+    let (text, details) = text.split_once(DETAILS).unwrap_or((text, ""));
     ui.horizontal_top(|ui| {
         let sign = eframe::egui::RichText::new(egui_phosphor::regular::WARNING);
         ui.label(sign.font(FontId::new(16.0, icons())).color(p.cooked));
         ui.add(Label::new(eframe::egui::RichText::new(text).color(p.cooked)).wrap());
     });
+    if !details.is_empty() {
+        CollapsingHeader::new("Details").show_unindented(ui, |ui| {
+            ui.add(Label::new(eframe::egui::RichText::new(details).color(p.muted)).wrap());
+        });
+    }
 }
 
 /// Why there is no data yet. An answer that is on its way from another computer is not a problem.

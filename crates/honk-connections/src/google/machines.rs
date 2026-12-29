@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::Value as Json;
 
 use super::{Google, Signing, find, sign_in};
+use crate::errors::DETAILS;
 use crate::keys;
 use crate::place::{Place, Proxy};
 use crate::program;
@@ -264,7 +265,8 @@ fn run(program: &Path, words: &[impl AsRef<OsStr>], signing: &Signing) -> Result
     let start = errors.iter().position(|line| line.starts_with("ERROR:"));
     let start = start.unwrap_or(errors.len().saturating_sub(4));
     let text: String = errors[start..].join(" ").chars().take(700).collect();
-    Err(format!("Google's program gcloud stopped. {}", shown(&text)))
+    let words = super::advice(&text).unwrap_or("Google's program gcloud stopped. Try again.");
+    Err(format!("{words}{DETAILS}{}", shown(&text)))
 }
 
 #[cfg(test)]

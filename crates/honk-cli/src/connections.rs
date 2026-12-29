@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use clap::Subcommand;
-use honk_connections::access::{DAYS, GOOGLE_KEY, user};
+use honk_connections::access::{GOOGLE_KEY, new_user, user};
 use honk_connections::fields::{Fields, PORT, SSH_PORT, SshFields, token_in};
 use honk_connections::google::{Google, Machine, Signing, accept_key};
 use honk_connections::label::Label;
@@ -200,15 +200,13 @@ impl AddArgs {
     }
 
     /// Shows what changes outside of this computer, before anything changes.
-    fn agree(&self, has_machine: bool, new_user: Option<&str>) -> Result<()> {
+    fn agree(&self, has_machine: bool, name: Option<&str>) -> Result<()> {
         let mut changes = Vec::new();
         if has_machine {
             changes.push(GOOGLE_KEY.to_owned());
         }
-        if let Some(user) = new_user {
-            changes.push(format!(
-                "The database gets a new user, {user}. It can read and change the data, and ends after {DAYS} days."
-            ));
+        if let Some(user) = name {
+            changes.push(new_user(user, "add the connection again with --new-token"));
         }
         if changes.is_empty() || self.yes {
             return Ok(());

@@ -126,8 +126,10 @@ test("a person changes and removes a connection", { skip }, async () => {
   assert.ok(!(await page.run(() => document.body.outerHTML)).includes(token));
   assert.equal(await page.run(() => document.querySelector("#token").value), "");
   await fill(page, { "connection-name": "<b>shop" });
+  await page.click("#colors [value=green]");
   await page.click("#save");
   await until(async () => (await names(page).catch(() => []))[0] === "<b>shop", "the new name");
+  assert.equal(await page.run(() => document.querySelector(".saved li button").dataset.color), "green");
   // A saved token does not go to another address.
   await page.click(".saved .more button");
   await page.wait("#host");

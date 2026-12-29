@@ -135,12 +135,12 @@ form.sign-in button { justify-content: center; margin-top: 4px; }
 .saved .more { display: flex; gap: 4px; }
 .home-list.saved .more button { width: auto; padding: 6px 8px; background: none; }
 .saved [data-color] { box-shadow: inset 4px 0 var(--dot); }
-.saved [data-color=red] { --dot: var(--s3); }
-.saved [data-color=amber] { --dot: var(--s1); }
-.saved [data-color=green] { --dot: var(--s2); }
-.saved [data-color=blue] { --dot: var(--s0); }
-.saved [data-color=violet] { --dot: var(--s4); }
-.saved [data-color=pink] { --dot: var(--s5); }
+:is(.saved, .colors) [data-color=red] { --dot: var(--s3); }
+:is(.saved, .colors) [data-color=amber] { --dot: var(--s1); }
+:is(.saved, .colors) [data-color=green] { --dot: var(--s2); }
+:is(.saved, .colors) [data-color=blue] { --dot: var(--s0); }
+:is(.saved, .colors) [data-color=violet] { --dot: var(--s4); }
+:is(.saved, .colors) [data-color=pink] { --dot: var(--s5); }
 .connection .field { display: grid; gap: 4px; min-width: 0; }
 .connection label:not(.check), .connection .hint { color: var(--muted); }
 .connection .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
@@ -177,6 +177,13 @@ a.button { padding: 8px 14px; border-radius: 8px; background: var(--press); colo
 .connection .problem:not([hidden]) { display: block; }
 .machines { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 40vh; overflow: auto; }
 .chosen { display: grid; justify-items: start; gap: 4px; padding: 12px 14px 12px 40px; border: 1px solid var(--line); border-radius: 8px; }
+.colors { display: flex; gap: 8px; margin: 0; padding: 0; border: 0; }
+.colors legend { margin-bottom: 6px; padding: 0; color: var(--muted); }
+.colors input { appearance: none; flex: none; width: 24px; height: 24px; margin: 0; padding: 0; border: 1px solid var(--muted); border-radius: 50%; background: none; cursor: pointer; }
+.colors [data-color] { border-color: transparent; background: var(--dot); }
+.colors input:checked { outline: 2px solid var(--ink); outline-offset: 2px; }
+.colors input:focus-visible { outline: 2px solid var(--live); outline-offset: 2px; }
+.gate .problem details { width: 100%; }
 #changes:empty { display: none; }
 #changes ul, ul#changes { margin: 0; padding-left: 18px; display: grid; gap: 6px; list-style: disc; color: var(--muted); }
 #next { flex: 1 0 100%; font-size: 15px; font-weight: 550; }

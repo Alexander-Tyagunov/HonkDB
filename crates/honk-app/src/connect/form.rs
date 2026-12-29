@@ -63,6 +63,8 @@ pub struct Form {
     pub note: Option<String>,
     pub(super) file_error: Option<String>,
     pub(super) has_focus: bool,
+    /// The server cannot make a token, so the person goes to its field.
+    pub wants_token: bool,
 }
 
 impl Default for Form {
@@ -95,6 +97,7 @@ impl Default for Form {
             note: None,
             file_error: None,
             has_focus: false,
+            wants_token: false,
         }
     }
 }
@@ -169,10 +172,17 @@ impl Form {
             None => "Select how you reach your database.",
             Some(Way::Address) if is_empty(&self.host) => "Write the host.",
             Some(Way::Address) if is_empty(&self.token) => "Paste a token, or read it from a file.",
-            Some(Way::Google) if !is_empty(&self.machine) => return None,
+            Some(Way::Google)
+                if !is_empty(&self.machine) && (self.by_hand || !self.picker.is_open()) =>
+            {
+                return None;
+            }
             Some(Way::Google) if self.by_hand => "Write the name of the machine.",
             Some(Way::Google) if self.picker.has_list() => "Select your server above.",
             Some(Way::Google) if self.picker.is_looking() => "Your servers appear above.",
+            Some(Way::Google) if self.picker.needs_program() => {
+                "Install Google's program, and then look again."
+            }
             Some(Way::Google) => "Sign in with Google and select your server.",
             Some(Way::Command) if is_empty(&self.command) => "Write the command.",
             Some(Way::Ssh | Way::Command) if is_empty(&self.ssh_host) => "Write the SSH host.",

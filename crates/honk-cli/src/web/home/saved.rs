@@ -15,7 +15,7 @@ use honk_connections::access::{DAYS, user};
 use honk_connections::fields::{Fields, token_in};
 use honk_connections::keys;
 use honk_connections::known::Key;
-use honk_connections::label::Label;
+use honk_connections::label::{Label, Tint};
 use honk_connections::steps::Steps;
 use honk_connections::text::shown;
 use honk_connections::{Known, List, Place, Proxy, Secrets, Vault};
@@ -84,6 +84,7 @@ struct Draft {
     /// The connection that it replaces.
     id: Option<String>,
     name: String,
+    color: Option<Tint>,
     fields: Fields,
     /// Empty for the saved one.
     token: Hidden,
@@ -146,7 +147,7 @@ fn full(path: PathBuf) -> PathBuf {
 
 impl Draft {
     fn ready(self, list: &List, vault: &Vault) -> Step<Ready> {
-        let Self { id, name, mut fields, token, secret, keeps } = self;
+        let Self { id, name, color, mut fields, token, secret, keeps } = self;
         let old = id.map(|id| find(list, &id)).transpose()?;
         let old_place = match &old {
             Some(Known::Cloud(place)) if place.login.is_none() => Some(place),
@@ -167,7 +168,6 @@ impl Draft {
         }
         let cert = old_place.and_then(|place| place.cert.clone());
         let place = fields.place(old_place, cert).map_err(refused)?;
-        let color = old.as_ref().and_then(|old| label_of(list, old).color);
         let label = Label { name, color }.cleaned();
         label.check().map_err(refused)?;
         let known = Known::Cloud(place.clone());
@@ -287,8 +287,9 @@ impl Home {
             let known = find(&list, &id)?;
             let Known::Cloud(place) = &known else { return Err(refused("This is a file.")) };
             let secrets = vault.read(place, &list).map_err(|error| refused(&error))?;
+            let Label { name, color } = label_of(&list, &known);
             Ok(Reply::json(&json!({
-                "name": label_of(&list, &known).name, "fields": Fields::of(place),
+                "name": name, "color": color, "fields": Fields::of(place),
                 "has_token": secrets.is_some(),
                 "has_secret": secrets.is_some_and(|secrets| !secrets.ssh.is_empty()),
             })))

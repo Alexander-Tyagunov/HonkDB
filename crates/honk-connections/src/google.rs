@@ -92,6 +92,31 @@ pub fn plain(error: String) -> String {
     if Help::of(&error) == Some(Help::SignIn) { SIGNED_OUT.into() } else { error }
 }
 
+/// What a person can do about an error of `gcloud`.
+pub fn advice(text: &str) -> Option<&'static str> {
+    let has = |parts: &[&str]| parts.iter().any(|part| text.contains(part));
+    if has(&[
+        "not enabled",
+        "has not been used in project",
+        "SERVICE_DISABLED",
+        "accessNotConfigured",
+    ]) {
+        return Some(
+            "A service of Google that this connection needs is off in the project. In the Google Cloud console, turn on the \
+             Compute Engine API and the Cloud Identity-Aware Proxy API. Then try again.",
+        );
+    }
+    if has(&["PERMISSION_DENIED", "Required '", "not authorized", "does not have permission"]) {
+        return Some(
+            "Your Google account may not use this server. Use another account, or ask the person who manages the project \
+             for access.",
+        );
+    }
+    has(&["was not found", "NOT_FOUND"]).then_some(
+        "Google does not find this server in the project and the zone. Select the server again.",
+    )
+}
+
 /// Starts the sign-in of Google in the browser, and waits for its end. The app sees no password and no key.
 pub fn sign_in(signing: &Signing) -> Result<(), String> {
     let mut command = program::quiet(&find()?);
@@ -211,6 +236,14 @@ mod tests {
         assert_eq!(Help::of("Please run:\n\n  $ gcloud auth login\n"), Some(Help::SignIn));
         assert_eq!(Help::of(&format!("Install it from {INSTALL}")), Some(Help::Install));
         assert_eq!(Help::of("Connection refused"), None);
+        for (text, part) in [
+            ("ERROR: (gcloud) the API is not enabled", "turn on the Compute Engine API"),
+            ("Required 'compute.instances.get' permission", "may not use this server"),
+            ("The resource 'instances/x' was not found", "Select the server again"),
+        ] {
+            assert!(advice(text).is_some_and(|advice| advice.contains(part)), "{text}");
+        }
+        assert_eq!(advice("Connection refused"), None);
         for wrong in ["", "a b", "a;b", "$(x)", "a\nb", "a%h"] {
             assert!(!Google { project: wrong.into(), ..google.clone() }.is_possible(), "{wrong}");
             assert!(!Google { zone: wrong.into(), ..google.clone() }.is_possible(), "{wrong}");

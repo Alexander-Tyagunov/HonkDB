@@ -3,7 +3,7 @@
 
 use std::sync::PoisonError;
 
-use honk_connections::access::{DAYS, TOKEN_ENDED, is_user, user};
+use honk_connections::access::{DAYS, NO_TOKEN, TOKEN_ENDED, is_user, user};
 use honk_connections::google::{self, Help, INSTALL, Machine, Signing, accept_key, machines};
 use honk_connections::steps::{Step as Part, Steps};
 use honk_connections::{Known, Place};
@@ -65,12 +65,13 @@ pub(super) fn failed(text: &str, known: &Known) -> Reply {
     )
 }
 
-/// The address of the installers, or `sign_in`.
+/// The address of the installers, `sign_in`, or `token` when the person must give one.
 fn help(text: &str) -> Option<&'static str> {
-    Help::of(text).map(|help| match help {
+    let help = Help::of(text).map(|help| match help {
         Help::Install => INSTALL,
         Help::SignIn => "sign_in",
-    })
+    });
+    help.or_else(|| text.contains(NO_TOKEN).then_some("token"))
 }
 
 impl Home {

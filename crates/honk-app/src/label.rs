@@ -31,14 +31,16 @@ impl Colored for Tint {
 
 pub trait Edited {
     /// The two questions. Returns `true` when the person pressed Enter in the name.
-    fn edit(&mut self, ui: &mut Ui, width: f32, takes_focus: bool) -> bool;
+    fn edit(&mut self, ui: &mut Ui, width: f32, takes_focus: bool, is_optional: bool) -> bool;
 }
 
 impl Edited for Label {
-    fn edit(&mut self, ui: &mut Ui, width: f32, takes_focus: bool) -> bool {
+    fn edit(&mut self, ui: &mut Ui, width: f32, takes_focus: bool, is_optional: bool) -> bool {
         let p = palette(ui);
+        // In the form for a connection, these two are only an offer.
+        let more = if is_optional { ", optional" } else { "" };
         let text = |text: &str| eframe::egui::RichText::new(text).color(p.muted);
-        let label = ui.label(text("Name (shown only in this app)"));
+        let label = ui.label(text(&format!("Name (shown only in this app){more}")));
         let input = TextEdit::singleline(&mut self.name)
             .char_limit(LONGEST_NAME)
             .hint_text("my website")
@@ -49,7 +51,7 @@ impl Edited for Label {
         }
         let enter = field.lost_focus() && ui.input(|i| i.key_pressed(eframe::egui::Key::Enter));
         ui.add_space(4.0);
-        ui.label(text("Color"));
+        ui.label(text(&format!("Color{more}")));
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             for choice in std::iter::once(None).chain(Tint::ALL.map(Some)) {

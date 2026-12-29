@@ -39,7 +39,7 @@ impl App {
             ui.label(RichText::new(place).color(palette(ui).muted));
             ui.add_space(8.0);
             let has_focus = std::mem::replace(&mut labelling.has_focus, true);
-            save = labelling.label.edit(ui, 400.0, !has_focus);
+            save = labelling.label.edit(ui, 400.0, !has_focus, false);
             ui.add_space(6.0);
             let text = "They stay on this computer. The database does not change.";
             ui.label(note(text, palette(ui)));
