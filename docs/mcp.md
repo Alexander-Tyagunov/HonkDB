@@ -24,10 +24,28 @@ Other clients have a file with their MCP servers. Many of them use this form:
 {"mcpServers": {"shop": {"command": "honk", "args": ["mcp", "/home/me/shop.honk"]}}}
 ```
 
+When the client does not find `honk`, write the complete path of the program in its place:
+
+| System | Path of the command |
+|---|---|
+| Mac with the app | `/Applications/HonkDB.app/Contents/MacOS/honk` |
+| Windows with the installer | `C:\\Users\\NAME\\AppData\\Local\\Programs\\HonkDB\\honk.exe`, with your name. JSON needs two `\` for each one |
+| Linux with the archive | `honk` in the folder where you unpacked it |
+
 Use the settings of your user and not a file that a project shares. Another person could change the command there.
 
 One program can have a file open. While `honk mcp` runs, the app and other commands get an error. Use
 [the server](server.md) for more programs.
+
+## A database on another computer
+
+`honk mcp` opens only a file. It takes no `ssh://HOST` and no [saved connection](server.md#save-a-connection), and the tokens of the app are not for an agent:
+the app can have the role `write`, and an agent can need less. There are two ways:
+
+- **With the tools:** the agent uses the address `/mcp` of the server with [its own token](server.md#connect-an-agent). For another computer, this needs
+  [TLS](server.md#open-it-to-other-computers).
+- **With commands:** an agent that can run programs uses `honk query saved:NAME QUERY` and `honk describe saved:NAME`. It then has all rights of the saved token,
+  and with the role `write` it can also change data.
 
 ## Rights
 

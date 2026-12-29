@@ -1,6 +1,7 @@
 # Pages for the SDKs
 
-No SDK has a release yet. The languages are Java, Python, JavaScript with TypeScript, Go and Rust.
+The languages are Java, Python, JavaScript with TypeScript, Go and Rust. Each SDK is a public package with its own version number, which is not the one of
+HonkDB. A new version of HonkDB needs a new SDK only when the API has something new for it.
 
 These documents have one short page for each language. The detailed documents, with all examples, come with each SDK, so
 that they always fit its version. The short pages are [Go](go.md), [Java](java.md), [Python](python.md),

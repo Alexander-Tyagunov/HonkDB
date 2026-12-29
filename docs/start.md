@@ -8,8 +8,9 @@ an agent. All data is in one file, `my.honk`.
 
 ## Install
 
-[honkdb.com/download](https://honkdb.com/download) has the app for a Mac, and the command for a Mac and Linux. [Install](install.md) has the steps
-for each file.
+[honkdb.com/download](https://honkdb.com/download) has the app and the command for a Mac, Windows and Linux.
+[Install](install.md) has the steps for each file. The commands below are for a Mac and Linux. On Windows, use the app, or read
+[where the command is](install.md#windows).
 
 You can also build HonkDB yourself. For that, you need [Rust](https://rustup.rs):
 
@@ -126,6 +127,7 @@ the rights and the limits.
 ## Go on
 
 - [Share the database](server.md) with other people and programs, and [install it in a cloud](deploy.md).
+- Open a database in a cloud from the app, the browser or the command, and [save the connection](server.md#save-a-connection).
 - Use it from your own program: [honkdb.com/sdk](https://honkdb.com/sdk) has the packages for Python, JavaScript and TypeScript, Go, Java and Rust.
 - [Parallel use and crashes](parallel-use.md): several people at the same time, and when a write is safe.
 - [Back it up](backup.md).
