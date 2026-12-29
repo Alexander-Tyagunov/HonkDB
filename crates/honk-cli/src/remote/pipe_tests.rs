@@ -17,7 +17,7 @@ cd "$(dirname "$0")"
 for word in "$@"; do [ "$word" = -V ] && exit 0; done
 echo $$ >> started
 while [ "$1" != -W ]; do shift; done
-exec 3<>"/dev/tcp/${2/:/\/}" || exit 255
+exec 3<>"/dev/tcp/${2%:*}/${2##*:}" || exit 255
 cat <&3 & reader=$!
 cat <&0 >&3 & writer=$!
 trap 'kill $reader $writer; exit 255' TERM
