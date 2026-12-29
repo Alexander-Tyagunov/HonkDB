@@ -96,7 +96,7 @@ kill, a new container with the old volume, a second server, no TLS without the o
 empty volume. `scripts/check-all.sh image` runs it with an image from the source.
 
 `docker/load-release.sh` loads the files of the public release, to make and test the image from them. The workflow **Docker image** does this on
-GitHub after a merge into `main` that changes `docker/release.sha256`, and then publishes the image. Nothing else starts it. The workflow **Release files** is
+GitHub after a merge into `main` that changes `docker/release.sha256`, and then publishes the image. A person can also start it by hand for `main`. The workflow **Release files** is
 switched off, and no test needs it.
 
 ## Tests of the setup for a cloud
