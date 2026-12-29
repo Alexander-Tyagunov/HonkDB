@@ -37,7 +37,7 @@ Save this as `compose.yaml`, and start it with `docker compose up -d --wait`:
 ```yaml
 services:
   honk:
-    image: alextyagunov/honkdb:0.4.0
+    image: alextyagunov/honkdb:0.4.1
     ports:
       - "127.0.0.1:7600:7600"
     volumes:
