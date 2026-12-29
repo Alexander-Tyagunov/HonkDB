@@ -9,6 +9,8 @@ release.json`. Without the file, the pages say how to build HonkDB. This is the 
                 "sha256": "...", "signed": false}],
      "sums": "https://...", "notes": "https://...", "docker": true,
      "packages": [{"language": "python", "version": "0.1.0", "install": "pip install honkdb", "url": "https://..."}]}
+
+`docker` is the version of the public image as a text, such as "0.4.0", when the image is not from this release yet.
 """
 
 import datetime
@@ -26,7 +28,7 @@ CHIPS = {
 }
 KINDS = {
     "app": "The app and the command", "command": "The command", "deb": "Package for Debian and Ubuntu",
-    "rpm": "Package for Fedora and Red Hat",
+    "rpm": "Package for Fedora and Red Hat", "installer": "Installer for the app and the command",
 }  # fmt: skip
 # The clients: the name of the language, its repository, and the place of its package. Then the only command and the only address that a page may
 # have for it, because a mistake in the file of the release must not lead a visitor to the package of somebody else.
@@ -62,7 +64,8 @@ def read(path):
     assert sums and len(sums) == len(set(sums)), "there is no file, or two files have the same checksum"
     assert release["sums"] == f"{FILES_AT}download/v{release['version']}/SHA256SUMS", "sums has a wrong address"
     assert release["notes"] == f"{FILES_AT}tag/v{release['version']}", "notes has a wrong address"
-    assert type(release["docker"]) is bool, "docker must say if everybody can load the image"
+    image = release["docker"]
+    assert type(image) is bool or VERSION.fullmatch(image), "docker must say if everybody can load the image, or its version"
     known = [package["language"] for package in release["packages"]]
     assert len(known) == len(set(known)), "a language has two packages"
     for package in release["packages"]:
@@ -149,9 +152,12 @@ def fill(text, release):
     """Puts the release into a page of site/pages/. A part from `@IF NAME@` to `@END@` stays when the release has it."""
     systems = {file["system"] for file in release["files"]} if release else set()
     signed = {file["system"] for file in release["files"] if file["signed"]} if release else set()
+    windows_app = any(file["system"] == "windows" and file["kind"] != "command" for file in release["files"]) if release else False
     has = {
         "RELEASE": release, "NO RELEASE": not release, **{name.upper(): name in systems for name in SYSTEMS},
         **{f"UNSIGNED {name.upper()}": name in systems - signed for name in SYSTEMS}, "NO WINDOWS": "windows" not in systems,
+        "WINDOWS APP": windows_app,
+        "WINDOWS COMMAND": "windows" in systems and not windows_app,
         "DOCKER": release and release["docker"],
     }  # fmt: skip
     text = re.sub(r"@IF ([A-Z ]+)@\n(.*?)@END@\n", lambda m: m[2] if has[m[1]] else "", text, flags=re.S)
@@ -165,6 +171,8 @@ def fill(text, release):
         values["@STATUS PACKAGES@\n"] = "".join(rows)
         deb = next((file for file in release["files"] if file["kind"] == "deb" and file["chip"] == "x86_64"), None)
         values |= {f"@FILES {name.upper()}@": cards(release, name) for name in systems}
+        image = release["docker"]
+        values["@DOCKER VERSION@"] = image if isinstance(image, str) else release["version"]
         values |= {"@VERSION@": release["version"], "@DATE@": day(release["date"]), "@SUMS@": release["sums"], "@NOTES@": release["notes"]}
         if deb:
             values |= {"@DEB@": deb["name"], "@DEB URL@": deb["url"]}

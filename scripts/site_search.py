@@ -9,7 +9,7 @@ import re
 
 FOUND = {
     "start": ("Get started with HonkDB: your first query", "Install HonkDB, import two tables, ask your first questions, take a mistake back, and connect an AI agent to your data."),
-    "install": ("Install HonkDB on Mac, Linux and Windows", "Install the HonkDB app and command on a Mac, the server as a service on Ubuntu and Debian, and the command on Windows."),
+    "install": ("Install HonkDB on Mac, Linux and Windows", "Install the HonkDB app and command on a Mac, Windows and Linux, and the server as a service on Ubuntu and Debian."),
     "docker": ("Run HonkDB in Docker for development", "Start a HonkDB server on your own computer with one Docker command or with Docker Compose, and give your program a token."),
     "web-start": ("First steps in the HonkDB web app", "Look at records in your browser, add and change them, import your own file, ask a question and see the numbers as charts."),
     "tasks": ("How to do everyday tasks in HonkDB", "Make a report, change many records in a spreadsheet, see who changed a record, undo it, and move to another computer."),

@@ -16,6 +16,7 @@
 @IF LINUX@
 <h2 id="linux">Linux</h2>
 @FILES LINUX@
+<p>To use the app, unpack the file for your processor and start <code>honk-app</code>, see <a href="docs/install.html#linux-without-a-package">Linux without a package</a>.</p>
 <p>The package for Debian 12, Ubuntu 22.04 and later also makes a service that starts with the machine. For an Intel or AMD processor:</p>
 <pre class="code" tabindex="0"><code>curl -fLO @DEB URL@
 sudo apt install ./@DEB@</code></pre>
@@ -30,10 +31,15 @@ sudo apt install ./@DEB@</code></pre>
 @IF WINDOWS@
 <h2 id="windows">Windows</h2>
 @FILES WINDOWS@
+@END@
+@IF WINDOWS COMMAND@
 <p>The file has the command <code>honk</code>. The desktop app and the web app are for macOS and Linux. <a href="docs/install.html#windows">Install</a> has the steps.</p>
 @END@
+@IF WINDOWS APP@
+<p><strong>The app and the installer are new on Windows.</strong> Both worked on a real Windows computer, but most of their tests ran in Wine, which imitates Windows. Start with sample data or with a copy of your database. <a href="docs/install.html#windows">Install</a> has the steps.</p>
+@END@
 @IF UNSIGNED WINDOWS@
-<p>Windows can ask you to confirm the first start, because the file has no signature yet. First <a href="#check">check the file</a>.</p>
+<p>Windows can ask you to confirm the first start, because the files have no signature yet. First <a href="#check">check the file</a>.</p>
 @END@
 @IF RELEASE@
 <h2 id="check">Check a file</h2>
