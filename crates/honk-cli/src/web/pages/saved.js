@@ -70,7 +70,7 @@ export function savedPage({ put, reason, leave, mascot }) {
   }
 
   /** `old` is what the person wrote before a question of the server, so nothing is lost. */
-  function showForm(one, known, message = "", old = null, asksToken = false) {
+  function showForm(one, known, message = "", old = null, asksToken = false, signedOut = "") {
     const problem = problemLine();
     const title = make("h1");
     const changes = make("div", { id: "changes" });
@@ -125,7 +125,7 @@ export function savedPage({ put, reason, leave, mascot }) {
       // The person sees these changes above the button, so the click is the yes.
       const agreed = user || google ? { access: access.user } : {};
       form.leave();
-      connect({ draft: form.draft(one?.id ?? null), ...agreed }, one, (text, asksToken) => showForm(one, known, text, own, asksToken));
+      connect({ draft: form.draft(one?.id ?? null), ...agreed }, one, (text, asksToken, signedOut) => showForm(one, known, text, own, asksToken, signedOut));
     });
     put(element);
     form.draw();
@@ -133,6 +133,7 @@ export function savedPage({ put, reason, leave, mascot }) {
       form.showAll();
       update(message);
     }
+    if (signedOut) form.signOut(signedOut);
     if (asksToken) form.askToken();
     else form.focus();
   }
@@ -187,7 +188,7 @@ export function savedPage({ put, reason, leave, mascot }) {
     }
     if (unknown) return askTrust(unknown, again, back);
     if (access) return askAccess(access, again, back);
-    showProblem({ failed, help, renews }, again, edits ? (asksToken) => edits("", asksToken) : one?.can_edit ? () => edit(one).catch(fail) : null);
+    showProblem({ failed, help, renews }, again, edits ? (asksToken) => edits("", asksToken, help === "sign_in" ? failed : "") : one?.can_edit ? () => edit(one).catch(fail) : null);
   }
 
   async function visit({ database, problem }) {

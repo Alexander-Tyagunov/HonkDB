@@ -107,8 +107,9 @@ impl Connect {
             self.show_help(ui);
         }
         let machine = self.form.new_machine();
+        let is_ready = missing.is_none() && !self.needs_sign_in();
         let makes = if missing.is_none() { self.form.makes() } else { None };
-        let changes = missing.is_none() && (machine.is_some() || makes.is_some());
+        let changes = is_ready && (machine.is_some() || makes.is_some());
         if changes {
             access::show_changes(ui, machine.is_some(), makes.as_deref());
         }
@@ -131,15 +132,13 @@ impl Connect {
         let mut is_over = false;
         ui.horizontal(|ui| {
             if self.form.way.is_some() {
-                let look = if missing.is_none() { Look::Main } else { Look::Quiet };
-                if button(ui, icon::PLUGS_CONNECTED, "Connect", look).clicked() || enter {
+                let look = if is_ready { Look::Main } else { Look::Quiet };
+                let is_clicked = button(ui, icon::PLUGS_CONNECTED, "Connect", look).clicked();
+                if (is_clicked || enter) && !self.needs_sign_in() {
                     self.start(ui, programs, true);
                 }
                 // Without a token there is nothing to save yet.
-                if missing.is_none()
-                    && !changes
-                    && button(ui, icon::CHECK, "Save", Look::Quiet).clicked()
-                {
+                if is_ready && !changes && button(ui, icon::CHECK, "Save", Look::Quiet).clicked() {
                     self.start(ui, programs, false);
                 }
             }

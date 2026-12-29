@@ -34,6 +34,8 @@ export function cloudPicker({ current, select, byHand, changed, problem }) {
   // The step that the person changes: "project" or "server". Then nothing is selected without a click.
   let changes = null;
   let hasBegun = false;
+  // The account ended during the connection. The selected server stays, and only the sign-in is missing.
+  let isOut = false;
   const searches = { account: null, servers: null };
 
   const stop = (name) => {
@@ -84,10 +86,12 @@ export function cloudPicker({ current, select, byHand, changed, problem }) {
     if (!answer.failed) {
       kept.account = answer;
       const { projects, is_cut } = answer;
+      isOut = false;
       if (project && !is_cut && !projects.some(({ id }) => id === project)) {
         // The project of the last time belongs to another account.
         [project, servers] = ["", null];
         stop("servers");
+        if (current().name) select({ name: "", project, zone: "" });
       }
       if (!project && !changes && projects.length === 1) return take(projects[0].id);
       // The question before the sign-in had no account.
@@ -105,6 +109,13 @@ export function cloudPicker({ current, select, byHand, changed, problem }) {
       stop("servers");
     } else lookIn();
     lookFor(is_new);
+    show();
+  }
+
+  /** The way out of an error. After an end during the connection, the selected server stays. */
+  function signIn() {
+    if (!isOut) return look(true);
+    lookFor(true);
     show();
   }
 
@@ -218,9 +229,12 @@ export function cloudPicker({ current, select, byHand, changed, problem }) {
 
   function draw() {
     const failed = searches.account ? null : [account, servers].find((answer) => answer?.failed);
-    const parts = [done("chosen-provider", "Provider", providerName, account?.name ?? "", account?.name ? ["Use another account", () => look(true)] : null)];
+    // A server of a saved connection is there before anybody asks for the account.
+    const isDone = !failed?.help && !searches.account && (account?.name || !account);
+    const parts = [isDone ? done("chosen-provider", "Provider", providerName, account?.name ?? "", account?.name ? ["Use another account", () => look(true)] : null)
+      : open("Provider", make("b", { textContent: providerName }))];
     if (searches.account) parts.push(waiting("Looking for your projects. If a page opens in your browser, sign in there."));
-    if (failed) parts.push(...problem(failed.failed, failed.help, () => look(true)));
+    if (failed) parts.push(...problem(failed.failed, isOut ? "sign_in" : failed.help, signIn));
     parts.push(projectStep());
     if (project && changes !== "project") parts.push(serverStep());
     if ((!current().name || changes) && !searches.account) {
@@ -253,9 +267,18 @@ export function cloudPicker({ current, select, byHand, changed, problem }) {
       stop("account");
       stop("servers");
     },
+    /** Opens the first step again after an error of the connection. */
+    signOut(failed) {
+      kept.account = null;
+      kept.servers.clear();
+      project = current().project;
+      account = { failed, help: "sign_in" };
+      [isOut, hasBegun, changes] = [true, true, null];
+      show();
+    },
     /** The next step of the person. Empty when all is selected. */
     missing() {
-      if (current().name && !changes) return "";
+      if (current().name && !changes) return !isOut ? "" : searches.account ? "Sign in on the page in your browser." : "Sign in to Google.";
       const help = [account, servers].find((answer) => answer?.failed)?.help;
       if (help?.startsWith("https:")) return "Install Google's program, and then look again.";
       if (help === "sign_in") return "Sign in, and select your project.";

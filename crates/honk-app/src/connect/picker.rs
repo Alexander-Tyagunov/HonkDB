@@ -59,6 +59,8 @@ pub struct Picker {
     /// The part of a name that the person looks for.
     filter: String,
     has_begun: bool,
+    /// The account ended during the connection. The selected server stays, and only the sign-in is missing.
+    is_out: bool,
 }
 
 impl Default for Picker {
@@ -71,6 +73,7 @@ impl Default for Picker {
             changes: None,
             filter: String::new(),
             has_begun: false,
+            is_out: false,
         }
     }
 }
@@ -79,7 +82,11 @@ impl Picker {
     /// The next step of the person. `None` when all is selected.
     pub fn missing(&self, has_server: bool) -> Option<&'static str> {
         if has_server && self.changes.is_none() {
-            return None;
+            return match (self.is_out, self.account.is_running()) {
+                (false, _) => None,
+                (true, false) => Some("Sign in to Google."),
+                (true, true) => Some("Sign in on the page in your browser."),
+            };
         }
         let error = self.account.error.as_ref().or(self.servers.error.as_ref());
         Some(match error.and_then(|error| Help::of(error)) {
@@ -116,6 +123,23 @@ impl Picker {
         } else {
             self.look_in(ui, list);
         }
+    }
+
+    /// Opens the first step again after an error of the connection to the server in `project`.
+    pub fn sign_out(&mut self, ui: &Ui, project: &str, error: String) {
+        Kept::change(ui, |kept| *kept = Kept::default());
+        self.account = Search::default();
+        self.account.error = Some(error);
+        project.clone_into(&mut self.project);
+        (self.is_out, self.has_begun, self.changes) = (true, true, None);
+    }
+
+    fn sign_in(&mut self, ui: &Ui, list: &List) {
+        if !self.is_out {
+            return self.look(ui, list, true);
+        }
+        let provider = self.provider;
+        self.account = Search::start(ui, move |signing| provider.account(signing, true));
     }
 
     /// Asks for the servers of the selected project, and of no other one.
@@ -159,6 +183,7 @@ impl Picker {
             && let Some(account) = &self.account.found
         {
             Kept::change(ui, |kept| kept.account = Some(account.clone()));
+            self.is_out = false;
             let is_gone =
                 !account.is_cut && !account.projects.iter().any(|one| one.id == self.project);
             if is_gone && !self.project.is_empty() {
@@ -200,8 +225,13 @@ impl Picker {
         } else if !self.has_begun {
             self.begin(ui, list);
         }
+        let before = self.project.clone();
         if let Some(server) = self.take(ui, list).filter(|_| !has_server) {
             selected = Some(machine(server));
+        } else if has_server && before != self.project {
+            // The person signed in with an account that does not see the project of the server.
+            let google = Google { project: self.project.clone(), zone: String::new() };
+            selected = Some(Machine { name: String::new(), google });
         }
         let p = palette(ui);
         card_frame(p).inner_margin(12).show(ui, |ui| {
@@ -242,21 +272,26 @@ impl Picker {
         let account = self.account.found.as_ref();
         let detail = account.map_or_else(String::new, |one| one.name.clone());
         let change = account.map(|_| "Use another account");
-        if line(ui, "Provider", self.provider.name(), &detail, change) {
+        let error = self.account.error.clone().or_else(|| self.servers.error.clone());
+        let is_missing = error.as_deref().is_some_and(|error| Help::of(error).is_some());
+        // A server of a saved connection is there before anybody asks for the account.
+        let is_done = account.is_some() || self.account.is_new();
+        if !is_done || is_missing {
+            open_line(ui, "Provider", self.provider.name());
+        } else if line(ui, "Provider", self.provider.name(), &detail, change) {
             self.look(ui, list, true);
         }
         if self.account.is_running() {
             let text = "Looking for your projects. If a page opens in your browser, sign in there.";
             waiting(ui, text);
         }
-        let error = self.account.error.clone().or_else(|| self.servers.error.clone());
         if let Some(error) = error.filter(|_| !self.account.is_running()) {
             problem(ui, &error);
             show_install(ui, &error);
-            if Help::of(&error) == Some(Help::SignIn)
+            if (self.is_out || Help::of(&error) == Some(Help::SignIn))
                 && button(ui, icon::SIGN_IN, "Sign in to Google", Look::Main).clicked()
             {
-                self.look(ui, list, true);
+                self.sign_in(ui, list);
             }
         }
     }

@@ -254,7 +254,7 @@ impl Start {
                     Choice::Connect,
                     icon::CLOUD,
                     "Connect to a cloud database",
-                    "With its host, port and token, and SSH if necessary",
+                    "With your cloud account, SSH, or a token",
                 ),
                 (
                     Choice::Browser,

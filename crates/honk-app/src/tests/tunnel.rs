@@ -143,13 +143,20 @@ fn the_steps() {
     remote.click("Connect");
     remote.wait("Sign in to Google");
     assert!(remote.shop.has("You are not signed in to Google") && !remote.shop.has("gcloud auth"));
+    // Only the sign-in stands out: the step is open again, the server stays, and Connect does nothing.
+    assert!(remote.shop.has("Sign in to Google.") && !remote.shop.has("Ready to connect"));
+    assert!(!remote.shop.has("anna@example.com") && remote.shop.has("Change the database"));
+    let count = words().lines().count();
+    remote.click("Connect");
+    assert!(!remote.shop.has("Connecting") && words().lines().count() == count);
     take(&mut remote, "7-no-account.png");
     remote.click("Sign in to Google");
     while !google.join("account").exists() {
         std::thread::sleep(Duration::from_millis(5));
         remote.shop.ui.run_steps(2);
     }
-    remote.shop.ui.run_steps(30);
+    remote.wait("Ready to connect");
+    assert!(remote.shop.has("anna@example.com"));
     remote.click("Connect");
     remote.wait("Sign in to the server through Google");
     take(&mut remote, "8-connecting.png");

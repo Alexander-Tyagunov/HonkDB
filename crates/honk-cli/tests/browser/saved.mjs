@@ -281,7 +281,17 @@ test("a person selects the project and then the database, and nothing changes be
   await page.click("#edit");
   await page.wait("#chosen");
   assert.ok(await isHidden("token"), "a problem of the account needs no field");
-  assert.equal(words().split("\n").length, before, "the list is there already");
+  // The step of the account is open again, the server stays, and only the sign-in stands out.
+  assert.equal(await page.text("#next"), "Sign in to Google.");
+  assert.ok(await isHidden("chosen-provider"));
+  assert.equal(await page.run(() => [...document.querySelectorAll(".connection button.main")].map((one) => one.id).join()), "sign-in-google");
+  await page.click("#connect");
+  assert.equal(await page.text("#next"), "Sign in to Google.");
+  await shot(page, "7-signed-out");
+  assert.equal(words().split("\n").length, before, "nobody asked again");
+  await page.click("#sign-in-google");
+  await until(async () => (await page.text("#next")) === "Ready to connect", "the sign-in");
+  assert.match(await page.text("#cloud"), /anna@example\.com.*honk-1/s);
   await page.run(() => (document.getElementById("advanced").open = true));
   assert.equal(await page.run(() => document.getElementById("connection-name").value), "honk-1");
   await shot(page, "8-advanced");

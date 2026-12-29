@@ -198,6 +198,10 @@ export function connectionForm({ known, keys, note, access, project, changed }) 
     leave() {
       cloud.leave();
     },
+    /** The account at the cloud ended. */
+    signOut(failed) {
+      if (way === "google" && !byHand) cloud.signOut(failed);
+    },
     /** The wrong field can be there. */
     showAll() {
       advanced.open = true;

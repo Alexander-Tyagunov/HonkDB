@@ -20,6 +20,11 @@ pub fn show_install(ui: &mut Ui, error: &str) {
     }
 }
 
+/// Whether an error goes away with a sign-in.
+pub fn is_signed_out(error: &str) -> bool {
+    Help::of(error) == Some(Help::SignIn)
+}
+
 /// The sign-in again, for a connection whose account ended.
 #[derive(Default)]
 pub struct SignIn {
@@ -60,8 +65,8 @@ impl SignIn {
         }
         let Some(error) = error else { return };
         show_install(ui, error);
-        if Help::of(error) == Some(Help::SignIn)
-            && button(ui, icon::SIGN_IN, "Sign in to Google", Look::Quiet).clicked()
+        if is_signed_out(error)
+            && button(ui, icon::SIGN_IN, "Sign in to Google", Look::Main).clicked()
         {
             let signing = self.signing.clone();
             self.running = Some(Task::start(ui.ctx(), move || google::sign_in(&signing)));

@@ -639,6 +639,7 @@ no machine has such a mark, the form shows all machines that run.
 | The form says | What to do |
 | --- | --- |
 | Google's program `gcloud` is not on this computer | [install it](https://cloud.google.com/sdk/docs/install), and then select **Look again**. Only this way needs it |
+| You are not signed in to Google, or the sign-in ended | select **Sign in to Google**. The selected project and server stay |
 | This account sees no project | use another account, or ask the owner of the project for access |
 | No machine runs in this project | start the server in the Google Cloud console, or select another project |
 | A project is not in the list | the list has the first 1,000. Select **Enter the names by hand** |

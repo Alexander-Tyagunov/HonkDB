@@ -14,7 +14,7 @@ use crate::grid::with_separators;
 use crate::label::{Colored, Label};
 use crate::theme::{fade, icons, medium, palette};
 use crate::ui::{
-    CONTROL, HOVER, caption, end_of_line, focus_ring, icon_button, menu, nav, start_of_line,
+    CONTROL, HOVER, caption, ends_of_line, focus_ring, icon_button, menu, nav, start_of_line,
 };
 
 /// With more lines, the window builds only the ones on the screen. With fewer, a person can go through
@@ -231,7 +231,7 @@ impl Tree {
         } else if database.is_cloud {
             // The computer is the part that a person looks for. The hint has the user too.
             let computer = name.rsplit('@').next().unwrap_or(name);
-            let line = end_of_line(&painter, computer, &font, ink, room.width());
+            let line = ends_of_line(&painter, computer, &font, ink, room.width());
             painter.galley(pos2(left, y - line.size().y / 2.0), line, ink);
         } else {
             painter.text(pos2(left, y), Align2::LEFT_CENTER, name, font, ink);

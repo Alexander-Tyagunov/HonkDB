@@ -379,6 +379,34 @@ pub fn end_of_line(
     }
 }
 
+/// Both ends of a computer's name that is too long for its room: the start says which computer it is, and the longer end
+/// says whose.
+pub fn ends_of_line(
+    painter: &Painter,
+    text: &str,
+    font: &FontId,
+    color: Color32,
+    room: f32,
+) -> Arc<Galley> {
+    let signs: Vec<char> = text.chars().collect();
+    let mut kept = signs.len();
+    loop {
+        let start = kept / 3;
+        let line: String = match kept == signs.len() {
+            true => text.to_owned(),
+            false => {
+                let end = &signs[signs.len() - (kept - start)..];
+                signs[..start].iter().chain(&['…']).chain(end).collect()
+            }
+        };
+        let line = painter.layout_no_wrap(line, font.clone(), color);
+        if line.size().x <= room || kept <= 1 {
+            return line;
+        }
+        kept -= 1;
+    }
+}
+
 /// The name of a view.
 pub fn heading(ui: &mut Ui, text: &str) {
     ui.add(Label::new(crate::theme::title(text, 17.0)).truncate());

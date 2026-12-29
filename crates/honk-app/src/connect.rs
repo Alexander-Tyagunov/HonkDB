@@ -35,7 +35,7 @@ mod tunnel;
 
 use form::{Form, WIDTH, Way};
 use store::{MOVED, Note, Stored};
-use tunnel::SignIn;
+use tunnel::{SignIn, is_signed_out};
 
 #[derive(Default)]
 pub struct Connect {
@@ -175,7 +175,7 @@ impl Connect {
             }
             Some(Ok(Step::Read(secrets))) => self.read(ui, programs, secrets),
             Some(Ok(Step::Locked)) => (self.is_locked, self.has_focus) = (true, false),
-            Some(Err(failed)) => self.failed(failed),
+            Some(Err(failed)) => self.failed(ui, failed),
             None => {}
         }
         match self.sign_in.end() {
@@ -219,7 +219,7 @@ impl Connect {
         }
     }
 
-    fn failed(&mut self, Failed { refused, trying }: Failed) {
+    fn failed(&mut self, ui: &Ui, Failed { refused, trying }: Failed) {
         // The next try from the form must not add a second user.
         if let (Page::Form, Some(trying)) = (&self.page, &trying) {
             self.form.learn(&trying.wanted);
@@ -248,7 +248,16 @@ impl Connect {
                     self.form.is_unknown = true;
                     return;
                 }
-                self.error = Some(plain(refused.text));
+                let error = plain(refused.text);
+                if is_signed_out(&error)
+                    && matches!(self.page, Page::Form)
+                    && self.form.way == Some(Way::Cloud)
+                    && !self.form.by_hand
+                {
+                    let project = self.form.google.project.clone();
+                    return self.form.picker.sign_out(ui, &project, error);
+                }
+                self.error = Some(error);
                 // The same for the other pages.
                 if let (Page::Access(old) | Page::Trust(old, _), Some(new)) =
                     (&mut self.page, trying)
@@ -322,7 +331,8 @@ impl Connect {
                     ui.label("Reading what you saved");
                 } else {
                     // The next frame starts it.
-                    if button(ui, icon::ARROW_CLOCKWISE, "Try again", Look::Main).clicked() {
+                    let look = if self.needs_sign_in() { Look::Quiet } else { Look::Main };
+                    if button(ui, icon::ARROW_CLOCKWISE, "Try again", look).clicked() {
                         self.error = None;
                         ui.ctx().request_repaint();
                     }
@@ -346,6 +356,11 @@ impl Connect {
             });
         });
         answer
+    }
+
+    /// Only the sign-in helps now, so no other button stands out.
+    fn needs_sign_in(&self) -> bool {
+        self.sign_in.is_running() || self.error.as_deref().is_some_and(is_signed_out)
     }
 
     /// The way out of some errors, without a terminal.
