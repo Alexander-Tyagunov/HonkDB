@@ -44,8 +44,10 @@ the app can have the role `write`, and an agent can need less. There are two way
 
 - **With the tools:** the agent uses the address `/mcp` of the server with [its own token](server.md#connect-an-agent). For another computer, this needs
   [TLS](server.md#open-it-to-other-computers).
-- **With commands:** an agent that can run programs uses `honk query saved:NAME QUERY` and `honk describe saved:NAME`. It then has all rights of the saved token,
-  and with the role `write` it can also change data.
+- **With commands:** an agent that can run programs uses `honk describe` and `honk query` with `ssh://HOST`, and `--token-file FILE` with its own token.
+
+Give this token the role `read`. An instruction that is hidden in a record can lead an agent to a change, and only the role stops it. With `'saved:NAME'` in the
+place of `ssh://HOST`, the agent has all rights of your saved token, and with the role `write` it can also change data.
 
 ## Rights
 
