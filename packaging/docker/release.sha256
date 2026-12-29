@@ -1,4 +1,5 @@
-# The programs in the image: our own build of the last release. Change this file after each release.
+# The programs in the image: our own build of the last release. Change this file after each release: the merge starts the
+# workflow "Docker image", which publishes the image.
 # version: 0.4.1
 # commit: e3293df071407a8ef33d81de34f1b87ef18ac74fa86b739382afa2fae6274286
 # time of the commit: 1798566802
