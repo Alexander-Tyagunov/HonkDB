@@ -18,8 +18,8 @@
   <a href="https://github.com/Alexander-Tyagunov/HonkDB/releases/latest"><img src="https://img.shields.io/github/v/release/Alexander-Tyagunov/HonkDB?label=release&color=2f8f5b" alt="The newest release"></a>
   <a href="#state-of-the-project"><img src="https://img.shields.io/badge/state-before%201.0-d98a1f" alt="State: before version 1.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache%202.0-3f70f2" alt="Licence: Apache 2.0"></a>
-  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-1.89%20or%20later-9c6b43" alt="Rust 1.89 or later"></a>
-  <a href="Cargo.toml"><img src="https://img.shields.io/badge/unsafe-forbidden-262b42" alt="Unsafe code is forbidden, except in the memory limit for Windows"></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-1.95%20or%20later-9c6b43" alt="Rust 1.95 or later"></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/unsafe-one%20small%20file-262b42" alt="Unsafe code is forbidden, except in the memory limit for Windows"></a>
 </p>
 
 HonkDB keeps your customers, orders and bills together in one file, and answers questions about them. You can use it
