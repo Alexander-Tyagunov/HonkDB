@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "users": [
+    {
+      "id": "e249b36d02b17e4b23dd2f611ed96d0a",
+      "name": "website",
+      "access": "write",
+      "knowledge": "add",
+      "last_day": null,
+      "keys": [
+        {
+          "sha256": "5e1c2bde08d4a531e8a26b7639c6d265674df1ad13c0d792f5e22d5bc01ced1f",
+          "used": 20816
+        }
+      ]
+    },
+    {
+      "id": "1423c2b18747c968bcf5c5c04397d81a",
+      "name": "ada",
+      "role": "sales",
+      "knowledge": "none",
+      "last_day": null,
+      "keys": [
+        {
+          "sha256": "79f3548e039c4f289fa9db63d9b3ca667c2587940de70dababafe5995039d665",
+          "used": 20816
+        }
+      ]
+    }
+  ],
+  "removed": []
+}

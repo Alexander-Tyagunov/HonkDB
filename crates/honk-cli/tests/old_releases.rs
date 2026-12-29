@@ -17,7 +17,7 @@ use common::{TestDir, directory};
 use serde_json::{Value as Json, json};
 
 /// Each release with files to download. A new release adds its number here.
-const RELEASES: [&str; 1] = ["0.4.0"];
+const RELEASES: [&str; 2] = ["0.4.0", "0.4.1"];
 /// The password in `scripts/old_files.py`.
 const PASSWORD: &str = "only for this test";
 
