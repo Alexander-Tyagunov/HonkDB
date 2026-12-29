@@ -14,6 +14,7 @@ use crate::data::Database;
 use crate::entry::{self, Entry, Screen, absolute, known};
 use crate::known::{Known, List};
 use crate::label::{All, Label};
+use crate::license::License;
 use crate::notes::{NoteForm, Spot};
 use crate::share::{self, Picture};
 use crate::shot;
@@ -58,6 +59,8 @@ pub struct App {
     forgetting: Vec<Option<Task<Result<(), String>>>>,
     /// The start page in the browser.
     start_page: StartPage,
+    /// Until the person agrees, the window shows only this.
+    pub license: Option<License>,
     pub programs: Programs,
 }
 
@@ -128,6 +131,7 @@ impl App {
             opening: None,
             forgetting: Vec::new(),
             start_page: StartPage::default(),
+            license: None,
             programs: Programs::default(),
         };
         if let Some(path) = path {
@@ -233,6 +237,13 @@ impl App {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
+        if let Some(license) = &mut self.license {
+            if license.show(ui) {
+                self.license = None;
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
         self.keep_theme(ui);
         self.open_dropped(ui);
         self.follow(ui);

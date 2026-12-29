@@ -7,7 +7,8 @@
 //! **What it guarantees.** Let `before` be all who can open the key at the start, and `after` the same at the end or
 //! after an error in any step. Then `after` has nobody who is not in `before`, except the person who runs this. *Proof.*
 //! The first step gives a right only to the person. The second one makes the rights of the folder the own ones of the
-//! file, with no change of them. The third one only removes a right. A key without the entry for the owner stays as it is.
+//! file, with no change of them. The third one removes the entry of the owner, who had everything through it, so the owner
+//! does not get more. A key without the entry stays as it is, and also a key whose owner has less, see [`gives_owner_all`].
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -28,7 +29,7 @@ fn repair(key: &Path, saved: &Path, run: Run<'_>) -> Option<()> {
     icacls(&["/save", saved.to_str()?])?;
     let rights: Vec<_> = std::fs::read(saved).ok()?.into_iter().filter(|byte| *byte != 0).collect();
     let rights = String::from_utf8_lossy(&rights);
-    if ![";OW)", ";S-1-3-4)"].iter().any(|end| rights.contains(end)) {
+    if !gives_owner_all(&rights) {
         return None;
     }
     let name = run("whoami.exe", &["/user", "/fo", "csv", "/nh"].map(Into::into))?;
@@ -37,6 +38,15 @@ fn repair(key: &Path, saved: &Path, run: Run<'_>) -> Option<()> {
     icacls(&["/inheritance:d"])?;
     icacls(&["/remove", OWNER])?;
     Some(())
+}
+
+/// Whether the owner has everything by an entry of its own, as in `(A;ID;FA;;;OW)`, and no entry says less. The owner of a
+/// file can always change its rights when no entry is for the owner. So the removal of a smaller right would give more.
+fn gives_owner_all(rights: &str) -> bool {
+    let entries = rights.split(['(', ')']).map(|entry| entry.split(';').collect::<Vec<_>>());
+    let mut own = entries.filter(|parts| matches!(parts.get(5), Some(&("OW" | "S-1-3-4"))));
+    let is_all = |parts: Vec<&str>| parts.len() == 6 && parts[0] == "A" && parts[2] == "FA";
+    own.next().is_some_and(is_all) && own.all(is_all)
 }
 
 /// The number of the person. The name comes before it.
@@ -116,6 +126,10 @@ mod tests {
         // Nothing is removed before the person has the own right.
         for fails in 1..=4 {
             assert_eq!(steps(google, fails).1.len(), fails);
+        }
+        // A smaller right of the owner stays, because without it the owner has more.
+        for less in ["(A;;FR;;;OW)", "(D;;FA;;;OW)", "(A;;FA;;;OW)(D;;WD;;;OW)"] {
+            assert_eq!(steps(&format!("D:AI(A;ID;FA;;;SY){less}"), 0).1.len(), 1, "{less}");
         }
         // Another key stays as it is.
         let usual = "D:AI(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;FA;;;S-1-5-21-1-2-3-1001)";

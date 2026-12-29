@@ -2,6 +2,7 @@
 *
 !Cargo.toml
 !Cargo.lock
+!AGREEMENT.txt
 !LICENSE
 !crates
 !docs/agent/docs.json

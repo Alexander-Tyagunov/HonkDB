@@ -44,6 +44,7 @@ mod knowledge;
 mod labels;
 mod language;
 mod large;
+mod license;
 #[cfg(unix)]
 mod live;
 #[cfg(unix)]

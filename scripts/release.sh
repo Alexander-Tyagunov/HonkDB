@@ -33,7 +33,7 @@ pack() {
     shift
     folder=$out/$name
     mkdir -p "$folder"
-    cp "$@" LICENSE README.md CHANGELOG.md SECURITY.md "$out/THIRD-PARTY.txt" "$folder"
+    cp "$@" AGREEMENT.txt LICENSE README.md CHANGELOG.md SECURITY.md "$out/THIRD-PARTY.txt" "$folder"
     # No name of the person who builds, one time and one order for all files. The two kinds of tar have other
     # options for this. Not "tar | gzip", because "sh" does not see an error of the first program.
     time=$(git log -1 --format=%ct "$commit")
@@ -61,7 +61,7 @@ dmg() {
     mkdir -p "$contents/MacOS" "$contents/Resources"
     cp "$1" "$contents/MacOS/honk"
     cp "$2" "$contents/MacOS/HonkDB"
-    cp assets/mascot/HonkDB.icns LICENSE "$out/THIRD-PARTY.txt" "$contents/Resources"
+    cp assets/mascot/HonkDB.icns AGREEMENT.txt LICENSE "$out/THIRD-PARTY.txt" "$contents/Resources"
     # Two builds can have one version, so the number of commits is the number of the build. "About" shows both.
     sed -e "s/@VERSION@/$version/" -e "s/@BUILD@/$(git rev-list --count "$commit")/" packaging/macos/Info.plist \
         >"$contents/Info.plist"
@@ -112,7 +112,7 @@ windows() {
     name=honkdb-$version-windows-x86_64
     folder=$out/$name
     mkdir "$folder"
-    cp "target/publish/$target/release/honk.exe" LICENSE README.md CHANGELOG.md SECURITY.md "$out/THIRD-PARTY.txt" "$folder"
+    cp "target/publish/$target/release/honk.exe" AGREEMENT.txt LICENSE README.md CHANGELOG.md SECURITY.md "$out/THIRD-PARTY.txt" "$folder"
     cp "target/publish/$target/release/honk-app.exe" "$folder/HonkDB.exe"
     for file in honk.exe HonkDB.exe; do
         if grep -qaF "$home/" "$folder/$file"; then
@@ -126,13 +126,15 @@ windows() {
     time=$(git log -1 --format=%ct "$commit")
     icon=$out/HonkDB.ico
     cp assets/mascot/HonkDB.ico "$icon"
+    # The page of the installer has both texts.
+    { cat AGREEMENT.txt && printf '\n\n' && cat LICENSE; } >"$out/agreement"
     touch -d "@$time" "$icon" "$folder"/* "$folder"
     SOURCE_DATE_EPOCH=$time makensis -V2 -WX -NOCONFIG "-DVERSION=$version" "-DFILES=$PWD/$folder" \
-        "-DICON=$PWD/$icon" "-DOUT=$PWD/$out/$name-setup.exe" packaging/windows/honkdb.nsi
+        "-DICON=$PWD/$icon" "-DAGREEMENT=$PWD/$out/agreement" "-DOUT=$PWD/$out/$name-setup.exe" packaging/windows/honkdb.nsi
     (cd "$out" && find "$name" | LC_ALL=C sort | TZ=UTC zip -X -q "$name.zip" -@)
     # For the record of the build.
     (cd "$folder" && shasum -a 256 HonkDB.exe honk.exe) >"$out/windows-programs"
-    rm -r "${out:?}/$name" "$icon"
+    rm -r "${out:?}/$name" "$icon" "$out/agreement"
 }
 
 linux() {

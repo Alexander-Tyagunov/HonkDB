@@ -66,6 +66,9 @@ For a database on another computer, the app starts the `ssh` of your system, see
 - The list has only the paths of the files, and the address, the port and the certificate of the other computers. It has no password and no
   token. It is in `~/Library/Application Support/HonkDB` on a Mac, in `~/.config/HonkDB` on Linux, and in `%APPDATA%\HonkDB` on Windows.
 
+**The first start shows the user agreement and the license,** and the app opens nothing before you select **I agree**. HonkDB comes as is, and you use it at
+your own risk. The answer is in `agreement.txt` next to the list, so the app asks one time. On Windows, the installer asks this.
+
 **One program at a time can open a database.** Close the file in the app before you start `honk serve` with it, and
 stop the server before you open the file in the app. When the file is in use, the app says so and changes nothing.
 
@@ -115,7 +118,8 @@ imitates Windows, with the SSH program of Microsoft. The command of 0.4.0 passed
 Get-FileHash honkdb-VERSION-windows-x86_64-setup.exe
 ```
 
-2. Start the file. Windows can warn you, because it has no signature of its author. Continue only when the checksum is right.
+2. Start the file. Windows can warn you, because it has no signature of its author. Continue only when the checksum is right. The installer shows the user
+   agreement and the license, and goes on only when you agree.
 3. Open **HonkDB** in the start menu.
 
 The installer is only for you, and needs no administrator. The programs are in `%LOCALAPPDATA%\Programs\HonkDB`, and nowhere else. To use the command in

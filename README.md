@@ -273,4 +273,5 @@ cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings
 
 ## Licence
 
-[Apache 2.0](LICENSE)
+[Apache 2.0](LICENSE). The desktop app also has a [user agreement](AGREEMENT.txt): you use HonkDB at your own risk. The installer for Windows and the first start of the
+app show it.
