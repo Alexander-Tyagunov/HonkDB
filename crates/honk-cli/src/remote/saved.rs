@@ -124,14 +124,11 @@ impl WayThere {
             };
             match error.downcast_ref::<Unknown>() {
                 Some(Unknown::Computer { fingerprint, .. }) => {
-                    // Google proves who has the other end of its tunnel.
-                    if !self.place.proves_computer() {
-                        trust(
-                            "This is the first SSH connection to this computer. Compare its fingerprint with the one of \
-                             your server",
-                            fingerprint,
-                        )?;
-                    }
+                    trust(
+                        "This is the first SSH connection to this computer. Compare its fingerprint with the one of \
+                         your server",
+                        fingerprint,
+                    )?;
                     self.trusted = Some(fingerprint.clone());
                 }
                 Some(Unknown::Server { fingerprint, is_changed }) => {
@@ -185,6 +182,8 @@ pub fn to(place: Place, trusted: Option<String>) -> Result<To> {
         key: key.map(Into::into),
         proxy,
         alias: place.alias(),
+        // Google proves who has the other end of its tunnel.
+        takes_new: place.proves_computer(),
         settings,
         known: place.proof().map(str::to_owned),
         trusted,

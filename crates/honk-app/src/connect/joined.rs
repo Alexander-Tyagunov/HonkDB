@@ -4,9 +4,10 @@ use eframe::egui::{Key, RichText, ScrollArea, TextEdit, Ui};
 use egui_phosphor::regular as icon;
 use zeroize::Zeroizing;
 
-use super::form::{WIDTH, forget};
+use super::fields::forget;
+use super::form::WIDTH;
 use super::{Answer, Connect, Step};
-use crate::cloud::{Cloud, Connecting, Place, Secrets, shown};
+use crate::cloud::{Cloud, Connecting, Place, Secrets, Wanted, shown};
 use crate::ring::{LONGEST_PASSWORD, Opened, empty_password};
 use crate::task::{Task, finished};
 use crate::theme::palette;
@@ -42,7 +43,7 @@ impl Connect {
                     }
                 });
                 ui.add_space(10.0);
-                ui.label(RichText::new("Or another one, with a token").color(muted));
+                ui.label(RichText::new("Or another one").color(muted));
                 ui.add_space(4.0);
             }
             Err(error) => {
@@ -66,7 +67,7 @@ impl Connect {
         }
         let mut answer = None;
         card(ui, |ui| {
-            ui.set_max_width(WIDTH + 40.0);
+            ui.set_width(WIDTH);
             let is_connecting = self.opening.is_some();
             heading(ui, if self.is_locked { "Open your key ring" } else { "Connect" });
             ui.label(RichText::new(shown(&place.shown())).color(palette(ui).muted));
@@ -115,7 +116,7 @@ impl Connect {
         let input = TextEdit::singleline(&mut **self.password.get_or_insert_with(empty_password))
             .password(true)
             .char_limit(LONGEST_PASSWORD)
-            .desired_width(WIDTH);
+            .desired_width(WIDTH - 16.0);
         let field = ui.add(input).labelled_by(label.id);
         forget(ui, &field);
         if !self.has_focus {
@@ -145,7 +146,8 @@ impl Connect {
                 Opened::Token(token) => Secrets { token, ssh: Zeroizing::default() },
                 Opened::Locked => return Ok(Step::Locked),
             };
-            let cloud = Cloud::open(&ctx, &programs.honk, place, &secrets, None, &connecting)?;
+            let mut wanted = Wanted { place, secrets, trust: None, makes: None };
+            let cloud = Cloud::open(&ctx, &programs.honk, &mut wanted, &connecting)?;
             Ok(Step::Open(Box::new(cloud), None))
         }));
     }

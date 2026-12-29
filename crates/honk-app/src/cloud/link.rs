@@ -20,6 +20,7 @@ use zeroize::Zeroizing;
 
 use crate::connections::errors::Errors;
 use crate::connections::place::is_token;
+use crate::connections::steps::{Step, Steps};
 use crate::connections::text::sentence;
 use crate::connections::{Place, Secrets, hex, program, shown};
 
@@ -121,11 +122,28 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// A program that connects. A person can stop it.
 #[derive(Clone, Default)]
-pub struct Connecting(Arc<Mutex<Option<Child>>>);
+pub struct Connecting {
+    child: Arc<Mutex<Option<Child>>>,
+    is_stopped: Arc<AtomicBool>,
+    pub steps: Steps,
+}
 
 impl Connecting {
+    /// The person can stop it before the program starts, while Google still works.
+    fn begin(&self, child: Child) -> Result<(), Refused> {
+        let mut slot = lock(&self.child);
+        if self.is_stopped.load(Ordering::SeqCst) {
+            end(child);
+            return Err(STOPPED.into());
+        }
+        *slot = Some(child);
+        Ok(())
+    }
+
     pub fn stop(&self) {
-        if let Some(mut child) = lock(&self.0).take() {
+        let mut slot = lock(&self.child);
+        self.is_stopped.store(true, Ordering::SeqCst);
+        if let Some(mut child) = slot.take() {
             // Its helper sees the end, and then ends `ssh` and removes the private folder.
             let _ = child.kill();
             let _ = child.wait();
@@ -148,55 +166,44 @@ fn spawn(mut command: Command, honk: &Path) -> Result<Parts, Refused> {
     Ok((child, input, output, Errors::read(errors)))
 }
 
-/// Has the server at the other end of `ssh` add a user to its database, and returns the token. The person said yes to
-/// this before.
-pub fn add_user(
-    honk: &Path,
-    place: &Place,
-    secrets: &Secrets,
-    trust: Option<&str>,
-    name: &str,
-    connecting: &Connecting,
-) -> Result<Zeroizing<String>, Refused> {
-    let command = program::app_link(honk, place, trust, Some(name))?;
-    let (child, input, output, errors) = spawn(command, honk)?;
-    *lock(&connecting.0) = Some(child);
-    let none = Secrets { token: Zeroizing::default(), ssh: secrets.ssh.clone() };
-    let result = greet(input, output, &none);
-    let child = lock(&connecting.0).take().ok_or("You stopped the connection.")?;
-    let result = result.map_err(|refused| match refused.unknown {
-        Some(_) => refused,
-        None => errors.add_to(refused.text).into(),
-    });
-    end(child);
-    match result?.2 {
-        Some(token) if is_token(&token) => Ok(token.into()),
-        _ => Err("The server gave no token.".into()),
-    }
+/// What a connection needs.
+#[derive(Clone)]
+pub struct Wanted {
+    pub place: Place,
+    pub secrets: Secrets,
+    /// The key of a new computer that the person accepted.
+    pub trust: Option<String>,
+    /// The server first adds a user with this name, and gives its token. The person said yes to this before.
+    pub makes: Option<String>,
 }
 
 impl Link {
-    /// Connects. `honk` has a full path.
+    /// Connects. `honk` has a full path. A new token goes into `wanted` at once, also when the connection then does not
+    /// come: the next try must not add a second user.
     pub fn start(
         ctx: &Context,
         honk: &Path,
-        place: &Place,
-        secrets: &Secrets,
-        trust: Option<&str>,
+        wanted: &mut Wanted,
         connecting: &Connecting,
     ) -> Result<(Self, Option<String>), Refused> {
-        if secrets.token.is_empty() {
+        if wanted.secrets.token.is_empty() != wanted.makes.is_some() {
             return Err("This is not a token of honk serve.".into());
         }
-        let command = program::app_link(honk, place, trust, None)?;
+        let (trust, makes) = (wanted.trust.as_deref(), wanted.makes.as_deref());
+        let command = program::app_link(honk, &wanted.place, trust, makes)?;
         let (child, input, output, errors) = spawn(command, honk)?;
-        *lock(&connecting.0) = Some(child);
-        let result = greet(input, output, secrets).map_err(|refused| match refused.unknown {
+        connecting.begin(child)?;
+        connecting.steps.go();
+        let greeted = greet(input, output, wanted, &|step| {
+            connecting.steps.done(step);
+            ctx.request_repaint();
+        });
+        let result = greeted.map_err(|refused| match refused.unknown {
             // The question says it all.
             Some(_) => refused,
             None => errors.add_to(refused.text).into(),
         });
-        let child = lock(&connecting.0).take().ok_or("You stopped the connection.")?;
+        let child = lock(&connecting.child).take().ok_or("You stopped the connection.")?;
         let (input, mut output, proof) = match result {
             Ok(parts) => parts,
             Err(error) => {
@@ -299,11 +306,16 @@ impl Link {
 
 const STOPPED: &str = "You stopped this work.";
 
-/// The last part is the SHA-256 of the certificate of the server, or the token of [`add_user`].
+/// The last part is the SHA-256 of the certificate of the server.
 type Ready = (ChildStdin, BufReader<ChildStdout>, Option<String>);
 
-/// The first frames, until the program is connected and knows the token.
-fn greet(mut input: ChildStdin, output: ChildStdout, secrets: &Secrets) -> Result<Ready, Refused> {
+/// The first frames, until the program is connected and knows the token. `done` gets each part that is over.
+fn greet(
+    mut input: ChildStdin,
+    output: ChildStdout,
+    wanted: &mut Wanted,
+    done: &dyn Fn(Step),
+) -> Result<Ready, Refused> {
     let mut output = BufReader::new(output);
     let version = env!("CARGO_PKG_VERSION");
     let mut is_known = false;
@@ -321,13 +333,13 @@ fn greet(mut input: ChildStdin, output: ChildStdout, secrets: &Secrets) -> Resul
         }
         if head["version"] == version {
             is_known = true;
-            let token = &secrets.token;
+            let token = &wanted.secrets.token;
             // The characters of a token need no escape. No error here shows it.
             if !token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
                 return Err("This is not a token of honk serve.".into());
             }
             // The text has its full size from the start, because one that grows leaves copies.
-            let secret = hex(secrets.ssh.as_bytes());
+            let secret = hex(wanted.secrets.ssh.as_bytes());
             let mut line = Zeroizing::new(String::with_capacity(token.len() + secret.len() + 32));
             for part in ["{\"token\":\"", token, "\",\"secret\":\"", &secret, "\"}\n"] {
                 line.push_str(part);
@@ -340,8 +352,15 @@ fn greet(mut input: ChildStdin, output: ChildStdout, secrets: &Secrets) -> Resul
                  HonkDB again."
             )
             .into());
-        } else if let (true, Some(token)) = (secrets.token.is_empty(), head["token"].as_str()) {
-            return Ok((input, output, Some(token.to_owned())));
+        } else if let (Some(_), Some(token)) = (&wanted.makes, head["token"].as_str()) {
+            if !is_token(token) {
+                return Err("The server gave no token.".into());
+            }
+            wanted.secrets.token = Zeroizing::new(token.to_owned());
+            wanted.makes = None;
+            done(Step::User);
+        } else if let Ok(step) = Step::deserialize(&head["done"]) {
+            done(step);
         } else if head["ready"].is_object() {
             return Ok((input, output, head["known"].as_str().map(str::to_owned)));
         } else {

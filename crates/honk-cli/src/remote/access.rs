@@ -9,14 +9,14 @@ use std::io::{self, Read, Write};
 use std::process::{Command, Stdio};
 use std::thread;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use honk_connections::access::{is_user, words};
 use honk_connections::fields::token_in;
 use zeroize::Zeroizing;
 
 use super::asks::{self, Asks};
 use super::options::{ASKS, FIXED};
-use super::reach::{To, asked};
+use super::reach::{Reached, To, asked, reach};
 use super::tunnel::find_ssh;
 
 const MOST: u64 = 64 << 10;
@@ -46,6 +46,30 @@ pub fn add_user(to: &To, secret: &Zeroizing<String>, name: &str) -> Result<Zeroi
     }
     let token = token_in(&answer.output).filter(|token| token.starts_with("hnk_"));
     token.context("the server gave no token")
+}
+
+/// Connects, and has the server add a user at the same time. `made` gets the token as soon as it is there, also when
+/// the connection then does not come: the server has the user now. `is_there` runs after the way is there.
+///
+/// Both need one `ssh` each, and none needs the answer of the other one. So this takes the time of the longer one, and
+/// not the sum.
+pub fn reach_with_user(
+    to: &To,
+    secret: &Zeroizing<String>,
+    name: &str,
+    is_there: &(impl Fn() -> Result<()> + Sync),
+    made: impl FnOnce(Zeroizing<String>) -> Result<()>,
+) -> Result<Reached> {
+    thread::scope(|scope| {
+        let own = secret.clone();
+        let reached = scope.spawn(move || {
+            let reached = reach(to, own)?;
+            is_there()?;
+            anyhow::Ok(reached)
+        });
+        made(add_user(to, secret, name)?)?;
+        reached.join().map_err(|_| anyhow!("the connection stopped"))?
+    })
 }
 
 struct Answer {

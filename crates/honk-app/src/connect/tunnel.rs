@@ -1,13 +1,14 @@
-//! The fields for the tunnel of Google Cloud, for a server without a public address, and the way to fill them from the
-//! account of the person. Each other server needs none of this.
+//! The machines of a person in Google Cloud, for a server without a public address. Each other server needs none of this.
 
-use eframe::egui::{OpenUrl, RichText, ScrollArea, Ui};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+
+use eframe::egui::{Id, Label, OpenUrl, RichText, ScrollArea, Ui};
 use egui_phosphor::regular as icon;
 
 use crate::connections::google::{self, Google, Help, INSTALL, Machine, Machines, Signing};
 use crate::task::{Task, finished};
 use crate::theme::palette;
-use crate::ui::{Look, button, problem};
+use crate::ui::{Look, button, card_frame, choice, problem, sign, waiting};
 
 /// Where the names are in the console of Google Cloud.
 pub const WHERE: &str = "In the Google Cloud console, Compute Engine > VM instances shows the name and the zone of the \
@@ -17,9 +18,13 @@ pub const WHERE: &str = "In the Google Cloud console, Compute Engine > VM instan
 #[derive(Default)]
 pub struct Picker {
     listing: Option<Task<Result<Machines, String>>>,
+    /// What the search has so far. It ends when this goes away.
+    part: Arc<Mutex<Option<Machines>>>,
     found: Option<Machines>,
     error: Option<String>,
     signing: Signing,
+    /// The person wants another machine than the selected one.
+    is_open: bool,
 }
 
 impl Drop for Picker {
@@ -29,83 +34,148 @@ impl Drop for Picker {
     }
 }
 
+/// The last list, for the next form. Google's program needs seconds for it.
+fn kept() -> Id {
+    Id::unique("the machines of Google")
+}
+
 impl Picker {
     /// Whether the machines of the account are there, so that the person can select one.
     pub fn has_list(&self) -> bool {
-        self.found.as_ref().is_some_and(|found| !found.all.is_empty())
+        let part = self.part.lock().unwrap_or_else(PoisonError::into_inner);
+        self.found.as_ref().or(part.as_ref()).is_some_and(|found| !found.all.is_empty())
+    }
+
+    /// Whether the person only has to wait.
+    pub fn is_looking(&self) -> bool {
+        self.listing.is_some()
+    }
+
+    /// Asks Google for the machines. With `is_new`, the person first signs in with another account.
+    pub fn look(&mut self, ui: &Ui, is_new: bool) {
+        (self.found, self.error, self.part) = (None, None, Arc::default());
+        let (ctx, signing) = (ui.ctx().clone(), self.signing.clone());
+        let part = Arc::downgrade(&self.part);
+        let tell = move |found: &Machines| {
+            let part = Weak::upgrade(&part);
+            if let Some(part) = &part {
+                *part.lock().unwrap_or_else(PoisonError::into_inner) = Some(found.clone());
+                ctx.request_repaint();
+            }
+            part.is_some()
+        };
+        let work = move || google::machines(&signing, is_new, &tell);
+        self.listing = Some(Task::start(ui.ctx(), work));
     }
 
     /// Returns the machine that the person selects. The only one is selected at once. `current` is the one of the form.
-    pub fn show(&mut self, ui: &mut Ui, current: &Machine) -> Option<Machine> {
+    pub fn show(&mut self, ui: &mut Ui, current: &Machine, by_hand: &mut bool) -> Option<Machine> {
         let mut selected = None;
-        let mut is_first = false;
         match finished(&mut self.listing) {
             Some(Ok(found)) => {
-                if let [only] = &*found.all {
+                if let ([only], "") = (&*found.all, current.name.as_str()) {
                     selected = Some(only.clone());
                 }
-                is_first = true;
+                ui.data_mut(|data| data.insert_temp(kept(), found.clone()));
                 self.found = Some(found);
             }
             Some(Err(error)) => self.error = Some(google::plain(error)),
             None => {}
         }
-        let muted = palette(ui).muted;
-        if self.listing.is_some() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Looking for your machines. If Google opens a page in your browser, sign in there");
-            });
-            return None;
+        let chosen = selected.as_ref().unwrap_or(current).clone();
+        if !chosen.name.is_empty() && !self.is_open {
+            self.show_chosen(ui, &chosen);
+            return selected;
+        }
+        if self.listing.is_none() && self.found.is_none() && self.error.is_none() {
+            // The list from before is there at once, and a button looks again.
+            self.found = ui.data(|data| data.get_temp(kept()));
+            if self.found.is_none() {
+                self.look(ui, false);
+            }
+        }
+        let is_looking = self.listing.is_some();
+        if is_looking {
+            waiting(
+                ui,
+                "Looking for your servers. If Google opens a page in your browser, sign in there.",
+            );
         }
         if let Some(error) = &self.error {
             problem(ui, error);
             show_install(ui, error);
         }
-        let mut is_new = false;
-        if let Some(found) = &self.found {
-            ui.label(RichText::new(format!("Signed in as {}", found.account)).color(muted));
-            if found.all.is_empty() {
+        let part = self.part.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if let Some(found) = self.found.as_ref().or(part.as_ref()) {
+            if found.all.is_empty() && !is_looking {
                 ui.label("This account has no machine that runs.");
-            }
-            if found.all.len() > 1 {
+            } else if !found.all.is_empty() {
                 ui.label("Select your server:");
             }
-            let chosen = selected.as_ref().unwrap_or(current).clone();
-            let list = ScrollArea::vertical().id_salt("machines").max_height(130.0);
-            let list = list.show(ui, |ui| {
+            let list = ScrollArea::vertical().id_salt("machines").max_height(190.0);
+            list.show(ui, |ui| {
                 for machine in &found.all {
-                    ui.horizontal(|ui| {
-                        if ui.radio(*machine == chosen, &machine.name).clicked() {
-                            selected = Some(machine.clone());
-                        }
-                        let Google { project, zone } = &machine.google;
-                        ui.label(RichText::new(format!("{zone}, {project}")).color(muted));
-                    });
+                    let Google { project, zone } = &machine.google;
+                    let place = format!("{zone}, {project}");
+                    if choice(ui, icon::CLOUD, &machine.name, &place, *machine == chosen).clicked()
+                    {
+                        selected = Some(machine.clone());
+                    }
                 }
             });
-            if is_first {
-                // In a small window, the list can be under the edge.
-                ui.scroll_to_rect(list.inner_rect, None);
-            }
-            is_new = true;
-        } else if !current.name.is_empty() {
-            let Machine { name, google: Google { project, zone } } = current;
-            ui.label(format!("Your server: {name}"));
-            ui.label(RichText::new(format!("{zone}, {project}")).color(muted));
+            signed_in(ui, &found.account);
         }
-        let name = if is_new {
-            "Use another account"
-        } else {
-            "Sign in with Google and select your server"
-        };
-        if button(ui, icon::SIGN_IN, name, Look::Quiet).clicked() {
-            (self.found, self.error) = (None, None);
-            let signing = self.signing.clone();
-            self.listing = Some(Task::start(ui.ctx(), move || google::machines(&signing, is_new)));
+        if !is_looking {
+            let mut look = None;
+            ui.horizontal_wrapped(|ui| {
+                if button(ui, icon::ARROW_CLOCKWISE, "Look again", Look::Quiet).clicked() {
+                    look = Some(false);
+                }
+                if button(ui, icon::SIGN_IN, "Use another account", Look::Quiet).clicked() {
+                    look = Some(true);
+                }
+            });
+            if let Some(is_new) = look {
+                self.look(ui, is_new);
+            }
+        }
+        if button(ui, icon::PENCIL_SIMPLE, "Enter the names by hand", Look::Ghost).clicked() {
+            *by_hand = true;
+        }
+        if selected.is_some() {
+            self.is_open = false;
         }
         selected
     }
+
+    /// Nothing is left to do here, and it looks like that.
+    fn show_chosen(&mut self, ui: &mut Ui, Machine { name, google }: &Machine) {
+        let p = palette(ui);
+        let frame = card_frame(p).inner_margin(12);
+        frame.show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_top(|ui| {
+                sign(ui, icon::CHECK_CIRCLE, 20.0, p.live);
+                ui.vertical(|ui| {
+                    ui.add(Label::new(RichText::new(name).size(15.0).strong()).wrap());
+                    let Google { project, zone } = google;
+                    let place = RichText::new(format!("{zone}, {project}")).color(p.muted);
+                    ui.add(Label::new(place).wrap());
+                    if let Some(found) = &self.found {
+                        signed_in(ui, &found.account);
+                    }
+                    if button(ui, "", "Change the server", Look::Quiet).clicked() {
+                        self.is_open = true;
+                    }
+                });
+            });
+        });
+    }
+}
+
+fn signed_in(ui: &mut Ui, account: &str) {
+    let text = RichText::new(format!("Signed in as {account}")).color(palette(ui).muted);
+    ui.add(Label::new(text).wrap());
 }
 
 /// The link to Google's installers, when an error is about them.
@@ -152,10 +222,7 @@ impl SignIn {
     /// The way out of an error of the tunnel, without a terminal.
     pub fn show(&mut self, ui: &mut Ui, error: Option<&str>) {
         if self.is_running() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Sign in on the page in your browser");
-            });
+            waiting(ui, "Sign in on the page in your browser");
             return;
         }
         let Some(error) = error else { return };

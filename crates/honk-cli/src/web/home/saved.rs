@@ -11,10 +11,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Error;
+use honk_connections::access::{DAYS, user};
 use honk_connections::fields::{Fields, token_in};
 use honk_connections::keys;
 use honk_connections::known::Key;
 use honk_connections::label::Label;
+use honk_connections::steps::Steps;
 use honk_connections::text::shown;
 use honk_connections::{Known, List, Place, Proxy, Secrets, Vault};
 use serde::Deserialize;
@@ -42,6 +44,8 @@ pub struct Saved {
     /// The tokens that the page made on a server, until the first good connection. The key is the name of the
     /// connection.
     pub made: Mutex<HashMap<String, Zeroizing<String>>>,
+    /// The connections on their way, with the names that the page gave them.
+    pub running: Mutex<HashMap<String, (Place, Steps)>>,
 }
 
 /// A database that must open. When nobody waits for the answer any more, its process ends.
@@ -55,6 +59,8 @@ pub struct Wish {
     pub trust: Option<String>,
     /// The server must first add a user with this name. The person agreed to it.
     pub makes: Option<String>,
+    /// What the page shows on the way.
+    pub steps: Steps,
     pub answer: oneshot::Sender<Result<Begun, Refusal>>,
 }
 
@@ -266,7 +272,11 @@ impl Home {
             one["id"] = id.into();
             one
         });
-        Ok(Reply::json(&json!({ "saved": all.collect::<Vec<_>>(), "keys": found, "note": note })))
+        Ok(Reply::json(&json!({
+            "saved": all.collect::<Vec<_>>(), "keys": found, "note": note,
+            // The page shows the name of the new user before the person selects Connect.
+            "access": { "user": user(), "days": DAYS },
+        })))
     }
 
     /// The fields of one connection. It says only that there is a token.
@@ -302,8 +312,11 @@ impl Home {
             /// The saved token ended, so the server must make a new one.
             #[serde(default)]
             renews: bool,
+            /// The name of this try, for the questions about its steps.
+            #[serde(default)]
+            run: String,
         }
-        let Args { id, draft, trust, proof: accepted, access, renews } = parse(body)?;
+        let Args { id, draft, trust, proof: accepted, access, renews, run } = parse(body)?;
         if let (Some(id), None) = (&id, &draft)
             && let Some(at) = self.running(id)
         {
@@ -334,7 +347,9 @@ impl Home {
         if let Some(secrets) = ready.secrets.as_mut().filter(|_| renews) {
             secrets.token = Zeroizing::default();
         }
-        let makes = match self.prepare(&mut ready, access).await? {
+        let steps = Steps::default();
+        let _running = self.runs(run, &ready.known, &steps);
+        let makes = match self.prepare(&mut ready, access, &steps).await? {
             Prepared::Ready(makes) => makes,
             Prepared::Asks(answer) => return Ok(answer),
         };
@@ -349,6 +364,7 @@ impl Home {
             secrets: ready.secrets.clone(),
             trust,
             makes,
+            steps,
             answer,
         };
         let sent = self.own()?.wishes.send(wish).await;

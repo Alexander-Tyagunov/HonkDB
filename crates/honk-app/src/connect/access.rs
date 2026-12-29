@@ -1,11 +1,11 @@
 //! A token for the owner of a server, who can sign in there with SSH: the app has the server add a user to its database,
 //! see [`crate::connections::access`]. So nobody needs a terminal.
 
-use eframe::egui::{RichText, ScrollArea, Ui};
+use eframe::egui::{Label, RichText, ScrollArea, Ui};
 use egui_phosphor::regular as icon;
 
 use super::form::WIDTH;
-use super::{Answer, Connect, Page, Trying};
+use super::{Answer, Connect, Trying};
 use crate::cloud::shown;
 use crate::connections::access::{DAYS, GOOGLE_KEY};
 use crate::theme::palette;
@@ -22,26 +22,17 @@ impl Connect {
     ) -> Option<Answer> {
         let mut answer = None;
         card(ui, |ui| {
-            ui.set_max_width(WIDTH + 40.0);
-            heading(ui, "Connect to your server");
-            ui.label(RichText::new(shown(&trying.place.shown())).color(palette(ui).muted));
+            ui.set_width(WIDTH);
+            heading(ui, "Get a new access");
+            ui.label(RichText::new(shown(&trying.wanted.place.shown())).color(palette(ui).muted));
             ui.add_space(8.0);
-            show_changes(ui, trying);
+            show_changes(ui, trying.machine.is_some(), trying.wanted.makes.as_deref());
             self.show_error(ui);
             self.show_help(ui);
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if self.opening.is_some() {
-                    ui.spinner();
-                    ui.label("Connecting. The first time can take a minute");
-                } else {
-                    if button(ui, icon::PLUGS_CONNECTED, "Connect", Look::Main).clicked() {
-                        self.connect(ui, programs, trying.clone());
-                    }
-                    if button(ui, icon::PENCIL_SIMPLE, "Back to the form", Look::Quiet).clicked() {
-                        self.form = trying.form(self.form.label.clone());
-                        self.page = Page::Form;
-                    }
+                if button(ui, icon::PLUGS_CONNECTED, "Connect", Look::Main).clicked() {
+                    self.connect(ui, programs, trying.clone());
                 }
                 if button(ui, "", "Cancel", Look::Ghost).clicked() {
                     self.stop();
@@ -63,25 +54,17 @@ impl Connect {
     }
 }
 
-/// What the next click changes outside of this computer.
-fn show_changes(ui: &mut Ui, trying: &Trying) {
-    let mut all = Vec::new();
-    if trying.machine.is_some() {
-        all.push(GOOGLE_KEY.to_owned());
-    }
-    if let Some(user) = &trying.makes {
-        all.push(format!(
+/// What the next click changes outside of this computer. `user` is a new one of the database.
+pub fn show_changes(ui: &mut Ui, has_machine: bool, user: Option<&str>) {
+    let google = has_machine.then(|| GOOGLE_KEY.to_owned());
+    let user = user.map(|user| {
+        format!(
             "The database gets a new user, {user}. It can read and change the data, and ends after {DAYS} days."
-        ));
-    }
-    if !all.is_empty() {
-        ui.label("With Connect, HonkDB does this:");
-        all.push(
-            "This computer saves the access, so you do not have to look for a key or a token."
-                .into(),
-        );
-    }
-    for text in all {
-        ui.horizontal_wrapped(|ui| ui.label(format!("•  {text}")));
+        )
+    });
+    ui.label("Connect also does this, one time:");
+    for text in google.into_iter().chain(user) {
+        let text = RichText::new(format!("•  {text}")).color(palette(ui).muted);
+        ui.add(Label::new(text).wrap());
     }
 }

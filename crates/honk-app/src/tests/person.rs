@@ -55,22 +55,19 @@ fn a_new_person_needs_only_an_address() {
     shop.step("Connect to a cloud database");
     take(&mut shop, "empty-form");
     // First the mistake of a person who writes a name.
-    write(&mut shop, "Host", "honkdb");
-    shop.ui.get_by_label("Connect through SSH").click();
+    shop.ui.get_by_label("SSH").click();
     shop.ui.run_steps(5);
+    write(&mut shop, "SSH host", "honkdb");
     write(&mut shop, "SSH user", &var("HONK_USER"));
     write(&mut shop, "SSH password", &var("HONK_PASSWORD"));
-    shop.step("Connect");
-    wait(&mut shop, "Connect to your server");
+    assert!(shop.has("The database gets a new user") && shop.has("Ready to connect"));
     shop.step("Connect");
     wait(&mut shop, "Nobody knows a server with this name");
+    assert!(!shop.has("Ready to connect"));
     take(&mut shop, "wrong-name");
     write(&mut shop, "SSH host", &var("HONK_HOST"));
     assert!(!shop.has("Nobody knows a server with this name"));
     take(&mut shop, "filled-form");
-    shop.step("Connect");
-    wait(&mut shop, "The database gets a new user");
-    take(&mut shop, "what-will-change");
     shop.step("Connect");
     wait(&mut shop, "Trust this computer?");
     take(&mut shop, "trust");

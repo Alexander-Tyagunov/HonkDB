@@ -58,14 +58,21 @@ impl App {
         input.write_all(body).unwrap();
     }
 
-    /// The next frame, with its body.
+    /// The next frame, with its body. The link also says when it reached the server.
     fn next(&mut self) -> (Json, Vec<u8>) {
-        let mut line = String::new();
-        self.output.read_line(&mut line).unwrap();
-        let head: Json = serde_json::from_str(&line).expect(&line);
+        let mut head = self.line();
+        if head["done"] == "server" {
+            head = self.line();
+        }
         let mut body = vec![0; head["bytes"].as_u64().unwrap() as usize];
         self.output.read_exact(&mut body).unwrap();
         (head, body)
+    }
+
+    fn line(&mut self) -> Json {
+        let mut line = String::new();
+        self.output.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).expect(&line)
     }
 
     fn ask(&mut self, call: &Json, body: &[u8]) -> (Json, Vec<u8>) {

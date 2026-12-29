@@ -272,6 +272,7 @@ async fn each_route_needs_its_page_and_its_session() {
         "/",
         "/home.js",
         "/saved.js",
+        "/connection.js",
         "/session.js",
         "/ui.js",
         "/app.css",

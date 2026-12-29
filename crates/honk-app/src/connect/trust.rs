@@ -1,6 +1,6 @@
 //! The question about a computer or a server that this one does not know.
 
-use eframe::egui::{RichText, ScrollArea, Ui};
+use eframe::egui::{Label, RichText, ScrollArea, Ui};
 use egui_phosphor::regular as icon;
 
 use super::form::WIDTH;
@@ -46,9 +46,9 @@ impl Connect {
         };
         let mut answer = None;
         card(ui, |ui| {
-            ui.set_max_width(WIDTH + 40.0);
+            ui.set_width(WIDTH);
             heading(ui, title);
-            ui.label(RichText::new(shown(&trying.place.shown())).color(palette(ui).muted));
+            ui.label(RichText::new(shown(&trying.wanted.place.shown())).color(palette(ui).muted));
             ui.add_space(8.0);
             if is_changed {
                 problem(ui, text);
@@ -57,7 +57,7 @@ impl Connect {
             }
             ui.add_space(8.0);
             ui.label(RichText::new("Fingerprint, SHA-256").color(palette(ui).muted));
-            ui.monospace(shown(print));
+            ui.add(Label::new(RichText::new(shown(print)).monospace()).wrap());
             if let Some(error) = &self.error {
                 ui.add_space(8.0);
                 ScrollArea::vertical()
@@ -68,18 +68,13 @@ impl Connect {
             self.show_help(ui);
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if self.opening.is_some() {
-                    ui.spinner();
-                    ui.label("Connecting");
-                } else if button(ui, icon::PLUGS_CONNECTED, "Trust and connect", Look::Main)
-                    .clicked()
-                {
+                if button(ui, icon::PLUGS_CONNECTED, "Trust and connect", Look::Main).clicked() {
                     match unknown {
                         Unknown::Server { fingerprint, .. } => {
-                            let place = trying.place.clone();
-                            trying.place = place.with_proof(Some(fingerprint.clone()));
+                            let place = trying.wanted.place.clone();
+                            trying.wanted.place = place.with_proof(Some(fingerprint.clone()));
                         }
-                        _ => trying.trust = Some(print.clone()),
+                        _ => trying.wanted.trust = Some(print.clone()),
                     }
                     self.connect(ui, programs, *trying);
                 }

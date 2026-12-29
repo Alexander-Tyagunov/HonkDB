@@ -17,7 +17,8 @@
 //! 5. It ends when its input ends, also when the app is gone after `kill -9`. When the connection ends,
 //!    it says `{"ended":"…"}` first. It never connects again, and never sends a request a second time.
 //!
-//! With `--add-user`, the token in step 2 is empty, and step 4 is `{"token":"…"}`, see [`super::access`]. Then it ends.
+//! With `--add-user`, the token in step 2 is empty, and before step 4 comes `{"token":"…"}`, see [`super::access`]. The
+//! rest uses this token. `{"done":"server"}` says that the way to the server is there.
 //!
 //! The app can only select one of the calls in [`Task`], with `write` only change records, and with
 //! `change_views` only change live views. The address, the header and the token are not its choice. A
@@ -32,8 +33,9 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
 
 use anyhow::{Context, Result, bail, ensure};
+use honk_connections::steps::Step;
 use honk_core::Zone;
-use honk_import::{FileKind, Step};
+use honk_import::{FileKind, Step as FileStep};
 use honk_views::files::private;
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
@@ -103,7 +105,10 @@ pub struct Args {
     /// The fingerprint of the key of a new computer that the person accepted
     #[arg(long)]
     trust: Option<String>,
-    /// Adds a user with this name to the database on the computer of `ssh`, says its token, and ends
+    /// The proxy proves the computer of `ssh`, so nobody has to look at its first key
+    #[arg(long, requires = "ssh_proxy")]
+    takes_new_computer: bool,
+    /// Adds a user with this name to the database on the computer of `ssh`, says its token, and uses it
     #[arg(long, conflicts_with = "login")]
     add_user: Option<String>,
 }
@@ -137,6 +142,7 @@ impl Args {
             cert: self.remote.server_cert.clone(),
             known: self.known.clone(),
             trusted: self.trust.clone(),
+            takes_new: self.takes_new_computer,
         })
     }
 }
@@ -264,11 +270,10 @@ fn connect(args: &Args, frames: &mpsc::Sender<Frame>) -> Result<()> {
         std::process::exit(i32::from(result.is_err()));
     });
     let Secrets { token, secret } = first.recv().context("the app sent no token")?;
-    if let (Some(name), Some(to)) = (&args.add_user, &to) {
-        let token = access::add_user(to, &secret, name)?;
-        return say(json!({ "token": *token }));
-    }
-    let token = ServerToken::new(token).context("this is not a token of honk serve")?;
+    let to_token = |text| ServerToken::new(text).context("this is not a token of honk serve");
+    let given = if args.add_user.is_none() { Some(to_token(token)?) } else { None };
+    let mut made = None;
+    let is_there = || say(json!({ "done": Step::Server }));
     // On Windows, a later connection can have a question too.
     let (tunnel, server, known, _asks) = match (entry, &place, &to) {
         (Some(entry), Some(place), _) => {
@@ -277,11 +282,19 @@ fn connect(args: &Args, frames: &mpsc::Sender<Frame>) -> Result<()> {
             (tunnel, server, None, None)
         }
         (_, _, Some(to)) => {
-            let Reached { tunnel, server, known, asks } = reach(to, secret)?;
+            let Reached { tunnel, server, known, asks } = match &args.add_user {
+                None => reach(to, secret).inspect(|_| drop(is_there()))?,
+                Some(name) => access::reach_with_user(to, &secret, name, &is_there, |new| {
+                    say(json!({ "token": *new }))?;
+                    made = Some(to_token(new)?);
+                    Ok(())
+                })?,
+            };
             (tunnel, server, known, asks)
         }
         _ => bail!("this is not an address of a server"),
     };
+    let token = given.or(made).context("there is no token")?;
     // Only the texts for a command use the address.
     let address = place.map_or(Address::Here(Here { port: PORT, has_tls: true }), |p| p.address);
     let mut client = Client::for_pages(Access {
@@ -466,7 +479,7 @@ impl Link {
             }
             Task::Export { path, kind, name, steps, zone } => {
                 let kind: FileKind = kind.parse()?;
-                let steps = steps.iter().map(|step| Step::read(step));
+                let steps = steps.iter().map(|step| FileStep::read(step));
                 let steps = steps.collect::<Result<Vec<_>, _>>()?;
                 let zone = Zone::find(&zone)?;
                 let work = self.upstream.open(&self.token, &body, &self.memory, &|| true);
@@ -513,7 +526,7 @@ fn write_file(
     path: &Path,
     kind: FileKind,
     name: &str,
-    steps: &[Step],
+    steps: &[FileStep],
     zone: Zone,
 ) -> Result<usize> {
     let file = private().create_new(true).open(path);

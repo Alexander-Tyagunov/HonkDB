@@ -54,6 +54,8 @@ pub struct To {
     pub known: Option<String>,
     /// The fingerprint of the key of a new computer that the person accepted.
     pub trusted: Option<String>,
+    /// The proxy proves the computer of `ssh`, so its first key is good.
+    pub takes_new: bool,
 }
 
 pub struct Reached {
@@ -263,7 +265,13 @@ pub fn asked(to: &To, host: &Host, secret: Zeroizing<String>) -> Result<(Asks, R
     // `ssh` then has this name in its question for the password.
     names.extend(to.alias.clone());
     let has_key = to.key.is_some();
-    let asks = Asks::start(Answers { secret, has_key, names, trusted: to.trusted.clone() })?;
+    let asks = Asks::start(Answers {
+        secret,
+        has_key,
+        names,
+        trusted: to.trusted.clone(),
+        takes_new: to.takes_new,
+    })?;
     let route = Route {
         host: host.clone(),
         to: if is_here(&to.host) { LOCAL.into() } else { to.host.clone() },

@@ -47,8 +47,22 @@ async function enter() {
 }
 
 const fill = (page, values) => page.run((values) => {
-  for (const [id, value] of Object.entries(values)) document.getElementById(id).value = value;
+  for (const [id, value] of Object.entries(values)) {
+    const input = document.getElementById(id);
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
 }, values);
+/** Takes pictures for a person who looks at the page, in both themes. */
+const shot = async (page, name) => {
+  if (!process.env.SHOTS) return;
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 900, height: 700, deviceScaleFactor: 1.5, mobile: false });
+  for (const value of ["dark", "light"]) {
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
+    await page.screenshot(path.join(process.env.SHOTS, `web-${name}-${value}.png`));
+  }
+  await page.send("Emulation.clearDeviceMetricsOverride");
+};
 const isOpen = (page) => until(async () => /Signed in as web-view/.test((await page.text("#who").catch(() => "")) ?? ""), "the database");
 const names = (page) => page.run(() => [...document.querySelectorAll(".saved b")].map((one) => one.textContent));
 
@@ -57,14 +71,21 @@ test("a connection is written one time and opens after a new start", { skip }, a
   const first = await enter();
   const { page } = first;
   await page.click("#add");
-  await page.wait("#host");
+  await shot(page, "1-ways");
+  await page.click("#way-address");
+  await until(async () => (await page.text("#next")) === "Write the host.", "the next step");
   // The page offers the keys of this computer, and an address that is there already goes to SSH.
   await fill(page, { host: "db.example.com" });
-  await page.click("#has-ssh");
+  await page.click("#back");
+  await page.click("#way-ssh");
   const fields = () => page.run(() => ["host", "ssh-host"].map((id) => document.getElementById(id).value));
   assert.deepEqual(await fields(), ["localhost", "db.example.com"]);
+  assert.equal(await page.text("#next"), "Ready to connect");
+  assert.match(await page.text("#changes"), /new user/);
+  await shot(page, "2-ssh");
   assert.deepEqual(await page.run(() => [...document.querySelectorAll("#keys option")].map(({ value }) => value)), [path.join(data.dir, ".ssh/work")]);
-  await page.click("#has-ssh");
+  await page.click("#back");
+  await page.click("#way-address");
   // An address with a mistake stays in the form.
   await fill(page, { host: `me@${host}`, port, token, "connection-name": "my website" });
   await page.click("#connect");
@@ -125,14 +146,18 @@ test("a person changes and removes a connection", { skip }, async () => {
 test("a person can cancel a connection that does not come", { skip }, async () => {
   const { page, program } = await enter();
   await page.click("#add");
-  await page.wait("#host");
+  await page.click("#way-address");
   // This server takes a connection and never answers.
   const silent = net.createServer(() => {}).listen(0, "127.0.0.1");
   await new Promise((done) => silent.once("listening", done));
   silent.unref();
   await fill(page, { host: "127.0.0.1", port: String(silent.address().port), token });
   await page.click("#connect");
-  await page.wait("#cancel");
+  // The page says what it does now, and no field is there.
+  await page.wait("#steps .waiting");
+  assert.match(await page.text("#steps"), /Open the database/);
+  assert.equal(await page.run(() => document.querySelector("input")), null);
+  await shot(page, "7-connecting");
   const children = () => fs.readFileSync(`/proc/${program.child.pid}/task/${program.child.pid}/children`, "utf8").trim();
   await until(() => children() !== "", "the process");
   await page.click("#cancel");
@@ -141,6 +166,9 @@ test("a person can cancel a connection that does not come", { skip }, async () =
   await until(() => children() === "", "the end of the process");
 });
 
+/** The longest name that Google permits. */
+const LONG = "a-machine-with-the-longest-name-that-google-cloud-permits-to-it";
+
 /** Says what the real program says, and writes each of its commands to a file. */
 const GCLOUD = `#!/bin/sh
 echo "$*" >> "$HOME/gcloud-words"
@@ -148,7 +176,7 @@ case "$*" in
 "auth list "*) if [ -e "$HOME/account" ]; then echo '[{"account":"anna@example.com","status":"ACTIVE"}]'; else echo '[]'; fi ;;
 "auth login "*) touch "$HOME/account" ;;
 "projects list "*) echo '[{"projectId":"shop-1"}]' ;;
-"compute instances list --project=shop-1 "*) echo '[{"name":"honk-1","status":"RUNNING","zone":"us-central1-a"}]' ;;
+"compute instances list "*--project=shop-1*) cat "$HOME/machines" ;;
 "compute ssh honk-1 "*) echo 'ERROR: (gcloud.compute.ssh) run: $ gcloud auth login' >&2; exit 1 ;;
 *) echo "ERROR: (gcloud) no" >&2; exit 1 ;;
 esac
@@ -158,45 +186,61 @@ test("a machine in Google Cloud fills the form, and nothing changes before the p
   const bin = path.join(data.dir, "bin");
   fs.mkdirSync(bin, { recursive: true });
   fs.writeFileSync(path.join(bin, "gcloud"), GCLOUD, { mode: 0o700 });
+  const list = path.join(data.dir, "machines");
+  const [one, two] = [["honk-1", "us-central1-a"], [LONG, "northamerica-northeast1-a"]].map(([name, zone]) => ({ name, zone, status: "RUNNING" }));
+  fs.writeFileSync(list, JSON.stringify([one, two]));
   const { page } = await enter();
   await page.click("#add");
-  await page.wait("#host");
-  await page.click("#has-ssh");
-  const isHidden = (id) => page.run((id) => document.getElementById(id).offsetParent === null, id);
-  assert.equal(await isHidden("project"), true, "each other server needs none of this");
+  const isHidden = (id) => page.run((id) => !document.getElementById(id)?.checkVisibility(), id);
+  assert.ok(await isHidden("connect"), "nothing to connect yet");
+  // The search starts at once, and the page says what comes next.
   await page.click("#way-google");
-  assert.ok((await isHidden("project")) && (await isHidden("ssh-user")) && (await isHidden("token")), "the account knows all of it");
-  await page.click("#connect");
-  await until(async () => /Sign in with Google above/.test(await page.text(".problem")), "the next step");
-  await page.click("#google");
-  // The only machine is selected at once, and only Connect is left.
-  await page.wait(".machines input:checked");
-  assert.match(await page.text("#machines"), /Signed in as anna@example\.com/);
-  assert.equal(await isHidden("project"), true);
-  assert.equal(await page.run(() => document.getElementById("connection-name").value), "honk-1");
-  assert.equal(await page.run(() => document.getElementById("error").hidden), true, "the message is no longer true");
-  const fields = () => page.run(() => ["machine", "project", "zone"].map((id) => document.getElementById(id).value));
-  assert.deepEqual(await fields(), ["honk-1", "shop-1", "us-central1-a"]);
-  if (process.env.SHOTS) await page.screenshot(path.join(process.env.SHOTS, "google.png"));
-  await page.click("#connect");
-  await page.wait("#changes");
+  await page.wait(".machines .choice");
+  for (const id of ["project", "ssh-user", "token"]) assert.ok(await isHidden(id), `the account knows the ${id}`);
+  assert.equal(await page.text("#next"), "Select your server above.");
+  await shot(page, "3-list");
+  await page.click(".machines li:last-child .choice");
+  // Nothing is left to do, and the changes are there before the click.
+  await page.wait("#chosen");
+  assert.equal(await page.text("#next"), "Ready to connect");
   assert.match(await page.text("#changes"), /SSH key of this computer.*new user, \S+\. .*90 days/s);
+  const isWide = () => page.run(() => document.documentElement.scrollWidth > innerWidth);
+  assert.equal(await isWide(), false, "the long name is in the window");
+  const seen = () => page.run(() => ["next", "connect"].every((id) => document.getElementById(id).getBoundingClientRect().bottom <= innerHeight));
+  assert.ok(await seen(), "the button is in a low window too");
+  await shot(page, "4-long");
+  await page.click("#change-server");
+  await page.click(".machines li:first-child .choice");
+  await page.wait("#chosen");
+  assert.match(await page.text("#chosen"), /honk-1.*us-central1-a, shop-1.*Signed in as anna@example\.com/s);
+  await shot(page, "5-ready");
+  const fields = () => page.run(() => ["machine", "project", "zone"].map((id) => document.getElementById(id).value));
   const words = () => fs.readFileSync(path.join(data.dir, "gcloud-words"), "utf8");
   assert.ok(!words().includes("compute ssh"), words());
-  if (process.env.SHOTS) await page.screenshot(path.join(process.env.SHOTS, "changes.png"));
-  await page.click("#agree");
+  await page.click("#connect");
   await page.wait("#sign-in-google");
   const text = await page.text("#error");
   assert.ok(/You are not signed in to Google/.test(text) && !/gcloud auth/.test(text), text);
+  await shot(page, "6-no-account");
+  const count = words().split("\n").length;
   await page.click("#edit");
-  await page.wait("#host");
+  await page.wait("#chosen");
+  assert.ok(await isHidden("token"), "a problem of the account needs no field");
+  assert.equal(words().split("\n").length, count, "the list is there already");
+  await page.run(() => (document.getElementById("advanced").open = true));
+  assert.equal(await page.run(() => document.getElementById("connection-name").value), "honk-1");
+  await shot(page, "8-advanced");
+  await page.click("#change-server");
+  await page.click("#by-hand");
   assert.deepEqual(await fields(), ["honk-1", "shop-1", "us-central1-a"]);
-  assert.equal(await isHidden("project"), true, "a problem of the account needs no field");
-  // A page never sets a program.
-  await page.click("#way-command");
-  await fill(page, { "ssh-host": "db.example.com" });
-  await page.click("#connect");
-  await until(async () => /only the desktop app/.test(await page.text("#error")), "the reason");
+
+  // The only machine is selected at once.
+  fs.writeFileSync(list, JSON.stringify([one]));
+  const next = await enter();
+  await next.page.click("#add");
+  await next.page.click("#way-google");
+  await next.page.wait("#chosen");
+  assert.equal(await next.page.text("#next"), "Ready to connect");
 });
 
 // Run it by hand with a real server from the package:
@@ -206,14 +250,10 @@ const { HONK_HOST: far, HONK_USER: user, HONK_PASSWORD: password } = process.env
 test("a new person needs only an address", { skip: skip || !far }, async () => {
   const { page, program } = await enter();
   await page.click("#add");
-  await page.wait("#host");
-  await fill(page, { host: far });
-  await page.click("#has-ssh");
-  await fill(page, { "ssh-user": user, "ssh-secret": password });
-  await page.click("#connect");
-  await page.wait("#changes");
+  await page.click("#way-ssh");
+  await fill(page, { "ssh-host": far, "ssh-user": user, "ssh-secret": password });
   assert.match(await page.text("#changes"), /new user/);
-  await page.click("#agree");
+  await page.click("#connect");
   await page.wait("#trust");
   await page.click("#trust");
   await isOpen(page);

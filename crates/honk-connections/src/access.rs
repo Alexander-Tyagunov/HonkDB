@@ -5,9 +5,9 @@ pub const TOKEN_ENDED: &str = "does not accept this token";
 /// The new user of the database ends after this time.
 pub const DAYS: u32 = 90;
 /// What changes at Google before the first connection with its tunnel.
-pub const GOOGLE_KEY: &str = "Google accepts an SSH key of this computer for your account or project. When this \
-                              computer has none, Google's program makes one, without a passphrase. A key of the \
-                              project opens each machine there that takes the keys of the project.";
+pub const GOOGLE_KEY: &str = "Google accepts an SSH key of this computer. The key can open other machines of \
+                              the project too. If this computer has no key, Google's program makes one without a \
+                              passphrase.";
 /// The file of the package for Ubuntu and Debian.
 const DATABASE: &str = "/var/lib/honkdb/main.honk";
 

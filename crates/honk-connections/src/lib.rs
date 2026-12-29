@@ -15,6 +15,7 @@ pub mod known;
 pub mod label;
 pub mod place;
 pub mod program;
+pub mod steps;
 pub mod text;
 pub mod vault;
 

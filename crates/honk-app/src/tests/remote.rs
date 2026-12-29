@@ -121,7 +121,19 @@ impl Remote {
         ui.query_by_label(label).unwrap_or_else(|| ui.get_by_label_contains(label))
     }
 
-    fn change(&mut self, label: &str, text: &str) {
+    /// Whether the person sees all texts with these parts, up to their ends.
+    pub fn all_in_window(&self, texts: &[&str]) {
+        let window = self.shop.ui.ctx.content_rect();
+        for text in texts {
+            let nodes: Vec<_> = self.shop.ui.query_all_by_label_contains(text).collect();
+            assert!(!nodes.is_empty(), "{text}");
+            for node in nodes {
+                assert!(window.contains_rect(node.rect()), "{text}: {:?}", node.rect());
+            }
+        }
+    }
+
+    pub fn change(&mut self, label: &str, text: &str) {
         self.field(label).focus();
         self.shop.ui.run_steps(2);
         self.shop.ui.key_press_modifiers(Modifiers::COMMAND, Key::A);
@@ -165,10 +177,19 @@ impl Remote {
         self.click("Connect");
     }
 
-    /// The fields for `ssh`, which come only when the person wants them.
+    /// The way with `ssh`, with all fields. Most people need no token there.
     fn with_ssh(&mut self, place: &str) {
-        self.click("Connect through SSH");
+        self.click("SSH");
+        assert!(!self.shop.has("Token") && !self.shop.has("Red"));
         self.write("SSH host", place);
+        self.click("Advanced");
+    }
+
+    /// The way of a person who has a token.
+    fn with_address(&mut self, host: &str, port: &str) {
+        self.click("Address and token");
+        self.write("Host", host);
+        self.change("Port", port);
     }
 
     /// The app as after its next start, with the same list, vault and programs.
@@ -299,8 +320,14 @@ fn a_connection_that_does_not_open_says_why() {
     remote.change("Token", &token);
     remote.click("Connect");
     remote.far.words();
+    remote.wait("Sign in to the server with SSH");
+    assert!(!remote.shop.has("SSH host"), "nothing to fill in now");
     remote.click("Cancel");
     remote.far.is_clean();
+    // What the person wrote stays.
+    remote.wait("Ready to connect");
+    assert!(remote.shop.has_input(PLACE));
+    remote.click("Cancel");
     remote.wait("Create a demo shop");
 }
 
@@ -366,10 +393,12 @@ fn the_key_ring_opens_all_its_databases_with_one_password() {
     remote.click("Connect to a cloud database");
     let (ada, bo) = (format!("{here}, as ada"), format!("{here}, as bo"));
     remote.wait(&bo);
-    // The list came after the fields, and the first one still takes a paste.
+    // The first field takes a paste, without a click.
+    remote.click("SSH");
     remote.shop.ui.event(Event::Paste(PLACE.into()));
     remote.shop.ui.run_steps(2);
     assert!(remote.shop.has_input(PLACE));
+    remote.click("Another way to connect");
     remote.click(&ada);
     remote.wait("Password of your key ring");
     remote.write("Password of your key ring", "not the password");
@@ -559,6 +588,7 @@ fn the_form_gives_a_name_and_a_color_and_has_a_guide() {
     remote.click("More for my website");
     remote.click("Edit connection");
     remote.wait("Edit the connection");
+    remote.click("Advanced");
     assert!(remote.shop.has_input("anna") && remote.shop.has_input("my website"));
     remote.next_ssh();
     remote.change("SSH user", "bob");
@@ -627,8 +657,7 @@ fn a_connection_is_saved_one_time_and_opens_after_a_restart() {
     let (host, port) = remote.far.address.rsplit_once(':').unwrap();
     let (host, port) = (host.to_owned(), port.to_owned());
     remote.click("Connect to a cloud database");
-    remote.write("Host", &host);
-    remote.change("Port", &port);
+    remote.with_address(&host, &port);
     remote.write("Token", &remote.token("read"));
     remote.click("Save");
     remote.wait("Saved. Select it in the list to open it.");
@@ -659,6 +688,7 @@ fn a_connection_is_saved_one_time_and_opens_after_a_restart() {
     remote.click(&format!("More for {host}"));
     remote.click("Edit connection");
     remote.wait("Edit the connection");
+    remote.click("Advanced");
     remote.click("Save the token and the password on this computer");
     remote.click("Connect");
     remote.wait("customers");
@@ -712,8 +742,7 @@ fn a_server_with_its_own_certificate_is_trusted_one_time() {
     let (host, port) = remote.far.address.rsplit_once(':').unwrap();
     let (host, port) = (host.to_owned(), port.to_owned());
     remote.click("Connect to a cloud database");
-    remote.write("Host", &host);
-    remote.change("Port", &port);
+    remote.with_address(&host, &port);
     remote.write("Token", &remote.token("read"));
     remote.click("Connect");
     remote.wait("Trust this server?");
@@ -765,14 +794,17 @@ fn a_token_in_the_wrong_field_goes_nowhere() {
     assert!(token.starts_with("hnk_"));
 
     remote.click("Connect to a cloud database");
+    remote.click("Address and token");
     remote.write("Token", &token);
-    remote.click("Connect through SSH");
+    remote.click("Another way to connect");
+    remote.click("SSH");
     for place in [token.clone(), format!("anna@{token}"), format!("ssh://{token}/")] {
         remote.change("SSH host", &place);
         remote.click("Connect");
         assert!(remote.says("The text of the host is a token"));
     }
     remote.change("SSH host", PLACE);
+    // The app showed all fields, because the wrong one can be there.
     remote.change("Name (shown", &token);
     remote.click("Connect");
     assert!(remote.says("The name is a token"));

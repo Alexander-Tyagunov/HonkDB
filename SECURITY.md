@@ -330,11 +330,12 @@ The desktop app, the start page of `honk web-view` and `honk connection` have on
 - **An own command for a tunnel starts a program with your rights.** It comes only from the form of the app or from `honk connection add`. The start page can
   use a saved one and cannot take a new one, and no import, link or server can give one. **Limit:** other accounts of the computer can see the command
   while it runs, so it must have no secret in it.
-- **HonkDB makes an access on a server only after the yes of the person.** `ssh` runs one fixed command there, in which only the name of the new user
+- **HonkDB makes an access on a server only after the yes of the person.** The form says above the button what changes, and the click on **Connect** is the
+  yes. A saved connection that needs a change asks on a page of its own. `ssh` runs one fixed command there, in which only the name of the new user
   changes. The user has the role `write` and ends after 90 days. `sudo` first gets no password. When it needs one, it gets the secret only when `ssh` gave
-  the same one to this computer as the password, so the passphrase of a key never goes there. **Limit:** when the connection fails after this step,
+  the same one to this computer as the password, so the passphrase of a key never goes there. **Limit:** when the connection fails,
   the user can stay. `honk user list` shows it.
-- **After the same yes, Google accepts an SSH key.** When Google's program makes this key, it has no passphrase. A key of the project opens each machine there
+- **After the same yes, Google accepts an SSH key.** The server then says the name of the user, which must have the form of a user name. When Google's program makes this key, it has no passphrase. A key of the project opens each machine there
   that takes the keys of the project.
 - **A connection without SSH uses TLS.** The app checks the name with the public authorities, or asks about the fingerprint one time and keeps it.
   **Limit:** at `localhost`, a server without TLS is permitted, for example for a tunnel that another program made. Then the token goes to the program that has

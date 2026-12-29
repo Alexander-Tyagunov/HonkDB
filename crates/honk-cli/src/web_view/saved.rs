@@ -9,9 +9,10 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use honk_connections::errors::Errors;
-use honk_connections::place::unhex;
+use honk_connections::place::{is_token, unhex};
+use honk_connections::steps::Step;
 use honk_connections::text::sentence;
 use honk_connections::{Known, List, Place, Secrets, Vault, hex};
 use serde::Deserialize;
@@ -22,10 +23,11 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use zeroize::Zeroizing;
 
-use super::many::{Started, follow, start, watch_one, way};
-use super::{Args, NAME, access, hangup, input_end, show_browser, start_page, tell, there};
+use super::many::{News, Started, follow, start, watch_one, way};
+use super::{Args, NAME, hangup, input_end, show_browser, start_page, tell, there};
 use crate::console;
 use crate::folder::Folder;
+use crate::remote::access::reach_with_user;
 use crate::remote::client;
 use crate::remote::link::line;
 use crate::remote::reach::reach;
@@ -58,7 +60,7 @@ pub fn run(args: &Args, is_told: &mut bool) -> Result<()> {
         let (signal, hangup) = (stop_signal(), hangup());
         let password = Zeroizing::new(hex_of(&random::<16>()?));
         let (wishes, mut wished) = mpsc::channel(MOST_WISHES);
-        let saved = Saved { list: List::of_user(), vault: Vault::default(), wishes, made: Default::default() };
+        let saved = Saved { list: List::of_user(), vault: Vault::default(), wishes, made: Default::default(), running: Default::default() };
         let page = StartPage::saving(NAME, &password, saved)?;
         let folder = Folder::of_command()?;
         let (home, address) = (Arc::clone(&page.home), page.address.clone());
@@ -102,23 +104,27 @@ pub fn run(args: &Args, is_told: &mut bool) -> Result<()> {
 
 /// Starts the process of a connection, and has it until its end.
 async fn open(home: Arc<Home>, wish: Wish, mut ends: watch::Receiver<bool>) {
-    let Wish { id, name, known, mut secrets, trust, makes, mut answer } = wish;
+    let Wish { id, name, known, secrets, trust, makes, steps, mut answer } = wish;
+    steps.go();
+    let news = |new| {
+        match new {
+            News::Token(token) => {
+                let token = Zeroizing::new(token);
+                ensure!(is_token(&token), "the server gave no token");
+                // A later error must not lose it: the server has the user now.
+                home.keep_token(&id, &token);
+                steps.done(Step::User);
+            }
+            News::Done(step) => steps.done(step),
+        }
+        Ok(())
+    };
     let begun = tokio::select! {
         biased;
         // The person selected Cancel, or closed the page. The end of the process ends `ssh`.
         () = answer.closed() => return,
         () = async { drop(ends.wait_for(|ends| *ends).await) } => return,
-        begun = async {
-            if let (Some(user), Known::Cloud(place), Some(secrets)) = (makes, &known, &mut secrets) {
-                match access::make(place, &secrets.ssh, trust.as_deref(), &user).await? {
-                    Ok(token) => secrets.token = token,
-                    Err(refusal) => return Ok(Err(refusal)),
-                }
-                // A later error must not lose it: the server has the user now.
-                home.keep_token(&id, &secrets.token);
-            }
-            begin_known(&known, secrets, trust).await
-        } => begun,
+        begun = begin(&known, secrets, trust, makes, news) => begun,
     };
     let (started, way) = match begun.unwrap_or_else(|error| Err(error.into())) {
         Ok(begun) => begun,
@@ -141,27 +147,13 @@ async fn open(home: Arc<Home>, wish: Wish, mut ends: watch::Receiver<bool>) {
 
 type Opened = (Started, Way);
 
-/// Connects, and takes the key of a new computer when Google proves it.
-async fn begin_known(
-    known: &Known,
-    secrets: Option<Secrets>,
-    trust: Option<String>,
-) -> Result<Result<Opened, Refusal>> {
-    let begun = begin(known, secrets.clone(), trust).await?;
-    match (known, begun) {
-        (Known::Cloud(place), Err(refusal)) => match access::proved_key(place, &refusal) {
-            Some(key) => begin(known, secrets, Some(key)).await,
-            None => Ok(Err(refusal)),
-        },
-        (_, begun) => Ok(begun),
-    }
-}
-
 /// The outer error is one of this program.
 async fn begin(
     known: &Known,
     secrets: Option<Secrets>,
     trust: Option<String>,
+    makes: Option<String>,
+    news: impl FnMut(News) -> Result<()>,
 ) -> Result<Result<Opened, Refusal>> {
     let mut command = Command::new(std::env::current_exe()?);
     command.args(["web-view", "--app", "--among", AMONG]).stderr(Stdio::piped());
@@ -184,7 +176,7 @@ async fn begin(
                 joined = Some((place, entry));
             } else {
                 command.arg("--saved");
-                first = first_line(place, secrets.as_ref(), trust.as_deref())?;
+                first = first_line(place, secrets.as_ref(), trust.as_deref(), makes.as_deref())?;
             }
             db
         }
@@ -203,7 +195,7 @@ async fn begin(
         let _ = input.flush().await;
     }
     drop(first);
-    let refusal = match follow(child, input).await? {
+    let refusal = match follow(child, input, news).await? {
         Ok(started) => {
             let way = way(&started, &db, joined)?;
             return Ok(Ok((started, way)));
@@ -223,21 +215,25 @@ fn first_line(
     place: &Place,
     secrets: Option<&Secrets>,
     trust: Option<&str>,
+    makes: Option<&str>,
 ) -> Result<Zeroizing<Vec<u8>>> {
     let secrets = secrets.context("there is no token")?;
     let is_plain = secrets.token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
-    if secrets.token.is_empty() || !is_plain {
+    if secrets.token.is_empty() != makes.is_some() || !is_plain {
         bail!("this is not a token of honk serve");
     }
     let (place, trust) = (serde_json::to_string(place)?, json!(trust).to_string());
+    let makes = json!(makes).to_string();
     let ssh = hex(secrets.ssh.as_bytes());
-    let size = place.len() + trust.len() + secrets.token.len() + ssh.len() + 64;
+    let size = place.len() + trust.len() + makes.len() + secrets.token.len() + ssh.len() + 64;
     let mut line = Zeroizing::new(Vec::with_capacity(size));
     for part in [
         "{\"place\":",
         &place,
         ",\"trust\":",
         &trust,
+        ",\"makes\":",
+        &makes,
         ",\"token\":\"",
         &secrets.token,
         "\",\"secret\":\"",
@@ -253,16 +249,35 @@ fn first_line(
 pub fn serve(args: &Args, is_told: &mut bool) -> Result<()> {
     web::refuse_root()?;
     // Not `io::stdin()` itself, because its buffer would keep the token, and could take the next messages.
-    let First { place, trust, token, secret } = read(&mut console::input()?)?;
+    let First { place, trust, makes, token, secret } = read(&mut console::input()?)?;
     let host = place.computer().to_owned();
-    let reached = reach(&saved::to(place, trust)?, secret)?;
+    let to = saved::to(place, trust)?;
+    let is_there = || tell(&json!({ "done": Step::Server }));
+    let to_token = |text| ServerToken::new(text).context("this is not a token of honk serve");
+    let (reached, token) = match makes {
+        None => {
+            let token = to_token(token)?;
+            (reach(&to, secret).inspect(|_| drop(is_there()))?, token)
+        }
+        Some(name) => {
+            let mut made = None;
+            let reached = reach_with_user(&to, &secret, &name, &is_there, |new| {
+                tell(&json!({ "token": *new }))?;
+                made = Some(to_token(new)?);
+                Ok(())
+            })?;
+            (reached, made.context("there is no token")?)
+        }
+    };
     there::serve_reached(args, reached, token, host, is_told)
 }
 
 struct First {
     place: Place,
     trust: Option<String>,
-    token: ServerToken,
+    /// The server first adds a user with this name. Then the token is empty.
+    makes: Option<String>,
+    token: Zeroizing<String>,
     secret: Zeroizing<String>,
 }
 
@@ -274,15 +289,15 @@ fn read(input: &mut impl Read) -> Result<First> {
     struct Line<'l> {
         place: Place,
         trust: Option<String>,
+        makes: Option<String>,
         token: &'l str,
         secret: &'l str,
     }
     let line = line(input, MOST_FIRST_LINE)?;
     let line = serde_json::from_slice::<Line<'_>>(&line);
-    let Line { place, trust, token, secret } =
+    let Line { place, trust, makes, token, secret } =
         line.map_err(|_| anyhow!("the start page sent no connection"))?;
-    let token = ServerToken::new(Zeroizing::new(token.to_owned()));
-    let token = token.context("this is not a token of honk serve")?;
+    let token = Zeroizing::new(token.to_owned());
     let secret = unhex(secret).context("this is not a password")?;
-    Ok(First { place, trust, token, secret })
+    Ok(First { place, trust, makes, token, secret })
 }

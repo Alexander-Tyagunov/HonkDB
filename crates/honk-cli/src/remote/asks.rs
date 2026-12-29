@@ -14,6 +14,7 @@
 //!
 //! No secret is in an argument, a variable or a file.
 
+use std::borrow::Cow;
 use std::env;
 use std::ffi::{OsStr, OsString};
 #[cfg(unix)]
@@ -57,6 +58,8 @@ pub struct Answers {
     pub names: Vec<String>,
     /// The fingerprint of the key of a new computer that the person accepted.
     pub trusted: Option<String>,
+    /// The way itself proves the computer, so its first key is good. `ssh` keeps it, and refuses another one later.
+    pub takes_new: bool,
 }
 
 pub struct Asks {
@@ -126,15 +129,16 @@ impl Drop for Asks {
 }
 
 impl Answers {
-    fn answer(&self, question: &str) -> Result<&str, Unknown> {
+    fn answer(&self, question: &str) -> Result<Cow<'_, str>, Unknown> {
         if let Some(key) = new_computer(question) {
             return match &self.trusted {
-                Some(trusted) if *trusted == key => Ok(trusted),
+                Some(trusted) if *trusted == key => Ok(trusted.into()),
+                _ if self.takes_new => Ok(key.into()),
                 _ => Err(Unknown::Computer { fingerprint: key, question: question.to_owned() }),
             };
         }
         if (is_for_key(question) || self.is_for_password(question)) && !self.secret.is_empty() {
-            return Ok(&self.secret);
+            return Ok(self.secret.as_str().into());
         }
         Err(Unknown::Secret { question: question.trim().to_owned() })
     }
@@ -318,6 +322,7 @@ mod tests {
             has_key,
             names,
             trusted: trusted.map(Into::into),
+            takes_new: false,
         }
     }
 
@@ -357,6 +362,14 @@ mod tests {
                 assert_eq!(answer.is_ok_and(|a| a == "marker"), expected, "{question} {has_key}");
             }
         }
+    }
+
+    #[test]
+    fn a_proved_computer_needs_no_yes() {
+        let answers = Answers { takes_new: true, ..answers(false, None) };
+        assert_eq!(answers.answer(NEW).unwrap(), "SHA256:abc+/9");
+        // The rest stays as it is.
+        assert!(answers.answer("Password: ").is_err());
     }
 
     #[test]

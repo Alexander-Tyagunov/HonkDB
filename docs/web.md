@@ -54,8 +54,8 @@ honk web-view
 In the desktop app, **Use HonkDB in the browser** on the start page does the same, without a command. Then the page works until you close the app.
 
 - The list is the one of the desktop app and of [`honk connection`](server.md#save-a-connection). What you save in one of them is there in the others.
-- **Add a connection** has [the same form as the app](server.md#in-the-desktop-app): host, port and token, and SSH when the server needs it. Without a
-  token, HonkDB can make one on your own server, after your yes.
+- **Add a connection** has [the same form as the app](server.md#in-the-desktop-app): first how you reach the database, and then only
+  the fields for it. Without a token, HonkDB can make one on your own server. The form says so above the button, before you click.
 - **Edit** and **Remove** are in the list. The page never shows a saved token or password. When you change the address, it asks for them again.
 - A new command for a tunnel comes only from the desktop app or from `honk connection add`, because it starts a program on your computer. The page can use
   one that is saved.

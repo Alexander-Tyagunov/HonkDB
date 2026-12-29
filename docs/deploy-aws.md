@@ -63,7 +63,7 @@ Host shop
     ProxyCommand aws ec2-instance-connect open-tunnel --region us-east-1 --instance-id %h
 ```
 
-The desktop app, the web interface and `honk connection` need no such entry. There, save the connection one time with **Custom tunnel command**: the id of the
+The desktop app, the web interface and `honk connection` need no such entry. There, save the connection one time with **Another tunnel**: the id of the
 machine as the SSH host, `admin` as the SSH user, your key, and this command, with your region:
 
 ```text

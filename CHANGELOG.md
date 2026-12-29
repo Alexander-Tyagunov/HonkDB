@@ -17,7 +17,7 @@ features of macOS and Linux.
 - **Save a connection one time, and then open it with a click**, also after a restart: with its host, its port, its token and, when the server needs it, SSH with
   a password or a key. You need no terminal, no name in a hosts file and no SSH settings file. Edit or remove it when you like. See
   [In the desktop app](docs/server.md#in-the-desktop-app).
-- **You have no token?** On your own server, HonkDB makes one for this computer through SSH, after your yes. It ends after 90 days, and one click makes a new one.
+- **You have no token?** On your own server, HonkDB makes one for this computer through SSH. The form says so before you click. It ends after 90 days, and one click makes a new one.
 - **The web interface has the same connections.** `honk web-view` without a database, or **Use HonkDB in the browser** in the app, opens
   [the start page](docs/web.md#your-saved-connections).
 - **The command has them too:** `honk connection add`, `list`, `open` and `remove`, and `saved:NAME` in the place of `ssh://HOST`. See
@@ -25,6 +25,8 @@ features of macOS and Linux.
 - A server without a public address can use the tunnel of Google Cloud, or your own command, for example for AWS. Both are off by default.
 - The tokens and passwords are in the keychain of macOS, the Credential Manager of Windows, or GNOME Keyring or KDE Wallet. A Linux without these has them in a
   file that only you can read, without encryption, and the form says so.
+- The form goes step by step: first how you reach the database, then only the fields for it, then **Ready to connect**. While it connects, it shows each step
+  with its time.
 - The connections in the list of 0.4.0 still work, also through `~/.ssh/config`. The app asks for their token one last time.
 - **Windows has an installer** with the desktop app and the command. These work there now, as on macOS and Linux: cloud databases over SSH, `honk login`, the Web
   view and `honk web`, live views, live frames, `--socket` and `honk content publish`. The app and the installer ran in Wine, and not yet on a real Windows

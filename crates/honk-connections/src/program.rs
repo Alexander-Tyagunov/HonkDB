@@ -56,6 +56,13 @@ pub fn app_link(
         None => None,
     };
     let alias = place.alias();
+    if matches!(place.proxy(), Some(Proxy::Google(_))) {
+        // `ssh` starts it, with these variables.
+        command.envs(crate::google::QUICK);
+    }
+    if place.proves_computer() {
+        command.arg("--takes-new-computer");
+    }
     for (name, value) in [
         ("known", place.proof()),
         ("trust", trust),

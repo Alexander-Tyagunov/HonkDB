@@ -560,40 +560,56 @@ A saved connection does not read `~/.ssh/config`, except one that version 0.4.0 
 ### In the desktop app
 
 The desktop app opens the same database in its own windows. You need no terminal, no entry in a settings file and no name that only your computer
-knows. Select **Connect to a cloud database** on the start page or under **Add a database**, fill in the form one time, and select **Connect**. From
-then on, one click on the name opens the database, also after a restart. **Edit** in the menu of the database changes each value.
+knows. Select **Connect to a cloud database** on the start page or under **Add a database**. The form has these steps:
+
+1. Select how you reach your database: **SSH**, **Google Cloud**, **Address and token** or **Another tunnel**.
+2. Fill in the few fields of this way. One line above the button says what comes next. All other fields are under **Advanced**.
+3. When the line says **Ready to connect**, select **Connect**. When this also changes something at the server or at Google, the form says so
+   above the button, before you click.
+
+The app then shows each step of the connection with its time, and opens the database. From then on, one click on the name opens it, also after a
+restart. **Edit** in the menu of the database changes each value.
 
 #### Fill in the form
+
+With **Address and token**, the server answers at a public address:
+
+| Field | Value |
+| --- | --- |
+| Host, port | the address of the server, such as `203.0.113.10` or `db.example.com`, and the port of `honk serve`: 7600, or the one that you selected |
+| Token | the key to the database, see [Where the token comes from](#where-the-token-comes-from) |
+
+Most servers let nobody reach the port of the database from outside. With **SSH**, you need these values, and no token:
+
+| Field | Value |
+| --- | --- |
+| SSH host | the public address of the machine, as the page of your cloud shows it |
+| SSH user | your user on that machine |
+| SSH password | the password of this user, or the passphrase of your private key |
+| Private key | a key from your `.ssh` folder, or another file. Without one, `ssh` uses the usual one or the password |
+
+Under **Advanced** are the fields that most people leave as they are:
 
 | Field | Value |
 | --- | --- |
 | Name, color | what you like. They are only for you, see [Several databases in one window](install.md#several-databases-in-one-window) |
-| Host, port | the address of the server, such as `203.0.113.10` or `db.example.com`, and the port of `honk serve`: 7600, or the one that you selected |
-| Token | the key to the database, see [Where the token comes from](#where-the-token-comes-from) |
-| Certificate | only for a server with its own certificate. No other server gets the token |
-
-Most servers let nobody reach the port of the database from outside. Then select **Connect through SSH**, and fill in these fields too:
-
-| Field | Value |
-| --- | --- |
-| SSH host, SSH port | the public address of the machine, as the page of your cloud shows it, and 22 when you did not select another port |
-| SSH user | your user on that machine |
-| SSH password | the password of this user, or the passphrase of your private key |
-| Private key | a key from your `.ssh` folder, or another file. Without one, `ssh` uses the usual one or the password |
-| Database host | the address of the database, as the SSH host sees it. `localhost` is right when both are on one machine |
+| SSH port | 22 when you did not select another one |
+| Database host, port | the address of the database, as the SSH host sees it. `localhost` is right when both are on one machine |
+| Token | with SSH: one that you have already. Without it, HonkDB makes one |
+| Certificate | without SSH, only for a server with its own certificate. No other server gets the token |
 
 The first time, the app shows the fingerprint of the SSH host. Compare it with the one that your cloud or the owner of the server shows, and
 select **Trust and connect**. When another computer answers at that address later, the app refuses it.
 
 The app does not read `~/.ssh/config`. Only connections that version 0.4.0 saved still use it.
 
-#### Where the token comes from
+### Where the token comes from
 
 A token is the key to one database. It starts with `hnk_`, it belongs to one user, and it ends after 90 days. The server shows it one time and
 saves only its fingerprint, so nobody can look it up later. There are three ways to get one:
 
-- **The server is yours, and you connect through SSH:** leave the field empty. After **Connect**, the app shows what it is going to do: it makes a new
-  user for this computer, with the role `write` and an end after 90 days. When you agree, it does this and saves the token. This needs a
+- **The server is yours, and you connect through SSH:** you need none. The form says above the button what **Connect** does: it makes a new
+  user for this computer, with the role `write` and an end after 90 days, and saves its token. This needs a
   server from [our package for Ubuntu and Debian](install.md#ubuntu-and-debian), and an SSH user who is root or can use `sudo`. When the token
   ended, the app shows **Get a new access**, which does the same again.
 - **The server is of another person:** ask that person for a token with the role `read` or `write`, and paste it.
@@ -606,16 +622,17 @@ saves only its fingerprint, so nobody can look it up later. There are three ways
 
 The desktop app refuses a token with the role `admin`. See [Tokens](#tokens) for the roles.
 
-#### A server without a public address
+### A server without a public address
 
-Under **Connect through SSH** are two more ways. Both are off, and most servers do not need them.
+Two more ways are for a server that has no address of its own. Most servers do not need them.
 
-- **Google Cloud tunnel:** for a machine on Google Cloud that has no external address. Select **Sign in with Google and select your server**. When the
-  account has only one machine, the app selects it at once, and only **Connect** is left. With **Enter by hand**, you type the three values. In the Google Cloud console, **Compute Engine > VM instances** shows the name and the zone of the machine, and the list of projects at the top of
-  the page shows the project ID. This way needs [Google's program `gcloud`](https://cloud.google.com/sdk/docs/install), and the app says so when it is
-  not there. You need no key and no user: after your yes, Google accepts a key of this computer. A key that
+- **Google Cloud:** for a machine on Google Cloud, also without an external address. The app lists the machines of your Google account, and opens Google's
+  page when you are not signed in. Select your server. The only one is selected at once. With **Enter the names by hand**, you type the three
+  values. In the Google Cloud console, **Compute Engine > VM instances** shows the name and the zone of the machine, and the list of projects at the top
+  of the page shows the project ID. This way needs [Google's program `gcloud`](https://cloud.google.com/sdk/docs/install), and the app says so when it is
+  not there. You need no key and no user: with **Connect**, Google accepts a key of this computer. A key that
   Google's program makes has no passphrase, and a key of the project opens each machine there that takes the keys of the project.
-- **Custom tunnel command:** a program on your computer that connects its input and output with the SSH host, the same as `ProxyCommand` of `ssh`. `%h` is
+- **Another tunnel:** a program on your computer that connects its input and output with the SSH host, the same as `ProxyCommand` of `ssh`. `%h` is
   the SSH host, and `%p` the port. For AWS Session Manager, write the ID of the instance as the SSH host, and this command:
 
   ```text
@@ -625,10 +642,10 @@ Under **Connect through SSH** are two more ways. Both are off, and most servers 
   The app starts this command with your rights, each time that it connects. Write only a command that you know, and no password in it: other
   users of your computer can see the command while it runs.
 
-For Azure Bastion, `az network bastion tunnel` opens a port on your computer. While it runs, connect with **Direct**, `localhost` as the SSH host, and that
-port.
+For Azure Bastion, `az network bastion tunnel` opens a port on your computer. While it runs, select **SSH**, with `localhost` as the SSH host, and that
+port as the SSH port under **Advanced**.
 
-#### Where the app keeps the token
+### Where the app keeps the token
 
 With **Save the token and the password on this computer**, they are in the Keychain on a Mac, in the Credential Manager on Windows, and in the
 Secret Service on Linux. A Linux computer without a Secret Service has no such place. There, they are in a file that only your user can read, and
@@ -636,7 +653,7 @@ this file is not encrypted. The form then says so, with the path of the file. Wi
 
 A saved token goes only to the server that you saved it for. When you change the address or the tunnel in the form, give the token again.
 
-#### With your key ring
+### With your key ring
 
 The page lists each server that this computer [joined](users.md#your-key-ring), also one on this computer. Select one and type the password of your
 key ring. You type it one time, and the other databases of the key ring then open with a click. The key ring closes with the app, and after 30

@@ -3,6 +3,8 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use serde::Deserialize;
@@ -74,44 +76,99 @@ impl Machine {
 
 /// Lists the computers of the account. Without an account, or with `is_new`, Google first asks the person in the
 /// browser.
-pub fn machines(signing: &Signing, is_new: bool) -> Result<Machines, String> {
+///
+/// Each start of Google's program takes about a second, so all questions that need no other answer go out at the same
+/// time. `tell` gets what is there so far, and first the computers of the usual project. With `false`, it ends the work.
+pub fn machines(
+    signing: &Signing,
+    is_new: bool,
+    tell: &(dyn Fn(&Machines) -> bool + Sync),
+) -> Result<Machines, String> {
     let program = find()?;
-    let mut name = if is_new { None } else { account(&program)? };
-    if name.is_none() {
+    if is_new {
         sign_in(signing)?;
-        name = account(&program)?;
     }
-    let account = name.ok_or("Google's program gcloud has no active account. Sign in again.")?;
+    if let Some(found) = look(&program, tell)? {
+        return Ok(found);
+    }
+    sign_in(signing)?;
+    look(&program, tell)?
+        .ok_or_else(|| "Google's program gcloud has no active account. Sign in again.".into())
+}
+
+/// `None` without an account.
+fn look(
+    program: &Path,
+    tell: &(dyn Fn(&Machines) -> bool + Sync),
+) -> Result<Option<Machines>, String> {
+    let found = Mutex::new(Machines::default());
+    let goes_on = AtomicBool::new(true);
+    let add = |change: &dyn Fn(&mut Machines)| {
+        let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
+        change(&mut found);
+        if !found.account.is_empty() && !tell(&found) {
+            goes_on.store(false, Ordering::Relaxed);
+        }
+    };
+    // The usual project of the person can be in the answers two times.
+    let join = |all: &[Machine]| {
+        add(&|found| {
+            let new =
+                all.iter().filter(|one| !found.all.contains(one)).cloned().collect::<Vec<_>>();
+            found.all.extend(new);
+        });
+    };
+    let next = AtomicUsize::new(0);
+    let (error, has_answer) = (Mutex::new(None), AtomicBool::new(false));
+    let is_there = thread::scope(|scope| {
+        let projects = scope.spawn(|| projects(program));
+        // Most people have the server in the project that they use. Without a usual one, this is an error.
+        scope.spawn(|| {
+            if let Ok(all) = instances(program, None) {
+                join(&all);
+            }
+        });
+        let Some(account) = account(program)? else { return Ok(false) };
+        add(&|found| found.account.clone_from(&account));
+        let projects = projects.join().map_err(|_| "The search for your projects stopped.")??;
+        let count = AT_ONE_TIME.min(projects.len());
+        let projects = Arc::new(projects);
+        for _ in 0..count {
+            let projects = projects.clone();
+            let (next, error, has_answer, goes_on, join) =
+                (&next, &error, &has_answer, &goes_on, &join);
+            scope.spawn(move || {
+                while let Some(Project { id }) = projects.get(next.fetch_add(1, Ordering::Relaxed))
+                    && goes_on.load(Ordering::Relaxed)
+                {
+                    match instances(program, Some(id)) {
+                        Ok(all) => {
+                            has_answer.store(true, Ordering::Relaxed);
+                            join(&all);
+                        }
+                        // Many projects have no computers, and refuse the question.
+                        Err(text) => {
+                            *error.lock().unwrap_or_else(PoisonError::into_inner) = Some(text);
+                        }
+                    }
+                }
+            });
+        }
+        Ok::<_, String>(true)
+    })?;
+    if !is_there {
+        return Ok(None);
+    }
+    match error.into_inner().unwrap_or_else(PoisonError::into_inner) {
+        Some(error) if !has_answer.into_inner() => Err(error),
+        _ => Ok(Some(found.into_inner().unwrap_or_else(PoisonError::into_inner))),
+    }
+}
+
+fn projects(program: &Path) -> Result<Vec<Project>, String> {
     let limit = format!("--limit={MOST_PROJECTS}");
     let words = ["projects", "list", "--format=json(projectId)", &limit];
-    let projects: Vec<Project> = read(&run(&program, &words, &Signing::default())?)?;
-    let mut result = Machines { account, ..Machines::default() };
-    let (mut error, mut has_answer) = (None, false);
-    for some in projects.chunks(AT_ONE_TIME) {
-        let answers: Vec<_> = thread::scope(|scope| {
-            let program = &program;
-            let start = |project: &'_ Project| {
-                let id = project.id.clone();
-                scope.spawn(move || instances(program, &id))
-            };
-            let all: Vec<_> = some.iter().map(start).collect();
-            all.into_iter().filter_map(|one| one.join().ok()).collect()
-        });
-        for answer in answers {
-            match answer {
-                Ok(all) => {
-                    has_answer = true;
-                    result.all.extend(all);
-                }
-                // Many projects have no computers, and refuse the question.
-                Err(text) => error = Some(text),
-            }
-        }
-    }
-    match error {
-        Some(error) if !has_answer => Err(error),
-        _ => Ok(result),
-    }
+    read(&run(program, &words, &Signing::default())?)
 }
 
 fn account(program: &Path) -> Result<Option<String>, String> {
@@ -121,14 +178,19 @@ fn account(program: &Path) -> Result<Option<String>, String> {
     Ok(active.and_then(|one| one["account"].as_str()).map(shown))
 }
 
-fn instances(program: &Path, project: &str) -> Result<Vec<Machine>, String> {
-    let of_project = format!("--project={project}");
-    let words = ["compute", "instances", "list", &of_project, "--format=json(name,zone,status)"];
+/// The computers of a project, or of the usual one of the person.
+fn instances(program: &Path, project: Option<&str>) -> Result<Vec<Machine>, String> {
+    let of_project = project.map(|project| format!("--project={project}"));
+    let words = ["compute", "instances", "list", "--format=json(name,zone,status)"];
+    let words: Vec<_> = words.into_iter().chain(of_project.as_deref()).collect();
     let all: Vec<Instance> = read(&run(program, &words, &Signing::default())?)?;
     let running = all.into_iter().filter(|one| one.status == "RUNNING");
-    let all = running.map(|Instance { name, zone, .. }| {
+    let all = running.filter_map(|Instance { name, zone, .. }| {
+        // `…/projects/PROJECT/zones/ZONE`, or only the name of the zone.
+        let of_zone = zone.split_once("/projects/").and_then(|(_, rest)| rest.split('/').next());
+        let project = project.or(of_zone)?.to_owned();
         let zone = zone.rsplit('/').next().unwrap_or_default().to_owned();
-        Machine { name, google: Google { project: project.to_owned(), zone } }
+        Some(Machine { name, google: Google { project, zone } })
     });
     Ok(all.filter(Machine::is_possible).collect())
 }
@@ -147,13 +209,19 @@ pub fn accept_key(machine: &Machine, signing: &Signing) -> Result<(String, PathB
     let Machine { name, google: Google { project, zone } } = machine;
     let (project, zone) = (format!("--project={project}"), format!("--zone={zone}"));
     let words = ["compute", "ssh", name, "--tunnel-through-iap", &project, &zone];
-    // Only Google knows the name of the person at the other computer. This makes the key too, and connects to nothing.
+    // This makes the key, has Google accept it, and waits until the computer knows it. Only that computer knows the name
+    // of the person there.
+    let answer = run(&program, &[&words[..], &["--command=whoami"]].concat(), signing)?;
+    if let Some(user) = answer.lines().map(str::trim).rfind(|line| !line.is_empty())
+        && is_user(user)
+    {
+        return Ok((user.to_owned(), key));
+    }
+    // A computer without that program. This connects to nothing.
     let command = run(&program, &[&words[..], &["--dry-run"]].concat(), signing)?;
     let user = user_in(&command).ok_or(
         "Google's program gcloud did not say who you are at this server. Update it, and try again.",
     )?;
-    // The first connection has Google accept the key, and waits until the computer knows it.
-    run(&program, &[&words[..], &["--command=true"]].concat(), signing)?;
     Ok((user, key))
 }
 
@@ -163,10 +231,13 @@ fn user_in(command: &str) -> Option<String> {
         let (user, computer) = word.trim_matches('"').split_once('@')?;
         computer.starts_with("compute.").then_some(user)
     });
-    let user = users.next()?;
+    users.next().filter(|user| is_user(user)).map(str::to_owned)
+}
+
+/// The name goes into a command.
+fn is_user(name: &str) -> bool {
     let is_plain = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
-    (!user.is_empty() && !user.starts_with('-') && user.chars().all(is_plain))
-        .then(|| user.to_owned())
+    (1..=100).contains(&name.len()) && !name.starts_with('-') && name.chars().all(is_plain)
 }
 
 fn read<'a, T: Deserialize<'a>>(text: &'a str) -> Result<T, String> {
@@ -180,6 +251,8 @@ fn read<'a, T: Deserialize<'a>>(text: &'a str) -> Result<T, String> {
 fn run(program: &Path, words: &[impl AsRef<OsStr>], signing: &Signing) -> Result<String, String> {
     let mut command = program::quiet(program);
     command.args(words).arg("--quiet");
+    // Its reports about its use and its look for a newer version take time.
+    command.envs(super::QUICK);
     // It must never switch on a service of a project by itself.
     command.env("CLOUDSDK_CORE_SHOULD_PROMPT_TO_ENABLE_API", "false");
     let (is_good, output, errors) = signing.run(command)?;

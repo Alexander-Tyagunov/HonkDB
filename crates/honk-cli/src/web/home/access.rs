@@ -5,13 +5,14 @@ use std::sync::PoisonError;
 
 use honk_connections::access::{DAYS, TOKEN_ENDED, is_user, user};
 use honk_connections::google::{self, Help, INSTALL, Machine, Signing, accept_key, machines};
+use honk_connections::steps::{Step as Part, Steps};
 use honk_connections::{Known, Place};
 use serde::Deserialize;
 use serde_json::json;
 use zeroize::Zeroizing;
 
 use super::page::Home;
-use super::saved::{Ready, blocking, id_of};
+use super::saved::{Ready, Saved, blocking, id_of};
 use super::users::refused;
 use crate::web::api::parse;
 use crate::web::route::{Reply, Step};
@@ -21,6 +22,23 @@ pub(super) enum Prepared {
     Ready(Option<String>),
     /// The page must ask the person.
     Asks(Reply),
+}
+
+/// The name of a try is a random word of the page.
+const MOST_NAME: usize = 100;
+const MOST_RUNNING: usize = 32;
+
+/// Takes a connection out of the ones on their way.
+pub(super) struct Running<'h> {
+    saved: &'h Saved,
+    name: String,
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        let mut running = self.saved.running.lock().unwrap_or_else(PoisonError::into_inner);
+        running.remove(&self.name);
+    }
 }
 
 /// Ends Google's program with the request, also when the person closes the page.
@@ -85,6 +103,7 @@ impl Home {
         &self,
         ready: &mut Ready,
         agreed: Option<String>,
+        steps: &Steps,
     ) -> Step<Prepared> {
         if let Some(secrets) = &mut ready.secrets {
             self.take_token(&id_of(&ready.known), &mut secrets.token);
@@ -92,6 +111,7 @@ impl Home {
         let needs_token =
             |ready: &Ready| ready.secrets.as_ref().is_some_and(|s| s.token.is_empty());
         let machine = place_of(&ready.known).and_then(Machine::without_key);
+        steps.plan(machine.is_some(), needs_token(ready));
         if machine.is_none() && !needs_token(ready) {
             return Ok(Prepared::Ready(None));
         }
@@ -105,8 +125,10 @@ impl Home {
         if let (Some(machine), Known::Cloud(place)) = (machine, &ready.known) {
             let signing = Signing::default();
             let ending = Ending(signing.clone());
+            steps.begin(Part::Key);
             let result = blocking(move || Ok(accept_key(&machine, &signing))).await?;
             drop(ending);
+            steps.end(Part::Key);
             match result {
                 Ok((user, key)) => ready.known = Known::Cloud(place.clone().with_login(&user, key)),
                 Err(text) => return Ok(Prepared::Asks(failed(&text, &ready.known))),
@@ -117,12 +139,42 @@ impl Home {
             }
         }
         if !needs_token(ready) {
+            steps.skip(Part::User);
             return Ok(Prepared::Ready(None));
         }
         if !is_user(&name) {
             return Err(refused("This is not a name for a user."));
         }
         Ok(Prepared::Ready(Some(name)))
+    }
+
+    /// The page can ask about the steps of this connection until the answer drops.
+    pub(super) fn runs(&self, name: String, known: &Known, steps: &Steps) -> Option<Running<'_>> {
+        let (saved, Known::Cloud(place)) = (self.saved.as_ref()?, known) else { return None };
+        let mut running = saved.running.lock().unwrap_or_else(PoisonError::into_inner);
+        if name.is_empty() || name.len() > MOST_NAME || running.len() >= MOST_RUNNING {
+            return None;
+        }
+        running.insert(name.clone(), (place.clone(), steps.clone()));
+        Some(Running { saved, name })
+    }
+
+    /// What a connection does now. It says no address and no secret.
+    pub(super) fn progress(&self, body: &[u8]) -> Step<Reply> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            run: String,
+        }
+        let Args { run } = parse(body)?;
+        let running = self.own()?.running.lock().unwrap_or_else(PoisonError::into_inner);
+        let steps = running.get(&run).map(|(place, steps)| {
+            let part = |part: &honk_connections::steps::Part| {
+                json!({ "text": part.step.text(place), "is_running": part.is_running(), "seconds": part.seconds() })
+            };
+            steps.all().iter().map(part).collect::<Vec<_>>()
+        });
+        Ok(Reply::json(&json!({ "steps": steps.unwrap_or_default() })))
     }
 
     /// Lists the machines of the person in Google Cloud. Google asks for the sign-in in a page of its own.
@@ -137,7 +189,7 @@ impl Home {
         self.own()?;
         let signing = Signing::default();
         let _ending = Ending(signing.clone());
-        let found = blocking(move || Ok(machines(&signing, is_new))).await?;
+        let found = blocking(move || Ok(machines(&signing, is_new, &|_| true))).await?;
         Ok(Reply::json(&match found {
             Ok(found) => {
                 let all = found.all.iter().map(|Machine { name, google }| {

@@ -102,6 +102,52 @@ pub fn focus_ring(painter: &Painter, rect: Rect, radius: CornerRadius, p: &Palet
     painter.rect_stroke(rect.expand(2.0), radius, ring, StrokeKind::Outside);
 }
 
+/// One of a few large choices, as wide as its place. Its texts take more lines when they are long.
+pub fn choice(ui: &mut Ui, icon: &str, name: &str, text: &str, is_selected: bool) -> Response {
+    const SIDE: f32 = 12.0;
+    const ICON: f32 = 30.0;
+    let p = palette(ui);
+    let width = ui.available_width();
+    let room = width - ICON - 2.0 * SIDE;
+    let painter = ui.painter();
+    let name_line = painter.layout(name.to_owned(), FontId::new(14.0, medium()), p.ink, room);
+    let font = FontId::proportional(13.0);
+    let lines = painter.layout(text.to_owned(), font, p.muted, room);
+    let height = name_line.size().y + lines.size().y + 2.0 + 2.0 * 9.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    response.widget_info(|| {
+        let mut info = WidgetInfo::selected(Role::RadioButton, ui.is_enabled(), is_selected, name);
+        info.current_text_value = Some(text.to_owned());
+        info
+    });
+    let hover = fade(ui.ctx(), response.id, response.hovered() || response.has_focus());
+    let painter = ui.painter();
+    painter.rect_filled(rect, RADIUS, p.quiet.lerp_to_gamma(p.lit, hover));
+    if is_selected {
+        painter.rect_stroke(rect, RADIUS, Stroke::new(1.5, p.ink), StrokeKind::Inside);
+    }
+    let at = pos2(rect.left() + SIDE + 9.0, rect.center().y) - LIFT;
+    let ink = if is_selected { p.ink } else { p.muted.lerp_to_gamma(p.ink, hover) };
+    painter.text(at, Align2::CENTER_CENTER, icon, FontId::new(19.0, icons()), ink);
+    let top = rect.top() + 9.0;
+    let left = rect.left() + SIDE + ICON;
+    let next = top + name_line.size().y + 2.0;
+    painter.galley(pos2(left, top), name_line, p.ink);
+    painter.galley(pos2(left, next), lines, p.muted);
+    if response.has_focus() {
+        focus_ring(painter, rect, RADIUS, p);
+    }
+    response
+}
+
+/// Work that goes on, with a text that takes more lines when it is long.
+pub fn waiting(ui: &mut Ui, text: &str) {
+    ui.horizontal_top(|ui| {
+        ui.add(eframe::egui::Spinner::new().size(18.0));
+        ui.add(Label::new(text).wrap());
+    });
+}
+
 /// The frame of a card.
 pub fn card_frame(p: &Palette) -> Frame {
     Frame::new().fill(p.raised).stroke(Stroke::new(1.0, p.line)).corner_radius(10)
@@ -342,6 +388,12 @@ pub fn caption(ui: &mut Ui, text: &str) {
     let p = palette(ui);
     let text = eframe::egui::RichText::new(text).font(FontId::new(12.5, medium())).color(p.muted);
     ui.label(text);
+}
+
+/// An icon in a text line. A text without this font has other letters in its place.
+pub fn sign(ui: &mut Ui, icon: &str, size: f32, ink: Color32) {
+    let text = eframe::egui::RichText::new(icon).font(FontId::new(size, icons()));
+    ui.label(text.color(ink));
 }
 
 /// An error. The sign shows it to a person who cannot see the color.

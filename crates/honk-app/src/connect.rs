@@ -6,53 +6,56 @@
 //!
 //! `honk app-link` next to the app makes the connection.
 
-use eframe::egui::{OpenUrl, RichText, ScrollArea, Ui};
+use eframe::egui::{Label, RichText, ScrollArea, Ui};
 use egui_phosphor::regular as icon;
 use zeroize::Zeroizing;
 
-use crate::cloud::{Cloud, Connecting, Place, Refused, Secrets, Unknown, add_user, shown};
+use crate::cloud::{Cloud, Connecting, Place, Refused, Secrets, Unknown, Wanted, shown};
 use crate::connections::access::TOKEN_ENDED;
 use crate::connections::access::user;
 use crate::connections::errors::UNKNOWN;
 use crate::connections::google::{Machine, accept_key, plain};
-use crate::label::Label;
+use crate::connections::steps::Step as Part;
+use crate::label::Label as Name;
 use crate::task::{Task, finished};
 use crate::theme::palette;
-use crate::ui::{Look, button, card, heading, icon_button, problem};
+use crate::ui::{Look, button, card, heading, icon_button, problem, sign};
 use crate::web_view::Programs;
 
 mod access;
+mod fields;
 mod form;
 mod joined;
+mod page;
+mod progress;
 mod store;
 mod trust;
 mod tunnel;
 
-use form::{Form, WIDTH};
+use form::{Form, WIDTH, Way};
 use store::{MOVED, Note, Stored};
 use tunnel::SignIn;
-
-/// How to get from nothing to a database in this window.
-const GUIDE: &str = "https://honkdb.com/docs/server#in-the-desktop-app";
-/// The height under the fields: the buttons and the space around them.
-const ROOM: f32 = 110.0;
-/// The most height of an error, with its space.
-const ERROR: f32 = 116.0;
 
 #[derive(Default)]
 pub struct Connect {
     page: Page,
     form: Form,
-    old_label: Label,
+    old_label: Name,
     /// What came from the store, until the person gives new secrets.
     stored: Option<Stored>,
     note: Note,
     /// The app knows this place already. The one from before stays until the new one is good.
     is_known: bool,
+    /// What the person had to do in the last frame.
+    missing: Option<&'static str>,
     error: Option<String>,
     has_focus: bool,
     opening: Option<Task<Result<Step, Failed>>>,
     connecting: Connecting,
+    /// The place on the way. Then the app shows the parts of the connection, and no form.
+    going: Option<Place>,
+    /// The height of all that was under the fields in the last frame.
+    below: f32,
     /// The sign-in to Google in the browser, for a tunnel of Google Cloud.
     sign_in: SignIn,
     /// The databases of the key ring.
@@ -82,30 +85,24 @@ enum Page {
 /// What the app connects to.
 #[derive(Clone)]
 struct Trying {
-    place: Place,
-    secrets: Secrets,
+    wanted: Wanted,
     keeps: bool,
-    /// The key of a new computer that the person accepted.
-    trust: Option<String>,
-    /// The new user that gets a token first, because the person has none.
-    makes: Option<String>,
     /// Google must accept a key of this computer first.
     machine: Option<Machine>,
 }
 
 impl Trying {
-    /// The form with what the person wrote.
-    fn form(&self, label: Label) -> Form {
-        let mut form = Form::of(&self.place, label, Some(self.secrets.clone()));
-        form.keeps = self.keeps;
-        form
+    fn new(place: Place, secrets: Secrets) -> Self {
+        let wanted = Wanted { place, secrets, trust: None, makes: None };
+        Self { wanted, keeps: true, machine: None }
     }
 
     /// A new token for a connection whose old one ended.
     fn again(place: Place, form: &Form) -> Self {
-        let secrets = Secrets { token: Zeroizing::default(), ssh: form.secret.clone() };
-        let makes = Some(user());
-        Self { place, secrets, keeps: true, trust: None, makes, machine: None }
+        let mut trying =
+            Self::new(place, Secrets { token: Zeroizing::default(), ssh: form.secret.clone() });
+        trying.wanted.makes = Some(user());
+        trying
     }
 }
 
@@ -134,35 +131,40 @@ impl<T: Into<Refused>> From<T> for Failed {
 
 pub enum Answer {
     /// The label is there when the person changed it. The text is a problem that does not stop the work.
-    Open(Box<Cloud>, Option<Label>, Option<String>),
+    Open(Box<Cloud>, Option<Name>, Option<String>),
     /// It is saved, and not open.
-    Save(Place, Label),
+    Save(Place, Name),
     Cancel,
 }
 
 impl Connect {
     /// A place that the app knows. It opens at once when its secrets are saved.
-    pub fn again(place: Place, label: Label) -> Self {
+    pub fn again(place: Place, label: Name) -> Self {
         let page = if place.login.is_some() { Page::Joined(place) } else { Page::Saved(place) };
         Self::known(page, label)
     }
 
     /// The form with all that is saved.
-    pub fn edit(place: Place, label: Label) -> Self {
+    pub fn edit(place: Place, label: Name) -> Self {
         if place.login.is_some() {
             return Self::again(place, label);
         }
         Self::known(Page::Editing(place), label)
     }
 
-    fn known(page: Page, label: Label) -> Self {
+    fn known(page: Page, label: Name) -> Self {
         let form = Form::with_label(label.clone());
         Self { page, form, old_label: label, is_known: true, ..Self::default() }
     }
 
     pub fn show(&mut self, ui: &mut Ui, programs: &Programs) -> Option<Answer> {
-        match finished(&mut self.opening) {
+        let end = finished(&mut self.opening);
+        if end.is_some() {
+            self.going = None;
+        }
+        match end {
             Some(Ok(Step::Open(cloud, problem))) => {
+                progress::keep(ui, cloud.place(), self.connecting.steps.all());
                 // An empty form must not take the label of a database that is in the list already.
                 let label = (self.form.label != self.old_label).then(|| self.form.label.clone());
                 return Some(Answer::Open(cloud, label, problem));
@@ -180,6 +182,9 @@ impl Connect {
             Some(Ok(())) => self.error = None,
             Some(Err(error)) => self.error = Some(error),
             None => {}
+        }
+        if let Some(place) = self.going.clone() {
+            return self.show_progress(ui, &place);
         }
         match &self.page {
             Page::Form => self.show_form(ui, programs),
@@ -202,14 +207,7 @@ impl Connect {
         }
         match (&self.page, secrets) {
             (Page::Saved(place), Some(secrets)) => {
-                let trying = Trying {
-                    place: place.clone(),
-                    secrets,
-                    keeps: true,
-                    trust: None,
-                    makes: None,
-                    machine: None,
-                };
+                let trying = Trying::new(place.clone(), secrets);
                 self.connect(ui, programs, trying);
             }
             (Page::Saved(place) | Page::Editing(place), secrets) => {
@@ -221,13 +219,20 @@ impl Connect {
     }
 
     fn failed(&mut self, Failed { refused, trying }: Failed) {
+        // The next try from the form must not add a second user.
+        if let (Page::Form, Some(trying)) = (&self.page, &trying) {
+            self.form.learn(&trying.wanted);
+        }
         match (refused.unknown, trying) {
             (Some(Unknown::Secret { question }), Some(trying)) => {
-                let label = self.form.label.clone();
-                let keeps = trying.keeps;
-                self.form = Form::of(&trying.place, label, Some(trying.secrets));
-                self.form.keeps = keeps;
-                self.form.show_all();
+                if !matches!(self.page, Page::Form) {
+                    let label = self.form.label.clone();
+                    let Wanted { place, secrets, .. } = trying.wanted;
+                    self.form = Form::of(&place, label, Some(secrets));
+                    self.form.keeps = trying.keeps;
+                }
+                // The password of a machine of Google is there.
+                self.form.is_open |= self.form.way == Some(Way::Google);
                 self.error = Some(format!(
                     "SSH needs an answer, or refused the one that it got: {question}"
                 ));
@@ -239,23 +244,17 @@ impl Connect {
                 let is_unknown = [UNKNOWN, "failed to lookup address", "No such host is known"]
                     .iter()
                     .any(|text| refused.text.contains(text));
-                if let (true, Some(trying), Page::Access(_) | Page::Form) =
-                    (is_unknown, &trying, &self.page)
-                {
+                if is_unknown && matches!(self.page, Page::Form) {
                     // The person corrects it at its field.
-                    if let Page::Access(_) = self.page {
-                        self.form = trying.form(self.form.label.clone());
-                        self.page = Page::Form;
-                    }
                     self.form.is_unknown = true;
                     return;
                 }
                 self.error = Some(plain(refused.text));
-                // A token that is there stays, so the next try adds no second user.
-                match (&mut self.page, trying) {
-                    (Page::Access(old), Some(new)) => **old = *new,
-                    (Page::Trust(old, _), Some(new)) => **old = *new,
-                    _ => {}
+                // The same for the other pages.
+                if let (Page::Access(old) | Page::Trust(old, _), Some(new)) =
+                    (&mut self.page, trying)
+                {
+                    **old = *new;
                 }
             }
         }
@@ -266,193 +265,32 @@ impl Connect {
         self.error = None;
         self.form.is_unknown = false;
         self.connecting = Connecting::default();
+        self.connecting.steps.plan(trying.machine.is_some(), trying.wanted.makes.is_some());
+        self.going = Some(trying.wanted.place.clone());
         let (ctx, programs) = (ui.ctx().clone(), programs.clone());
         let (connecting, signing) = (self.connecting.clone(), self.sign_in.signing());
         self.opening = Some(Task::start(ui.ctx(), move || {
-            if let Some(machine) = &trying.machine {
-                match accept_key(machine, &signing) {
-                    Ok((user, key)) => {
-                        trying.place = trying.place.with_login(&user, key);
-                        trying.machine = None;
-                    }
-                    Err(error) => {
-                        let refused = error.into();
-                        return Err(Failed { refused, trying: Some(Box::new(trying)) });
-                    }
+            let work = |trying: &mut Trying| -> Result<Cloud, Refused> {
+                if let Some(machine) = &trying.machine {
+                    connecting.steps.begin(Part::Key);
+                    let (user, key) = accept_key(machine, &signing)?;
+                    connecting.steps.end(Part::Key);
+                    trying.wanted.place = trying.wanted.place.clone().with_login(&user, key);
+                    trying.machine = None;
                 }
-            }
-            let takes_new = trying.place.proves_computer();
-            let new_key = |refused: &Refused| match &refused.unknown {
-                Some(Unknown::Computer { fingerprint, .. }) if takes_new => {
-                    Some(fingerprint.clone())
-                }
-                _ => None,
+                Cloud::open(&ctx, &programs.honk, &mut trying.wanted, &connecting)
             };
-            if let Some(user) = &trying.makes {
-                let Trying { place, secrets, trust, .. } = &trying;
-                let make = |trust: Option<&str>| {
-                    add_user(&programs.honk, place, secrets, trust, user, &connecting)
-                };
-                let made = match make(trust.as_deref()) {
-                    Err(refused) if new_key(&refused).is_some() => {
-                        make(new_key(&refused).as_deref())
-                    }
-                    made => made,
-                };
-                match made {
-                    Ok(token) => (trying.secrets.token, trying.makes) = (token, None),
-                    Err(refused) => {
-                        return Err(Failed { refused, trying: Some(Box::new(trying)) });
-                    }
-                }
-            }
-            let Trying { place, secrets, keeps, trust, .. } = &trying;
-            let open = |trust: Option<&str>| {
-                Cloud::open(&ctx, &programs.honk, place.clone(), secrets, trust, &connecting)
-            };
-            let cloud = match open(trust.as_deref()) {
-                Err(refused) if new_key(&refused).is_some() => open(new_key(&refused).as_deref()),
-                cloud => cloud,
-            };
-            match cloud {
+            match work(&mut trying) {
                 Ok(cloud) => {
                     let place = cloud.place();
-                    let saved = match keeps {
-                        true => programs.vault.save(place, secrets),
+                    let saved = match trying.keeps {
+                        true => programs.vault.save(place, &trying.wanted.secrets),
                         false => programs.vault.remove(place, &programs.list),
                     };
                     Ok(Step::Open(Box::new(cloud), saved.err()))
                 }
                 Err(refused) => Err(Failed { refused, trying: Some(Box::new(trying)) }),
             }
-        }));
-    }
-
-    fn show_form(&mut self, ui: &mut Ui, programs: &Programs) -> Option<Answer> {
-        if !self.is_known {
-            self.list(ui, programs);
-        }
-        let mut answer = None;
-        card(ui, |ui| {
-            ui.set_max_width(WIDTH + 40.0);
-            ui.horizontal(|ui| {
-                heading(
-                    ui,
-                    if self.is_known {
-                        "Edit the connection"
-                    } else {
-                        "Connect to a cloud database"
-                    },
-                );
-                let help = "How to set this up. Opens the guide in your browser";
-                if icon_button(ui, icon::QUESTION, help).clicked() {
-                    ui.ctx().open_url(OpenUrl::new_tab(GUIDE));
-                }
-            });
-            ui.add_space(8.0);
-            let is_connecting = self.opening.is_some();
-            if !is_connecting && let Some(place) = self.show_listed(ui) {
-                self.page = Page::Joined(place);
-                self.error = None;
-            }
-            // The buttons stay in the window, also in a small one.
-            let room = ROOM + if self.error.is_some() { ERROR } else { 0.0 };
-            let height = ui.ctx().content_rect().bottom() - ui.cursor().top().max(0.0) - room;
-            let height = height.max(160.0);
-            let fields = ScrollArea::vertical().id_salt("fields").max_height(height);
-            let enter = fields.show(ui, |ui| {
-                let show = |ui: &mut Ui| {
-                    let had_machine = self.form.has_machine();
-                    let enter = self.form.show(ui);
-                    if self.form.has_machine() != had_machine {
-                        self.error = None;
-                    }
-                    self.note.show(ui, &programs.vault);
-                    enter
-                };
-                ui.add_enabled_ui(!is_connecting, show).inner
-            });
-            let enter = enter.inner;
-            if let Some(error) = &self.error {
-                ui.add_space(8.0);
-                // The text of ssh can be long, and the buttons stay in the window.
-                ScrollArea::vertical()
-                    .id_salt("error")
-                    .max_height(100.0)
-                    .show(ui, |ui| problem(ui, error));
-            }
-            self.show_help(ui);
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if is_connecting {
-                    ui.spinner();
-                    ui.label("Connecting");
-                } else if button(ui, icon::PLUGS_CONNECTED, "Connect", Look::Main).clicked()
-                    || enter
-                {
-                    self.start(ui, programs, true);
-                } else if button(ui, icon::CHECK, "Save", Look::Quiet).clicked() {
-                    self.start(ui, programs, false);
-                }
-                if button(ui, "", "Cancel", Look::Ghost).clicked() {
-                    self.stop();
-                    answer = Some(Answer::Cancel);
-                }
-            });
-        });
-        answer
-    }
-
-    /// Connects, or only saves what is in the form.
-    fn start(&mut self, ui: &Ui, programs: &Programs, connects: bool) {
-        self.form.complete();
-        let (place, secrets) = match self.form.place() {
-            Ok(parts) => parts,
-            Err(error) => {
-                self.form.show_all();
-                self.error = Some(error.into());
-                return;
-            }
-        };
-        if self.stored.as_ref().is_some_and(|stored| stored.is_for_another(&place, &secrets)) {
-            self.stored = None;
-            self.form.forget_secrets();
-            self.form.show_all();
-            self.error = Some(MOVED.into());
-            return;
-        }
-        let keeps = self.form.keeps;
-        let machine = self.form.new_machine();
-        if connects && (secrets.token.is_empty() || machine.is_some()) {
-            let makes = secrets.token.is_empty().then(user);
-            let trying = Trying { place, secrets, keeps, trust: None, makes, machine };
-            (self.page, self.error) = (Page::Access(Box::new(trying)), None);
-            return;
-        }
-        if connects {
-            return self.connect(
-                ui,
-                programs,
-                Trying { place, secrets, keeps, trust: None, makes: None, machine: None },
-            );
-        }
-        if machine.is_some() {
-            self.error = Some("Press Connect the first time, so that Google accepts a key.".into());
-            return;
-        }
-        if secrets.token.is_empty() && keeps {
-            self.error = Some("Paste a token, or press Connect and HonkDB makes one.".into());
-            return;
-        }
-        self.error = None;
-        let (vault, list) = (programs.vault.clone(), programs.list.clone());
-        self.opening = Some(Task::start(ui.ctx(), move || {
-            if keeps {
-                vault.save(&place, &secrets)?;
-            } else {
-                vault.remove(&place, &list)?;
-            }
-            Ok(Step::Saved(place))
         }));
     }
 
@@ -465,9 +303,11 @@ impl Connect {
         }
         let mut answer = None;
         card(ui, |ui| {
-            ui.set_max_width(WIDTH + 40.0);
-            heading(ui, "Connect");
-            ui.label(RichText::new(shown(&place.shown())).color(palette(ui).muted));
+            ui.set_width(WIDTH);
+            let is_connecting = self.opening.is_some();
+            heading(ui, if is_connecting { "Connecting" } else { "There is no connection" });
+            let text = RichText::new(shown(&place.shown())).color(palette(ui).muted);
+            ui.add(Label::new(text).wrap());
             if let Some(error) = &self.error {
                 ui.add_space(8.0);
                 ScrollArea::vertical()
@@ -480,7 +320,7 @@ impl Connect {
             ui.horizontal(|ui| {
                 if self.opening.is_some() {
                     ui.spinner();
-                    ui.label("Connecting");
+                    ui.label("Reading what you saved");
                 } else {
                     // The next frame starts it.
                     if button(ui, icon::ARROW_CLOCKWISE, "Try again", Look::Main).clicked() {

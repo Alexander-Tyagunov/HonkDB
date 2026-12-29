@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Error, Result, anyhow, bail};
+use honk_connections::steps::Step;
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -58,6 +59,15 @@ struct Told {
     folder: Option<PathBuf>,
     /// The SHA-256 of the certificate of a server.
     known: Option<String>,
+}
+
+/// What a process says on its way.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum News {
+    /// The token of the user that the server added.
+    Token(String),
+    Done(Step),
 }
 
 /// The process of one database.
@@ -157,7 +167,7 @@ pub fn run(args: &Args, key: &KeyArgs, is_told: &mut bool) -> Result<()> {
 async fn begin(mut command: Command) -> Result<Started> {
     let mut child = start(&mut command)?;
     let input = child.stdin.take().context("no input")?;
-    follow(child, input).await?.map_err(|refusal| anyhow!(refusal.text))
+    follow(child, input, |_| Ok(())).await?.map_err(|refusal| anyhow!(refusal.text))
 }
 
 pub(super) fn start(command: &mut Command) -> Result<Child> {
@@ -167,19 +177,27 @@ pub(super) fn start(command: &mut Command) -> Result<Child> {
     command.spawn().context("cannot start this program again")
 }
 
-/// Waits until the page of a process is there.
+/// Waits until the page of a process is there. `news` gets what the process says before that.
 pub(super) async fn follow(
     mut child: Child,
     input: ChildStdin,
+    mut news: impl FnMut(News) -> Result<()>,
 ) -> Result<Result<Started, Refusal>> {
     let mut output = BufReader::new(child.stdout.take().context("no output")?);
-    let mut line = Vec::new();
-    (&mut output).take(MOST_LINE as u64).read_until(b'\n', &mut line).await?;
-    if line.is_empty() {
-        bail!("the process ended");
-    }
-    let mut answer: Json =
-        serde_json::from_slice(&line).map_err(|_| anyhow!("the process gave no answer"))?;
+    let mut answer = loop {
+        // It can have a token. One that grows leaves copies.
+        let mut line = Zeroizing::new(Vec::with_capacity(MOST_LINE));
+        (&mut output).take(MOST_LINE as u64).read_until(b'\n', &mut line).await?;
+        if line.is_empty() {
+            bail!("the process ended");
+        }
+        if let Ok(new) = serde_json::from_slice(&line) {
+            news(new)?;
+            continue;
+        }
+        break serde_json::from_slice::<Json>(&line)
+            .map_err(|_| anyhow!("the process gave no answer"))?;
+    };
     if let Some(error) = answer["error"].as_str() {
         // It ends by itself, and first removes its folder.
         let _ = tokio::time::timeout(STOP_TIME, child.wait()).await;

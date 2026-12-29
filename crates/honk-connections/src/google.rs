@@ -20,6 +20,11 @@ pub use machines::{Machine, Machines, accept_key, machines};
 
 /// The page with Google's installers.
 pub const INSTALL: &str = "https://cloud.google.com/sdk/docs/install";
+/// `gcloud` then sends no report about its use, and does not look for a newer version of itself.
+pub(crate) const QUICK: [(&str, &str); 2] = [
+    ("CLOUDSDK_CORE_DISABLE_USAGE_REPORTING", "true"),
+    ("CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK", "true"),
+];
 const MOST_TEXT: u64 = 4 << 20;
 const PROGRAM: &str = if cfg!(windows) { "gcloud.cmd" } else { "gcloud" };
 
