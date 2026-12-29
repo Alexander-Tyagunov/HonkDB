@@ -236,7 +236,7 @@ says what to do then. Try it with a copy of your data first.
 | macOS on Apple silicon | the automatic tests of 0.4.0 passed on a real Mac, those of the web app in Chrome |
 | Linux on x86-64 | the automatic tests of 0.4.0 passed in a cloud, in containers and a virtual machine |
 | Linux on ARM | the programs of 0.3.0 work in containers with Ubuntu 22.04 and Debian 12 |
-| Windows | the app, the installer and the command of 0.4.1 ran in Wine, and not yet on a real Windows computer. The command of 0.4.0 passed its 1,115 tests on a real one |
+| Windows | the installer and the app of 0.4.1 run on a real Windows computer, but most of their tests ran in Wine. The command of 0.4.0 passed its 1,115 tests on a real one |
 | Google Cloud | 0.2.0 and the update to 0.3.0 tried in December 2026, with sample data on one ARM machine with Debian 12. The server was open only through SSH |
 | AWS and Azure | the commands of the guides were compared with the official documents. Start with sample data |
 | Encryption of the file | **experimental**. Also use the encryption of the disk, and do not trust this alone with data that must stay secret |

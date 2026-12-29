@@ -12,7 +12,7 @@ How HonkDB gets to a computer, and why. [docs/install.md](../docs/install.md) is
 | `Dockerfile` and `docker/`: an image with the server, only for local development | built from the programs of a release, and tested in containers. See [the tests](#tests-of-the-docker-image) |
 | An image with the web app, for the administration | waits, see below |
 | A package for Amazon Linux and Fedora (`.rpm`) | later, with the same service |
-| `windows/`: an installer for the app and the command, for one user and without the rights of an administrator | built on Linux with NSIS, and tested in Wine. **Not tested on a real Windows computer**, see [the tests](#tests-of-the-windows-installer) |
+| `windows/`: an installer for the app and the command, for one user and without the rights of an administrator | built on Linux with NSIS, and tested in Wine. On a real Windows computer, only an installation by hand was tested, see [the tests](#tests-of-the-windows-installer) |
 | The app for Linux: an archive, without a package | built in the container of the other programs for Linux |
 
 ## Rules for each package

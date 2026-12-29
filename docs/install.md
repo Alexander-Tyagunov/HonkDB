@@ -106,8 +106,8 @@ database that the older version refuses.
 The installer has the app and the command `honk`, for Windows 10 and 11 on Intel and AMD (`x86_64`). They have the same features as on a Mac and on Linux:
 databases in a file, [cloud databases](server.md#in-the-desktop-app), [the web app](web.md), [live views](live-views.md) and [live frames](frames.md).
 
-**Try it with sample data first.** The app and the installer of 0.4.1 ran in Wine, which imitates Windows, with the SSH program of Microsoft.
-They did not run on a real Windows computer before the release. The command of 0.4.0 passed all 1,115 tests on a real one.
+**Try it with sample data first.** The installer and the app of 0.4.1 run on a real Windows computer, but most of their tests ran in Wine, which
+imitates Windows, with the SSH program of Microsoft. The command of 0.4.0 passed all 1,115 tests on a real one.
 
 1. Compare the checksum in PowerShell with the line of the file in `SHA256SUMS`:
 

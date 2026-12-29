@@ -701,7 +701,7 @@ What this does not protect:
 
 ### Windows
 
-From 0.4.1 on, all programs run on Windows too. **They ran in Wine with the SSH program of Microsoft, and not yet on a real Windows computer.** These points
+From 0.4.1 on, all programs run on Windows too. **Most of their tests ran in Wine with the SSH program of Microsoft, and not on a real Windows computer.** These points
 are different there:
 
 - **The private socket is a port of `127.0.0.1`.** Its number and a new secret of 32 random bytes are in a file in `%LOCALAPPDATA%\HonkDB`. Before each

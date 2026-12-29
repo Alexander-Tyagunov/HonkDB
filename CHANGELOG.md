@@ -32,7 +32,7 @@ features of macOS and Linux.
   with its time.
 - The connections in the list of 0.4.0 still work, also through `~/.ssh/config`. The app asks for their token one last time.
 - **Windows has an installer** with the desktop app and the command. These work there now, as on macOS and Linux: cloud databases over SSH, `honk login`, the Web
-  view and `honk web`, live views, live frames, `--socket` and `honk content publish`. The app and the installer ran in Wine, and not yet on a real Windows
+  view and `honk web`, live views, live frames, `--socket` and `honk content publish`. Most of their tests ran in Wine, and not on a real Windows
   computer, so try them with sample data first. See [Windows](docs/install.md#windows).
 - The archives for Linux have the desktop app too.
 

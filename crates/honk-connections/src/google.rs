@@ -127,7 +127,7 @@ pub fn advice(text: &str) -> Option<&'static str> {
 
 /// Starts the sign-in of Google in the browser, and waits for its end. The app sees no password and no key.
 pub fn sign_in(signing: &Signing) -> Result<(), String> {
-    let mut command = program::quiet(&find()?);
+    let mut command = program::hidden(&find()?);
     command.args(["auth", "login", "--brief"]);
     let (is_good, _, text) = signing.run(command)?;
     if is_good {

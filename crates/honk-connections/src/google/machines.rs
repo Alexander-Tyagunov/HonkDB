@@ -209,7 +209,7 @@ fn read<'a, T: Deserialize<'a>>(text: &'a str) -> Result<T, String> {
 
 /// Runs Google's program to its end. `signing` can stop it.
 fn run(program: &Path, words: &[impl AsRef<OsStr>], signing: &Signing) -> Result<String, String> {
-    let mut command = program::quiet(program);
+    let mut command = program::hidden(program);
     command.args(words).arg("--quiet");
     // Its reports about its use and its look for a newer version take time.
     command.envs(super::QUICK);
