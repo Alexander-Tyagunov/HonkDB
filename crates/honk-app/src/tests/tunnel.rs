@@ -233,6 +233,8 @@ fn the_steps() {
     remote.wait("Google does not say which machine has HonkDB.");
     assert!(remote.shop.has("mail") && !remote.shop.has("Other machines"));
     take(&mut remote, "15-no-mark.png");
+    // The page shows the machines before the account is there again.
+    remote.wait("anna@example.com");
     fs::write(google.join("mode"), "none").unwrap();
     remote.click("Use another account");
     remote.wait("This account sees no project.");

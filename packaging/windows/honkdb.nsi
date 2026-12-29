@@ -2,6 +2,7 @@
 ;
 ;   VERSION  0.4.1            FILES  the folder with the files of the archive
 ;   OUT      the new program  ICON   HonkDB.ico
+;   AGREEMENT  the text of the page: AGREEMENT.txt and LICENSE
 ;
 ; Rules, from the security check:
 ; - It is for one person and asks for no administrator. All goes to one fixed folder in the profile.
@@ -43,7 +44,16 @@ VIAddVersionKey LegalCopyright "See LICENSE"
 !define MUI_FINISHPAGE_RUN_TEXT "Open ${APP}"
 !define MUI_UNCONFIRMPAGE_TEXT_TOP "This removes the programs of ${APP}. Your databases stay, and so do your settings and saved connections in %APPDATA%\HonkDB, %LOCALAPPDATA%\HonkDB and %USERPROFILE%\.honk."
 
+; Without the check mark, the installation does not go on. The app does not ask again after this page.
+!define MUI_LICENSEPAGE_TEXT_TOP "You use ${APP} at your own risk. Scroll down to read all of it."
+!define MUI_LICENSEPAGE_TEXT_BOTTOM "${APP} comes as is, without a warranty. Its author is not responsible for any damage or data loss, and you give up claims and legal action. If you do not agree, do not install it."
+!define MUI_LICENSEPAGE_CHECKBOX
+!define MUI_LICENSEPAGE_CHECKBOX_TEXT "I agree to the user agreement and the license"
+
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_HEADER_TEXT "User agreement"
+!define MUI_PAGE_HEADER_SUBTEXT "Please read this before you install ${APP}."
+!insertmacro MUI_PAGE_LICENSE "${AGREEMENT}"
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -102,6 +112,7 @@ Section
     File "${FILES}/HonkDB.exe"
     File "${FILES}/honk.exe"
     File /oname=HonkDB.ico "${ICON}"
+    File "${FILES}/AGREEMENT.txt"
     File "${FILES}/LICENSE"
     File "${FILES}/README.md"
     File "${FILES}/CHANGELOG.md"
@@ -147,6 +158,7 @@ Section Uninstall
     ${EndIf}
     Delete "$SMPROGRAMS\HonkDB.lnk"
     Delete "$INSTDIR\HonkDB.ico"
+    Delete "$INSTDIR\AGREEMENT.txt"
     Delete "$INSTDIR\LICENSE"
     Delete "$INSTDIR\README.md"
     Delete "$INSTDIR\CHANGELOG.md"

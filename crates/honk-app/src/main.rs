@@ -30,6 +30,7 @@ mod insights;
 mod knowledge;
 mod label;
 mod lanes;
+mod license;
 mod live;
 mod markdown;
 mod mascot;
@@ -96,7 +97,10 @@ fn main() -> eframe::Result {
             theme::install(&cc.egui_ctx);
             scene::install(&cc.egui_ctx, cc.wgpu_render_state.as_ref());
             let list = known::List::of_user();
-            Ok(Box::new(app::App::of_user(&cc.egui_ctx, path.as_deref(), list)))
+            let license = license::ask(&list);
+            let mut app = app::App::of_user(&cc.egui_ctx, path.as_deref(), list);
+            app.license = license;
+            Ok(Box::new(app))
         }),
     );
     // The app has no terminal on Windows, so without this window an error would show nothing.

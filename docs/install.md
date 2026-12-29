@@ -66,6 +66,9 @@ For a database on another computer, the app starts the `ssh` of your system, see
 - The list has only the paths of the files, and the address, the port and the certificate of the other computers. It has no password and no
   token. It is in `~/Library/Application Support/HonkDB` on a Mac, in `~/.config/HonkDB` on Linux, and in `%APPDATA%\HonkDB` on Windows.
 
+**The first start shows the user agreement and the license,** and the app opens nothing before you select **I agree**. HonkDB comes as is, and you use it at
+your own risk. The answer is in `agreement.txt` next to the list, so the app asks one time. On Windows, the installer asks this.
+
 **One program at a time can open a database.** Close the file in the app before you start `honk serve` with it, and
 stop the server before you open the file in the app. When the file is in use, the app says so and changes nothing.
 
@@ -106,8 +109,8 @@ database that the older version refuses.
 The installer has the app and the command `honk`, for Windows 10 and 11 on Intel and AMD (`x86_64`). They have the same features as on a Mac and on Linux:
 databases in a file, [cloud databases](server.md#in-the-desktop-app), [the web app](web.md), [live views](live-views.md) and [live frames](frames.md).
 
-**Try it with sample data first.** The app and the installer of 0.4.1 ran in Wine, which imitates Windows, with the SSH program of Microsoft.
-They did not run on a real Windows computer before the release. The command of 0.4.0 passed all 1,115 tests on a real one.
+**Try it with sample data first.** The installer and the app of 0.4.1 run on a real Windows computer, but most of their tests ran in Wine, which
+imitates Windows, with the SSH program of Microsoft. The command of 0.4.0 passed all 1,115 tests on a real one.
 
 1. Compare the checksum in PowerShell with the line of the file in `SHA256SUMS`:
 
@@ -115,7 +118,8 @@ They did not run on a real Windows computer before the release. The command of 0
 Get-FileHash honkdb-VERSION-windows-x86_64-setup.exe
 ```
 
-2. Start the file. Windows can warn you, because it has no signature of its author. Continue only when the checksum is right.
+2. Start the file. Windows can warn you, because it has no signature of its author. Continue only when the checksum is right. The installer shows the user
+   agreement and the license, and goes on only when you agree.
 3. Open **HonkDB** in the start menu.
 
 The installer is only for you, and needs no administrator. The programs are in `%LOCALAPPDATA%\Programs\HonkDB`, and nowhere else. To use the command in

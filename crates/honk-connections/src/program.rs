@@ -9,17 +9,32 @@ use crate::place::{Place, Proxy};
 #[cfg(windows)]
 const NO_TERMINAL: u32 = 0x0000_0008;
 
-/// `path` is a full path.
+/// `CREATE_NO_WINDOW`: the program and the ones that it starts share a terminal that nobody sees.
+#[cfg(windows)]
+const NO_WINDOW: u32 = 0x0800_0000;
+
+/// `honk` beside the app. `path` is a full path.
 pub fn quiet(path: &Path) -> Command {
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let mut command = Command::new(path);
-        command.creation_flags(NO_TERMINAL);
-        command
-    }
+    return with_flags(path, NO_TERMINAL);
     #[cfg(not(windows))]
     Command::new(path)
+}
+
+/// The program of Google. `gcloud.cmd` starts Python, and without a terminal, Windows would open a window for that.
+pub fn hidden(path: &Path) -> Command {
+    #[cfg(windows)]
+    return with_flags(path, NO_WINDOW);
+    #[cfg(not(windows))]
+    Command::new(path)
+}
+
+#[cfg(windows)]
+fn with_flags(path: &Path, flags: u32) -> Command {
+    use std::os::windows::process::CommandExt;
+    let mut command = Command::new(path);
+    command.creation_flags(flags);
+    command
 }
 
 /// `honk app-link` for this place, and with `new_user` for a new user of its database. The token and the password are never in it.

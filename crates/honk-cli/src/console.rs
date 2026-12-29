@@ -41,14 +41,14 @@ fn is_pipe(file: io::Result<File>) -> bool {
     data.is_ok_and(|data| FileType::from_raw_mode(data.st_mode) == FileType::Fifo)
 }
 
-/// Windows tells a program without `unsafe` only what it is not. The one harm of a mistake is an error
-/// that comes later.
+/// Without `unsafe`, Windows does not say what a handle is, only that it is no terminal. `File::metadata` does
+/// not help: Microsoft permits it only for files, and Windows can call a pipe a usual file, but Wine gives an
+/// error. The harm of a mistake: an error that comes later, or a person who sends the input and the output to
+/// files by hand gets the own secrets in a file.
 #[cfg(windows)]
 fn is_pipe(file: io::Result<File>) -> bool {
     use io::IsTerminal;
-    file.is_ok_and(|file| {
-        !file.is_terminal() && !file.metadata().is_ok_and(|data| data.is_file() || data.is_dir())
-    })
+    file.is_ok_and(|file| !file.is_terminal())
 }
 
 /// Whether a person can answer a question, also when the input belongs to another program.

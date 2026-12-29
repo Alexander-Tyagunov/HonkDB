@@ -274,6 +274,10 @@ pub fn asked(to: &To, host: &Host, secret: Zeroizing<String>) -> Result<(Asks, R
     let mut names = if secret.is_empty() { Vec::new() } else { asks::names(host, to.settings)? };
     // `ssh` then has this name in its question for the password.
     names.extend(to.alias.clone());
+    #[cfg(windows)]
+    if let Some(key) = &to.key {
+        super::rights::keep_private(key);
+    }
     let has_key = to.key.is_some();
     let asks = Asks::start(Answers {
         secret,

@@ -19,9 +19,9 @@ user=$(echo "$WINEPREFIX"/drive_c/users/"$(id -un)")
 to=$user/AppData/Local/Programs/HonkDB
 link=$(echo "$user/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/HonkDB.lnk")
 key='HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\HonkDB'
-names="CHANGELOG.md HonkDB.exe HonkDB.ico LICENSE README.md SECURITY.md THIRD-PARTY.txt honk.exe uninstall.exe"
+names="AGREEMENT.txt CHANGELOG.md HonkDB.exe HonkDB.ico LICENSE README.md SECURITY.md THIRD-PARTY.txt honk.exe uninstall.exe"
 value() { wine reg query "$key" /v "$1" 2>/dev/null | tr -d '\r' | sed -n "s/.*REG_[A-Z]* *//p"; }
-same() { for file in HonkDB.exe honk.exe LICENSE THIRD-PARTY.txt; do cmp "$files/$file" "$to/$file" || return 1; done; }
+same() { for file in HonkDB.exe honk.exe AGREEMENT.txt LICENSE THIRD-PARTY.txt; do cmp "$files/$file" "$to/$file" || return 1; done; }
 listed() { test "$(ls "$to" | LC_ALL=C sort | tr '\n' ' ')" = "$names "; }
 wait_for() { for _ in $(seq 100); do "$@" 2>/dev/null && return; sleep 0.1; done; return 1; }
 

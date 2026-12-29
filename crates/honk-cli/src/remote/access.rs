@@ -15,7 +15,7 @@ use honk_connections::fields::token_in;
 use zeroize::Zeroizing;
 
 use super::asks::{self, Asks};
-use super::options::{ASKS, FIXED};
+use super::options::{ASKS, FIXED, REFUSED};
 use super::reach::{Reached, To, asked, reach};
 use super::tunnel::find_ssh;
 
@@ -40,6 +40,9 @@ pub fn add_user(to: &To, secret: &Zeroizing<String>, name: &str) -> Result<Zeroi
     }
     if let Some(unknown) = asks.open() {
         return Err(unknown.into());
+    }
+    if !answer.is_good && answer.errors.contains(REFUSED) {
+        bail!("{host} did not accept this SSH user with this password or key");
     }
     if !answer.is_good {
         bail!("the app cannot make a token on this server");

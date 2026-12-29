@@ -33,7 +33,7 @@ use tokio_rustls::TlsConnector;
 
 #[cfg(windows)]
 use super::options::Questions;
-use super::options::{ASKS, FIXED, NEW, Route, answers};
+use super::options::{ASKS, FIXED, NEW, REFUSED, Route, answers};
 use super::{asks, host::Host};
 use crate::web::identity::{Stream, secure_here};
 
@@ -256,7 +256,7 @@ async fn tell(errors: Option<ChildStderr>) -> bool {
             text.extend_from_slice(&part[..size]);
         }
     }
-    String::from_utf8_lossy(&text).contains("Permission denied (")
+    String::from_utf8_lossy(&text).contains(REFUSED)
 }
 
 /// Asks the server for a sign of life. The connection stays open after it.

@@ -701,7 +701,7 @@ What this does not protect:
 
 ### Windows
 
-From 0.4.1 on, all programs run on Windows too. **They ran in Wine with the SSH program of Microsoft, and not yet on a real Windows computer.** These points
+From 0.4.1 on, all programs run on Windows too. **Most of their tests ran in Wine with the SSH program of Microsoft, and not on a real Windows computer.** These points
 are different there:
 
 - **The private socket is a port of `127.0.0.1`.** Its number and a new secret of 32 random bytes are in a file in `%LOCALAPPDATA%\HonkDB`. Before each
@@ -713,6 +713,8 @@ are different there:
   user gets no data.
 - **Each connection to a database over SSH is one process `ssh.exe`,** which starts by its full path. It has no port on this computer, and does not follow
   forwardings from the configuration. Without a terminal, `ssh` asks nothing and refuses a new or changed key of the server.
+- **The program changes the rights of a private key in one case.** Google's program gives its key file the entry `OWNER RIGHTS`, and `ssh.exe` refuses such a
+  key. Before a connection with a selected key, the program gives you the right under your own name, and then removes this entry. Nobody else gets a right.
 - When a program of HonkDB ends by force, its `ssh.exe` ends when the server closes the connection. While the server still sends or is silent, the process can
   stay. It is signed in, but it has no port and nobody holds its input.
 - **The programs do not check the rights of files,** because Windows has other ones. A file has the rights of its folder. The private files are in the

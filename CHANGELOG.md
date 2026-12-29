@@ -32,9 +32,11 @@ features of macOS and Linux.
   with its time.
 - The connections in the list of 0.4.0 still work, also through `~/.ssh/config`. The app asks for their token one last time.
 - **Windows has an installer** with the desktop app and the command. These work there now, as on macOS and Linux: cloud databases over SSH, `honk login`, the Web
-  view and `honk web`, live views, live frames, `--socket` and `honk content publish`. The app and the installer ran in Wine, and not yet on a real Windows
+  view and `honk web`, live views, live frames, `--socket` and `honk content publish`. Most of their tests ran in Wine, and not on a real Windows
   computer, so try them with sample data first. See [Windows](docs/install.md#windows).
 - The archives for Linux have the desktop app too.
+- **The desktop app has a [user agreement](AGREEMENT.txt).** You accept it one time: in the installer for Windows, and on macOS and Linux at the first start. HonkDB
+  comes as is, and you use it at your own risk. The license is still Apache 2.0.
 
 - Copy and paste work between the app and other programs, in each field. Before, a text from another program, such as a
   token, did not arrive, and a copied citation, link or password did not leave the app.
