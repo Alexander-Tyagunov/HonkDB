@@ -66,7 +66,7 @@ For a database on another computer, the app starts the `ssh` of your system, see
 - The list has only the paths of the files, and the address, the port and the certificate of the other computers. It has no password and no
   token. It is in `~/Library/Application Support/HonkDB` on a Mac, in `~/.config/HonkDB` on Linux, and in `%APPDATA%\HonkDB` on Windows.
 
-**The first start shows the user agreement and the license,** and the app opens nothing before you select **I agree**. HonkDB comes as is, and you use it at
+**The first start shows the user agreement and the license,** and the app shows no database before you select **I agree**. HonkDB comes as is, and you use it at
 your own risk. The answer is in `agreement.txt` next to the list, so the app asks one time. On Windows, the installer asks this.
 
 **One program at a time can open a database.** Close the file in the app before you start `honk serve` with it, and
