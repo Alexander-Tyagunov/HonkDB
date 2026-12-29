@@ -116,7 +116,7 @@ impl Remote {
     }
 
     /// The field with exactly this name, or else the one that has it in its name.
-    fn field(&self, label: &str) -> egui_kittest::Node<'_> {
+    fn field<'a>(&'a self, label: &'a str) -> egui_kittest::Node<'a> {
         let ui = &self.shop.ui;
         ui.query_by_label(label).unwrap_or_else(|| ui.get_by_label_contains(label))
     }
